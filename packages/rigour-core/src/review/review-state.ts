@@ -19,7 +19,7 @@ import { readLedger, recordReview, type LedgerEntry } from './ledger.js';
 import { defaultExec, GH_TIMEOUT_MS, type Exec } from './reviewer/exec.js';
 import { VerdictStore, type BranchState, type ContentEntry } from './reviewer/store.js';
 
-export const REVIEW_STATE_KIND = 'rigour-review-state';
+const REVIEW_STATE_KIND = 'rigour-review-state';
 
 export interface ReviewStateBundle {
     kind: typeof REVIEW_STATE_KIND;

@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import yaml from 'yaml';
-import { githubWorkflows, WORKFLOW_PATHS, type GeneratedWorkflow, type WorkflowKind } from './github-workflows.js';
+import { githubWorkflows, type GeneratedWorkflow, type WorkflowKind } from './github-workflows.js';
 
 const parse = (w: GeneratedWorkflow) => yaml.parse(w.content);
 const of = (all: GeneratedWorkflow[], kind: WorkflowKind) => all.find(w => w.kind === kind)!;
@@ -17,7 +17,7 @@ describe('githubWorkflows', () => {
 
     it('writes three workflows that parse as YAML, at their paths, each marked on its first line', () => {
         for (const set of [plain, enforcing]) {
-            expect(set.map(w => w.path)).toEqual([WORKFLOW_PATHS.review, WORKFLOW_PATHS.learn, WORKFLOW_PATHS.outcomes]);
+            expect(set.map(w => w.path)).toEqual(['.github/workflows/rigour-review.yml', '.github/workflows/rigour-learn.yml', '.github/workflows/rigour-outcomes.yml']);
             for (const w of set) {
                 expect(w.content.split('\n')[0]).toBe(`# rigour:workflow ${w.kind}`);
                 expect(() => parse(w)).not.toThrow();

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CHECK_RUN_NAME, conclusionOf, postCheckRun, toAnnotation } from './review-check-run.js';
+import { postCheckRun } from './review-check-run.js';
+
+const CHECK_RUN_NAME = 'Rigour review';
 import { postReview, type ReportFinding, type ReviewReport } from './review-post.js';
 
 const target = { token: 't', repo: 'acme/app', pr: 7, sha: 'abc123' };
@@ -78,19 +80,26 @@ describe('postCheckRun', () => {
         expect(gh.runs).toHaveLength(2);
     });
 
-    it('concludes success only on PASS; FAIL and ERROR are neutral unless the check blocks', () => {
-        expect(conclusionOf('PASS', false)).toBe('success');
-        expect(conclusionOf('FAIL', false)).toBe('neutral');
-        expect(conclusionOf('ERROR', false)).toBe('neutral');
-        expect(conclusionOf('FAIL', true)).toBe('failure');
-        expect(conclusionOf('ERROR', true)).toBe('failure');
+    it('concludes success only on PASS; FAIL and ERROR are neutral unless the check blocks', async () => {
+        const conclusion = async (status: string, blocking: boolean) => {
+            const gh = fakeChecks();
+            await postCheckRun({ status, failures: [finding(1)] }, target, gh.fetchImpl, { blocking });
+            return gh.runs[0].conclusion;
+        };
+        expect(await conclusion('PASS', false)).toBe('success');
+        expect(await conclusion('FAIL', false)).toBe('neutral');
+        expect(await conclusion('ERROR', false)).toBe('neutral');
+        expect(await conclusion('FAIL', true)).toBe('failure');
+        expect(await conclusion('ERROR', true)).toBe('failure');
     });
 
-    it('maps severity to the annotation level and anchors on the anchor line', () => {
-        expect(toAnnotation(finding(0, { severity: 'high', line: 30, anchor_line: 32, suggestion: 'lock first' }))).toEqual({
+    it('maps severity to the annotation level and anchors on the anchor line', async () => {
+        const gh = fakeChecks();
+        await postCheckRun({ status: 'FAIL', failures: [finding(0, { severity: 'high', line: 30, anchor_line: 32, suggestion: 'lock first' }), finding(1, { severity: 'low' })] }, target, gh.fetchImpl);
+        expect(gh.runs[0].annotations[0]).toEqual({
             path: 'src/a.ts', start_line: 32, end_line: 32, annotation_level: 'failure', title: 'HIGH · Gate', message: 'problem 0\n\nFix: lock first',
         });
-        expect(toAnnotation(finding(0, { severity: 'low' })).annotation_level).toBe('notice');
+        expect(gh.runs[0].annotations[1].annotation_level).toBe('notice');
     });
 
     it('says why when the token cannot write checks (a fork), and posts nothing', async () => {

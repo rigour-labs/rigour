@@ -30,10 +30,10 @@ const defaultRun: Run = (cmd, args, cwd) => {
     return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? (r.error ? r.error.message : '') };
 };
 
-export const PR_BRANCH = 'rigour/github-workflows';
+const PR_BRANCH = 'rigour/github-workflows';
 
 /** The project's dependency install for a TypeScript project, so the typed checks can load tsconfig.json. */
-export function installCommand(cwd: string): string | undefined {
+function installCommand(cwd: string): string | undefined {
     if (!fs.existsSync(path.join(cwd, 'tsconfig.json'))) return undefined;
     if (fs.existsSync(path.join(cwd, 'package-lock.json'))) return 'npm ci';
     if (fs.existsSync(path.join(cwd, 'pnpm-lock.yaml'))) return 'corepack enable && pnpm install --frozen-lockfile';
@@ -42,7 +42,7 @@ export function installCommand(cwd: string): string | undefined {
 }
 
 /** Writes each workflow under `root`, keeping one already there unless `force`. */
-export function writeWorkflows(root: string, workflows: GeneratedWorkflow[], force = false): { written: string[]; kept: string[] } {
+function writeWorkflows(root: string, workflows: GeneratedWorkflow[], force = false): { written: string[]; kept: string[] } {
     const written: string[] = [];
     const kept: string[] = [];
     for (const w of workflows) {

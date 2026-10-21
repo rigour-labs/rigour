@@ -22,7 +22,7 @@ export interface WorkflowOptions {
 
 export interface GeneratedWorkflow { kind: WorkflowKind; path: string; content: string }
 
-export const WORKFLOW_PATHS: Record<WorkflowKind, string> = {
+const WORKFLOW_PATHS: Record<WorkflowKind, string> = {
     review: '.github/workflows/rigour-review.yml',
     learn: '.github/workflows/rigour-learn.yml',
     outcomes: '.github/workflows/rigour-outcomes.yml',

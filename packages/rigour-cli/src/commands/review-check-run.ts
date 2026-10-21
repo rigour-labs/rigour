@@ -11,10 +11,10 @@ import { readinessLine } from '@rigour-labs/core';
 import crypto from 'crypto';
 import { DEFAULT_BOT_LOGIN, GitHub, rankFindings, type Fetch, type PostTarget, type ReportFinding, type ReviewReport } from './review-post.js';
 
-export const CHECK_RUN_NAME = 'Rigour review';
+const CHECK_RUN_NAME = 'Rigour review';
 const BATCH = 50;
 /** Annotations posted at most; the rest are counted in the summary (the JSON report has every finding). */
-export const MAX_ANNOTATIONS = 500;
+const MAX_ANNOTATIONS = 500;
 const MAX_MESSAGE = 4000;
 
 export interface CheckRunResult {
@@ -31,14 +31,14 @@ interface Annotation { path: string; start_line: number; end_line: number; annot
 
 const LEVEL: Record<string, Annotation['annotation_level']> = { critical: 'failure', high: 'failure', medium: 'warning' };
 
-export function toAnnotation(f: ReportFinding): Annotation {
+function toAnnotation(f: ReportFinding): Annotation {
     const line = (f.anchor_line ?? f.line)!;
     const message = f.suggestion ? `${f.message}\n\nFix: ${f.suggestion}` : f.message;
     return { path: f.file, start_line: line, end_line: line, annotation_level: LEVEL[f.severity] ?? 'notice', title: `${f.severity.toUpperCase()} · ${f.gate}`, message: message.slice(0, MAX_MESSAGE) };
 }
 
 /** PASS is success. FAIL and ERROR are failure only when the check blocks; otherwise neutral, never success. */
-export function conclusionOf(status: string, blocking: boolean): 'success' | 'failure' | 'neutral' {
+function conclusionOf(status: string, blocking: boolean): 'success' | 'failure' | 'neutral' {
     if (status === 'PASS') return 'success';
     return blocking ? 'failure' : 'neutral';
 }

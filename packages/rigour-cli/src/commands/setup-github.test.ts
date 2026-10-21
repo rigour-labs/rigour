@@ -4,7 +4,9 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkRepoSetup } from './repo-setup.js';
-import { PR_BRANCH, setupGithubCommand, type Run } from './setup-github.js';
+import { setupGithubCommand, type Run } from './setup-github.js';
+
+const PR_BRANCH = 'rigour/github-workflows';
 
 let root: string;
 let cwd: string;
