@@ -1,0 +1,47 @@
+/**
+ * Writes the check saw and could not judge, and why. Abstaining is not verifying: these are reported beside the
+ * findings (never as one, never deciding a run), and a review's readiness says the check did not verify them.
+ */
+export type UnjudgedReason = 'shape' | 'table' | 'schema' | 'limit';
+
+export interface UnjudgedWrite {
+    file: string;
+    line: number;
+    /** Lines the write and the rows it follows are written on, as a finding's are. */
+    lines?: number[];
+    reason: UnjudgedReason;
+}
+
+const LABELS: Record<UnjudgedReason, string> = {
+    shape: 'rows built elsewhere',
+    table: 'table not read from the migrations',
+    schema: 'table in more than one schema, or a schema set at runtime',
+    limit: 'too far to follow',
+};
+
+type Reasons = Pick<UnjudgedWrite, 'reason'>[];
+
+/** `1 write not judged: rows built elsewhere`. */
+export function unjudgedSummary(writes: Reasons): string {
+    return `${unjudgedCount(writes)}: ${unjudgedReasons(writes)}`;
+}
+
+/** `2 writes not judged`. */
+export function unjudgedCount(writes: Reasons): string {
+    return `${writes.length} write${writes.length === 1 ? '' : 's'} not judged`;
+}
+
+/** Why: one reason, or a count per reason when there are several. */
+export function unjudgedReasons(writes: Reasons): string {
+    const counts = new Map<UnjudgedReason, number>();
+    for (const write of writes) counts.set(write.reason, (counts.get(write.reason) ?? 0) + 1);
+    return [...counts].map(([reason, count]) => (counts.size === 1 ? LABELS[reason] : `${count} ${LABELS[reason]}`)).join(', ');
+}
+
+/** By check, only the writes on a line the change touched (any of the lines they are written on); undefined when none are left. */
+export function unjudgedInChange(byCheck: Record<string, UnjudgedWrite[]> | undefined, changedLines: Record<string, Set<number>>): Record<string, UnjudgedWrite[]> | undefined {
+    const kept = Object.entries(byCheck ?? {})
+        .map(([check, writes]) => [check, writes.filter(write => (write.lines ?? [write.line]).some(line => changedLines[write.file]?.has(line)))] as const)
+        .filter(([, writes]) => writes.length > 0);
+    return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}

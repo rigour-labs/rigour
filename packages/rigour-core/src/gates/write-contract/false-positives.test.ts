@@ -57,7 +57,7 @@ describe('the write contract on this repository', () => {
         const findings: string[] = [];
         for (const file of files) {
             const relative = path.relative(ROOT, file).split(path.sep).join('/').replace(/\.test\./, '.fixture.');
-            for (const finding of await writeContractFindings(relative, fs.readFileSync(file, 'utf8'), async () => databases)) findings.push(`${relative}:${finding.line} ${finding.message}`);
+            for (const finding of (await writeContractFindings(relative, fs.readFileSync(file, 'utf8'), async () => databases)).findings) findings.push(`${relative}:${finding.line} ${finding.message}`);
         }
         const judged = writes.filter(w => known.some(([name]) => name === w.table));
         // 20 tables and 50 writes (12 of them ON CONFLICT upserts) when this was written: the guard is not vacuous.

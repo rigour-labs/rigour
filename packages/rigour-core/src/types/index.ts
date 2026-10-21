@@ -611,6 +611,8 @@ export const ReportSchema = z.object({
     summary: z.record(StatusSchema),
     /** Why a check reported SKIP: it could not check (for example, no main branch to compare with). */
     skips: z.record(z.string()).optional(),
+    /** By check, what it saw and could not judge (the write contract's writes), and why: information, never a finding. */
+    unjudged: z.record(z.array(z.object({ file: z.string(), line: z.number(), lines: z.array(z.number()).optional(), reason: z.enum(['shape', 'table', 'schema', 'limit']) }))).optional(),
     failures: z.array(FailureSchema),
     stats: z.object({
         duration_ms: z.number(),

@@ -42,4 +42,13 @@ describe('the edit hook and the write contract', () => {
         expect(off.failures).toEqual([]);
         expect(off.notes).toBeUndefined();
     });
+
+    it('says in one line when it saw a write it could not judge, never as a block', async () => {
+        write('rigour.yml', yaml.stringify({ version: 1 }));
+        write('src/save.ts', "import type { SupabaseClient } from '@supabase/supabase-js';\nexport const save = (db: SupabaseClient, rows: object[]) => db.from('acme_jobs').insert(rows);\n");
+        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'] });
+        expect(result.status).toBe('pass');
+        expect(result.failures).toEqual([]);
+        expect(result.info).toEqual(['write contract: 1 write not judged: rows built elsewhere']);
+    });
 });

@@ -37,6 +37,7 @@ import { baseCommit, baseFindings, splitIntroduced } from './baseline.js';
 import { fileSizeFailures } from './file-size.js';
 import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
+import { unjudgedInChange } from '../gates/write-contract/unjudged.js';
 
 export interface ReviewInput {
     cwd: string;
@@ -130,6 +131,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
     const report = await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, await normalizeScopePatterns(input.cwd, targets), deep);
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
+    // What a check could not judge counts against the change only where the change touched it.
+    report.unjudged = unjudgedInChange(report.unjudged, changedLines);
     const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
     if (input.diffTests && deep) report.failures.push(...withDiffTestCertainty(await diffTestFailures(input.cwd, input.source, deep), !!goal?.invariants.length));
     // The review's own checks, each recorded in the summary beside the gates, so a report says everything that ran.

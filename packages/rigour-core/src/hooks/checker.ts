@@ -20,8 +20,11 @@ import { scanInputForCredentials } from './input-validator.js';
 import { evaluateWriteScope, loadAgentScopesFromDisk } from '../firewall/scope-enforcement.js';
 import { lazyDatabases, writeContractFindings } from '../gates/write-contract/index.js';
 import type { Database } from '../gates/write-contract/findings.js';
+import { Sources } from '../gates/write-contract/sources.js';
+import { unjudgedSummary, type UnjudgedWrite } from '../gates/write-contract/unjudged.js';
 
-type Databases = () => Promise<Database[]>;
+/** What the write contract reads a file with; `unjudged` collects the writes it could not judge, when it is wanted. */
+interface WriteContext { databases: () => Promise<Database[]>; sources: Sources; unjudged?: UnjudgedWrite[] }
 
 type FailureEntry = HookCheckerResult['failures'][number];
 
@@ -81,7 +84,7 @@ async function resolveFile(filePath: string, cwd: string): Promise<{ absPath: st
 /**
  * Run all fast gates on a single file's content.
  */
-async function checkFile(content: string, relPath: string, cwd: string, config: Config, databases: Databases): Promise<FailureEntry[]> {
+async function checkFile(content: string, relPath: string, cwd: string, config: Config, writes: WriteContext): Promise<FailureEntry[]> {
     const failures: FailureEntry[] = [];
 
     // Gate 0a: Protected paths — BLOCK writes to .github/, rigour.yml, etc.
@@ -90,11 +93,11 @@ async function checkFile(content: string, relPath: string, cwd: string, config: 
     // Gate 0b: Memory & Skills Governance — block writes to agent-native memory paths
     checkGovernance(content, relPath, config, failures);
 
-    return [...failures, ...await checkContent(content, relPath, cwd, config, databases)];
+    return [...failures, ...await checkContent(content, relPath, cwd, config, writes)];
 }
 
 /** The gates that judge what the file holds rather than the write itself: run on the file before the change too. */
-async function checkContent(content: string, relPath: string, cwd: string, config: Config, databases: Databases): Promise<FailureEntry[]> {
+async function checkContent(content: string, relPath: string, cwd: string, config: Config, writes: WriteContext): Promise<FailureEntry[]> {
     const failures: FailureEntry[] = [];
     const lines = content.split('\n');
 
@@ -126,7 +129,9 @@ async function checkContent(content: string, relPath: string, cwd: string, confi
 
     // Gate 5: Writes the database will reject, judged against the repository's migrations
     if (config.gates.write_contract?.enabled !== false) {
-        for (const f of await writeContractFindings(relPath, content, databases)) failures.push({ gate: 'write-contract', file: relPath, message: f.message, severity: 'high', line: f.line });
+        const judged = await writeContractFindings(relPath, content, writes.databases, writes.sources);
+        for (const f of judged.findings) failures.push({ gate: 'write-contract', file: relPath, message: f.message, severity: 'high', line: f.line });
+        writes.unjudged?.push(...judged.unjudged);
     }
 
     return failures;
@@ -141,6 +146,7 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
     const { cwd, files, timeout_ms = 5000, agentId } = options;
     const failures: FailureEntry[] = [];
     const notes: FailureEntry[] = [];
+    const unjudged: UnjudgedWrite[] = [];
     let timedOut = false;
 
     try {
@@ -186,11 +192,12 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 }
             }
 
-            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, databases);
+            const sources = new Sources(cwd, [resolved.relPath]);
+            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources, unjudged });
             const before = committedContent(cwd, resolved.relPath);
             const split = before === undefined
                 ? { blocks: fileFailures, notes: [] }
-                : splitIntroduced(fileFailures, await checkContent(before, resolved.relPath, cwd, config, databases), resolved.content, before, config);
+                : splitIntroduced(fileFailures, await checkContent(before, resolved.relPath, cwd, config, { databases, sources: new Sources(cwd, [resolved.relPath]) }), resolved.content, before, config);
             // A file's length is a team's preference, and a write contract finding a warning until the team opts in:
             // each blocks only with its gate's `block`, else it is a note.
             const blocks = (f: FailureEntry) => (f.gate === 'file-size' ? !!config.gates.file_size?.block : f.gate === 'write-contract' ? !!config.gates.write_contract?.block : true);
@@ -211,6 +218,8 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
             status: failures.length > 0 ? 'fail' : 'pass',
             failures,
             ...(notes.length ? { notes } : {}),
+            // Writes the check saw and could not judge: said in one line, never a block or a failure.
+            ...(unjudged.length ? { info: [`write contract: ${unjudgedSummary(unjudged)}`] } : {}),
             duration_ms: Date.now() - start,
         };
 

@@ -3,6 +3,7 @@
  * team opts in). Listed with the run, never deciding it; every reader of a report shows them the same way.
  */
 import type { Failure, Report } from '../types/index.js';
+import { unjudgedSummary } from '../gates/write-contract/unjudged.js';
 
 export function reportNotes(report: Pick<Report, 'summary' | 'failures'>): Failure[] {
     return report.failures.filter(failure => report.summary?.[failure.id] === 'NOTE');
@@ -17,4 +18,10 @@ export function blockingGates(report: Pick<Report, 'summary' | 'failures'>): str
 export function noteLine(note: Failure): string {
     const where = note.files?.[0] ? `${note.files[0]}${note.line ? `:${note.line}` : ''}: ` : '';
     return `${where}${note.details}`;
+}
+
+/** What a check saw and could not judge, one line per check (`write contract: 1 write not judged: rows built elsewhere`). */
+export function unjudgedLines(report: Pick<Report, 'unjudged'>): string[] {
+    return Object.entries(report.unjudged ?? {}).filter(([, writes]) => writes.length > 0)
+        .map(([check, writes]) => `${check.replace(/-/g, ' ')}: ${unjudgedSummary(writes)}`);
 }

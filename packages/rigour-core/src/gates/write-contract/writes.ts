@@ -4,18 +4,29 @@
  * and raw SQL `INSERT INTO t (cols) …` written in a string (sql-writes.ts).
  */
 import ts from 'typescript';
-import { callsAfter, qualified, schemaOf, type ChainCall } from '../unindexed-reads/queries.js';
-import { rowsOf, spanLines, unwrapExpression, type Row } from './rows.js';
+import { callsAfter, qualified, type ChainCall } from '../unindexed-reads/queries.js';
+import { clientOf } from './client.js';
+import { shapeOf } from './flow.js';
+import { spanLines, unwrapExpression, type Row } from './rows.js';
+import { LimitReached, newFlow, type Shape } from './shape.js';
+import { Sources } from './sources.js';
 import { sqlWrites } from './sql-writes.js';
+import type { UnjudgedReason } from './unjudged.js';
 
 export interface Write {
+    /** The table: qualified when its schema is known and not public; the bare name when it is matched by name. */
     table: string;
+    /**
+     * How the table is found: `exact`ly; by `name`, in the one schema the migrations create it in (the client could
+     * not be traced); or not at all (`dynamic`: a schema set from a value that is not literal).
+     */
+    match: 'exact' | 'name' | 'dynamic';
     line: number;
     /** Every line the write and its rows are written on: a change to any of them puts the finding in the change. */
     lines: number[];
     verb: 'insert' | 'upsert';
-    /** The rows' shapes, or undefined when they are not fully known. */
-    rows?: Row[];
+    /** Each set of rows one run of the code can send, judged one at a time; undefined when they are not fully known. */
+    batches?: Row[][];
     /** Sent as a JSON array (supabase-js names every key of every row as a column, and fills a row's missing ones). */
     bulk: boolean;
     /** supabase-js `defaultToNull`: true (the default) sends a missing key as NULL; undefined when it is not a literal. */
@@ -24,16 +35,19 @@ export interface Write {
     onConflict?: string[];
     /** Raw SQL `ON CONFLICT (cols) WHERE …`: a partial unique index can arbitrate it. */
     conflictPredicate?: boolean;
+    /** Why it cannot be judged, when reading it already says (a table name that is not literal, a bound the flow reached). */
+    unreadable?: UnjudgedReason;
 }
 
 const WRITE_METHODS = new Set(['insert', 'upsert']);
 
-export function findWrites(fileName: string, content: string): Write[] {
-    const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
+/** The file's writes; `sources` gives the flow the files it may follow rows and clients into. */
+export function findWrites(fileName: string, content: string, sources = new Sources()): Write[] {
+    const source = sources.home(fileName, content);
     const writes: Write[] = [];
     const supabase = /supabase|postgrest/i.test(content);
     const visit = (node: ts.Node): void => {
-        const write = supabase ? supabaseWrite(source, node) : undefined;
+        const write = supabaseWrite(source, node, sources, supabase);
         if (write) writes.push(write);
         writes.push(...sqlWrites(source, node));
         ts.forEachChild(node, visit);
@@ -42,35 +56,53 @@ export function findWrites(fileName: string, content: string): Write[] {
     return writes;
 }
 
-/** `.from('t').insert(…)` or `.upsert(…)` with a literal table: the table, and the write call. */
-function writeCall(node: ts.Node): { table: string; first: ChainCall; from: ts.CallExpression } | undefined {
+/** `.from(…).insert(…)` or `.upsert(…)`: the write call. */
+function writeCall(node: ts.Node): { first: ChainCall; from: ts.CallExpression & { expression: ts.PropertyAccessExpression } } | undefined {
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== 'from') return undefined;
-    const tableArg = node.arguments[0];
-    const schema = schemaOf(node.expression.expression);
     const [first] = callsAfter(node);
-    if (!tableArg || !ts.isStringLiteralLike(tableArg) || schema === null || !first || !WRITE_METHODS.has(first.method) || !first.args[0]) return undefined;
-    return { table: qualified(schema, tableArg.text), first, from: node };
+    if (!node.arguments[0] || !first || !WRITE_METHODS.has(first.method) || !first.args[0]) return undefined;
+    return { first, from: node as ts.CallExpression & { expression: ts.PropertyAccessExpression } };
 }
 
-/** A write rooted at this `.from('t')` call: its first chained call is `.insert(…)` or `.upsert(…)`. */
-function supabaseWrite(source: ts.SourceFile, node: ts.Node): Write | undefined {
+/** A write rooted at this `.from('t')` call, on a supabase-js client (the file says so, or the client traces to one). */
+function supabaseWrite(source: ts.SourceFile, node: ts.Node, sources: Sources, supabase: boolean): Write | undefined {
     const found = writeCall(node);
     if (!found) return undefined;
     const { first, from } = found;
+    const flow = newFlow(sources, source);
+    const client = clientOf(from.expression.expression, flow);
+    if (!supabase && !client.supabase) return undefined;
     const call = from.parent.parent as ts.CallExpression;
-    const options = optionsOf(first.args[1]);
-    const rows = rowsOf(first.args[0], source, call);
-    const line = source.getLineAndCharacterOfPosition((from.parent as ts.PropertyAccessExpression).name.getStart(source)).line + 1;
+    const rows = readRows(first.args[0], flow);
+    const tableArg = from.arguments[0];
     return {
-        table: found.table,
-        line,
-        lines: [...new Set([...spanLines(call, source), ...(rows?.lines ?? [])])].sort((a, b) => a - b),
+        ...tableOf(tableArg, client.schema),
+        line: source.getLineAndCharacterOfPosition(from.expression.name.getStart(source)).line + 1,
+        lines: [...new Set([...spanLines(call, source), ...flow.state.lines])].sort((a, b) => a - b),
         verb: first.method as Write['verb'],
-        rows: rows?.rows,
-        bulk: rows?.bulk ?? false,
-        ...options,
+        ...rows,
+        ...optionsOf(first.args[1]),
         ...(first.method === 'insert' ? { onConflict: undefined } : {}),
     };
+}
+
+function tableOf(arg: ts.Expression, schema: string | undefined | null): Pick<Write, 'table' | 'match' | 'unreadable'> {
+    if (!ts.isStringLiteralLike(arg)) return { table: '', match: 'exact', unreadable: 'table' };
+    if (schema === null) return { table: arg.text.toLowerCase(), match: 'dynamic' };
+    return schema === undefined ? { table: arg.text.toLowerCase(), match: 'name' } : { table: qualified(schema, arg.text), match: 'exact' };
+}
+
+/** The rows a write sends: one row (its variants as one set) or arrays of them (each alternative its own set). */
+function readRows(expression: ts.Expression, flow: ReturnType<typeof newFlow>): Pick<Write, 'batches' | 'bulk' | 'unreadable'> {
+    let shape: Shape | undefined;
+    try {
+        shape = shapeOf(expression, flow);
+    } catch (error) {
+        if (error instanceof LimitReached) return { bulk: false, unreadable: 'limit' };
+        throw error;
+    }
+    if (!shape || shape.record || shape.depth > 1) return { bulk: false };
+    return shape.depth === 0 ? { batches: [shape.alternatives.flat()], bulk: false } : { batches: shape.alternatives, bulk: true };
 }
 
 /** `{ onConflict: 'a,b', defaultToNull: false }`; anything not literal is unknown. */

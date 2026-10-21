@@ -11,29 +11,47 @@
  * Only when both are fully known: the write's shape, and a table created by
  * exactly one migrations set that nothing unmodelled touched. A key that is
  * not one of the table's columns means the schema here is not the one the
- * code runs against, so that write is not judged at all.
+ * code runs against, so that write is not judged at all. A write that is not
+ * judged, in full or in part, says why (unjudged.ts).
  */
 import type { IndexDef, Schema } from '../unindexed-reads/schema.js';
 import type { Column, Literal } from './columns.js';
 import type { Contracts, TableContract } from './table.js';
 import type { Value } from './rows.js';
+import type { UnjudgedReason } from './unjudged.js';
 import type { Write } from './writes.js';
 
 export interface Database { contracts: Contracts; indexes: Schema }
 
 export interface Issue { message: string; hint: string }
 
-export function writeIssues(write: Write, databases: Database[]): Issue[] {
-    const found = databases.filter(db => db.contracts.tables.has(write.table));
-    if (found.length !== 1) return [];
-    const [db] = found;
-    const table = db.contracts.tables.get(write.table)!;
-    const indexes = db.indexes.get(write.table);
-    if (table.unknown || !indexes || indexes.uncertain) return [];
-    const keys = new Set((write.rows ?? []).flatMap(row => [...row.keys()]));
-    if ([...keys, ...(write.onConflict ?? [])].some(key => !table.columns.has(key))) return [];
-    const issues = [...conflictIssues(write, table, indexes.indexes), ...(write.rows ? rowIssues(write, write.rows, table, db.contracts) : [])];
-    return issues.filter((issue, i) => issues.findIndex(other => other.message === issue.message) === i);
+/** What the database will reject, and, when the write could not be judged in full, why not. */
+export interface Judgement { issues: Issue[]; unjudged?: UnjudgedReason }
+
+export function judgeWrite(write: Write, databases: Database[]): Judgement {
+    if (write.unreadable === 'table' || write.unreadable === 'shape') return { issues: [], unjudged: write.unreadable };
+    const located = locate(write, databases);
+    if (typeof located === 'string') return { issues: [], unjudged: located };
+    const { db, key } = located;
+    const table = db.contracts.tables.get(key)!;
+    const indexes = db.indexes.get(key);
+    if (table.unknown || !indexes || indexes.uncertain) return { issues: [], unjudged: 'table' };
+    const keys = new Set((write.batches ?? []).flat().flatMap(row => [...row.keys()]));
+    if ([...keys, ...(write.onConflict ?? [])].some(column => !table.columns.has(column))) return { issues: [], unjudged: 'table' };
+    const named = { ...write, table: key };
+    const issues = [...conflictIssues(named, table, indexes.indexes), ...(write.batches ?? []).flatMap(rows => rowIssues(named, rows, table, db.contracts))];
+    const unjudged = write.unreadable ?? (write.batches ? undefined : 'shape');
+    return { issues: issues.filter((issue, i) => issues.findIndex(other => other.message === issue.message) === i), ...(unjudged ? { unjudged } : {}) };
+}
+
+/** The one table the write is to: by its exact name, or by its bare name when that is in one schema only. */
+function locate(write: Write, databases: Database[]): { db: Database; key: string } | UnjudgedReason {
+    if (write.match === 'dynamic') return 'schema';
+    const keys = write.match === 'exact' ? [write.table]
+        : [...new Set(databases.flatMap(db => [...db.contracts.tables.keys()].filter(key => key.slice(key.lastIndexOf('.') + 1) === write.table)))];
+    if (keys.length > 1) return 'schema';
+    const found = keys.length === 1 ? databases.filter(db => db.contracts.tables.has(keys[0])) : [];
+    return found.length === 1 ? { db: found[0], key: keys[0] } : 'table';
 }
 
 function rowIssues(write: Write, rows: Map<string, Value>[], table: TableContract, contracts: Contracts): Issue[] {

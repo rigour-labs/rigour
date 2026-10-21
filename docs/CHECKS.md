@@ -228,8 +228,7 @@ generated and identity columns, CHECK constraints that limit a column to a list 
 constraints and indexes an ON CONFLICT target can use. ALTER TABLE and ALTER TYPE are applied in order.
 
 It then reads the writes in the files a change touches: supabase-js `.from('t').insert(rows)` and
-`.upsert(rows, { onConflict, defaultToNull })`, where the rows are an object literal, an array of them, a `.map(…)` that
-returns them, or a `const` holding one of these; and raw SQL `INSERT INTO t (cols) VALUES …` / `ON CONFLICT (cols)` in a
+`.upsert(rows, { onConflict, defaultToNull })`, and raw SQL `INSERT INTO t (cols) VALUES …` / `ON CONFLICT (cols)` in a
 string. It reports, with the file, line, table and column:
 
 - **A required column no row sets**: NOT NULL, no default, not generated or identity. The database rejects the insert.
@@ -242,15 +241,29 @@ string. It reports, with the file, line, table and column:
   (one with a WHERE) or a DEFERRABLE unique constraint does not count: Postgres can use neither as the arbiter for a
   target without the index's predicate (supabase-js cannot write one), and the finding says which it was.
 
-It stays silent unless it can read both sides in full:
+**What it follows.** Rows are read through the code that builds them, in the same file or a relative import: object
+literals, with a key added only sometimes (`...(cond ? { k } : {})`, `...(cond && { k })`, `if (cond) row.k = …` before
+the return) making a bulk write's keys uneven; builder functions, as every object they return; transforms that keep the
+rows (`.map`, `.flatMap`, `.filter`, `.slice`, `.concat`, `.flat()`, array spreads, `Array.from(…, fn)`, a loop that
+pushes); lodash `chunk`, `groupBy` with `Object.values`, and a local helper that slices its input; and a parameter, back
+to what every call in the change's files and their direct imports passes (two calls deep; each caller judged on its
+own). The client is traced to `createClient(url, key, { db: { schema } })` or `.schema('s')`, here or in an imported
+module, and its schema qualifies the table; untraced, a name the migrations create in one schema only is that table.
 
-- the rows' shape is unknown: a spread, a computed key, rows passed in from elsewhere, or a `const` something else uses;
-- the table is not created by the migrations, or by more than one migrations folder;
+It does not judge a write when:
+
+- the rows' shape is unknown (a spread, transform, class method or caller it does not follow, a computed key, a value
+  changed after it is built, a bound reached);
+- the table is not created by the migrations, by more than one migrations folder, or in the client's schema; or the name
+  is unqualified, the client cannot be traced and several schemas create it; or the schema is set at runtime;
 - the table is touched by anything the replay does not model: a statement it cannot parse that names the table, an
   ALTER TABLE action it does not know, a rename, inheritance or partitioning, a BEFORE or INSTEAD OF INSERT trigger or a
   rule (either can fill in the row), or DDL inside a function or DO body;
-- the column is of a domain type, whose own NOT NULL and DEFAULT it does not read;
-- a key the write sets is not one of the table's columns, so the migrations here are not the schema the code runs against.
+- a column is of a domain type, or a key the write sets is not a column (the migrations are not the code's schema).
+
+Each write it saw and could not judge is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE:
+`rigour check` prints `write contract: 1 write not judged: rows built elsewhere`, `--json` lists them under `unjudged`,
+the edit hook says it in one line, and a review's readiness shows the row as not verified (see [CI](CI.md)).
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:

@@ -41,4 +41,13 @@ describe('readiness and a write contract note', () => {
         expect(r.coverage).toContainEqual({ category: 'checks', item: 'write-contract', state: 'noted', detail: 'notes, not blocking' });
         expect(readinessLine(r)).toMatch(/^Technically ready: ready \([^)]*; 1 noted\)/);
     });
+
+    it('does not count a write it could not judge as verified', async () => {
+        write('src/save.ts', "import type { SupabaseClient } from '@supabase/supabase-js';\n\nexport const save = (db: SupabaseClient, rows: object[]) => db.from('acme_jobs').insert(rows);\n");
+        const config = ConfigSchema.parse({ version: 1, gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
+        const review = await reviewChange({ cwd: repo, config });
+        expect(review.report?.summary['write-contract']).toBe('PASS');
+        const r = readiness({ review, reviewerAsked: false });
+        expect(r.coverage).toContainEqual({ category: 'checks', item: 'write-contract', state: 'not verified', detail: '1 write not judged (rows built elsewhere)' });
+    });
 });

@@ -1,6 +1,7 @@
 import { GoldenRecord } from '../services/context-engine.js';
 import { Failure, Severity, Provenance } from '../types/index.js';
 import type { FileSystemCache } from '../services/filesystem-cache.js';
+import type { UnjudgedWrite } from './write-contract/unjudged.js';
 
 export interface GateContext {
     cwd: string;
@@ -11,6 +12,8 @@ export interface GateContext {
     fileCache?: FileSystemCache;
     /** A gate that could not check (nothing to compare with) says why: the run shows SKIP, never PASS. */
     skip?: (reason: string) => void;
+    /** What a gate saw and could not judge (the write contract's writes): reported beside its findings, never deciding its status. */
+    unjudged?: (writes: UnjudgedWrite[]) => void;
 }
 
 export abstract class Gate {
