@@ -9,9 +9,13 @@
  *
  * What import takes, and why it is safe:
  * - acks are keyed by each function's content hash: any one whose code changed since never matches, so all are merged;
- * - the verdict only on the same branch, at the same commit or one it is an ancestor of (what a delta review builds
- *   on), and never over a newer verdict this clone already has. Anything else is skipped, and the result says why.
- * An enforcing check (`--independent`) ignores acks, imported or not, and the reviewer never runs in CI.
+ *   one dated in the future is left out;
+ * - the verdict only on the same branch, its commits named by full commit id (never a ref such as HEAD, which would
+ *   name whatever this clone has) and each this branch's HEAD or an ancestor of it (what a delta review builds on),
+ *   and never over a verdict this clone has on the same commit or a later one. It is stamped with the time it was
+ *   imported here, never the file's own. Anything else is skipped, and the result says why.
+ * A bundle is only as trustworthy as whoever can write the cache that carries it: an enforcing run (`--independent`)
+ * and CI ignore acks and stored verdicts, imported or not (rigour review), and the reviewer never runs in CI.
  */
 import fs from 'fs';
 import path from 'path';
@@ -44,6 +48,12 @@ export interface ReviewStateImport {
 /** A verdict's own files: `<head>.<fingerprint>.json` and its `.open`, `.record` and `.decided` siblings. */
 const VERDICT_FILE = /^[0-9a-f]{7,64}\.[0-9a-f]{8}(?:\.(?:open|record|decided))?\.json$/;
 const CONTENT_KEY = /^[0-9a-f]{8,128}$/;
+/** A full commit (or blob) id: SHA-1, or SHA-256 in a repository that uses it. */
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const SHORT_TEXT = 200;
+const MAX_CHAIN = 10_000;
+/** How far a clock may run ahead of this one before a time from it is called the future. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 const SIBLINGS = ['', '.open', '.record', '.decided'];
 
 type Git = (args: string[]) => Promise<{ code: number; out: string }>;
@@ -94,7 +104,17 @@ export function parseReviewState(text: string): ReviewStateBundle {
     if (value?.kind !== REVIEW_STATE_KIND) throw new Error(`not a Rigour review state file (kind is not ${REVIEW_STATE_KIND})`);
     if (value.version !== 1) throw new Error(`review state version ${String(value.version)}; this Rigour reads version 1`);
     if (typeof value.branch !== 'string' || typeof value.head !== 'string' || !Array.isArray(value.ledger)) throw new Error('review state without its branch, head or acks');
+    const forged = notCommitIds(value);
+    if (forged) throw new Error(`review state whose ${forged}`);
     return value as ReviewStateBundle;
+}
+
+/** Which commit the bundle names by anything but a full commit id, or undefined when both are ids. */
+function notCommitIds(bundle: { head?: unknown; reviewer?: { state?: { head?: unknown } } }): string | undefined {
+    const name = (v: unknown) => JSON.stringify(String(v).slice(0, 80));
+    if (!OBJECT_ID.test(String(bundle.head))) return `head ${name(bundle.head)} is not a full commit id`;
+    if (bundle.reviewer && !OBJECT_ID.test(String(bundle.reviewer.state?.head))) return `verdict's commit ${name(bundle.reviewer.state?.head)} is not a full commit id`;
+    return undefined;
 }
 
 export async function importReviewState(cwd: string, bundle: ReviewStateBundle, exec: Exec = defaultExec): Promise<ReviewStateImport> {
@@ -104,8 +124,7 @@ export async function importReviewState(cwd: string, bundle: ReviewStateBundle, 
     if (why) return { acks, verdict: 'skipped', reason: why };
     const store = await VerdictStore.open(cwd, exec);
     if (!store) return { acks, verdict: 'skipped', reason: 'not a git repository' };
-    const local = store.branchState(bundle.branch);
-    if (local && Date.parse(local.at) >= Date.parse(bundle.reviewer.state.at)) return { acks, verdict: 'skipped', reason: 'this clone already has a verdict as new or newer' };
+    if (await hasNewer(gitIn(cwd, exec), store.branchState(bundle.branch), bundle.reviewer.state.head)) return { acks, verdict: 'skipped', reason: 'this clone already has a verdict as new or newer' };
     writeVerdict(store, bundle.branch, bundle.reviewer);
     return { acks, verdict: 'imported' };
 }
@@ -126,19 +145,49 @@ function importAcks(cwd: string, entries: unknown[]): ReviewStateImport['acks'] 
 }
 
 function isAck(e: any): e is LedgerEntry {
-    return !!e && ['file', 'function', 'hash', 'reviewer', 'note', 'at'].every(k => typeof e[k] === 'string') && (e.verdict === 'fixed' || e.verdict === 'no_issue');
+    return !!e && ['file', 'function', 'hash', 'reviewer', 'note', 'at'].every(k => typeof e[k] === 'string') && (e.verdict === 'fixed' || e.verdict === 'no_issue') && notFuture(e.at);
+}
+
+/** A time that parses and is not ahead of this clock (past the skew allowed). */
+function notFuture(at: unknown): boolean {
+    const t = Date.parse(String(at));
+    return Number.isFinite(t) && t <= Date.now() + CLOCK_SKEW_MS;
+}
+
+/** This clone's verdict on the branch is on `head` or a later commit, so the bundle's would be older or the same. */
+async function hasNewer(git: Git, local: BranchState | undefined, head: string): Promise<boolean> {
+    if (!local || !OBJECT_ID.test(String(local.head))) return false;
+    return (await git(['merge-base', '--is-ancestor', head, local.head])).code === 0;
 }
 
 /** Why this clone cannot take the bundle's verdict, or undefined when it can. */
 async function whyNotVerdict(cwd: string, bundle: ReviewStateBundle, exec: Exec): Promise<string | undefined> {
+    const forged = notCommitIds(bundle);
+    if (forged) return `its ${forged}`;
     const git = gitIn(cwd, exec);
     const branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).out;
     if (branch !== bundle.branch) return `saved on ${bundle.branch}, this clone is on ${branch || 'no branch'}`;
-    const head = (await git(['rev-parse', 'HEAD'])).out;
-    if (head === bundle.head) return badFiles(bundle.reviewer!);
-    const ancestor = await git(['merge-base', '--is-ancestor', bundle.head, 'HEAD']);
-    if (ancestor.code !== 0) return `saved at ${bundle.head.slice(0, 9)}, which is not in this branch's history here (a rebase, or a shallow clone)`;
-    return badFiles(bundle.reviewer!);
+    for (const commit of new Set([bundle.head, bundle.reviewer!.state.head])) {
+        const why = await notInHistory(git, commit);
+        if (why) return why;
+    }
+    return badState(bundle.reviewer!.state) ?? badFiles(bundle.reviewer!);
+}
+
+/** Why a full commit id is not this branch's HEAD or an ancestor of it, here. */
+async function notInHistory(git: Git, commit: string): Promise<string | undefined> {
+    const resolved = await git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`]);
+    const ancestor = resolved.code === 0 && resolved.out === commit ? await git(['merge-base', '--is-ancestor', commit, 'HEAD']) : undefined;
+    if (ancestor?.code === 0) return undefined;
+    return `saved at ${commit.slice(0, 9)}, which is not in this branch's history here (a rebase, or a shallow clone)`;
+}
+
+/** The branch state's own fields, bounded as the reviewer writes them. */
+function badState(state: BranchState): string | undefined {
+    const text = (v: unknown) => typeof v === 'string' && v.length <= SHORT_TEXT;
+    const ok = (state.mode === 'full' || state.mode === 'delta') && Number.isInteger(state.chain) && state.chain >= 0 && state.chain <= MAX_CHAIN
+        && text(state.rulesHash) && text(state.reviewsKey) && (state.inputsKey === undefined || text(state.inputsKey));
+    return ok ? undefined : 'its branch state is not the reviewer\'s';
 }
 
 function badFiles(reviewer: NonNullable<ReviewStateBundle['reviewer']>): string | undefined {
@@ -148,11 +197,22 @@ function badFiles(reviewer: NonNullable<ReviewStateBundle['reviewer']>): string 
     return undefined;
 }
 
+/** The verdict into this clone's store, stamped now; content entries kept only when sound, never dated ahead of now. */
 function writeVerdict(store: VerdictStore, branch: string, reviewer: NonNullable<ReviewStateBundle['reviewer']>): void {
     for (const [name, value] of Object.entries(reviewer.files)) store.writeJson(path.join(store.root, name), value);
     const verdict = path.join(store.root, reviewer.state.verdict);
-    store.writeJson(store.branchFile(branch), { ...reviewer.state, verdict });
+    const { head, mode, chain, rulesHash, reviewsKey, inputsKey } = reviewer.state;
+    const state: BranchState = { head, verdict, mode, chain, rulesHash, reviewsKey, ...(inputsKey !== undefined ? { inputsKey } : {}), at: new Date().toISOString() };
+    store.writeJson(store.branchFile(branch), state);
     for (const [key, entry] of Object.entries(reviewer.content)) {
-        if (!store.contentEntry(key)) store.recordContent(key, { ...entry, verdict });
+        if (!soundContent(entry) || store.contentEntry(key)) continue;
+        const at = new Date(Math.min(Date.parse(entry.at), Date.now())).toISOString();
+        store.recordContent(key, { verdict, head: entry.head, at, cited: entry.cited });
     }
+}
+
+function soundContent(entry: ContentEntry): boolean {
+    const cited = entry?.cited;
+    return OBJECT_ID.test(String(entry?.head)) && Number.isFinite(Date.parse(String(entry?.at)))
+        && !!cited && typeof cited === 'object' && Object.values(cited).every(blob => blob === '' || OBJECT_ID.test(String(blob))); // '': not in the base
 }

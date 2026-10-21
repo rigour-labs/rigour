@@ -92,6 +92,57 @@ describe('review state across throwaway clones', () => {
         expect(fs.existsSync(path.join(second, '.git', 'hooks', 'pre-push'))).toBe(false);
     });
 
+    it('takes no verdict whose commit is not a full commit id: HEAD, a branch name or a short id would name whatever is here', async () => {
+        const bundle = await firstRun();
+        cloneAt();
+        const sha = bundle.head;
+        for (const head of ['HEAD', 'feat/orders', sha.slice(0, 12), `${sha}^{tree}`, `${sha}~0`]) {
+            const forged = { ...bundle, head, reviewer: { ...bundle.reviewer!, state: { ...bundle.reviewer!.state, head } } };
+            expect(await importReviewState(second, forged)).toMatchObject({ verdict: 'skipped', reason: expect.stringMatching(/not a full commit id/) });
+            expect(() => parseReviewState(JSON.stringify(forged))).toThrow(/not a full commit id/);
+        }
+        const stateOnly = { ...bundle, reviewer: { ...bundle.reviewer!, state: { ...bundle.reviewer!.state, head: 'HEAD' } } };
+        expect(await importReviewState(second, stateOnly)).toMatchObject({ verdict: 'skipped', reason: expect.stringMatching(/not a full commit id/) });
+        const tree = git(first, 'rev-parse', 'HEAD^{tree}'); // a full id, but not a commit
+        expect((await importReviewState(second, { ...bundle, head: tree })).verdict).toBe('skipped');
+        expect((await store(second)).branchState('feat/orders')).toBeUndefined();
+    });
+
+    it('stamps the verdict with the time it was imported here, so a bundle from the future blocks no later import', async () => {
+        const bundle = await firstRun();
+        cloneAt();
+        const future = { ...bundle, reviewer: { ...bundle.reviewer!, state: { ...bundle.reviewer!.state, at: '2999-01-01T00:00:00.000Z' } } };
+        const before = Date.now();
+        expect((await importReviewState(second, future)).verdict).toBe('imported');
+        const at = Date.parse((await store(second)).branchState('feat/orders')!.at);
+        expect(at).toBeGreaterThanOrEqual(before);
+        expect(at).toBeLessThanOrEqual(Date.now());
+        // A later commit's verdict is still taken.
+        fs.writeFileSync(path.join(first, 'src/orders.ts'), 'export function save(order: string) {\n  return order;\n}\n');
+        git(first, 'commit', '-qam', 'later');
+        const s = await store(first);
+        const head = git(first, 'rev-parse', 'HEAD');
+        const verdict = s.verdictPath(head, 'abcdef0123456789');
+        s.writeJson(verdict, { findings: [], inputs: { head, fingerprint: 'abcdef0123456789' } });
+        s.recordBranch('feat/orders', { head, verdict, mode: 'delta', rulesHash: 'r', reviewsKey: 'k', inputsKey: 'i' });
+        const later = await exportReviewState(first);
+        git(second, 'pull', '-q', '--ff-only', 'origin', 'feat/orders');
+        expect((await importReviewState(second, later)).verdict).toBe('imported');
+        expect((await store(second)).branchState('feat/orders')!.head).toBe(head);
+    });
+
+    it('bounds every other field it writes or compares: the mode, the chain, content entries and ack times', async () => {
+        const bundle = await firstRun();
+        cloneAt();
+        const odd = { ...bundle, reviewer: { ...bundle.reviewer!, state: { ...bundle.reviewer!.state, mode: 'everything' } } } as unknown as ReviewStateBundle;
+        expect(await importReviewState(second, odd)).toMatchObject({ verdict: 'skipped', reason: expect.stringMatching(/state/) });
+        const content = Object.fromEntries(Object.entries(bundle.reviewer!.content).map(([k, e]) => [k, { ...e, at: '2999-01-01T00:00:00.000Z' }]));
+        expect((await importReviewState(second, { ...bundle, reviewer: { ...bundle.reviewer!, content } })).verdict).toBe('imported');
+        expect(Date.parse((await store(second)).contentEntry('0123456789abcdef')!.at)).toBeLessThanOrEqual(Date.now());
+        const futureAck = { ...bundle.ledger[0], at: '2999-01-01T00:00:00.000Z', hash: 'f'.repeat(16) };
+        expect((await importReviewState(second, { ...bundle, ledger: [futureAck] })).acks).toEqual({ added: 0, known: 0 });
+    });
+
     it('refuses a file that is not a review state, and leaves out entries that are not acks', async () => {
         expect(() => parseReviewState('{"kind":"other"}')).toThrow(/not a Rigour review state file/);
         expect(() => parseReviewState(JSON.stringify({ kind: 'rigour-review-state', version: 2 }))).toThrow(/this Rigour reads version 1/);
