@@ -4,6 +4,9 @@
  * what the verdict reviewed: the branch against the same base commit (`--base`), with no uncommitted change to a
  * tracked file, the branch's last verdict a full review of HEAD, its file the one its own fingerprint names, and its
  * record intact. Otherwise there is no stored verdict, and the model review reads "not run".
+ *
+ * `rigour review` never reads it in an enforcing run (`--independent`) or in CI: a verdict there may have come from a
+ * bundle (review-state.ts) carried by a cache a pull request can write. Readiness then says "not verified".
  */
 import fs from 'fs';
 import type { ReviewerResult } from '../reviewer.js';

@@ -29,7 +29,7 @@ const NOT_RECORDED = 'not in the stored record';
 export function coverageRows(input: ReadinessInput): CoverageRow[] {
     if (!input.review.report) return [];
     const record = verdictRecord(input);
-    const missing = reviewerMissing(input.reviewer);
+    const missing = reviewerMissing(input.reviewer, input.storedNotTrusted);
     return [
         ...checkRows(input),
         ...unitRows(input, record),

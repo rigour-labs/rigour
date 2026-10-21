@@ -88,6 +88,20 @@ describe('readiness: technically ready', () => {
         expect(r.coverage).toContainEqual({ category: 'team rules', item: 'followed', state: 'verified', count: 2 });
     });
 
+    it('never reads a stored verdict as verified in an enforcing run or CI: not verified, and why', () => {
+        const NOT_TRUSTED = 'model review not verified (stored verdict not trusted in enforcing run)';
+        const r = run({ reviewer: reviewer({ cached: true }), storedNotTrusted: 'in enforcing run' });
+        expect(r.technical).toEqual({ state: 'ready', reasons: [], caveats: [NOT_TRUSTED, '1 check not run'] });
+        expect(rows(r, 'team rules')).toEqual([{ category: 'team rules', item: 'team rules', state: 'not verified', detail: NOT_TRUSTED }]);
+        expect(rows(r, 'human review points')).toEqual([{ category: 'human review points', item: 'human review points', state: 'not verified', detail: NOT_TRUSTED }]);
+        expect(r.coverage.filter(row => row.state === 'verified' && ['team rules', 'lessons', 'human review points'].includes(row.category) && row.item !== 'covered by compiled checks')).toEqual([]);
+        expect(readinessLine(r)).toContain(NOT_TRUSTED);
+        expect(readinessMarkdown(r).join('\n')).toContain('team rules (model review not verified (stored verdict not trusted in enforcing run))');
+        expect(run({ storedNotTrusted: 'in CI' }).technical.caveats).toContain('model review not verified (stored verdict not trusted in CI)');
+        // A review this run asked for is its own verdict, not a stored one.
+        expect(asked({ reviewer: reviewer(), storedNotTrusted: 'in enforcing run' }).technical.caveats).not.toContain(NOT_TRUSTED);
+    });
+
     it('is unknown when this run asked for the reviewer and it left changed units unreviewed; a caveat otherwise', () => {
         const partial = reviewer({ record: record({}, { units: 4, accounted: 3, not_reviewed: ['src/a.ts :: close'], not_offered: 0 }) });
         expect(asked({ reviewer: partial }).technical).toMatchObject({ state: 'unknown', reasons: ['model review asked for, 1 changed unit not reviewed'] });

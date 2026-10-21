@@ -30,6 +30,7 @@ import { buildCiReviewSummary, renderGithubSummary } from './review-summary.js';
 import { EXIT_PASS, EXIT_FAIL, EXIT_CONFIG_ERROR, EXIT_INTERNAL_ERROR } from './exit-codes.js';
 import { scoreNote } from './score-note.js';
 import { printReadiness, readinessSummary } from './review-readiness.js';
+import { storedVerdictDistrust } from './review-stored-trust.js';
 
 export interface ReviewOptions {
     json?: boolean;
@@ -97,9 +98,11 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const receipt = receiptFor(cwd, diff ?? changeDiff(cwd, source), config, !!options.independent);
         const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind }) : undefined;
         const checked = options.json ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
-        // A branch review that did not ask for the reviewer reads the verdict the push already stored for this commit, if any.
-        const stored = reviewer ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);
-        const ready = readiness({ review: result, reviewer: reviewer ?? stored, receipt, description: readPullRequest(cwd, options, process.env)?.body, reviewerAsked: !!options.reviewer });
+        // A branch review that did not ask for the reviewer reads the verdict the push already stored for this commit, if any;
+        // never in an enforcing run or CI, where it may have been imported from a cache a pull request can write.
+        const notTrusted = reviewer ? undefined : storedVerdictDistrust(options);
+        const stored = reviewer || notTrusted ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);
+        const ready = readiness({ review: result, reviewer: reviewer ?? stored, receipt, description: readPullRequest(cwd, options, process.env)?.body, reviewerAsked: !!options.reviewer, storedNotTrusted: notTrusted });
         await print({ result, ready, receipt, reviewer, checked, goal: goalReport(goal, goalDescription, result) }, options, { cwd, scope: scopeOf(options), commits: commitsOf(cwd, options.base), ms: Date.now() - started });
         if (!isDeep && !receipt && !options.ci && !options.json && !options.githubSummary) {
             hintReviewTask(cwd, diff ?? diffFromGit(cwd, source), config.gates.deep?.router);
