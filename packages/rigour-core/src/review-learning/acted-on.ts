@@ -21,6 +21,8 @@ export interface ReviewComment {
     body: string;
     author: string;
     source?: 'person' | 'bot';
+    /** A review bot the team marked trusted (review.trusted_bots, learn-from-reviews.ts). */
+    trusted?: true;
     prAuthor?: string;
     /** Whether the lines it points at changed before the merge. */
     actedOn?: boolean;
@@ -39,6 +41,8 @@ export interface ReviewBody {
     body: string;
     author: string;
     source?: 'person' | 'bot';
+    /** A review bot the team marked trusted (review.trusted_bots, learn-from-reviews.ts). */
+    trusted?: true;
     prAuthor?: string;
     /** When it was submitted (GitHub's submitted_at). */
     postedAt?: string;

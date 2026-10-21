@@ -43,6 +43,8 @@ export interface ReviewReport {
     reviewer?: { record?: ReviewRecord | null };
     /** Technically and product ready, and the coverage table (review-readiness.ts); absent in a report from before 7.1. */
     readiness?: Readiness;
+    /** Set by review-post itself, never by `rigour review`: the findings went to a check run (review-check-run.ts), not inline. */
+    check_run?: { name: string; annotated: number; error?: string };
 }
 
 /** The quality receipt as `rigour review --json` writes it (review-receipt.ts). */
@@ -67,7 +69,7 @@ export interface PostTarget {
     botLogin?: string;
 }
 
-type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
+export type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
 
 export interface PostResult {
     inline: number;
@@ -134,9 +136,7 @@ export function summaryBody(report: ReviewReport, total: number, inline: number,
         SUMMARY_MARKER,
         `### Rigour review: ${report.status}`,
         '',
-        total === 0
-            ? 'No findings on the lines this PR changes.'
-            : `${total} finding(s) on changed lines; ${inline} posted inline now${alreadyPosted ? `, ${alreadyPosted} posted on an earlier push` : ''}. The rest are in the job summary.`,
+        total === 0 ? 'No findings on the lines this PR changes.' : findingsLine(total, inline, alreadyPosted, report.check_run),
     ];
     if (report.readiness) lines.push('', ...readinessMarkdown(report.readiness));
     if (report.context_findings?.length) lines.push('', `${report.context_findings.length} note(s) elsewhere in changed files (not blocking).`);
@@ -152,6 +152,13 @@ export function summaryBody(report: ReviewReport, total: number, inline: number,
     }
     if (deep?.model) lines.push(`Model: \`${deep.model}\`${typeof deep.cost_usd === 'number' ? ` · cost $${deep.cost_usd.toFixed(3)}` : ''}.`);
     return lines.join('\n');
+}
+
+function findingsLine(total: number, inline: number, alreadyPosted: number, run: ReviewReport['check_run']): string {
+    if (!run) return `${total} finding(s) on changed lines; ${inline} posted inline now${alreadyPosted ? `, ${alreadyPosted} posted on an earlier push` : ''}. The rest are in the job summary.`;
+    if (run.error) return `${total} finding(s) on changed lines. The check run did not post (${run.error}).`;
+    const rest = total - run.annotated;
+    return `${total} finding(s) on changed lines, annotated on the check run **${run.name}**${rest > 0 ? ` (${run.annotated} annotated; ${rest} more not annotated)` : ''}.`;
 }
 
 /** What was known about the changed functions before any model looked: reviewed, changed since, low risk, not covered. */
@@ -186,7 +193,7 @@ const PAGE_SIZE = 100;
 /** 2,000 comments: far past any real pull request, and a bound on what one post can read. */
 const MAX_PAGES = 20;
 
-class GitHub {
+export class GitHub {
     private readonly base: string;
 
     constructor(private readonly target: PostTarget, private readonly fetchImpl: Fetch) {
@@ -209,8 +216,14 @@ class GitHub {
 
     /** false when GitHub refuses (e.g. a line outside the diff); the summary still goes out. */
     async send(method: string, path: string, body: unknown): Promise<boolean> {
-        const response = await this.fetchImpl(`${this.base}${path}`, { method, headers: this.headers(), body: JSON.stringify(body) });
-        return response.ok;
+        return (await this.call(method, path, body)).ok;
+    }
+
+    /** One request and GitHub's answer, refused or not: the caller says what a refusal means. */
+    async call(method: string, path: string, body?: unknown): Promise<{ ok: boolean; status: number; json: any }> {
+        const response = await this.fetchImpl(`${this.base}${path}`, { method, headers: this.headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+        const json = response.ok ? await response.json().catch(() => ({})) : {};
+        return { ok: response.ok, status: response.status, json };
     }
 
     private headers(): Record<string, string> {
@@ -235,11 +248,21 @@ export function targetFromEnv(env: NodeJS.ProcessEnv = process.env): PostTarget 
     return { token, repo, pr, sha, apiUrl: env.GITHUB_API_URL, botLogin: env.RIGOUR_BOT_LOGIN?.trim() || DEFAULT_BOT_LOGIN };
 }
 
-export async function reviewPostCommand(options: { report: string; maxComments?: string }): Promise<void> {
+/**
+ * `as`: `comments` (default), a few inline comments; `check-run`, every finding as an annotation on one check run.
+ * `blocking`: with a check run, FAIL and ERROR conclude `failure` (a required check), not `neutral`.
+ */
+export async function reviewPostCommand(options: { report: string; maxComments?: string; as?: string; blocking?: boolean }): Promise<void> {
+    if (options.as !== undefined && options.as !== 'comments' && options.as !== 'check-run') throw new Error(`--as is comments or check-run, not "${options.as}"`);
     const report = JSON.parse(fs.readFileSync(options.report, 'utf8')) as ReviewReport & { error?: unknown };
     // `rigour review --json` that could not start writes {"error": ...} and no verdict: say why, post nothing.
     if (!report.status) throw new Error(`The review did not run, so there is nothing to post: ${String(report.error ?? 'the report has no status')}`);
-    const result = await postReview(report, targetFromEnv(), Number(options.maxComments ?? 2));
+    const target = targetFromEnv();
+    // Loaded on demand: the check run module builds on this one.
+    const run = options.as === 'check-run' ? await (await import('./review-check-run.js')).postCheckRun(report, target, fetch as unknown as Fetch, { blocking: options.blocking }) : undefined;
+    if (run?.error) console.error(`Check run: ${run.error}`);
+    const result = await postReview(run ? { ...report, check_run: run } : report, target, run ? 0 : Number(options.maxComments ?? 2));
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, result.summary.replace(SUMMARY_MARKER, '') + '\n');
-    console.log(`Posted ${result.inline} inline comment(s); summary ${result.summaryUpdated ? 'updated' : 'not updated'}.`);
+    const where = run ? `check run ${run.error ? 'with an error' : run.created ? 'created' : 'updated'} (${run.annotated} annotation(s))` : `${result.inline} inline comment(s)`;
+    console.log(`Posted ${where}; summary ${result.summaryUpdated ? 'updated' : 'not updated'}.`);
 }

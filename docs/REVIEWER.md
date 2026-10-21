@@ -485,6 +485,24 @@ candidates only review bots raised are hidden from both by default and counted (
 bots, hidden"); `--include-bots` or **Show bot points** lists them. Who raised a point comes only from the review
 points: a later fix on its lines never makes a bot's candidate a person's. `--list --json` keeps every lesson.
 
+**Your own review bot.** A team that runs its own reviewer automation can mark it a trusted review source in
+`rigour.yml`, without `--include-bots` letting every bot in:
+
+```yaml
+review:
+  trusted_bots:
+    - login: acme-review[bot]
+      marker: "<!-- acme-review -->"   # recommended: only comments carrying it count
+```
+
+A point counts as the trusted bot's only when its login matches (case aside) and, when the entry names a `marker`,
+its text carries the marker. Name a marker whenever the login is shared: every workflow in a repository posts as
+`github-actions[bot]`, so without one any of them would count. A trusted bot's point is evidence like a person's
+point: its candidates are listed (`rigour learn-reviews --list`, Studio) and served where candidates are served
+(`gates.deep.review_lessons: all`), not hidden as a bot's. It never counts toward recurrence, so a person still
+decides every promotion (`--promote`). Reading the reviews again applies the list as it is then: a bot taken off it
+is a plain bot again on its points, nothing deleted. Empty by default: every bot is untrusted.
+
 **What happens after the merge never promotes on its own.** A later commit on the main branch that changes the lines a point named and says it fixed something, or a revert of the pull request, is recorded on the candidate (`rigour learn-reviews` records it as `lines`). Lessons an earlier version promoted on that alone are back to candidates, each with a `reclassified` record, listed first in Studio. The [outcome loop](OUTCOMES.md) goes further: It follows a point's lines
 through every later commit as the code moves (within three lines either side, inside the window); a
 commit that changes them, says it fixes something and touches at most fifteen files is recorded as

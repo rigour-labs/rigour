@@ -24,6 +24,10 @@ inputs:
     description: Inline comments at most per push.
     required: false
     default: '2'
+  post-as:
+    description: "comments (default): a few inline comments. check-run: every finding as an annotation on one check run named Rigour review; the calling workflow needs `checks: write`. The summary comment is posted either way."
+    required: false
+    default: comments
   enforce:
     description: "true: fail this job when the review FAILs or ERRORs, so it can be a required check. The review then trusts nothing the PR wrote: every risky function is reviewed regardless of what agents recorded, dismissals and rigour.yml are read from the base branch, and the CLI is the named version, never the PR's own install. Default false: post the review and pass."
     required: false
@@ -65,10 +69,17 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         CLI: '@rigour-labs/cli@${{ inputs.version }}'
         MAX_COMMENTS: ${{ inputs.max-comments }}
+        POST_AS: ${{ inputs.post-as }}
         ENFORCE: ${{ inputs.enforce }}
       run: |
         if [ "$ENFORCE" != "true" ] && [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
-        "${run[@]}" review-post --report rigour-review.json --max-comments "$MAX_COMMENTS"
+        args=(review-post --report rigour-review.json --max-comments "$MAX_COMMENTS")
+        # Only a check run adds flags, so a repository's own older Rigour still runs the default.
+        if [ "$POST_AS" = "check-run" ]; then
+          args+=(--as check-run)
+          [ "$ENFORCE" = "true" ] && args+=(--blocking)
+        fi
+        "${run[@]}" "${args[@]}"
     - name: Enforce the verdict
       if: ${{ inputs.enforce == 'true' }}
       shell: bash

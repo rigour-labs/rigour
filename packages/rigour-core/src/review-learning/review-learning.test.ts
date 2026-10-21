@@ -585,7 +585,7 @@ describe('learnFromReviews', () => {
         const fetchImpl = async (url: string) => ({ ok: url in pages, status: url in pages ? 200 : 404, json: async () => pages[url] });
         const result = await learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: fetchImpl });
         expect(result.skipped).toEqual({ 'describes the change': 2, 'review tool status': 1, 'praise or thanks': 1 });
-        expect(result.candidates).toEqual({ person: 0, bot: 1 });
+        expect(result.candidates).toEqual({ person: 0, bot: 1, trusted: 0 });
         expect(readLessons(repo).map(l => l.text)).toEqual(['Bound the retry loop in src/orders.ts: it never stops on a permanent error.']);
     });
 });

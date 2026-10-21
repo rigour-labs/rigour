@@ -138,9 +138,57 @@ Each inline comment ends with the `rigour dismiss <key>` command for that findin
 - **It does not fail the job by default.** It posts and passes. See
   [Make it a required check](#make-it-a-required-check).
 
+## Set up with `rigour setup --github`
+
+One command writes three workflows into `.github/workflows/`, every one pinned to the Rigour you have installed
+(or `--rigour-version X.Y.Z`) and run on your own runners:
+
+```bash
+rigour setup --github                      # write them; commit them yourself
+rigour setup --github --open-pr            # commit them on a branch off the default branch and open a pull request (needs gh)
+rigour setup --github --enforce            # the review fails the job on FAIL or ERROR (a required check)
+rigour setup --github --check-run          # findings as check run annotations instead of inline comments
+```
+
+A workflow file already there is kept, since your edits are yours; `--force` replaces it. `--open-pr` leaves your working
+tree alone: it commits in a temporary git worktree, pushes `rigour/github-workflows` and runs `gh pr create`. A
+TypeScript project with a lockfile gets its install step (`npm ci`, `pnpm install --frozen-lockfile` or
+`yarn install --immutable`) before the review.
+
+| File | Runs on | Permissions | What it does |
+| --- | --- | --- | --- |
+| `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned global install, `--independent` and the enforce step with `--enforce`, then `review-post`. |
+| `rigour-learn.yml` | `pull_request` closed, only when merged | `contents: read`, `pull-requests: read`, `checks: read` | Checks out the base branch (never the pull request's code), then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Keeps what it learned as the run's artifact. |
+| `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync. Keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache` on the default branch, which the learn workflow restores. |
+
+Each has a concurrency group (a new push cancels the old review; learning runs are never cancelled half-way) and a
+timeout. None uses `pull_request_target`, and none checks out a fork's code with secrets: a fork's pull request gets
+no secrets and a read-only token, so its review runs the deterministic checks, and the team sync step is skipped for a
+fork's merge. Protect `.github/workflows/` with a `CODEOWNERS` entry ([why](#require-it-on-the-branch)).
+
+`rigour doctor` and Studio's **Setup** page list each one: "Reviews pull requests", "Learns when a pull request
+merges" and "Sweeps outcomes nightly", with the file that does it, or `rigour setup --github` when one is missing. A
+file is recognised by the `# rigour:workflow <kind>` line the command writes first, or by what it runs.
+
+**What to configure.** Nothing is required. Optional, in the repository's settings:
+
+| Name | Kind | Used by | What |
+| --- | --- | --- | --- |
+| `RIGOUR_API_KEY` | secret | review | The model review's provider key ([above](#what-the-pull-request-check-does)). |
+| `RIGOUR_TEAM_DATABASE_URL` | secret | learn, outcomes | The [team database](./TEAM_DATABASE.md) URL with the bot's own login. |
+| `RIGOUR_TEAM_DATABASE_URL_COMMAND` | variable | learn, outcomes | Instead of the secret: a command that prints the URL (a secret manager's CLI on the runner). |
+| `RIGOUR_ORGANIZATION_ID`, `RIGOUR_TEAM_ID`, `RIGOUR_ACTOR_ID` | variables | learn, outcomes | The bot's membership row. |
+| `RIGOUR_TEAM_REPOSITORIES` | variable | learn, outcomes | The team's repositories, comma-separated (nothing is sent for a repository not listed). |
+
+Give the bot a login and a membership of its own with the role `member`, never a person's
+([An automation gets a login of its own](./TEAM_DATABASE.md#2-create-a-login-and-a-membership-for-each-person)). As a
+`member` its sync receives the team's promoted lessons and decisions on this repository's review lessons; its own
+decisions are held, since only an `sme` or `owner` shares one, so what it learns stays a candidate until a person
+decides. Without a database URL the step says "No team database configured" and does nothing.
+
 ## The workflow
 
-Copy this to `.github/workflows/rigour-review.yml`. Two things to set:
+Copy this to `.github/workflows/rigour-review.yml` (or let `rigour setup --github` write it). Two things to set:
 
 - **The version.** The `RIGOUR_VERSION` line pins the CLI. Set it to an exact version you have tested
   (`npm view @rigour-labs/cli version` prints the latest) and change it on purpose. Do not use `latest`:
@@ -237,6 +285,42 @@ records, run `rigour review-export` and commit `.rigour/reviewed.json` (hashes a
 code). The model review then skips functions whose exact code was already reviewed. Any edit to a
 function makes its record stale. An enforcing check ignores these records.
 
+### Cloud agents: keep acks and verdicts across runs
+
+A cloud agent that reviews a pull request starts from a fresh clone each run, and its acks (`rigour_review_ack`) and
+the reviewer's verdict (kept in the clone's git directory) go with the clone, so every push reviews everything again.
+Save them at the end of a run and read them back at the start of the next:
+
+```bash
+rigour review-export --bundle "$RUNNER_TEMP/rigour/review-state.json"   # end of a run
+rigour review-import --if-present "$RUNNER_TEMP/rigour/review-state.json" # start of the next
+```
+
+The file holds the acks (with their notes) and the branch's last verdict with its open items, keyed by branch, head
+commit and tree. Import merges every ack this clone does not have: an ack is keyed by its function's content hash, so
+one whose code changed since never matches. It takes the verdict only on the same branch, at the same commit or one
+that commit is an ancestor of (a delta review builds on it), and never over a newer verdict the clone has; otherwise
+it says why it skipped it. In GitHub Actions carry it with `actions/cache`, keyed by branch and commit:
+
+```yaml
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/rigour
+          key: rigour-review-state-${{ github.head_ref }}-${{ github.event.pull_request.head.sha }}
+          restore-keys: rigour-review-state-${{ github.head_ref }}-
+      - run: rigour review-import --if-present "$RUNNER_TEMP/rigour/review-state.json"
+      # ... the agent's run ...
+      - run: rigour review-export --bundle "$RUNNER_TEMP/rigour/review-state.json"
+      - uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/rigour
+          key: rigour-review-state-${{ github.head_ref }}-${{ github.event.pull_request.head.sha }}
+```
+
+It contains review notes and verdicts that quote code: keep it in your own cache or artifact, never somewhere
+public. An enforcing check (`--independent`) ignores acks, imported or not. The team database does not hold acks:
+the file covers the throwaway clone without a schema change.
+
 ### The composite action
 
 The repository root also contains a composite action (`action.yml`) that runs the same two commands.
@@ -245,7 +329,22 @@ If you use it, reference a release tag, which has the form `vX.Y.Z`
 the input defaults to `latest`. When not enforcing, the action runs `node_modules/.bin/rigour` if the
 repository installs Rigour itself, and otherwise fetches the CLI with `npx`. It does not install your
 project's dependencies; add that step before it for a TypeScript project. Its inputs are listed in
-`action.yml`.
+`action.yml`; `post-as: check-run` posts a check run ([below](#results-as-a-check-run)) and needs `checks: write` in
+the calling workflow.
+
+### Results as a check run
+
+`rigour review-post --as check-run` puts every finding on one check run named **Rigour review**, each as an
+annotation on its line, instead of inline comments. The summary comment is still posted and says the findings are
+on the check run. It needs `checks: write` in the job's `permissions` (`rigour setup --github --check-run` adds it).
+
+- Annotations go 50 per request, as GitHub requires, up to 500 per run; the summary counts any not annotated.
+- The check run's conclusion is `success` on `PASS`. `FAIL` and `ERROR` are `neutral`, unless `--blocking` (which
+  `--enforce` adds) makes them `failure`. `ERROR` is never `success`.
+- It is idempotent per head commit: the run carries a hash of what it shows, so the same findings posted again
+  update that run and add nothing. Different findings on the same commit (a re-run after a settings change) get a new
+  run under the same name, which GitHub shows instead of the old one: annotations cannot be taken off a run.
+- A fork's pull request has a read-only token: the check run is not posted, and the job log says why (HTTP 403).
 
 ## Make it a required check
 
@@ -312,7 +411,8 @@ reviewer sees a change to Rigour's own settings.
 | The reviewer (one judge or a panel) | Developer's machine | Uses the agents' own CLIs and logins ([The reviewer](./REVIEWER.md)). |
 | Risky-function review by the agent (`rigour review-task`, `rigour review-ack`) | Developer's machine | Shared with CI only through a committed `.rigour/reviewed.json`. |
 | Dismissing a finding (`rigour dismiss`) | Developer's machine | Shared through a committed `.rigour/dismissed.json`, which CI reads. |
-| Learning from past reviews (`rigour learn-reviews`) | Developer's machine | Reads GitHub with `GITHUB_TOKEN`, the account named in `review.github_account`, or the `gh` login; writes local files only. |
+| Learning from past reviews (`rigour learn-reviews`) | Developer's machine, or CI with `rigour setup --github` | Reads GitHub with `GITHUB_TOKEN`, the account named in `review.github_account`, or the `gh` login; writes local files only. In CI the learn and nightly workflows keep them in `actions/cache` and sync with the team database. |
+| What happened after a merge (`rigour outcomes`) | Developer's machine, or CI with `rigour setup --github` | On merge and nightly in CI. |
 | Branch review of the pull request (`rigour review --base`) | CI | Deterministic checks always. |
 | Model review with an API key (`--deep` with `RIGOUR_API_KEY`) | CI, or a machine with a key | Riskiest changed functions only. |
 | Posting comments (`rigour review-post`) | CI only | Needs the GitHub Actions environment. |

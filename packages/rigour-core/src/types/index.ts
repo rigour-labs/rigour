@@ -448,6 +448,16 @@ export const ConfigSchema = z.object({
         goal: z.enum(['off', 'on', 'required']).optional().default('off'),
         /** The GitHub account whose token fetches the pull request's previous review (`gh auth token --user`). */
         github_account: z.string().optional(),
+        /**
+         * The team's own review automation, trusted as a review source by `rigour learn-reviews`: a bot login, ideally
+         * with a marker its comments carry (anyone posting as a shared login such as github-actions[bot] could otherwise
+         * count). Its points are listed and served like a person's candidates instead of hidden as a bot's; they never
+         * count toward recurrence, so a person still decides every promotion. Empty by default: every bot is untrusted.
+         */
+        trusted_bots: z.array(z.object({
+            login: z.string().min(1),
+            marker: z.string().min(1).optional(),
+        }).strict()).optional().default([]),
         /** The reviewer (review/reviewer.ts): the person's own coding-agent CLIs, headless and read-only. `enabled` runs it at push; `rigour review --reviewer` runs it on request. */
         reviewer: z.object({
             enabled: z.boolean().optional().default(false),

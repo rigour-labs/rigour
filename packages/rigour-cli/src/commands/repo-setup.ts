@@ -14,6 +14,7 @@ import { getCliVersion } from '../utils/cli-version.js';
 import { gatePins, pushHookTarget } from './hooks-git.js';
 import { checkoutRoots, eventsAcross } from './studio-checkouts.js';
 import { liveWindsurfHooks, rigourHooksIgnored, WINDSURF_HOOKS } from './windsurf-hooks.js';
+import { githubWorkflowChecks } from './github-workflow-checks.js';
 
 export type SetupState = 'working' | 'set up' | 'broken' | 'missing';
 
@@ -51,7 +52,7 @@ export async function checkRepoSetup(cwd: string, now = new Date(), toolCalls?: 
         mcpCheck(mcpConfig, now, calls, nameTaken(readFrom(agentHome()))),
         ...(version ? [version] : []),
         ...(rigourHooksIgnored(read) ? [windsurfFileCheck(windsurfFile, setup)] : []),
-        prCheck(cwd),
+        ...githubWorkflowChecks(cwd),
     ];
 }
 
@@ -172,17 +173,6 @@ function mcpCheck(mcpJson: string, now: Date, calls: ContextEvent[], taken: stri
     }
     const asEvents = calls.map(c => ({ type: 'tool_call', timestamp: c.createdAt ? new Date(c.createdAt).toISOString() : undefined }));
     return fired('mcp', name, asEvents, now, 'tool calls');
-}
-
-function prCheck(cwd: string): SetupCheck {
-    const name = 'Reviews pull requests';
-    const dir = path.join(cwd, '.github', 'workflows');
-    let workflows: string[] = [];
-    try { workflows = fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)); } catch { /* no workflows */ }
-    const uses = workflows.find(f => /rigour-labs\/rigour@|rigour review|rigour-labs\/cli/.test(fs.readFileSync(path.join(dir, f), 'utf8')));
-    return uses
-        ? { id: 'pr', name, state: 'set up', detail: `.github/workflows/${uses}` }
-        : { id: 'pr', name, state: 'missing', detail: 'Not on this repository yet: one workflow file adds it', fix: 'See docs/CI.md' };
 }
 
 /** Configured; "working" when it fired in the last week, with how often and how recently. */
