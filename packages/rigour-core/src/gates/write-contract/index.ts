@@ -8,15 +8,17 @@
  * needs, and only speaks when it can read both the write and the table fully.
  * Every write it saw and could not judge is reported as such (unjudged.ts).
  */
-import fs from 'fs-extra';
 import path from 'path';
 import { Gate, type GateContext } from '../base.js';
 import type { Failure } from '../../types/index.js';
 import { FileScanner } from '../../utils/scanner.js';
 import { loadDatabases } from './databases.js';
+import { downstreamJudgement } from './downstream.js';
 import { judgeWrite, type Database } from './findings.js';
+import { CANDIDATE, SKIPPED, SOURCE } from './files.js';
 import { Sources } from './sources.js';
 import type { UnjudgedWrite } from './unjudged.js';
+import { fileText } from './file-cache.js';
 import { findWrites } from './writes.js';
 
 export interface WriteContractConfig {
@@ -27,17 +29,16 @@ export interface WriteContractConfig {
     block?: boolean;
 }
 
-export interface WriteFinding { line: number; lines: number[]; message: string; hint: string }
+export interface WriteFinding { file: string; line: number; lines: number[]; message: string; hint: string }
 
-/** One file's writes, judged: what the database will reject, and the writes that could not be judged. */
-export interface WriteJudgement { findings: WriteFinding[]; unjudged: UnjudgedWrite[] }
+/**
+ * Writes judged: what the database will reject, and the writes that could not be judged. With no migrations at all
+ * the check does not apply: `noMigrations`, and `unjudged` lists the writes it saw, which callers do not report as such.
+ */
+export interface WriteJudgement { findings: WriteFinding[]; unjudged: UnjudgedWrite[]; noMigrations?: boolean }
 
-const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+export const NO_MIGRATIONS = 'no migrations found';
 const SKIP = ['**/node_modules/**', '**/dist/**', '**/build/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/*.d.ts', '**/migrations/**', '**/seeds/**'];
-/** A file worth parsing: it has a supabase-js write or SQL that inserts. */
-const CANDIDATE = /\.(insert|upsert)\(|insert\s+into\s/i;
-/** What SKIP leaves out, for a file the edit hook names directly. */
-const SKIPPED = /(^|\/)(node_modules|dist|build|__tests__|migrations|seeds)\/|\.(test|spec)\.|\.d\.ts$/;
 
 export class WriteContractGate extends Gate {
     constructor(private config: WriteContractConfig = {}) {
@@ -50,25 +51,40 @@ export class WriteContractGate extends Gate {
 
     async run(context: GateContext): Promise<Failure[]> {
         if (this.config.enabled === false) return [];
-        const files = (await FileScanner.findFiles({ cwd: context.cwd, patterns: context.patterns, ignore: [...(context.ignore ?? []), ...SKIP] }))
-            .filter(file => SOURCE.test(file));
+        const files = await this.sourceFiles(context, context.patterns);
         const databases = lazyDatabases(context.cwd, this.config.migrations ?? [], context.ignore ?? []);
-        const sources = new Sources(context.cwd, files);
-        const failures: Failure[] = [];
-        const unjudged: UnjudgedWrite[] = [];
+        // A change's writes can be fed from files it did not touch: the repository's files, listed once, give the imports.
+        const scoped = !!context.patterns && files.length > 0 && (await databases()).length > 0;
+        const sources = new Sources(context.cwd, { changed: files, repo: scoped ? await this.sourceFiles(context, undefined) : files });
+        const judged: WriteJudgement[] = [];
         for (const file of files) {
-            const content = await fs.readFile(path.join(context.cwd, file), 'utf-8');
-            const judged = await writeContractFindings(file, content, databases, sources);
-            failures.push(...judged.findings.map(finding => this.failure(file, finding)));
-            unjudged.push(...judged.unjudged);
+            // Read through the process-wide cache the flow shares: a file is read again only when it changes.
+            const content = fileText(path.join(context.cwd, file));
+            if (content !== undefined) judged.push(await writeContractFindings(file, content, databases, sources));
         }
-        if (unjudged.length > 0) context.unjudged?.(unjudged);
-        return failures;
+        if (scoped) judged.push(downstreamJudgement(files, sources, await databases()));
+        this.report(judged, context);
+        return judged.flatMap(result => result.findings.map(finding => this.failure(finding)));
     }
 
-    private failure(file: string, finding: WriteFinding): Failure {
+    private async sourceFiles(context: GateContext, patterns: string[] | undefined): Promise<string[]> {
+        const found = await FileScanner.findFiles({ cwd: context.cwd, patterns, ignore: [...(context.ignore ?? []), ...SKIP] });
+        return found.filter(file => SOURCE.test(file));
+    }
+
+    /** Writes it could not judge; or, with no migrations to judge them against, that the check does not apply. */
+    private report(judged: WriteJudgement[], context: GateContext): void {
+        if (judged.some(result => result.noMigrations && result.unjudged.length > 0)) {
+            context.inapplicable?.(NO_MIGRATIONS);
+            return;
+        }
+        const unjudged = judged.flatMap(result => result.unjudged);
+        if (unjudged.length > 0) context.unjudged?.(unjudged);
+    }
+
+    private failure(finding: WriteFinding): Failure {
         return {
-            ...this.createFailure(finding.message, [file], finding.hint, undefined, finding.line, undefined, 'high'),
+            ...this.createFailure(finding.message, [finding.file], finding.hint, undefined, finding.line, undefined, 'high'),
             lines: finding.lines,
             certainty: this.config.block ? 'proven' : 'likely',
         };
@@ -95,8 +111,8 @@ export async function writeContractFindings(file: string, content: string, datab
     const unjudged: UnjudgedWrite[] = [];
     for (const write of writes) {
         const judged = judgeWrite(write, loaded);
-        findings.push(...judged.issues.map(issue => ({ line: write.line, lines: write.lines, message: issue.message, hint: issue.hint })));
+        findings.push(...judged.issues.map(issue => ({ file, line: write.line, lines: write.lines, message: issue.message, hint: issue.hint })));
         if (judged.unjudged) unjudged.push({ file, line: write.line, lines: write.lines, reason: judged.unjudged });
     }
-    return { findings, unjudged };
+    return { findings, unjudged, ...(loaded.length === 0 ? { noMigrations: true } : {}) };
 }

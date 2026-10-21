@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -50,5 +51,21 @@ describe('the edit hook and the write contract', () => {
         expect(result.status).toBe('pass');
         expect(result.failures).toEqual([]);
         expect(result.info).toEqual(['write contract: 1 write not judged: rows built elsewhere']);
+    });
+
+    it('says it only for writes on lines the edit changed, and that it does not apply without migrations', async () => {
+        const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+        const save = "import type { SupabaseClient } from '@supabase/supabase-js';\nexport const save = (db: SupabaseClient, rows: object[]) => db.from('acme_jobs').insert(rows);\nexport const label = 'jobs';\n";
+        write('rigour.yml', yaml.stringify({ version: 1 }));
+        write('src/save.ts', save);
+        git('init', '-q', '-b', 'main');
+        git('add', '-A');
+        git('commit', '-qm', 'init');
+        write('src/save.ts', save.replace("'jobs'", "'acme jobs'"));
+        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'] })).info).toBeUndefined();
+        write('src/save.ts', save.replace('insert(rows)', 'insert(rows, { count: "exact" })'));
+        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'] })).info).toEqual(['write contract: 1 write not judged: rows built elsewhere']);
+        fs.rmSync(path.join(repo, 'supabase'), { recursive: true });
+        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'] })).info).toEqual(['write contract: no migrations found']);
     });
 });

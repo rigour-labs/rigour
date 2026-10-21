@@ -5,7 +5,7 @@
  */
 import ts from 'typescript';
 import { callsAfter, qualified, type ChainCall } from '../unindexed-reads/queries.js';
-import { clientOf } from './client.js';
+import { clientOf, type Client } from './client.js';
 import { shapeOf } from './flow.js';
 import { spanLines, unwrapExpression, type Row } from './rows.js';
 import { LimitReached, newFlow, type Shape } from './shape.js';
@@ -37,6 +37,10 @@ export interface Write {
     conflictPredicate?: boolean;
     /** Why it cannot be judged, when reading it already says (a table name that is not literal, a bound the flow reached). */
     unreadable?: UnjudgedReason;
+    /** By file (absolute), the lines the rows were read from in other files: where a change can feed this write. */
+    feeds?: Map<string, number[]>;
+    /** By key, where the code made it optional (a conditional spread, an `if`): where a finding about it belongs. */
+    origins?: Map<string, { file: string; line: number }[]>;
 }
 
 const WRITE_METHODS = new Set(['insert', 'upsert']);
@@ -64,26 +68,43 @@ function writeCall(node: ts.Node): { first: ChainCall; from: ts.CallExpression &
     return { first, from: node as ts.CallExpression & { expression: ts.PropertyAccessExpression } };
 }
 
-/** A write rooted at this `.from('t')` call, on a supabase-js client (the file says so, or the client traces to one). */
+/**
+ * A write rooted at this `.from('t')` call, on a supabase-js client (the file says so, or the client traces to one).
+ * A client that cannot be traced in a file that never names supabase is still a write seen: not judged (client).
+ */
 function supabaseWrite(source: ts.SourceFile, node: ts.Node, sources: Sources, supabase: boolean): Write | undefined {
     const found = writeCall(node);
     if (!found) return undefined;
     const { first, from } = found;
     const flow = newFlow(sources, source);
-    const client = clientOf(from.expression.expression, flow);
-    if (!supabase && !client.supabase) return undefined;
+    const client = traceClient(from.expression.expression, flow);
+    if (!supabase && !client.supabase && client.traced) return undefined;
     const call = from.parent.parent as ts.CallExpression;
     const rows = readRows(first.args[0], flow);
-    const tableArg = from.arguments[0];
+    const home = flow.state.lines.get(source.fileName) ?? new Set<number>();
     return {
-        ...tableOf(tableArg, client.schema),
+        ...tableOf(from.arguments[0], client.schema),
         line: source.getLineAndCharacterOfPosition(from.expression.name.getStart(source)).line + 1,
-        lines: [...new Set([...spanLines(call, source), ...flow.state.lines])].sort((a, b) => a - b),
+        lines: [...new Set([...spanLines(call, source), ...home])].sort((a, b) => a - b),
         verb: first.method as Write['verb'],
         ...rows,
         ...optionsOf(first.args[1]),
         ...(first.method === 'insert' ? { onConflict: undefined } : {}),
+        ...(!supabase && !client.supabase ? { unreadable: 'client' as const } : {}),
+        ...(client.limit ? { unreadable: 'limit' as const } : {}),
+        feeds: new Map([...flow.state.lines].filter(([file]) => file !== source.fileName).map(([file, lines]) => [file, [...lines].sort((a, b) => a - b)])),
+        origins: flow.state.origins,
     };
+}
+
+/** The client, or, when following it reached the run's budget, an untraced one that says so. */
+function traceClient(target: ts.Expression, flow: ReturnType<typeof newFlow>): Client & { limit?: boolean } {
+    try {
+        return clientOf(target, flow);
+    } catch (error) {
+        if (error instanceof LimitReached) return { schema: null, traced: false, supabase: true, limit: true };
+        throw error;
+    }
 }
 
 function tableOf(arg: ts.Expression, schema: string | undefined | null): Pick<Write, 'table' | 'match' | 'unreadable'> {
@@ -102,7 +123,8 @@ function readRows(expression: ts.Expression, flow: ReturnType<typeof newFlow>): 
         throw error;
     }
     if (!shape || shape.record || shape.depth > 1) return { bulk: false };
-    return shape.depth === 0 ? { batches: [shape.alternatives.flat()], bulk: false } : { batches: shape.alternatives, bulk: true };
+    // One row: each variant is a row of its own. An array: each alternative is the set of rows one run sends.
+    return shape.depth === 0 ? { batches: shape.alternatives.flat().map(row => [row]), bulk: false } : { batches: shape.alternatives, bulk: true };
 }
 
 /** `{ onConflict: 'a,b', defaultToNull: false }`; anything not literal is unknown. */

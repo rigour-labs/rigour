@@ -20,8 +20,14 @@ export function noteLine(note: Failure): string {
     return `${where}${note.details}`;
 }
 
-/** What a check saw and could not judge, one line per check (`write contract: 1 write not judged: rows built elsewhere`). */
-export function unjudgedLines(report: Pick<Report, 'unjudged'>): string[] {
-    return Object.entries(report.unjudged ?? {}).filter(([, writes]) => writes.length > 0)
-        .map(([check, writes]) => `${check.replace(/-/g, ' ')}: ${unjudgedSummary(writes)}`);
+/**
+ * What a check saw and could not judge, or that it did not apply, one line per check (`write contract: 1 write not
+ * judged: rows built elsewhere`, `write contract: no migrations found`).
+ */
+export function unjudgedLines(report: Pick<Report, 'unjudged' | 'inapplicable'>): string[] {
+    const name = (check: string) => check.replace(/-/g, ' ');
+    return [
+        ...Object.entries(report.inapplicable ?? {}).map(([check, reason]) => `${name(check)}: ${reason}`),
+        ...Object.entries(report.unjudged ?? {}).filter(([, writes]) => writes.length > 0).map(([check, writes]) => `${name(check)}: ${unjudgedSummary(writes)}`),
+    ];
 }

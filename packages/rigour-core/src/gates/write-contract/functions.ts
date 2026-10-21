@@ -13,11 +13,20 @@ export type FunctionNode = ts.FunctionDeclaration | ts.ArrowFunction | ts.Functi
 /** The function a callee names, or undefined when it is not one the flow can read. */
 export function functionOf(callee: ts.Expression, flow: Flow): FunctionNode | undefined {
     const node = unwrapExpression(callee);
-    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return node;
+    if (isInline(node)) return node;
     const declaration = declarationOf(node, flow);
-    if (declaration && ts.isFunctionDeclaration(declaration) && declaration.body) return declaration;
-    const initializer = declaration && ts.isVariableDeclaration(declaration) && isConst(declaration) ? declaration.initializer && unwrapExpression(declaration.initializer) : undefined;
-    return initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) ? initializer : undefined;
+    if (declaration && ts.isFunctionDeclaration(declaration)) return declaration.body ? declaration : undefined;
+    const initializer = declaration && constInitializer(declaration);
+    return initializer && isInline(initializer) ? initializer : undefined;
+}
+
+function isInline(node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression {
+    return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+}
+
+/** What a `const` declaration holds, unwrapped; undefined for anything else. */
+export function constInitializer(declaration: ts.Node): ts.Expression | undefined {
+    return ts.isVariableDeclaration(declaration) && isConst(declaration) && declaration.initializer ? unwrapExpression(declaration.initializer) : undefined;
 }
 
 /**
@@ -78,12 +87,22 @@ function exportedFrom(statement: ts.Node, name: string, flow: Flow): ts.Node | u
 }
 
 function exportedBy(top: ts.Statement, name: string): ts.Node | undefined {
-    if (ts.isFunctionDeclaration(top) && exported(top) && (isDefault(top) ? name === 'default' : top.name?.text === name)) return top;
-    if (ts.isVariableStatement(top) && exported(top)) return top.declarationList.declarations.find(d => ts.isIdentifier(d.name) && d.name.text === name);
-    if (ts.isExportAssignment(top) && name === 'default' && ts.isIdentifier(top.expression)) return bindingOf(top.expression)?.declaration;
-    if (!ts.isExportDeclaration(top) || top.moduleSpecifier || !top.exportClause || !ts.isNamedExports(top.exportClause)) return undefined;
+    if (ts.isFunctionDeclaration(top)) return exported(top) && (isDefault(top) ? 'default' : top.name?.text) === name ? top : undefined;
+    if (ts.isVariableStatement(top)) return exportedVariable(top, name);
+    if (ts.isExportAssignment(top)) return name === 'default' && ts.isIdentifier(top.expression) ? bindingOf(top.expression)?.declaration : undefined;
+    return ts.isExportDeclaration(top) ? exportListed(top, name) : undefined;
+}
+
+function exportedVariable(top: ts.VariableStatement, name: string): ts.Node | undefined {
+    return exported(top) ? top.declarationList.declarations.find(d => ts.isIdentifier(d.name) && d.name.text === name) : undefined;
+}
+
+/** `export { local as name }` (not a re-export from another module). */
+function exportListed(top: ts.ExportDeclaration, name: string): ts.Node | undefined {
+    if (top.moduleSpecifier || !top.exportClause || !ts.isNamedExports(top.exportClause)) return undefined;
     const specifier = top.exportClause.elements.find(element => element.name.text === name);
-    return specifier ? bindingOf(specifier.propertyName && ts.isIdentifier(specifier.propertyName) ? specifier.propertyName : specifier.name as ts.Identifier)?.declaration : undefined;
+    const local = specifier && (specifier.propertyName ?? specifier.name);
+    return local && ts.isIdentifier(local) ? bindingOf(local)?.declaration : undefined;
 }
 
 function exported(node: ts.Statement): boolean {

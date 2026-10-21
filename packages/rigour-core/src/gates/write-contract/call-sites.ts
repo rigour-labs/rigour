@@ -1,6 +1,6 @@
 /**
- * Where a function's parameter gets its value: every call of the function the change can see (its own file, the
- * change's other files and their direct imports), or the array an inline callback is iterating. Any other use of the
+ * Where a function's parameter gets its value: every call of the function in its own file and in the files that
+ * import its module (the run's reverse imports), or the array an inline callback is iterating. Any other use of the
  * function (stored, passed somewhere the flow cannot follow) makes the parameter unknown.
  */
 import ts from 'typescript';
@@ -39,45 +39,46 @@ function nameOf(fn: FunctionNode): ts.Identifier | undefined {
 
 /** The names other modules import it by: `export function f`, `export const f`, `export { f as g }`, `export default f`. */
 function exportedAs(fn: FunctionNode, name: ts.Identifier): string[] {
-    const names: string[] = [];
     const statement = ts.isFunctionDeclaration(fn) ? fn : fn.parent.parent.parent;
-    const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) ?? [] : [];
-    if (modifiers.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) names.push(modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : name.text);
-    for (const top of fn.getSourceFile().statements) {
-        if (ts.isExportAssignment(top) && ts.isIdentifier(top.expression) && top.expression.text === name.text) names.push('default');
-        if (!ts.isExportDeclaration(top) || top.moduleSpecifier || !top.exportClause || !ts.isNamedExports(top.exportClause)) continue;
-        for (const element of top.exportClause.elements) if ((element.propertyName ?? element.name).text === name.text) names.push(element.name.text);
-    }
-    return names;
+    const modifiers = (ts.canHaveModifiers(statement) ? ts.getModifiers(statement) : undefined) ?? [];
+    const direct = modifiers.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ? [modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : name.text] : [];
+    return [...direct, ...fn.getSourceFile().statements.flatMap(top => listedAs(top, name.text))];
 }
 
-/** Uses, in the files where calls can be, of a name a module exports: through a named, default or namespace import. */
+/** `export default f` or `export { f as g }`: the names a later statement exports it under. */
+function listedAs(top: ts.Statement, local: string): string[] {
+    if (ts.isExportAssignment(top)) return ts.isIdentifier(top.expression) && top.expression.text === local ? ['default'] : [];
+    if (!ts.isExportDeclaration(top) || top.moduleSpecifier || !top.exportClause || !ts.isNamedExports(top.exportClause)) return [];
+    return top.exportClause.elements.filter(element => (element.propertyName ?? element.name).text === local).map(element => element.name.text);
+}
+
+/** Uses of a name a module exports, in the files that import that module: through a named, default or namespace import. */
 function importedUses(module: ts.SourceFile, exported: string, flow: Flow): ts.Expression[] {
     const uses: ts.Expression[] = [];
-    for (const source of flow.state.sources.callers(exported === 'default' ? '' : exported)) {
-        if (source === module) continue;
+    for (const source of flow.state.sources.importers(module, exported === 'default' ? '' : exported)) {
         for (const statement of source.statements) {
-            if (!ts.isImportDeclaration(statement) || !statement.importClause || moduleOf(statement, flow) !== module) continue;
-            uses.push(...clauseUses(statement.importClause, exported));
+            if (ts.isImportDeclaration(statement) && statement.importClause && moduleOf(statement, flow) === module) uses.push(...clauseUses(statement.importClause, exported));
         }
     }
     return uses;
 }
 
 function clauseUses(clause: ts.ImportClause, exported: string): ts.Expression[] {
-    const local = exported === 'default' ? clause.name : undefined;
     const bindings = clause.namedBindings;
-    const named = bindings && ts.isNamedImports(bindings) ? bindings.elements.find(e => (e.propertyName ?? e.name).text === exported)?.name : undefined;
-    const uses: ts.Expression[] = [];
-    for (const name of [local, named]) {
-        const binding = name && bindingOf(name);
-        if (binding) uses.push(...usesOf(binding, name!.text));
-    }
-    if (bindings && ts.isNamespaceImport(bindings)) {
-        const binding = bindingOf(bindings.name);
-        for (const use of binding ? usesOf(binding, bindings.name.text) : []) uses.push(ts.isPropertyAccessExpression(use.parent) && use.parent.name.text === exported ? use.parent : use);
-    }
-    return uses;
+    if (bindings && ts.isNamespaceImport(bindings)) return namespaceUses(bindings, exported);
+    const named = bindings?.elements.find(e => (e.propertyName ?? e.name).text === exported)?.name;
+    return [exported === 'default' ? clause.name : undefined, named].flatMap(name => localUses(name));
+}
+
+function localUses(name: ts.Identifier | undefined): ts.Identifier[] {
+    const binding = name && bindingOf(name);
+    return binding ? usesOf(binding, name!.text) : [];
+}
+
+/** `ns.f(…)`: the property access stands for the function; any other use of the namespace is left as it is. */
+function namespaceUses(namespace: ts.NamespaceImport, exported: string): ts.Expression[] {
+    return localUses(namespace.name).map(use => (ts.isPropertyAccessExpression(use.parent) && use.parent.name.text === exported ? use.parent : use))
+        .filter(use => !ts.isIdentifier(use) || !ts.isPropertyAccessExpression(use.parent));
 }
 
 /** A call of it (`f(rows)`), or it given to an array method (`groups.map(f)`); undefined for any other use. */

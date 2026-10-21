@@ -2,13 +2,14 @@
  * Writes the check saw and could not judge, and why. Abstaining is not verifying: these are reported beside the
  * findings (never as one, never deciding a run), and a review's readiness says the check did not verify them.
  */
-export type UnjudgedReason = 'shape' | 'table' | 'schema' | 'limit';
+export const UNJUDGED_REASONS = ['shape', 'table', 'schema', 'limit', 'client', 'type'] as const;
+export type UnjudgedReason = typeof UNJUDGED_REASONS[number];
 
 export interface UnjudgedWrite {
     file: string;
     line: number;
     /** Lines the write and the rows it follows are written on, as a finding's are. */
-    lines?: number[];
+    lines: number[];
     reason: UnjudgedReason;
 }
 
@@ -17,6 +18,8 @@ const LABELS: Record<UnjudgedReason, string> = {
     table: 'table not read from the migrations',
     schema: 'table in more than one schema, or a schema set at runtime',
     limit: 'too far to follow',
+    client: 'client not traced to supabase-js',
+    type: 'a column of a domain type',
 };
 
 type Reasons = Pick<UnjudgedWrite, 'reason'>[];
@@ -41,7 +44,7 @@ export function unjudgedReasons(writes: Reasons): string {
 /** By check, only the writes on a line the change touched (any of the lines they are written on); undefined when none are left. */
 export function unjudgedInChange(byCheck: Record<string, UnjudgedWrite[]> | undefined, changedLines: Record<string, Set<number>>): Record<string, UnjudgedWrite[]> | undefined {
     const kept = Object.entries(byCheck ?? {})
-        .map(([check, writes]) => [check, writes.filter(write => (write.lines ?? [write.line]).some(line => changedLines[write.file]?.has(line)))] as const)
+        .map(([check, writes]) => [check, writes.filter(write => write.lines.some(line => changedLines[write.file]?.has(line)))] as const)
         .filter(([, writes]) => writes.length > 0);
     return kept.length > 0 ? Object.fromEntries(kept) : undefined;
 }

@@ -14,6 +14,8 @@ export interface GateContext {
     skip?: (reason: string) => void;
     /** What a gate saw and could not judge (the write contract's writes): reported beside its findings, never deciding its status. */
     unjudged?: (writes: UnjudgedWrite[]) => void;
+    /** A gate with nothing to judge against (the write contract with no migrations): it did not apply, which is not a pass. */
+    inapplicable?: (reason: string) => void;
 }
 
 export abstract class Gate {

@@ -55,13 +55,18 @@ describe('the write contract on this repository', () => {
         // The guard means something only if it reads real tables and real writes.
         expect(known.length).toBeGreaterThan(10);
         const findings: string[] = [];
+        let unjudged = 0;
         for (const file of files) {
             const relative = path.relative(ROOT, file).split(path.sep).join('/').replace(/\.test\./, '.fixture.');
-            for (const finding of (await writeContractFindings(relative, fs.readFileSync(file, 'utf8'), async () => databases)).findings) findings.push(`${relative}:${finding.line} ${finding.message}`);
+            const result = await writeContractFindings(relative, fs.readFileSync(file, 'utf8'), async () => databases);
+            for (const finding of result.findings) findings.push(`${relative}:${finding.line} ${finding.message}`);
+            unjudged += result.unjudged.length;
         }
         const judged = writes.filter(w => known.some(([name]) => name === w.table));
         // 20 tables and 50 writes (12 of them ON CONFLICT upserts) when this was written: the guard is not vacuous.
         expect(judged.length).toBeGreaterThan(30);
+        // 61 writes seen, 46 judged in full when the flow was added: most of what it sees, it judges.
+        expect(unjudged).toBeLessThan(judged.length / 2);
         expect(findings).toEqual([]);
-    });
+    }, 60_000);
 });

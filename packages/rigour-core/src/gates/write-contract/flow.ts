@@ -5,22 +5,20 @@
  */
 import ts from 'typescript';
 import { callSites, iterated, type Site } from './call-sites.js';
-import { declarationOf, functionOf, isConst, packageOf, returnsOf, type FunctionNode } from './functions.js';
-import { mutatedRow, rowVariants, unwrapExpression } from './rows.js';
+import { filtered } from './filters.js';
+import { declarationOf, functionOf, isConst, returnsOf, type FunctionNode } from './functions.js';
+import { lodashHelper } from './lodash.js';
+import { mutatedRow, rowVariants, unwrapExpression, type RowContext } from './rows.js';
 import { bindingOf, isReadOnly, usesOf, type Binding } from './scope.js';
-import { arrayOf, either, elementOf, hop, manyOf, nested, oneRow, step, type Env, type Flow, type Shape } from './shape.js';
+import { arrayOf, either, elementOf, hop, manyOf, nested, oneRow, optional, step, type Env, type Flow, type Shape } from './shape.js';
 
 /** Array methods whose result holds the receiver's elements, unchanged. */
-const PRESERVING = new Set(['filter', 'slice', 'toSorted', 'toReversed']);
-const LODASH = /^lodash(-es)?(\/(chunk|groupBy))?$|^lodash\.(chunk|groupby)$/;
+const PRESERVING = new Set(['slice', 'toSorted', 'toReversed']);
 
 export function shapeOf(expression: ts.Expression, flow: Flow): Shape | undefined {
     const node = unwrapExpression(expression);
     step(flow, node);
-    if (ts.isObjectLiteralExpression(node)) {
-        const variants = rowVariants(node, spread => shapeOf(spread, flow));
-        return variants && oneRow(variants);
-    }
+    if (ts.isObjectLiteralExpression(node)) return rowsOf(rowVariants(node, rowContext(flow)));
     if (ts.isArrayLiteralExpression(node)) return arrayOf(node.elements.map(element => (ts.isSpreadElement(element) ? elementOf(shapeOf(element.expression, flow)) : shapeOf(element, flow))));
     if (ts.isConditionalExpression(node)) return either([shapeOf(node.whenTrue, flow), shapeOf(node.whenFalse, flow)]);
     if (ts.isAwaitExpression(node)) return shapeOf(node.expression, flow);
@@ -28,23 +26,52 @@ export function shapeOf(expression: ts.Expression, flow: Flow): Shape | undefine
     return ts.isIdentifier(node) ? identifierShape(node, flow) : undefined;
 }
 
+function rowContext(flow: Flow): RowContext {
+    return { resolve: spread => shapeOf(spread, flow), optional: (keys, node) => optional(flow, keys, node) };
+}
+
+function rowsOf(variants: ReturnType<typeof rowVariants>): Shape | undefined {
+    return variants && oneRow(variants);
+}
+
 function callShape(call: ts.CallExpression, flow: Flow): Shape | undefined {
     if (call.arguments.some(ts.isSpreadElement)) return undefined;
     const helper = lodashHelper(call.expression);
     if (helper) return call.arguments[0] ? nested(shapeOf(call.arguments[0], flow), helper === 'groupBy') : undefined;
-    if (!ts.isPropertyAccessExpression(call.expression)) return functionCall(call, flow);
-    const method = call.expression.name.text;
-    const receiver = call.expression.expression;
-    const [first, second] = call.arguments;
-    if (ts.isIdentifier(receiver) && receiver.text === 'Object' && method === 'values') return first ? valuesOf(shapeOf(first, flow)) : undefined;
-    if (ts.isIdentifier(receiver) && receiver.text === 'Array' && method === 'from') return second ? manyOf([callbackShape(second, first, flow)]) : first && shapeOf(first, flow);
-    if (method === 'map') return manyOf([callbackShape(first, receiver, flow)]);
-    if (method === 'flatMap') return manyOf([elementOf(callbackShape(first, receiver, flow))]);
-    if (method === 'concat') return concatShape(receiver, call.arguments, flow);
-    if (!PRESERVING.has(method) && !(method === 'flat' && !first)) return functionCall(call, flow);
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee)) return functionCall(call, flow);
+    const global = ts.isIdentifier(callee.expression) ? globalShape(callee.expression.text, callee.name.text, call.arguments, flow) : null;
+    return global !== null ? global : methodShape(call, callee, flow);
+}
+
+/** `Object.values(groups)` and `Array.from(items, fn)`; null when the call is neither. */
+function globalShape(object: string, method: string, args: readonly ts.Expression[], flow: Flow): Shape | undefined | null {
+    const [first, second] = args;
+    if (object === 'Object' && method === 'values') {
+        const shape = first && shapeOf(first, flow);
+        return shape?.record ? { alternatives: shape.alternatives, depth: shape.depth } : undefined;
+    }
+    if (object !== 'Array' || method !== 'from') return null;
+    return second ? manyOf([callbackShape(second, first, flow)]) : first && shapeOf(first, flow);
+}
+
+/** Array methods that make a new array from the receiver, by what they need. */
+const METHODS: Record<string, (receiver: ts.Expression, args: readonly ts.Expression[], flow: Flow) => Shape | undefined> = {
+    map: (receiver, [callback], flow) => manyOf([callbackShape(callback, receiver, flow)]),
+    flatMap: (receiver, [callback], flow) => manyOf([elementOf(callbackShape(callback, receiver, flow))]),
+    filter: (receiver, [predicate], flow) => filtered(shapeOf(receiver, flow), predicate, flow),
+    concat: (receiver, args, flow) => concatShape(receiver, args, flow),
+};
+
+function methodShape(call: ts.CallExpression, callee: ts.PropertyAccessExpression, flow: Flow): Shape | undefined {
+    const method = callee.name.text;
+    const receiver = callee.expression;
+    if (Object.hasOwn(METHODS, method)) return METHODS[method](receiver, call.arguments, flow);
+    const flat = method === 'flat' && call.arguments.length === 0;
+    if (!PRESERVING.has(method) && !flat) return functionCall(call, flow);
     const shape = shapeOf(receiver, flow);
     if (!shape || shape.depth === 0 || shape.record) return undefined;
-    return method === 'flat' ? flatten(shape) : shape;
+    return flat ? flatten(shape) : shape;
 }
 
 /** A call of a function the flow can read: the shapes it returns, its parameters bound to this call's arguments. */
@@ -77,26 +104,9 @@ function concatShape(receiver: ts.Expression, args: readonly ts.Expression[], fl
     return arrayOf([elementOf(base), ...parts]);
 }
 
-function valuesOf(shape: Shape | undefined): Shape | undefined {
-    return shape?.record ? { alternatives: shape.alternatives, depth: shape.depth } : undefined;
-}
-
 /** `.flat()`: an array of arrays as one array; anything shallower is unknown. */
 function flatten(shape: Shape): Shape | undefined {
     return shape.depth > 1 ? { alternatives: shape.alternatives, depth: shape.depth - 1 } : undefined;
-}
-
-/** `chunk(rows, n)` or `groupBy(rows, f)` from lodash (`_.chunk`, `import { chunk } from 'lodash'`, `import chunk from 'lodash/chunk'`). */
-function lodashHelper(callee: ts.Expression): 'chunk' | 'groupBy' | undefined {
-    const node = unwrapExpression(callee);
-    const root = ts.isPropertyAccessExpression(node) ? node.expression : node;
-    const declaration = ts.isIdentifier(root) ? bindingOf(root)?.declaration : undefined;
-    const pkg = declaration && packageOf(declaration);
-    if (!declaration || !pkg || !LODASH.test(pkg)) return undefined;
-    const name = ts.isPropertyAccessExpression(node) ? node.name.text
-        : ts.isImportSpecifier(declaration) ? (declaration.propertyName ?? declaration.name).text
-            : pkg.split(/[/.]/).pop();
-    return name === 'chunk' ? 'chunk' : name?.toLowerCase() === 'groupby' ? 'groupBy' : undefined;
 }
 
 function identifierShape(name: ts.Identifier, flow: Flow): Shape | undefined {
@@ -105,7 +115,11 @@ function identifierShape(name: ts.Identifier, flow: Flow): Shape | undefined {
     if (!binding || !declaration) return undefined;
     if (ts.isParameter(declaration)) return parameterShape(declaration, name, binding, flow);
     if (ts.isVariableDeclaration(declaration)) return variableShape(declaration, name, binding, flow);
-    if (!ts.isImportSpecifier(declaration) && !ts.isImportClause(declaration)) return undefined;
+    return ts.isImportSpecifier(declaration) || ts.isImportClause(declaration) ? importedShape(name, flow) : undefined;
+}
+
+/** A `const` another module exports. */
+function importedShape(name: ts.Identifier, flow: Flow): Shape | undefined {
     const target = declarationOf(name, flow);
     return target && ts.isVariableDeclaration(target) && isConst(target) && target.initializer ? shapeOf(target.initializer, flow) : undefined;
 }
@@ -116,10 +130,7 @@ function variableShape(declaration: ts.VariableDeclaration, traced: ts.Identifie
     const initializer = declaration.initializer && unwrapExpression(declaration.initializer);
     if (!initializer) return undefined;
     if (ts.isArrayLiteralExpression(initializer) && initializer.elements.length === 0) return pushedShape(binding, traced, flow);
-    if (ts.isObjectLiteralExpression(initializer)) {
-        const variants = mutatedRow(declaration, binding, traced, spread => shapeOf(spread, flow));
-        return variants && oneRow(variants);
-    }
+    if (ts.isObjectLiteralExpression(initializer)) return rowsOf(mutatedRow(declaration, binding, traced, rowContext(flow)));
     return isConst(declaration) && untouched(binding, traced) ? shapeOf(initializer, flow) : undefined;
 }
 
@@ -128,12 +139,17 @@ function pushedShape(binding: Binding, traced: ts.Identifier, flow: Flow): Shape
     const added: (Shape | undefined)[] = [];
     for (const use of usesOf(binding, traced.text)) {
         if (use === traced || isReadOnly(use)) continue;
-        const access = use.parent;
-        const call = access.parent;
-        if (!ts.isPropertyAccessExpression(access) || access.name.text !== 'push' || !ts.isCallExpression(call) || call.expression !== access) return undefined;
+        const call = pushCall(use);
+        if (!call) return undefined;
         for (const arg of call.arguments) added.push(ts.isSpreadElement(arg) ? elementOf(shapeOf(arg.expression, flow)) : shapeOf(arg, flow));
     }
     return manyOf(added);
+}
+
+function pushCall(use: ts.Identifier): ts.CallExpression | undefined {
+    const access = use.parent;
+    const call = access.parent;
+    return ts.isPropertyAccessExpression(access) && access.name.text === 'push' && ts.isCallExpression(call) && call.expression === access ? call : undefined;
 }
 
 /** A parameter: the argument this call bound it to, an element of the array its callback iterates, or every call site's argument. */
@@ -141,11 +157,15 @@ function parameterShape(parameter: ts.ParameterDeclaration, traced: ts.Identifie
     if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || !untouched(binding, traced)) return undefined;
     const bound = flow.env.get(parameter);
     if (bound) return siteShape(bound, { ...flow, env: bound.env });
-    const fn = parameter.parent as FunctionNode;
-    const index = fn.parameters.indexOf(parameter);
+    const fn = parameter.parent;
+    if (!ts.isFunctionDeclaration(fn) && !ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return undefined;
+    return callerShape(fn, fn.parameters.indexOf(parameter), flow);
+}
+
+/** What callers pass: an element of the array an inline callback iterates, or every call's argument. */
+function callerShape(fn: FunctionNode, index: number, flow: Flow): Shape | undefined {
     const array = !ts.isFunctionDeclaration(fn) ? iterated(fn) : undefined;
     if (array) return index === 0 ? elementOf(shapeOf(array, flow)) : undefined;
-    if (!ts.isFunctionDeclaration(fn) && !ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return undefined;
     const fresh: Flow = { ...hop(flow), env: new Map() as Env };
     const sites = callSites(fn, index, fresh);
     return sites && either(sites.map(site => siteShape(site, fresh)));

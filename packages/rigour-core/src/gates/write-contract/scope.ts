@@ -32,24 +32,27 @@ export function usesOf(binding: Binding, text: string): ts.Identifier[] {
 
 function declaredIn(scope: ts.Node, text: string): ts.Node | undefined {
     if (ts.isFunctionLike(scope)) return scope.parameters.find(p => ts.isIdentifier(p.name) && p.name.text === text);
-    if (ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope)) {
-        return scope.initializer && ts.isVariableDeclarationList(scope.initializer) ? variableIn(scope.initializer, text) : undefined;
-    }
+    if (ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope)) return loopDeclares(scope.initializer, text);
     if (ts.isCatchClause(scope)) return scope.variableDeclaration && named(scope.variableDeclaration, text) ? scope.variableDeclaration : undefined;
-    if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope)) {
-        for (const statement of scope.statements) {
-            const found = statementDeclares(statement, text);
-            if (found) return found;
-        }
-    }
-    return undefined;
+    return statementsOf(scope)?.map(statement => statementDeclares(statement, text)).find(found => found !== undefined);
+}
+
+function loopDeclares(initializer: ts.ForInitializer | undefined, text: string): ts.Node | undefined {
+    return initializer && ts.isVariableDeclarationList(initializer) ? variableIn(initializer, text) : undefined;
+}
+
+function statementsOf(scope: ts.Node): readonly ts.Statement[] | undefined {
+    const holds = ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope);
+    return holds ? scope.statements : undefined;
 }
 
 function statementDeclares(statement: ts.Statement, text: string): ts.Node | undefined {
     if (ts.isVariableStatement(statement)) return variableIn(statement.declarationList, text);
     if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === text) return statement;
-    if (!ts.isImportDeclaration(statement) || !statement.importClause) return undefined;
-    const clause = statement.importClause;
+    return ts.isImportDeclaration(statement) && statement.importClause ? importDeclares(statement.importClause, text) : undefined;
+}
+
+function importDeclares(clause: ts.ImportClause, text: string): ts.Node | undefined {
     if (clause.name?.text === text) return clause;
     const bindings = clause.namedBindings;
     if (bindings && ts.isNamespaceImport(bindings)) return bindings.name.text === text ? bindings : undefined;
@@ -76,19 +79,21 @@ function named(declaration: ts.VariableDeclaration, text: string): boolean {
     return ts.isIdentifier(declaration.name) ? declaration.name.text === text : bindsName(declaration.name, text);
 }
 
+const DECLARES: ((node: ts.Node) => boolean)[] = [ts.isVariableDeclaration, ts.isParameter, ts.isBindingElement, ts.isFunctionDeclaration, ts.isClassDeclaration, ts.isImportSpecifier, ts.isImportClause, ts.isNamespaceImport];
+
 function isDeclarationName(node: ts.Identifier): boolean {
-    const parent = node.parent;
-    return ((ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isFunctionDeclaration(parent)
-        || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)) && parent.name === node)
-        || (ts.isImportSpecifier(parent) && parent.propertyName === node);
+    const parent = node.parent as ts.Node & { name?: ts.Node };
+    if (ts.isImportSpecifier(parent) && parent.propertyName === node) return true;
+    return parent.name === node && DECLARES.some(is => is(parent));
 }
 
-/** `x.rows` or `{ rows: 1 }`: a property called the same, not a use of the variable. */
-export function isPropertyName(node: ts.Identifier): boolean {
-    const parent = node.parent;
-    return (ts.isPropertyAccessExpression(parent) && parent.name === node) || ((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)
-        || ts.isPropertyDeclaration(parent) || ts.isMethodDeclaration(parent) || ts.isMethodSignature(parent) || ts.isExportSpecifier(parent)) && parent.name === node)
-        || (ts.isExportSpecifier(parent) && parent.propertyName === node) || ts.isQualifiedName(parent);
+const NAMED: ((node: ts.Node) => boolean)[] = [ts.isPropertyAccessExpression, ts.isPropertyAssignment, ts.isPropertySignature, ts.isPropertyDeclaration, ts.isMethodDeclaration, ts.isMethodSignature, ts.isExportSpecifier];
+
+/** `x.rows`, `{ rows: 1 }` or `export { rows as r }`: a property called the same, not a use of the variable. */
+function isPropertyName(node: ts.Identifier): boolean {
+    const parent = node.parent as ts.Node & { name?: ts.Node };
+    if (ts.isQualifiedName(parent) || (ts.isExportSpecifier(parent) && parent.propertyName === node)) return true;
+    return parent.name === node && NAMED.some(is => is(parent));
 }
 
 /** Array and object methods that read their receiver without changing it. */

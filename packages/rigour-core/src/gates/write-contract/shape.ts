@@ -23,9 +23,10 @@ export type Env = ReadonlyMap<ts.ParameterDeclaration, { argument: ts.Expression
 
 export interface FlowState {
     sources: Sources;
-    home: ts.SourceFile;
-    /** Lines of the judged file the rows were read from: a change to any of them puts the finding in the change. */
-    lines: Set<number>;
+    /** By file, the lines the rows were read from: a change to any of them puts the finding in the change. */
+    lines: Map<string, Set<number>>;
+    /** By key, where a key only some rows set was made optional (a conditional spread, an `if` that sets it). */
+    origins: Map<string, { file: string; line: number }[]>;
     steps: number;
     files: Set<string>;
 }
@@ -40,20 +41,32 @@ const MAX_HOPS = 2;
 const MAX_ALTERNATIVES = 32;
 
 export function newFlow(sources: Sources, home: ts.SourceFile): Flow {
-    return { state: { sources, home, lines: new Set(), steps: 0, files: new Set([home.fileName]) }, env: new Map(), hops: 0 };
+    return { state: { sources, lines: new Map(), origins: new Map(), steps: 0, files: new Set([home.fileName]) }, env: new Map(), hops: 0 };
 }
 
-/** One step of the flow at this node: counted against the bounds, and its lines kept when it is in the judged file. */
+/** One step of the flow at this node: counted against the bounds, and its lines kept. */
 export function step(flow: Flow, node: ts.Node): void {
     const state = flow.state;
     if (++state.steps > MAX_STEPS) throw new LimitReached();
     const source = node.getSourceFile();
     state.files.add(source.fileName);
     if (state.files.size > MAX_FILES) throw new LimitReached();
-    if (source !== state.home) return;
+    const lines = state.lines.get(source.fileName) ?? new Set<number>();
+    state.lines.set(source.fileName, lines);
     const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
     const last = source.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
-    for (let line = first; line <= last; line++) state.lines.add(line);
+    for (let line = first; line <= last; line++) lines.add(line);
+}
+
+/** Keys this node makes optional: where a finding about one of them belongs. */
+export function optional(flow: Flow, keys: string[], node: ts.Node): void {
+    const source = node.getSourceFile();
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    for (const key of keys) {
+        const origins = flow.state.origins.get(key) ?? [];
+        origins.push({ file: source.fileName, line });
+        flow.state.origins.set(key, origins);
+    }
 }
 
 /** One more call-site hop (a parameter followed to the arguments passed to it). */

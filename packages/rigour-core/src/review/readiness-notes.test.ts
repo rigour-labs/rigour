@@ -50,4 +50,27 @@ describe('readiness and a write contract note', () => {
         const r = readiness({ review, reviewerAsked: false });
         expect(r.coverage).toContainEqual({ category: 'checks', item: 'write-contract', state: 'not verified', detail: '1 write not judged (rows built elsewhere)' });
     });
+
+    it('lists the writes it could not judge beside its notes, and says when there are no migrations', async () => {
+        write('src/sync.ts', "import { createClient, type SupabaseClient } from '@supabase/supabase-js';\n\nexport const sync = () => createClient('https://example.supabase.co', 'anon').from('acme_jobs').insert([{ name: 'a', ran_at: '2026-10-01' }, { name: 'b' }]);\nexport const save = (db: SupabaseClient, rows: object[]) => db.from('acme_jobs').insert(rows);\n");
+        const config = ConfigSchema.parse({ version: 1, gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
+        const rows = async () => readiness({ review: await reviewChange({ cwd: repo, config }), reviewerAsked: false }).coverage.filter(row => row.item === 'write-contract');
+        expect(await rows()).toEqual([
+            { category: 'checks', item: 'write-contract', state: 'noted', detail: 'notes, not blocking' },
+            { category: 'checks', item: 'write-contract', state: 'not verified', detail: '1 write not judged (rows built elsewhere)' },
+        ]);
+        git('rm', '-rq', 'supabase');
+        git('commit', '-qm', 'no migrations');
+        expect(await rows()).toEqual([{ category: 'checks', item: 'write-contract', state: 'not verified', detail: 'no migrations found' }]);
+    });
+
+    it('keeps the writes it could not judge beside a failed row', async () => {
+        write('src/sync.ts', "import { createClient, type SupabaseClient } from '@supabase/supabase-js';\n\nexport const sync = () => createClient('https://example.supabase.co', 'anon').from('acme_jobs').insert([{ name: 'a', ran_at: '2026-10-01' }, { name: 'b' }]);\nexport const save = (db: SupabaseClient, rows: object[]) => db.from('acme_jobs').insert(rows);\n");
+        const config = ConfigSchema.parse({ version: 1, gates: { write_contract: { block: true }, unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
+        const r = readiness({ review: await reviewChange({ cwd: repo, config }), reviewerAsked: false });
+        expect(r.coverage.filter(row => row.item === 'write-contract').map(row => [row.state, row.detail])).toEqual([
+            ['failed', '1 blocking finding'],
+            ['not verified', '1 write not judged (rows built elsewhere)'],
+        ]);
+    });
 });

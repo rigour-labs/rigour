@@ -241,29 +241,29 @@ string. It reports, with the file, line, table and column:
   (one with a WHERE) or a DEFERRABLE unique constraint does not count: Postgres can use neither as the arbiter for a
   target without the index's predicate (supabase-js cannot write one), and the finding says which it was.
 
-**What it follows.** Rows are read through the code that builds them, in the same file or a relative import: object
-literals, with a key added only sometimes (`...(cond ? { k } : {})`, `...(cond && { k })`, `if (cond) row.k = …` before
-the return) making a bulk write's keys uneven; builder functions, as every object they return; transforms that keep the
-rows (`.map`, `.flatMap`, `.filter`, `.slice`, `.concat`, `.flat()`, array spreads, `Array.from(…, fn)`, a loop that
-pushes); lodash `chunk`, `groupBy` with `Object.values`, and a local helper that slices its input; and a parameter, back
-to what every call in the change's files and their direct imports passes (two calls deep; each caller judged on its
-own). The client is traced to `createClient(url, key, { db: { schema } })` or `.schema('s')`, here or in an imported
-module, and its schema qualifies the table; untraced, a name the migrations create in one schema only is that table.
+**What it follows.** Rows are read through the code that builds them, in the same file, a relative import or a
+tsconfig `paths` alias: object literals, where a key added only sometimes (`...(cond ? { k } : {})`, `...(cond && { k })`,
+`if (cond) row.k = …` with no `else` that sets it too) makes bulk keys uneven and a single row's required column
+possibly missing; builders, as every object they return; `.map`, `.flatMap`, `.slice`, `.concat`, `.flat()`, array
+spreads, `Array.from(…, fn)`, loops that push, and `.filter` (one that tests a key only some rows set is not followed);
+lodash `chunk`/`groupBy` with `Object.values` and local helpers that slice; and a parameter, back to every call in the
+files that import its module (two calls deep; each caller judged on its own). A change to a builder or a caller is
+followed to the writes it feeds, two imports away, and reported on the changed line, naming where the write is. The
+client is traced to `createClient(url, key, { db: { schema } })` or `.schema('s')`; untraced, a name in one schema only
+is that table. Bounded per write and per run.
 
 It does not judge a write when:
 
-- the rows' shape is unknown (a spread, transform, class method or caller it does not follow, a computed key, a value
-  changed after it is built, a bound reached);
-- the table is not created by the migrations, by more than one migrations folder, or in the client's schema; or the name
-  is unqualified, the client cannot be traced and several schemas create it; or the schema is set at runtime;
-- the table is touched by anything the replay does not model: a statement it cannot parse that names the table, an
-  ALTER TABLE action it does not know, a rename, inheritance or partitioning, a BEFORE or INSTEAD OF INSERT trigger or a
-  rule (either can fill in the row), or DDL inside a function or DO body;
+- the rows' shape is unknown (something it does not follow, a computed key, a value changed later), or a bound was hit;
+- the table is not created by one migrations folder or not in the client's schema; an unqualified name several schemas
+  create with an untraced client; a schema set at runtime; or an untraced client in a file that never names supabase;
+- the replay does not model something that touches the table: an unparsed statement naming it, an unknown ALTER TABLE
+  action, a rename, inheritance, partitioning, a BEFORE/INSTEAD OF INSERT trigger or rule, or DDL in a function or DO;
 - a column is of a domain type, or a key the write sets is not a column (the migrations are not the code's schema).
 
-Each write it saw and could not judge is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE:
-`rigour check` prints `write contract: 1 write not judged: rows built elsewhere`, `--json` lists them under `unjudged`,
-the edit hook says it in one line, and a review's readiness shows the row as not verified (see [CI](CI.md)).
+Each such write is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE: `rigour check` prints
+`write contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the edit hook and readiness (not
+verified) do so for writes on changed lines. With no migrations the check does not apply: `no migrations found`.
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:

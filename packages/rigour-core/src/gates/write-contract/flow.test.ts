@@ -1,7 +1,9 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { reviewChange } from '../../review/review.js';
 import { GateRunner } from '../runner.js';
 import { ConfigSchema } from '../../types/index.js';
 
@@ -10,8 +12,8 @@ const write = (rel: string, body: string) => {
     fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
     fs.writeFileSync(path.join(repo, rel), body);
 };
-const check = async () => {
-    const report = await new GateRunner(ConfigSchema.parse({ version: 1 })).run(repo, ['src/**/*.ts']);
+const check = async (patterns = ['src/**/*.ts']) => {
+    const report = await new GateRunner(ConfigSchema.parse({ version: 1 })).run(repo, patterns);
     return { findings: report.failures.filter(f => f.id === 'write-contract'), unjudged: report.unjudged?.['write-contract'] ?? [] };
 };
 
@@ -183,5 +185,36 @@ export const bare = () => save([{ id: '2', account_id: 'a', amount: 2 }]);
 export const a = () => supabase.from('ledger_event').upsert([build(3)]);
 `));
         expect(await check()).toEqual({ findings: [], unjudged: [expect.objectContaining({ reason: 'limit' })] });
+    });
+});
+
+describe('a change to the builder or the caller of a write it does not touch', () => {
+    it('is reported at the line that made the key optional, naming where the write is', async () => {
+        fieldShape();
+        const { findings } = await check(['src/build.ts']);
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({ files: ['src/build.ts'], line: 7 });
+        expect(findings[0].details).toContain("don't all set `metadata`");
+        expect(findings[0].details).toContain('(the upsert is at `src/store.ts:3`)');
+    });
+
+    it('is reported in a changed caller, on the lines the rows pass through', async () => {
+        fieldShape();
+        const { findings } = await check(['src/sync.ts']);
+        expect(findings.map(f => f.files)).toEqual([['src/sync.ts']]);
+        expect(findings[0].lines).toEqual(expect.arrayContaining([11, 12]));
+    });
+
+    it('reaches the review when only the builder changed', async () => {
+        const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+        fieldShape({ 'src/build.ts': BUILD.replace('...(input.meta ? { metadata: input.meta } : {}),', 'metadata: input.meta ?? {},') });
+        git('init', '-q', '-b', 'main');
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'init', '--allow-empty');
+        git('add', '-A');
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'ledger');
+        write('src/build.ts', BUILD);
+        const config = ConfigSchema.parse({ version: 1, gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
+        const review = await reviewChange({ cwd: repo, config });
+        expect(review.advisory.map(f => [f.id, f.files, f.line])).toEqual([['write-contract', ['src/build.ts'], 7]]);
     });
 });

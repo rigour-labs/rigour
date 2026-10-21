@@ -56,19 +56,21 @@ function notChecked(category: CoverageCategory, item: string, missing: string | 
 
 /**
  * Every check the run reached. A check fails only when a blocking finding came from it; one whose findings never block
- * is noted. When a blocking finding cannot be tied to a check, no failed check can be shown to be only notes. A check
- * that saw something in the change it could not judge (the write contract's writes) did not verify it.
+ * is noted. When a blocking finding cannot be tied to a check, no failed check can be shown to be only notes. What a
+ * check saw in the change and could not judge (the write contract's writes) is not verified, beside whatever else it
+ * found; a check that did not apply (no migrations) is not verified either.
  */
 function checkRows({ review }: ReadinessInput): CoverageRow[] {
     const summary = review.report?.summary ?? {};
     const unjudged = review.report?.unjudged ?? {};
-    return Object.entries(summary).sort(([a], [b]) => a.localeCompare(b)).map(([check, status]): CoverageRow => {
+    const inapplicable = review.report?.inapplicable ?? {};
+    return Object.entries(summary).sort(([a], [b]) => a.localeCompare(b)).flatMap(([check, status]): CoverageRow[] => {
         const row = checkRow(check, status, review);
+        if (inapplicable[check] && row.state === 'verified') return [{ ...row, state: 'not verified', detail: inapplicable[check] }];
         const abstained = unjudged[check] ?? [];
-        if (abstained.length === 0) return row;
-        const detail = `${unjudgedCount(abstained)} (${unjudgedReasons(abstained)})`;
-        if (row.state === 'verified') return { ...row, state: 'not verified', detail };
-        return row.state === 'noted' ? { ...row, detail: `${row.detail}; ${detail}` } : row;
+        if (abstained.length === 0) return [row];
+        const notJudged: CoverageRow = { ...row, state: 'not verified', detail: `${unjudgedCount(abstained)} (${unjudgedReasons(abstained)})` };
+        return row.state === 'verified' ? [notJudged] : [row, notJudged];
     });
 }
 
