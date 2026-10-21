@@ -4,7 +4,10 @@
  * that is already there is kept unless --force: a team's edits are theirs.
  *
  * --open-pr never touches the working tree: it uses a temporary git worktree, pushes the branch and runs
- * `gh pr create`, then removes the worktree.
+ * `gh pr create`, then removes the worktree. The install step is chosen from what that branch holds (its lockfile),
+ * not from the working tree.
+ *
+ * The project's install runs with its scripts off unless --install-scripts (github-workflows.ts says why).
  */
 import chalk from 'chalk';
 import { spawnSync } from 'child_process';
@@ -12,7 +15,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { getCliVersion } from '../utils/cli-version.js';
-import { githubWorkflows, type GeneratedWorkflow } from './github-workflows.js';
+import { githubWorkflows, type GeneratedWorkflow, type PackageManager } from './github-workflows.js';
+import { sharedBotWarnings } from './setup-migrations.js';
 
 export interface SetupGithubOptions {
     /** The exact CLI version to pin (default: the installed one). */
@@ -21,6 +25,8 @@ export interface SetupGithubOptions {
     checkRun?: boolean;
     force?: boolean;
     openPr?: boolean;
+    /** Run the project's install scripts in the review job (off by default: a pull request's script would run there). */
+    installScripts?: boolean;
 }
 
 export type Run = (cmd: string, args: string[], cwd: string) => { code: number; stdout: string; stderr: string };
@@ -32,13 +38,22 @@ const defaultRun: Run = (cmd, args, cwd) => {
 
 const PR_BRANCH = 'rigour/github-workflows';
 
-/** The project's dependency install for a TypeScript project, so the typed checks can load tsconfig.json. */
-function installCommand(cwd: string): string | undefined {
-    if (!fs.existsSync(path.join(cwd, 'tsconfig.json'))) return undefined;
-    if (fs.existsSync(path.join(cwd, 'package-lock.json'))) return 'npm ci';
-    if (fs.existsSync(path.join(cwd, 'pnpm-lock.yaml'))) return 'corepack enable && pnpm install --frozen-lockfile';
-    if (fs.existsSync(path.join(cwd, 'yarn.lock'))) return 'corepack enable && yarn install --immutable';
-    return undefined;
+/** The package manager of a TypeScript project, from its lockfile, so the typed checks can load tsconfig.json. */
+function packageManager(root: string): PackageManager | undefined {
+    if (!fs.existsSync(path.join(root, 'tsconfig.json'))) return undefined;
+    if (fs.existsSync(path.join(root, 'package-lock.json'))) return 'npm';
+    if (fs.existsSync(path.join(root, 'pnpm-lock.yaml'))) return 'pnpm';
+    const yarnLock = path.join(root, 'yarn.lock');
+    if (!fs.existsSync(yarnLock)) return undefined;
+    return /^__metadata:/m.test(fs.readFileSync(yarnLock, 'utf8')) ? 'yarn-berry' : 'yarn';
+}
+
+/** The workflows for the project at `root` (the working tree, or --open-pr's checkout of the default branch). */
+function workflowsFor(root: string, options: SetupGithubOptions, defaultBranch: string | undefined): GeneratedWorkflow[] {
+    return githubWorkflows({
+        version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun,
+        install: packageManager(root), installScripts: options.installScripts, defaultBranch,
+    });
 }
 
 /** Writes each workflow under `root`, keeping one already there unless `force`. */
@@ -56,18 +71,28 @@ function writeWorkflows(root: string, workflows: GeneratedWorkflow[], force = fa
 }
 
 export async function setupGithubCommand(cwd: string, options: SetupGithubOptions = {}, run: Run = defaultRun): Promise<number> {
+    const base = defaultBranch(cwd, run);
     let workflows: GeneratedWorkflow[];
     try {
-        workflows = githubWorkflows({ version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun, install: installCommand(cwd) });
+        workflows = workflowsFor(cwd, options, base);
     } catch (error) {
         console.error(chalk.red(`${error instanceof Error ? error.message : String(error)}. Name one with --rigour-version.`));
         return 2;
     }
-    if (options.openPr) return openPr(cwd, workflows, options, run);
+    warn(cwd, options);
+    if (options.openPr) return openPr(cwd, base, options, run);
     const { written, kept } = writeWorkflows(cwd, workflows, options.force);
     report(written, kept);
     if (written.length) console.log(chalk.dim('  Commit them; protect .github/workflows/ with CODEOWNERS (docs/CI.md). Secrets and variables: docs/CI.md, "Set up with rigour setup --github".'));
     return 0;
+}
+
+/** What the team should know before committing these: scripts that run in the review job, a bot anyone can post as. */
+function warn(cwd: string, options: SetupGithubOptions): void {
+    if (options.installScripts) {
+        console.error(chalk.yellow("• --install-scripts: the project's install scripts run in the review job, so a pull request's own script runs before the review and can change what it reports. Do not rely on it as a required check (docs/CI.md)."));
+    }
+    for (const warning of sharedBotWarnings(cwd)) console.error(chalk.yellow(`• ${warning}`));
 }
 
 function report(written: string[], kept: string[]): void {
@@ -88,8 +113,7 @@ function step(run: Run, cwd: string, cmd: string, args: string[]): string {
     return r.stdout.trim();
 }
 
-async function openPr(cwd: string, workflows: GeneratedWorkflow[], options: SetupGithubOptions, run: Run): Promise<number> {
-    const base = defaultBranch(cwd, run);
+async function openPr(cwd: string, base: string | undefined, options: SetupGithubOptions, run: Run): Promise<number> {
     if (!base) {
         console.error(chalk.red("Cannot tell origin's default branch: run `git remote set-head origin --auto`, then try again."));
         return 2;
@@ -101,7 +125,7 @@ async function openPr(cwd: string, workflows: GeneratedWorkflow[], options: Setu
         step(run, cwd, 'git', ['fetch', 'origin', base]);
         step(run, cwd, 'git', ['worktree', 'add', '-b', PR_BRANCH, tree, `origin/${base}`]);
         created = true;
-        const { written, kept } = writeWorkflows(tree, workflows, options.force);
+        const { written, kept } = writeWorkflows(tree, workflowsFor(tree, options, base), options.force);
         report(written, kept);
         if (!written.length) {
             console.log(chalk.yellow(`Nothing to propose: every workflow is already on ${base}.`));

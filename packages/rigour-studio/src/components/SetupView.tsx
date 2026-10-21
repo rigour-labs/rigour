@@ -5,9 +5,11 @@ import { ReviewerSetup } from './Reviewer';
 import { Clamp, FixCommand, LoadError, Skeleton } from './ui';
 import './story.css';
 
-interface SetupCheck { id: string; name: string; state: 'working' | 'set up' | 'broken' | 'missing'; detail: string; fix?: string }
+interface SetupCheck { id: string; name: string; state: 'working' | 'set up' | 'broken' | 'missing' | 'optional'; detail: string; fix?: string }
 
-const CHIP: Record<SetupCheck['state'], string> = { working: 'ok', 'set up': '', broken: 'bad', missing: 'warn' };
+const CHIP: Record<SetupCheck['state'], string> = { working: 'ok', 'set up': '', broken: 'bad', missing: 'warn', optional: '' };
+/** What each state reads as: an optional part not set up is not a gap. */
+const LABEL: Partial<Record<SetupCheck['state'], string>> = { optional: 'not set up (optional)' };
 
 /** "Setup": the same checks as `rigour doctor`: wired up, and seen firing this week. */
 export const SetupView: React.FC = () => {
@@ -21,7 +23,7 @@ export const SetupView: React.FC = () => {
             <div className="st-card st-setup-list" style={{ marginTop: 24 }}>
                 {data.checks.map(c => (
                     <div className="st-row st-setup-row" key={c.id}>
-                        <span className={`st-chip ${CHIP[c.state]}`} style={{ minWidth: 72, textAlign: 'center' }}>{c.state}</span>
+                        <span className={`st-chip ${CHIP[c.state]}`} style={{ minWidth: 72, textAlign: 'center' }}>{LABEL[c.state] ?? c.state}</span>
                         <div className="st-setup-body">
                             <div className="st-setup-name">{c.name}</div>
                             <div className="st-sub"><Clamp text={c.detail} /></div>

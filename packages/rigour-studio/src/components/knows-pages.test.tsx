@@ -59,6 +59,12 @@ describe('the Memory page', () => {
             { kind: 'rejected', pr: 12, author: 'reviewer-a', team: true },
             { kind: 'correction', pr: 0, author: 'dev@example.com' },
         ] })]} />);
+        const bots = html(<FromReviews lessons={[lesson({ id: 'r2', origin: 'pr', state: 'candidate', stoppedInDevelopment: null, evidence: [
+            { kind: 'point', pr: 15, author: 'acme-review[bot]', source: 'bot', trusted: true },
+            { kind: 'point', pr: 16, author: 'review-helper[bot]', source: 'bot' },
+        ] })]} />);
+        expect(bots).toContain('<strong>acme-review[bot]</strong> (trusted bot) raised it');
+        expect(bots).toContain('<strong>review-helper[bot]</strong> (bot) raised it');
         expect(out).not.toContain('PR #0');
         expect(out).toContain('Show all 5');
         expect(out).toContain('kept in this repository');

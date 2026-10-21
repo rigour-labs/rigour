@@ -148,27 +148,52 @@ rigour setup --github                      # write them; commit them yourself
 rigour setup --github --open-pr            # commit them on a branch off the default branch and open a pull request (needs gh)
 rigour setup --github --enforce            # the review fails the job on FAIL or ERROR (a required check)
 rigour setup --github --check-run          # findings as check run annotations instead of inline comments
+rigour setup --github --install-scripts    # let the project's install scripts run in the review job (see the warning below)
 ```
 
 A workflow file already there is kept, since your edits are yours; `--force` replaces it. `--open-pr` leaves your working
-tree alone: it commits in a temporary git worktree, pushes `rigour/github-workflows` and runs `gh pr create`. A
-TypeScript project with a lockfile gets its install step (`npm ci`, `pnpm install --frozen-lockfile` or
-`yarn install --immutable`) before the review.
+tree alone: it commits in a temporary git worktree, pushes `rigour/github-workflows` and runs `gh pr create`; the install
+step is chosen from the default branch's lockfile, not your working tree's.
+
+**What judges the pull request is installed before the pull request can run anything.** Each workflow installs the
+pinned CLI first, into the runner's temp directory (outside the checkout, so the project's `.npmrc` never applies), with
+a copy of the `node` it was installed with, and every later step runs that `node` on that install by absolute path. A
+binary a pull request puts first on `PATH` replaces neither. `RIGOUR_API_KEY` is given to the review step only.
+
+A TypeScript project with a lockfile gets its install step after that, **with its scripts off**: `npm ci
+--ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, `yarn install --frozen-lockfile
+--ignore-scripts` (Yarn 1), or `yarn install --immutable --mode=skip-build` with `YARN_ENABLE_SCRIPTS=false` and
+`YARN_IGNORE_PATH=1` (Yarn 2 and later). A pull request's `postinstall` would otherwise run in the job that judges it,
+before the review: it could put a fake `rigour` on the path that prints PASS, and on a pull request from the same
+repository it would run with the job's token. Yarn 2 and later still load the plugins `.yarnrc.yml` lists, which are
+the repository's code: protect `.yarnrc.yml` and `.yarn/` with `CODEOWNERS` like the workflows.
+
+> **Warning: `--install-scripts`.** A project whose typed checks need what an install script generates (a Prisma
+> client, for instance) can turn scripts back on. The pull request's own scripts then run in the review job, before
+> the review, and can change what it reports: the generated file says so in a `# WARNING` line. Do not rely on that
+> review as a required check; generate what you need in a step that does not run the pull request's code instead.
 
 | File | Runs on | Permissions | What it does |
 | --- | --- | --- | --- |
-| `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned global install, `--independent` and the enforce step with `--enforce`, then `review-post`. |
-| `rigour-learn.yml` | `pull_request` closed, only when merged | `contents: read`, `pull-requests: read`, `checks: read` | Checks out the base branch (never the pull request's code), then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Keeps what it learned as the run's artifact. |
-| `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync. Keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache` on the default branch, which the learn workflow restores. |
+| `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off, `--independent` and the enforce step with `--enforce`, then `review-post`. |
+| `rigour-learn.yml` | each push to the default branch | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
+| `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
 Each has a concurrency group (a new push cancels the old review; learning runs are never cancelled half-way) and a
 timeout. None uses `pull_request_target`, and none checks out a fork's code with secrets: a fork's pull request gets
-no secrets and a read-only token, so its review runs the deterministic checks, and the team sync step is skipped for a
-fork's merge. Protect `.github/workflows/` with a `CODEOWNERS` entry ([why](#require-it-on-the-branch)).
+no secrets and a read-only token, so its review runs the deterministic checks. Protect `.github/workflows/` with a
+`CODEOWNERS` entry ([why](#require-it-on-the-branch)). Every action is pinned to a full commit SHA, with its release in
+a comment beside it.
+
+Learning runs only on the default branch, on the push a merge makes, never on a `pull_request` event: a pull request's
+cache scope is one its own workflow runs can write, and a `pull_request` run restores from it first. On the default
+branch the learn and nightly workflows share a cache only default-branch runs write, and the team database sync never
+runs in a pull request's context.
 
 `rigour doctor` and Studio's **Setup** page list each one: "Reviews pull requests", "Learns when a pull request
-merges" and "Sweeps outcomes nightly", with the file that does it, or `rigour setup --github` when one is missing. A
-file is recognised by the `# rigour:workflow <kind>` line the command writes first, or by what it runs.
+merges" and "Sweeps outcomes nightly", with the file that does it, or `rigour setup --github` when one is missing. The
+two learning workflows are optional: without them they read "Not set up (optional)", never a gap. A file is recognised
+by the `# rigour:workflow <kind>` line the command writes first, or by what it runs.
 
 **What to configure.** Nothing is required. Optional, in the repository's settings:
 
@@ -218,21 +243,28 @@ jobs:
       RIGOUR_MODEL: ''            # empty: the provider's default model; name one to control cost
       RIGOUR_API_BASE_URL: ''     # only for a gateway or self-hosted endpoint; built-in providers need none
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0  # the review diffs this branch against its base
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
-      # TypeScript projects: install dependencies so the typed checks can load tsconfig.json.
-      # Without them those checks cannot run and the verdict is ERROR. Remove for other projects.
-      - name: Install project dependencies
-        run: npm ci
-
+      # First, before anything the pull request controls runs, outside the checkout; later steps run this node
+      # on this install by absolute path, so nothing the pull request installs can replace either.
       - name: Install Rigour
-        run: npm install -g "@rigour-labs/cli@${RIGOUR_VERSION}"
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --global --prefix "${{ runner.temp }}/rigour" "@rigour-labs/cli@${RIGOUR_VERSION}"
+          cp "$(command -v node)" "${{ runner.temp }}/rigour/node"
+
+      # TypeScript projects: install dependencies so the typed checks can load tsconfig.json, with their scripts
+      # off (a pull request's postinstall must not run here). Without them those checks cannot run and the
+      # verdict is ERROR. Remove for other projects.
+      - name: Install project dependencies
+        run: npm ci --ignore-scripts
 
       - name: Review the change
         env:
@@ -246,11 +278,11 @@ jobs:
             [ -n "$RIGOUR_API_BASE_URL" ] && args+=(--api-base-url "$RIGOUR_API_BASE_URL")
           fi
           code=0
-          rigour "${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?
+          "${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/lib/node_modules/@rigour-labs/cli/dist/bin.js" "${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?
           echo "rigour review exited $code"
           # Print the verdict and why a review did not finish. A report without a status is a run
           # that did not start (bad rigour.yml, a git error): print it and stop.
-          node -e '
+          "${{ runner.temp }}/rigour/node" -e '
             const r = require(process.argv[1]);
             if (!r.status) { console.error(JSON.stringify(r)); process.exit(1); }
             console.log("Verdict: " + r.status);
@@ -261,7 +293,8 @@ jobs:
       - name: Post the review
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: rigour review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2
+        run: |
+          "${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/lib/node_modules/@rigour-labs/cli/dist/bin.js" review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2
 ```
 
 Notes on the workflow:
@@ -274,7 +307,7 @@ Notes on the workflow:
   workflow adds `--provider` only when the secret is set.
 - **Install Rigour as a devDependency instead, if you prefer.** Then `npm ci` installs the version your
   lockfile pins, it goes through your normal dependency review, and you run `npx rigour` in the two
-  steps instead of the global install. The enforcing check below should not do this
+  steps instead of the install above. The enforcing check below should not do this
   ([why](#make-it-a-required-check)).
 
 ### Optional: skip what was already reviewed
@@ -298,12 +331,21 @@ rigour review-import --if-present "$RUNNER_TEMP/rigour/review-state.json" # star
 
 The file holds the acks (with their notes) and the branch's last verdict with its open items, keyed by branch, head
 commit and tree. Import merges every ack this clone does not have: an ack is keyed by its function's content hash, so
-one whose code changed since never matches. It takes the verdict only on the same branch, at the same commit or one
-that commit is an ancestor of (a delta review builds on it), and never over a newer verdict the clone has; otherwise
-it says why it skipped it. In GitHub Actions carry it with `actions/cache`, keyed by branch and commit:
+one whose code changed since never matches, and one dated in the future is left out. It takes the verdict only on the
+same branch, with its commits named by full commit id (a ref such as `HEAD` or a short id is refused), each this
+branch's HEAD or an ancestor of it (a delta review builds on it), and never over a verdict the clone has on the same
+commit or a later one; otherwise it says why it skipped it. An imported verdict is dated when it was imported, never
+by the file.
+
+**A bundle is only as trustworthy as whoever can write the cache that carries it.** A pull request's cache scope is
+written by that pull request's own workflow runs, so a bundle restored there may be forged. Use it to save an agent's
+time, never to decide a check: an enforcing run (`--independent`) and every review in CI read neither acks nor a
+stored verdict, imported or not, and readiness shows the model review as "not verified (stored verdict not trusted in
+enforcing run)" (or "in CI"), never as passed. Do not restore it in an enforcing workflow. For a cloud agent's own
+runs, carry it with `actions/cache`, keyed by branch and commit:
 
 ```yaml
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/rigour
           key: rigour-review-state-${{ github.head_ref }}-${{ github.event.pull_request.head.sha }}
@@ -311,14 +353,14 @@ it says why it skipped it. In GitHub Actions carry it with `actions/cache`, keye
       - run: rigour review-import --if-present "$RUNNER_TEMP/rigour/review-state.json"
       # ... the agent's run ...
       - run: rigour review-export --bundle "$RUNNER_TEMP/rigour/review-state.json"
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/rigour
           key: rigour-review-state-${{ github.head_ref }}-${{ github.event.pull_request.head.sha }}
 ```
 
 It contains review notes and verdicts that quote code: keep it in your own cache or artifact, never somewhere
-public. An enforcing check (`--independent`) ignores acks, imported or not. The team database does not hold acks:
+public. The team database does not hold acks:
 the file covers the throwaway clone without a schema change.
 
 ### The composite action
@@ -369,16 +411,17 @@ With `--independent` the review trusts nothing the pull request wrote:
   from the pull request. They are off unless `review.reviewer.dismissals: true`; keep that off for an
   enforcing check.
 
-**2. Use the pinned global install.** Keep `npm install -g "@rigour-labs/cli@${RIGOUR_VERSION}"` and
-call `rigour`, not `npx rigour`: the pull request's own lockfile should not choose the binary that
-judges it.
+**2. Use the pinned install, first, by absolute path.** Keep the "Install Rigour" step before the project's
+install and call Rigour by its absolute path, not `rigour` or `npx rigour`: the pull request's own lockfile, its
+install scripts and its `PATH` should not choose the binary that judges it. Keep `--ignore-scripts` on the project's
+install.
 
 **3. Fail after posting.** Add this as the last step, so the pull request shows why it failed:
 
 ```yaml
       - name: Enforce the verdict
         run: |
-          status=$(node -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$RUNNER_TEMP/rigour-review.json")
+          status=$("${{ runner.temp }}/rigour/node" -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$RUNNER_TEMP/rigour-review.json")
           echo "Rigour review: $status"
           [ "$status" = "PASS" ]
 ```
@@ -412,7 +455,7 @@ reviewer sees a change to Rigour's own settings.
 | Risky-function review by the agent (`rigour review-task`, `rigour review-ack`) | Developer's machine | Shared with CI only through a committed `.rigour/reviewed.json`. |
 | Dismissing a finding (`rigour dismiss`) | Developer's machine | Shared through a committed `.rigour/dismissed.json`, which CI reads. |
 | Learning from past reviews (`rigour learn-reviews`) | Developer's machine, or CI with `rigour setup --github` | Reads GitHub with `GITHUB_TOKEN`, the account named in `review.github_account`, or the `gh` login; writes local files only. In CI the learn and nightly workflows keep them in `actions/cache` and sync with the team database. |
-| What happened after a merge (`rigour outcomes`) | Developer's machine, or CI with `rigour setup --github` | On merge and nightly in CI. |
+| What happened after a merge (`rigour outcomes`) | Developer's machine, or CI with `rigour setup --github` | On the default branch's push after a merge, and nightly, in CI. |
 | Branch review of the pull request (`rigour review --base`) | CI | Deterministic checks always. |
 | Model review with an API key (`--deep` with `RIGOUR_API_KEY`) | CI, or a machine with a key | Riskiest changed functions only. |
 | Posting comments (`rigour review-post`) | CI only | Needs the GitHub Actions environment. |

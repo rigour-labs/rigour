@@ -496,12 +496,15 @@ review:
 ```
 
 A point counts as the trusted bot's only when its login matches (case aside) and, when the entry names a `marker`,
-its text carries the marker. Name a marker whenever the login is shared: every workflow in a repository posts as
-`github-actions[bot]`, so without one any of them would count. A trusted bot's point is evidence like a person's
+its text carries the marker. Prefer your bot's own login (a GitHub App). A shared login is weak even with a marker:
+every workflow in a repository posts as `github-actions[bot]`, so anyone who can run one (a pull request's own
+workflow included) can write as your bot, marker and all. `rigour doctor`, `rigour setup --github` and
+`rigour learn-reviews` (once per run) warn when the list names one. A trusted bot's point is evidence like a person's
 point: its candidates are listed (`rigour learn-reviews --list`, Studio) and served where candidates are served
 (`gates.deep.review_lessons: all`), not hidden as a bot's. It never counts toward recurrence, so a person still
 decides every promotion (`--promote`). Reading the reviews again applies the list as it is then: a bot taken off it
-is a plain bot again on its points, nothing deleted. Empty by default: every bot is untrusted.
+is a plain bot again on its points, nothing deleted. Studio names its points "trusted bot", other bots' "bot". Empty
+by default: every bot is untrusted.
 
 **What happens after the merge never promotes on its own.** A later commit on the main branch that changes the lines a point named and says it fixed something, or a revert of the pull request, is recorded on the candidate (`rigour learn-reviews` records it as `lines`). Lessons an earlier version promoted on that alone are back to candidates, each with a `reclassified` record, listed first in Studio. The [outcome loop](OUTCOMES.md) goes further: It follows a point's lines
 through every later commit as the code moves (within three lines either side, inside the window); a

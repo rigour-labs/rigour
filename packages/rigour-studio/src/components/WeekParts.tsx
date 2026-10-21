@@ -90,7 +90,7 @@ export const RepeatsChart: React.FC<{ weeks: ProgressWeek[] }> = ({ weeks }) => 
     );
 };
 
-interface SetupCheck { id: string; name: string; state: 'working' | 'set up' | 'broken' | 'missing'; detail: string; fix?: string }
+interface SetupCheck { id: string; name: string; state: 'working' | 'set up' | 'broken' | 'missing' | 'optional'; detail: string; fix?: string }
 
 /** What setup found missing or broken, with the command that fixes each. */
 export const SetupGaps: React.FC<{ onSetup: () => void }> = ({ onSetup }) => {

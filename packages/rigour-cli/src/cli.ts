@@ -259,7 +259,8 @@ program
     .option('--check-run', 'With --github: post findings as a check run with annotations instead of inline comments')
     .option('--rigour-version <version>', 'With --github: the exact @rigour-labs/cli version to pin (default: the installed one)')
     .option('--force', 'With --github: replace a workflow file that is already there')
-    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; rigourVersion?: string; force?: boolean }) => {
+    .option('--install-scripts', "With --github: run the project's install scripts in the review job (off by default: a pull request's own script would run before the review and could change what it reports)")
+    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
         if (options.github) process.exit(await setupGithubCommand(process.cwd(), options));
         if (options.reportOnly && options.block) {
             console.error('Choose one: --report-only or --block.');

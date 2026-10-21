@@ -5,7 +5,7 @@ import { execFileSync } from 'child_process';
 import { applyStateMerge, cleanContextCache, deadCacheRows, judgesUnderProfile, loadSettings, resolveDeepOptions, getCachedModel, legacyStateNote, planStateMerge, reviewerAvailability, rigourUserDir, SidecarProvider } from '@rigour-labs/core';
 import { appliedProfile } from '@rigour-labs/core/profile';
 import { checkRepoSetup, type SetupState } from './repo-setup.js';
-import { blockOptIns, configMigrations } from './setup-migrations.js';
+import { blockOptIns, configMigrations, sharedBotWarnings } from './setup-migrations.js';
 import { pushGateLine, pushHookTarget, selfTestCommand, selfTestGitPushHook } from './hooks-git.js';
 import { pinnedCliCommand } from './hooks.js';
 import { semanticStatusLine } from './semantic.js';
@@ -153,20 +153,22 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     console.log('');
 }
 
-const MARK: Record<SetupState, string> = { working: chalk.green('✓'), 'set up': chalk.yellow('○'), broken: chalk.red('✘'), missing: chalk.yellow('○') };
+const MARK: Record<SetupState, string> = { working: chalk.green('✓'), 'set up': chalk.yellow('○'), broken: chalk.red('✘'), missing: chalk.yellow('○'), optional: chalk.dim('○') };
 
 /** This repository first: is each part of Rigour wired up, and did it fire this week. */
 export async function printRepoSetup(cwd: string): Promise<void> {
     console.log(chalk.bold('This repository'));
     for (const check of await checkRepoSetup(cwd)) {
         console.log(`  ${MARK[check.state]} ${check.name}: ${chalk.dim(check.detail)}`);
-        if (check.fix && check.state !== 'working') console.log(chalk.dim(`      fix: ${check.fix}`));
+        if (check.fix && check.state !== 'working') console.log(chalk.dim(`      ${check.state === 'optional' ? 'add' : 'fix'}: ${check.fix}`));
     }
     // Settings an older Rigour wrote that no longer mean what they say: loud, since nothing else reports them.
     for (const migration of configMigrations(cwd)) {
         console.log(`  ${chalk.red('✘')} ${chalk.red(migration.problem)}`);
         console.log(chalk.dim(`      fix: ${migration.automatic ? 'rigour setup --team' : 'edit rigour.yml'}`));
     }
+    // A trusted review bot anyone running a workflow can post as: its points stay candidates, so a warning, not a failure.
+    for (const warning of sharedBotWarnings(cwd)) console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow(warning)}`);
     // A team's committed choice: information, never a failure.
     for (const optIn of blockOptIns(cwd)) console.log(`  ${chalk.yellow('○')} ${chalk.dim(optIn)}`);
     console.log('');

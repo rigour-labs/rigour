@@ -16,7 +16,8 @@ import { checkoutRoots, eventsAcross } from './studio-checkouts.js';
 import { liveWindsurfHooks, rigourHooksIgnored, WINDSURF_HOOKS } from './windsurf-hooks.js';
 import { githubWorkflowChecks } from './github-workflow-checks.js';
 
-export type SetupState = 'working' | 'set up' | 'broken' | 'missing';
+/** `optional`: not set up, and nothing is missing for it (a workflow a team may add). */
+export type SetupState = 'working' | 'set up' | 'broken' | 'missing' | 'optional';
 
 export interface SetupCheck {
     id: string;

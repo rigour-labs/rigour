@@ -10,10 +10,13 @@ const parse = (w: GeneratedWorkflow) => yaml.parse(w.content);
 const of = (all: GeneratedWorkflow[], kind: WorkflowKind) => all.find(w => w.kind === kind)!;
 const steps = (doc: any) => Object.values<any>(doc.jobs).flatMap(job => job.steps);
 const runText = (doc: any) => steps(doc).map(s => s.run ?? '').join('\n');
+const step = (doc: any, name: string) => steps(doc).findIndex(s => String(s.name).startsWith(name));
+const RIGOUR_DIR = '${{ runner.temp }}/rigour';
+const CLI = `"${RIGOUR_DIR}/node" "${RIGOUR_DIR}/lib/node_modules/@rigour-labs/cli/dist/bin.js"`;
 
 describe('githubWorkflows', () => {
     const plain = githubWorkflows({ version: '7.1.0' });
-    const enforcing = githubWorkflows({ version: '7.1.0', enforce: true, checkRun: true, install: 'npm ci' });
+    const enforcing = githubWorkflows({ version: '7.1.0', enforce: true, checkRun: true, install: 'npm', defaultBranch: 'main' });
 
     it('writes three workflows that parse as YAML, at their paths, each marked on its first line', () => {
         for (const set of [plain, enforcing]) {
@@ -32,7 +35,7 @@ describe('githubWorkflows', () => {
             expect(Object.keys(doc.on)).not.toContain('pull_request_target');
             expect(w.content).not.toMatch(/pull_request_target:|npx|@latest/);
             expect(Object.values<any>(doc.jobs)[0].env.RIGOUR_VERSION).toBe('7.1.0');
-            expect(runText(doc)).toContain('npm install -g "@rigour-labs/cli@${RIGOUR_VERSION}"');
+            expect(runText(doc)).toContain('npm install --global --prefix "${{ runner.temp }}/rigour" "@rigour-labs/cli@${RIGOUR_VERSION}"');
             const checkout = steps(doc).find(s => String(s.uses).startsWith('actions/checkout@'));
             expect(checkout.with).toMatchObject({ 'fetch-depth': 0, 'persist-credentials': false });
         }
@@ -60,28 +63,101 @@ describe('githubWorkflows', () => {
         expect(runText(strict)).toContain('--json --independent)');
         expect(runText(strict)).toContain('--as check-run --blocking');
         expect(runText(strict)).toContain('[ "$status" = "PASS" ]');
-        expect(steps(strict).map(s => s.run)).toContain('npm ci');
+        expect(steps(strict).map(s => s.run)).toContain('npm ci --ignore-scripts');
     });
 
-    it('learns only from a merged pull request, from the base branch, and syncs only when the team database is set and the PR is not a fork', () => {
-        const learn = parse(of(plain, 'learn'));
-        expect(learn.on).toEqual({ pull_request: { types: ['closed'] } });
-        expect(learn.jobs.learn.if).toBe('github.event.pull_request.merged == true');
-        expect(steps(learn)[0].with.ref).toBe('${{ github.event.pull_request.base.ref }}');
-        expect(runText(learn)).toContain('rigour learn-reviews --pr "$PR_NUMBER"');
-        expect(runText(learn)).toContain('rigour outcomes --pr "$PR_NUMBER" --outcomes');
+    it('learns on a push to the default branch from the pull requests it merged, and syncs only when the team database is set', () => {
+        const learn = parse(of(enforcing, 'learn'));
+        expect(learn.on).toEqual({ push: { branches: ['main'] } });
+        expect(parse(of(plain, 'learn')).on).toEqual({ push: null }); // default branch unknown: the job's if still holds
+        expect(learn.jobs.learn.if).toBe('github.ref_name == github.event.repository.default_branch');
+        expect(steps(learn)[0].with.ref).toBeUndefined();
+        expect(runText(learn)).toContain('gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls"');
+        expect(runText(learn)).toContain(`${CLI} learn-reviews --pr "$pr"`);
+        expect(runText(learn)).toContain(`${CLI} outcomes --pr "$pr" --outcomes`);
         const sync = steps(learn).find(s => s.name === 'Sync with the team database');
-        expect(sync.if).toBe('github.event.pull_request.head.repo.full_name == github.repository');
+        expect(sync.if).toBeUndefined();
         expect(Object.keys(sync.env)).toEqual(['RIGOUR_TEAM_DATABASE_URL', 'RIGOUR_TEAM_DATABASE_URL_COMMAND', 'RIGOUR_ORGANIZATION_ID', 'RIGOUR_TEAM_ID', 'RIGOUR_ACTOR_ID', 'RIGOUR_TEAM_REPOSITORIES']);
-        expect(sync.run).toContain('rigour team sync');
+        expect(sync.run).toContain(`${CLI} team sync`);
         expect(sync.run).toMatch(/if \[ -z .*\]; then\n.*::notice::/);
+    });
+
+    it('shares its cache only on the default branch, where no pull request can write it, and keeps no dead artifact', () => {
+        for (const w of [...plain, ...enforcing]) expect(w.content).not.toMatch(/upload-artifact/);
+        for (const kind of ['learn', 'outcomes'] as const) {
+            const doc = parse(of(enforcing, kind));
+            expect(Object.keys(doc.on)).not.toContain('pull_request');
+            expect(Object.values<any>(doc.jobs)[0].if).toBe('github.ref_name == github.event.repository.default_branch');
+            const restore = steps(doc).find(s => String(s.uses).startsWith('actions/cache/restore@'));
+            expect(restore.with['restore-keys']).toBe('rigour-learning-');
+            expect(steps(doc).some(s => String(s.uses).startsWith('actions/cache/save@'))).toBe(true);
+        }
+        expect(of(enforcing, 'review').content).not.toMatch(/actions\/cache/);
     });
 
     it('sweeps nightly on a schedule and keeps what it learned for the learn workflow', () => {
         const nightly = parse(of(plain, 'outcomes'));
         expect(nightly.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* \*$/);
-        expect(runText(nightly)).toContain('rigour outcomes --last 50 --outcomes');
-        expect(steps(nightly).map(s => s.uses).filter(Boolean)).toEqual(expect.arrayContaining(['actions/cache/restore@v4', 'actions/cache/save@v4']));
+        expect(runText(nightly)).toContain(`${CLI} outcomes --last 50 --outcomes`);
+    });
+
+    it('installs Rigour before the project, outside the checkout, and runs it and node by absolute path', () => {
+        for (const set of [plain, enforcing]) {
+            for (const w of set) {
+                const doc = parse(w);
+                const install = steps(doc)[step(doc, 'Install Rigour')];
+                expect(install['working-directory']).toBe('${{ runner.temp }}');
+                expect(install.run).toContain(`cp "$(command -v node)" "${RIGOUR_DIR}/node"`);
+                for (const s of steps(doc).slice(step(doc, 'Install Rigour') + 1)) {
+                    // No bare `rigour` or `node` a pull request could put first on PATH.
+                    expect(String(s.run ?? '')).not.toMatch(/(^\s*|\$\(|[;|&]\s*)(rigour|node) /m);
+                }
+            }
+        }
+        const review = parse(of(enforcing, 'review'));
+        expect(step(review, 'Install Rigour')).toBeLessThan(step(review, 'Install project dependencies'));
+        expect(runText(review)).toContain(`${CLI} "\${args[@]}"`);
+        expect(runText(review)).toContain(`${CLI} review-post`);
+        expect(runText(review)).toMatch(new RegExp(`status=\\$\\("${RIGOUR_DIR.replace(/[$.{}]/g, '\\$&')}/node" -e`));
+    });
+
+    it('installs the project with its scripts off, each package manager its own way, unless the team opts in', () => {
+        const run = (install: any, installScripts = false) => {
+            const doc = parse(of(githubWorkflows({ version: '7.1.0', enforce: true, install, installScripts }), 'review'));
+            return steps(doc)[step(doc, 'Install project dependencies')];
+        };
+        expect(run('npm').run).toBe('npm ci --ignore-scripts');
+        expect(run('pnpm').run).toBe('corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile');
+        expect(run('yarn').run).toBe('corepack enable && yarn install --frozen-lockfile --ignore-scripts');
+        expect(run('yarn-berry')).toMatchObject({ run: 'corepack enable && yarn install --immutable --mode=skip-build', env: { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1' } });
+        expect(run('npm', true).run).toBe('npm ci');
+        const optedIn = of(githubWorkflows({ version: '7.1.0', enforce: true, install: 'npm', installScripts: true }), 'review').content;
+        expect(optedIn).toMatch(/^# WARNING: .*scripts/m);
+        expect(of(enforcing, 'review').content).not.toMatch(/WARNING/);
+    });
+
+    it('gives RIGOUR_API_KEY to the review step only, never the installs or the job', () => {
+        for (const w of [...plain, ...enforcing]) {
+            const doc = parse(w);
+            expect(JSON.stringify(Object.values<any>(doc.jobs)[0].env ?? {})).not.toContain('RIGOUR_API_KEY');
+            const holders = steps(doc).filter(s => JSON.stringify(s.env ?? {}).includes('secrets.RIGOUR_API_KEY')).map(s => s.name);
+            expect(holders).toEqual(w.kind === 'review' ? ['Review the change'] : []);
+        }
+    });
+
+    it('says in its header how the binary that judges is kept from the pull request', () => {
+        const head = of(enforcing, 'review').content.split('\n').filter(l => l.startsWith('#')).join('\n');
+        expect(head).toContain('Rigour is installed first, outside the checkout, and run by absolute path with the node it was installed with');
+        expect(head).toContain("The project's dependencies install with their scripts off");
+        expect(head).toContain('RIGOUR_API_KEY reaches the review step only');
+    });
+
+    it('pins every action to a full commit SHA, with the version it is', () => {
+        for (const w of [...plain, ...enforcing]) {
+            const uses = w.content.split('\n').filter(l => /\buses:/.test(l));
+            expect(uses.length).toBeGreaterThan(0);
+            for (const line of uses) expect(line).toMatch(/uses: actions\/[a-z/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+        }
     });
 
     it('passes actionlint when it is installed', () => {

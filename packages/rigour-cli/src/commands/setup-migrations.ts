@@ -6,7 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import yaml from 'yaml';
-import { TEMPLATES } from '@rigour-labs/core';
+import { sharedBotWarning, sharedTrustedBots, TEMPLATES } from '@rigour-labs/core';
 
 /** The edit hook older `rigour hooks init` wrote: it passes a variable the agent never sets, so no edit is checked. */
 export function isOldEditHook(config: string): boolean {
@@ -56,6 +56,13 @@ export function blockOptIns(cwd: string): string[] {
     const doc = readConfig(cwd);
     if (doc?.getIn(['gates', 'deprecated_apis', 'block_security_deprecated']) !== true) return [];
     return ['deprecated_apis: blocks proven deprecated security APIs (set in rigour.yml; remove the line to make it a note)'];
+}
+
+/** A warning for each review.trusted_bots login every workflow posts as (core review-learning/shared-bots.ts). */
+export function sharedBotWarnings(cwd: string): string[] {
+    const bots: unknown = readConfig(cwd)?.toJS()?.review?.trusted_bots;
+    const logins = Array.isArray(bots) ? bots.filter((b): b is { login: string } => typeof b?.login === 'string') : [];
+    return sharedTrustedBots(logins).map(sharedBotWarning);
 }
 
 /** Applies the automatic migrations to rigour.yml, keeping its comments and order; returns what it changed. */

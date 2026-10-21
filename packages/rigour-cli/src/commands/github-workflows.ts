@@ -1,13 +1,21 @@
 /**
  * The three GitHub Actions workflows `rigour setup --github` writes (docs/CI.md): the review on each pull request,
- * learning when one merges, and a nightly outcomes sweep. Everything runs on the team's own runners (ADR 002).
+ * learning when one merges, and a nightly outcomes sweep (github-workflow-learning.ts). Everything runs on the team's
+ * own runners (ADR 002).
  *
- * Each workflow: the CLI pinned to one exact version and installed globally (the pull request's lockfile never picks
- * the binary that judges it), the fewest permissions it needs, a concurrency group, and fork safety: a plain
- * `pull_request` trigger (never `pull_request_target`), so a fork's pull request gets no secrets and a read-only token.
+ * Each workflow: the CLI pinned to one exact version, installed before anything the pull request controls runs and
+ * called by absolute path (github-workflow-steps.ts), the fewest permissions it needs, a concurrency group, and fork
+ * safety: a plain `pull_request` trigger (never `pull_request_target`), so a fork's pull request gets no secrets and a
+ * read-only token. The project's dependencies install with their lifecycle scripts off: a pull request's postinstall
+ * would otherwise run in the job that judges it, before the review and with its token. A project that needs them
+ * opts in (`installScripts`), and the generated file says what that costs.
  */
+import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
+import { RIGOUR_CLI, RIGOUR_NODE, installRigour, setupSteps } from './github-workflow-steps.js';
 
 export type WorkflowKind = 'review' | 'learn' | 'outcomes';
+/** The project's package manager, as its lockfile says (`yarn-berry`: a yarn.lock with `__metadata`). */
+export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'yarn-berry';
 
 export interface WorkflowOptions {
     /** The exact @rigour-labs/cli version every workflow installs. */
@@ -17,7 +25,11 @@ export interface WorkflowOptions {
     /** Post findings as a check run with annotations instead of inline comments; the summary comment stays. */
     checkRun?: boolean;
     /** The project's dependency install, run before the review so typed checks can load (none: no step). */
-    install?: string;
+    install?: PackageManager;
+    /** Run the project's install scripts too (off by default): the pull request's own code then runs in the review job. */
+    installScripts?: boolean;
+    /** The repository's default branch, for the learn workflow's push filter (its job checks it either way). */
+    defaultBranch?: string;
 }
 
 export interface GeneratedWorkflow { kind: WorkflowKind; path: string; content: string }
@@ -32,49 +44,55 @@ const WORKFLOW_PATHS: Record<WorkflowKind, string> = {
 export const WORKFLOW_MARKER = (kind: WorkflowKind) => `# rigour:workflow ${kind}`;
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const CHECKOUT = 'actions/checkout@v4';
-const SETUP_NODE = 'actions/setup-node@v4';
-const CACHE_PATHS = ['.rigour/review-lessons.json', '.rigour/outcomes.json'];
+const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+
+/** Each package manager's frozen install, with its scripts off (`safe`) and on; `env` turns off what flags cannot. */
+const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Record<string, string> }> = {
+    npm: { safe: 'npm ci --ignore-scripts', scripts: 'npm ci' },
+    pnpm: { safe: 'corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile', scripts: 'corepack enable && pnpm install --frozen-lockfile' },
+    yarn: { safe: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', scripts: 'corepack enable && yarn install --frozen-lockfile' },
+    // Berry: no build scripts, and never the repository's own yarn release (yarnPath). Plugins in .yarnrc.yml still load.
+    'yarn-berry': { safe: 'corepack enable && yarn install --immutable --mode=skip-build', scripts: 'corepack enable && yarn install --immutable', env: { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1' } },
+};
 
 export function githubWorkflows(options: WorkflowOptions): GeneratedWorkflow[] {
     if (!EXACT_VERSION.test(options.version)) throw new Error(`"${options.version}" is not an exact version (X.Y.Z): pin the release you tested, never latest`);
+    const branch = options.defaultBranch && BRANCH_NAME.test(options.defaultBranch) ? options.defaultBranch : undefined;
     return [
         { kind: 'review', path: WORKFLOW_PATHS.review, content: reviewWorkflow(options) },
-        { kind: 'learn', path: WORKFLOW_PATHS.learn, content: learnWorkflow(options.version) },
-        { kind: 'outcomes', path: WORKFLOW_PATHS.outcomes, content: outcomesWorkflow(options.version) },
+        { kind: 'learn', path: WORKFLOW_PATHS.learn, content: learnWorkflow(options.version, about => header('learn', options.version, about), branch) },
+        { kind: 'outcomes', path: WORKFLOW_PATHS.outcomes, content: outcomesWorkflow(options.version, about => header('outcomes', options.version, about)) },
     ];
 }
 
 function header(kind: WorkflowKind, version: string, about: string[]): string[] {
-    return [WORKFLOW_MARKER(kind), `# Written by \`rigour setup --github\` for @rigour-labs/cli ${version} (docs/CI.md).`, ...about.map(line => `# ${line}`)];
-}
-
-/** Checkout and Node. `ref` checks out that ref instead of the event's. */
-function setupSteps(ref?: string): string[] {
     return [
-        `      - uses: ${CHECKOUT}`,
-        '        with:',
-        ...(ref ? [`          ref: ${ref}`] : []),
-        '          fetch-depth: 0 # the review and the learning read history',
-        '          persist-credentials: false',
-        `      - uses: ${SETUP_NODE}`,
-        '        with:',
-        '          node-version: 22',
+        WORKFLOW_MARKER(kind),
+        `# Written by \`rigour setup --github\` for @rigour-labs/cli ${version} (docs/CI.md).`,
+        ...about.map(line => `# ${line}`),
+        '# Rigour is installed first, outside the checkout, and run by absolute path with the node it was installed with.',
     ];
 }
 
-const INSTALL_RIGOUR = [
-    '      - name: Install Rigour',
-    '        run: npm install -g "@rigour-labs/cli@${RIGOUR_VERSION}"',
-];
+function reviewAbout(o: WorkflowOptions): string[] {
+    return [
+        'Reviews each pull request and posts what it finds. A fork\'s pull request gets no secrets and a read-only token:',
+        'the deterministic checks still run and the job summary still says why. Never switch to pull_request_target.',
+        'RIGOUR_API_KEY reaches the review step only.',
+        ...(o.install && !o.installScripts ? ["The project's dependencies install with their scripts off: a pull request's install script never runs here."] : []),
+        ...(o.install === 'yarn-berry' ? ['Yarn still loads the plugins .yarnrc.yml lists: protect .yarnrc.yml and .yarn/ like this workflow.'] : []),
+        ...(o.enforce ? ['Enforcing: protect .github/workflows/ with CODEOWNERS (docs/CI.md, "Require it on the branch").'] : []),
+    ];
+}
 
 function reviewWorkflow(o: WorkflowOptions): string {
+    const warning = o.install && o.installScripts
+        ? ["# WARNING: the project's install scripts run (--install-scripts). A pull request's own script then runs in this job,",
+            '# before the review, and can change what it reports: do not rely on this review as a required check.']
+        : [];
     return [
-        ...header('review', o.version, [
-            'Reviews each pull request and posts what it finds. A fork\'s pull request gets no secrets and a read-only token:',
-            'the deterministic checks still run and the job summary still says why. Never switch to pull_request_target.',
-            ...(o.enforce ? ['Enforcing: protect .github/workflows/ with CODEOWNERS (docs/CI.md, "Require it on the branch").'] : []),
-        ]),
+        ...header('review', o.version, reviewAbout(o)),
+        ...warning,
         'name: Rigour review',
         'on:',
         '  pull_request:',
@@ -98,13 +116,23 @@ function reviewWorkflow(o: WorkflowOptions): string {
         "      RIGOUR_MODEL: '' # empty: the provider's default model; name one to control cost",
         '    steps:',
         ...setupSteps(),
-        ...(o.install ? ['      - name: Install project dependencies # typed checks load tsconfig.json', `        run: ${o.install}`] : []),
-        ...INSTALL_RIGOUR,
+        ...installRigour(),
+        ...(o.install ? projectInstall(o.install, !!o.installScripts) : []),
         ...reviewStep(!!o.enforce),
         ...postStep(o),
         ...(o.enforce ? enforceStep() : []),
         '',
     ].join('\n');
+}
+
+function projectInstall(manager: PackageManager, scripts: boolean): string[] {
+    const install = INSTALLS[manager];
+    const env = !scripts && install.env ? ['        env:', ...Object.entries(install.env).map(([k, v]) => `          ${k}: '${v}'`)] : [];
+    return [
+        `      - name: Install project dependencies # typed checks load tsconfig.json${scripts ? '' : '; scripts off'}`,
+        ...env,
+        `        run: ${scripts ? install.scripts : install.safe}`,
+    ];
 }
 
 function reviewStep(enforce: boolean): string[] {
@@ -120,9 +148,9 @@ function reviewStep(enforce: boolean): string[] {
         '            [ -n "$RIGOUR_MODEL" ] && args+=(--model-name "$RIGOUR_MODEL")',
         '          fi',
         '          code=0',
-        '          rigour "${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?',
+        `          ${RIGOUR_CLI} "\${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?`,
         '          echo "rigour review exited $code"',
-        '          node -e \'const r = require(process.argv[1]); if (!r.status) { console.error(JSON.stringify(r)); process.exit(1); } console.log("Verdict: " + r.status);\' "$RUNNER_TEMP/rigour-review.json"',
+        `          ${RIGOUR_NODE} -e 'const r = require(process.argv[1]); if (!r.status) { console.error(JSON.stringify(r)); process.exit(1); } console.log("Verdict: " + r.status);' "$RUNNER_TEMP/rigour-review.json"`,
     ];
 }
 
@@ -132,7 +160,8 @@ function postStep(o: WorkflowOptions): string[] {
         '      - name: Post the review',
         '        env:',
         '          GITHUB_TOKEN: ${{ github.token }}',
-        `        run: rigour review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2${as}`,
+        '        run: |',
+        `          ${RIGOUR_CLI} review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2${as}`,
     ];
 }
 
@@ -140,144 +169,8 @@ function enforceStep(): string[] {
     return [
         '      - name: Enforce the verdict # after posting, so the pull request shows why',
         '        run: |',
-        '          status=$(node -e "process.stdout.write(String(require(process.argv[1]).status || \'ERROR\'))" "$RUNNER_TEMP/rigour-review.json")',
+        `          status=$(${RIGOUR_NODE} -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$RUNNER_TEMP/rigour-review.json")`,
         '          echo "Rigour review: $status"',
         '          [ "$status" = "PASS" ]',
     ];
-}
-
-/** The team database, as the bot's own `member` login: skipped, saying so, when it is not configured. */
-function teamSyncStep(condition?: string): string[] {
-    return [
-        '      - name: Sync with the team database',
-        ...(condition ? [`        if: ${condition}`] : []),
-        '        env:',
-        '          RIGOUR_TEAM_DATABASE_URL: ${{ secrets.RIGOUR_TEAM_DATABASE_URL }}',
-        '          RIGOUR_TEAM_DATABASE_URL_COMMAND: ${{ vars.RIGOUR_TEAM_DATABASE_URL_COMMAND }}',
-        '          RIGOUR_ORGANIZATION_ID: ${{ vars.RIGOUR_ORGANIZATION_ID }}',
-        '          RIGOUR_TEAM_ID: ${{ vars.RIGOUR_TEAM_ID }}',
-        '          RIGOUR_ACTOR_ID: ${{ vars.RIGOUR_ACTOR_ID }}',
-        '          RIGOUR_TEAM_REPOSITORIES: ${{ vars.RIGOUR_TEAM_REPOSITORIES }}',
-        '        run: |',
-        '          if [ -z "$RIGOUR_TEAM_DATABASE_URL$RIGOUR_TEAM_DATABASE_URL_COMMAND" ]; then',
-        '            echo "::notice::No team database configured (docs/CI.md, Set up with rigour setup --github): nothing synced."',
-        '            exit 0',
-        '          fi',
-        '          rigour team sync',
-    ];
-}
-
-function cachePaths(): string[] {
-    return ['          path: |', ...CACHE_PATHS.map(p => `            ${p}`)];
-}
-
-function restoreLearning(): string[] {
-    return [
-        '      - name: Restore what Rigour learned before',
-        '        uses: actions/cache/restore@v4',
-        '        with:',
-        ...cachePaths(),
-        '          key: rigour-learning-${{ github.run_id }}',
-        '          restore-keys: rigour-learning-',
-    ];
-}
-
-function learnEnv(version: string): string[] {
-    return [
-        '    env:',
-        `      RIGOUR_VERSION: '${version}' # PIN: change it on purpose`,
-        '      GH_TOKEN: ${{ github.token }} # read pull requests, their reviews and check runs',
-    ];
-}
-
-function learnWorkflow(version: string): string {
-    return [
-        ...header('learn', version, [
-            'When a pull request merges: learn from its reviews (rigour learn-reviews --pr N) and record what happened',
-            'after it (rigour outcomes --pr N), then sync with the team database when one is configured.',
-            'It checks out the base branch, never the pull request\'s code, and a fork\'s merge gets no secrets.',
-        ]),
-        'name: Rigour learn',
-        'on:',
-        '  pull_request:',
-        '    types: [closed]',
-        '',
-        'permissions:',
-        '  contents: read # the base branch and its history',
-        "  pull-requests: read # the pull request's reviews and comments",
-        '  checks: read # CI on the merge commit (outcomes)',
-        '',
-        'concurrency:',
-        '  group: rigour-learn-${{ github.event.pull_request.number }}',
-        '  cancel-in-progress: false',
-        '',
-        'jobs:',
-        '  learn:',
-        '    if: github.event.pull_request.merged == true',
-        '    runs-on: ubuntu-latest',
-        '    timeout-minutes: 20',
-        ...learnEnv(version),
-        '      PR_NUMBER: ${{ github.event.pull_request.number }}',
-        '    steps:',
-        ...setupSteps('${{ github.event.pull_request.base.ref }}'),
-        ...restoreLearning(),
-        ...INSTALL_RIGOUR,
-        '      - name: Learn from the review and what happened after',
-        '        run: |',
-        '          rigour learn-reviews --pr "$PR_NUMBER"',
-        '          rigour outcomes --pr "$PR_NUMBER" --outcomes',
-        ...teamSyncStep('github.event.pull_request.head.repo.full_name == github.repository'),
-        '      - name: Keep what this run learned',
-        '        uses: actions/upload-artifact@v4',
-        '        with:',
-        '          name: rigour-learning-pr-${{ github.event.pull_request.number }}',
-        ...cachePaths(),
-        '          if-no-files-found: ignore',
-        '          retention-days: 30',
-        '',
-    ].join('\n');
-}
-
-function outcomesWorkflow(version: string): string {
-    return [
-        ...header('outcomes', version, [
-            'Nightly: what happened after recent pull requests merged (rigour outcomes), and their reviews learned again.',
-            'It runs on the default branch, so what it keeps (actions/cache) is what the learn workflow restores.',
-        ]),
-        'name: Rigour outcomes',
-        'on:',
-        '  schedule:',
-        "    - cron: '17 3 * * *'",
-        '  workflow_dispatch:',
-        '',
-        'permissions:',
-        '  contents: read # the default branch and its history',
-        '  pull-requests: read # merged pull requests and their reviews',
-        '  checks: read # CI on each merge commit',
-        '',
-        'concurrency:',
-        '  group: rigour-outcomes',
-        '  cancel-in-progress: false',
-        '',
-        'jobs:',
-        '  sweep:',
-        '    runs-on: ubuntu-latest',
-        '    timeout-minutes: 30',
-        ...learnEnv(version),
-        '    steps:',
-        ...setupSteps(),
-        ...restoreLearning(),
-        ...INSTALL_RIGOUR,
-        '      - name: Sweep outcomes and reviews',
-        '        run: |',
-        '          rigour learn-reviews --limit 50',
-        '          rigour outcomes --last 50 --outcomes',
-        ...teamSyncStep(),
-        '      - name: Keep what was learned for the next run',
-        '        uses: actions/cache/save@v4',
-        '        with:',
-        ...cachePaths(),
-        '          key: rigour-learning-${{ github.run_id }}',
-        '',
-    ].join('\n');
 }

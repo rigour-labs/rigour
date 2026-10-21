@@ -53,7 +53,7 @@ function runner(calls: string[][]): Run {
 describe('rigour setup --github', () => {
     it('writes the three workflows, keeps one already there unless --force, and doctor sees all three', async () => {
         const ids = async () => (await checkRepoSetup(cwd, now, [])).filter(c => c.id.startsWith('pr')).map(c => [c.id, c.state]);
-        expect(await ids()).toEqual([['pr', 'missing'], ['pr-learn', 'missing'], ['pr-outcomes', 'missing']]);
+        expect(await ids()).toEqual([['pr', 'missing'], ['pr-learn', 'optional'], ['pr-outcomes', 'optional']]);
         fs.mkdirSync(path.join(cwd, '.github/workflows'), { recursive: true });
         fs.writeFileSync(path.join(cwd, '.github/workflows/rigour-review.yml'), '# the team edited this\n');
         expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' })).toBe(0);
@@ -62,6 +62,12 @@ describe('rigour setup --github', () => {
         expect(await ids()).toEqual([['pr', 'missing'], ['pr-learn', 'set up'], ['pr-outcomes', 'set up']]);
         expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', force: true })).toBe(0);
         expect(await ids()).toEqual([['pr', 'set up'], ['pr-learn', 'set up'], ['pr-outcomes', 'set up']]);
+    });
+
+    it('warns when review.trusted_bots names a login every workflow posts as', async () => {
+        fs.writeFileSync(path.join(cwd, 'rigour.yml'), 'version: 1\nreview:\n  trusted_bots:\n    - login: github-actions[bot]\n');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' })).toBe(0);
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toContain('review.trusted_bots lists github-actions[bot]');
     });
 
     it('refuses a version that is not exact', async () => {
@@ -80,6 +86,31 @@ describe('rigour setup --github', () => {
         expect(calls).toHaveLength(1);
         expect(calls[0].slice(0, 5)).toEqual(['pr', 'create', '--base', 'main', '--head']);
         expect(git(cwd, 'worktree', 'list').split('\n')).toHaveLength(1); // the temporary worktree is gone
+    });
+
+    it('--open-pr takes the install from the default branch, not the working tree', async () => {
+        fs.writeFileSync(path.join(cwd, 'tsconfig.json'), '{}\n');
+        fs.writeFileSync(path.join(cwd, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+        git(cwd, 'add', '.');
+        git(cwd, 'commit', '-q', '-m', 'pnpm');
+        git(cwd, 'push', '-q', 'origin', 'main');
+        fs.writeFileSync(path.join(cwd, 'package-lock.json'), '{}\n'); // only here, not on main
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', openPr: true }, runner([]))).toBe(0);
+        const review = git(remote, 'show', `${PR_BRANCH}:.github/workflows/rigour-review.yml`);
+        expect(review).toContain('pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile');
+        expect(review).not.toContain('npm ci');
+        expect(git(remote, 'show', `${PR_BRANCH}:.github/workflows/rigour-learn.yml`)).toContain('branches: [main]');
+    });
+
+    it('installs with scripts off by default; --install-scripts turns them on and says what that costs', async () => {
+        fs.writeFileSync(path.join(cwd, 'tsconfig.json'), '{}\n');
+        fs.writeFileSync(path.join(cwd, 'yarn.lock'), '__metadata:\n  version: 8\n');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', enforce: true })).toBe(0);
+        const file = path.join(cwd, '.github/workflows/rigour-review.yml');
+        expect(fs.readFileSync(file, 'utf8')).toContain('yarn install --immutable --mode=skip-build');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', enforce: true, installScripts: true, force: true })).toBe(0);
+        expect(fs.readFileSync(file, 'utf8')).toMatch(/^# WARNING: the project's install scripts run/m);
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(/install scripts run/);
     });
 
     it('--open-pr says why it failed and removes the branch it made when the push is refused', async () => {
