@@ -104,8 +104,24 @@ async function createRun(api: GitHub, target: PostTarget, run: { externalId: str
         if (!added.ok) break;
         annotated += batch.length;
     }
-    const done = await api.call('PATCH', `/check-runs/${id}`, { status: 'completed', conclusion: run.conclusion, output: run.out });
-    if (!done.ok) return { name: CHECK_RUN_NAME, id, created: true, annotated, error: refused('completing the check run', done.status) };
+    const error = await complete(api, id, run.conclusion, run.out);
     // A batch GitHub refused is not hidden: the summary counts what is not annotated.
-    return { name: CHECK_RUN_NAME, id, created: true, annotated };
+    return error ? { name: CHECK_RUN_NAME, id, created: true, annotated, error } : { name: CHECK_RUN_NAME, id, created: true, annotated };
+}
+
+/**
+ * Completes the run as asked, retrying once. Past that, it is completed neutral saying the result could not be posted,
+ * so it never sits in progress looking like a review still running; the error says which happened.
+ */
+async function complete(api: GitHub, id: number, conclusion: string, out: { title: string; summary: string }): Promise<string | undefined> {
+    let done = await api.call('PATCH', `/check-runs/${id}`, { status: 'completed', conclusion, output: out });
+    if (done.ok) return undefined;
+    done = await api.call('PATCH', `/check-runs/${id}`, { status: 'completed', conclusion, output: out });
+    if (done.ok) return undefined;
+    const why = refused('completing the check run', done.status);
+    const fallback = await api.call('PATCH', `/check-runs/${id}`, {
+        status: 'completed', conclusion: 'neutral',
+        output: { title: 'The review result could not be posted', summary: `Rigour's result could not be posted to this check run (${why}). The job log and its summary have the review.` },
+    });
+    return fallback.ok ? `${why}; the run was concluded neutral, saying so` : `${why}; the run is left in progress (HTTP ${fallback.status} concluding it neutral)`;
 }

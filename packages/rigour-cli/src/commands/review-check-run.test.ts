@@ -12,7 +12,8 @@ function finding(i: number, over: Partial<ReportFinding> = {}): ReportFinding {
 }
 
 /** A GitHub that keeps check runs per commit (annotations appended, as GitHub does) and the pull request's comments. */
-function fakeChecks(options: { refuse?: number } = {}) {
+function fakeChecks(options: { refuse?: number; failCompletes?: number } = {}) {
+    let failCompletes = options.failCompletes ?? 0;
     const runs: Array<{ id: number; head_sha: string; name: string; external_id: string; status: string; conclusion?: string; annotations: any[]; output?: any; app: { slug: string } }> = [];
     const issue: any[] = [];
     const calls: Array<{ method: string; path: string; body?: any }> = [];
@@ -34,6 +35,10 @@ function fakeChecks(options: { refuse?: number } = {}) {
             return reply(201, { id: run.id });
         }
         const run = method === 'PATCH' && runs.find(r => path === `/check-runs/${r.id}`);
+        if (run && body.status === 'completed' && failCompletes > 0) {
+            failCompletes--;
+            return reply(502);
+        }
         if (run) {
             expect(body.output.annotations?.length ?? 0).toBeLessThanOrEqual(50);
             run.annotations.push(...(body.output.annotations ?? []));
@@ -107,6 +112,26 @@ describe('postCheckRun', () => {
         const result = await postCheckRun(many, target, gh.fetchImpl);
         expect(result).toMatchObject({ created: false, annotated: 0 });
         expect(result.error).toMatch(/listing check runs: HTTP 403: the token needs `checks: write`/);
+    });
+
+    it('retries completing the run once when GitHub refuses, and then concludes it as asked', async () => {
+        const gh = fakeChecks({ failCompletes: 1 });
+        const result = await postCheckRun({ status: 'FAIL', failures: [finding(1)] }, target, gh.fetchImpl, { blocking: true });
+        expect(result.error).toBeUndefined();
+        expect(gh.runs[0]).toMatchObject({ status: 'completed', conclusion: 'failure' });
+    });
+
+    it('never leaves the run in progress: past the retry it completes neutral, saying the result could not be posted', async () => {
+        const gh = fakeChecks({ failCompletes: 2 });
+        const result = await postCheckRun({ status: 'FAIL', failures: [finding(1)] }, target, gh.fetchImpl, { blocking: true });
+        expect(gh.runs[0]).toMatchObject({ status: 'completed', conclusion: 'neutral' });
+        expect(gh.runs[0].output.title).toBe('The review result could not be posted');
+        expect(gh.runs[0].output.summary).toMatch(/could not be posted.*HTTP 502/s);
+        expect(result.error).toMatch(/completing the check run: HTTP 502.*concluded neutral/);
+        const stuck = fakeChecks({ failCompletes: 3 });
+        const left = await postCheckRun({ status: 'FAIL', failures: [finding(1)] }, target, stuck.fetchImpl);
+        expect(stuck.runs[0].status).toBe('in_progress');
+        expect(left.error).toMatch(/left in progress/);
     });
 
     it('keeps the summary comment, saying the findings are on the check run, with no inline comment', async () => {
