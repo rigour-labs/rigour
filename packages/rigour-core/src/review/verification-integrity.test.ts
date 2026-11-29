@@ -77,6 +77,7 @@ it('reads Git-quoted test paths, aliased declarations and a directory-scoped rev
     put(file, code); save(); put(file, code.replace("check('refund'", "check.skip('refund'"));
     const result = await reviewChange({ cwd: repo, files: ['./spec'], config: ConfigSchema.parse({}) });
     expect(result.testChanges?.changes).toMatchObject([{ change: 'skipped', after: { file, line: 2 } }]);
+    expect(compareTestDefinitions(repo, diffFromGit(repo), undefined, ['spec/**'])).toBeUndefined();
 });
 
 it('compares CommonJS test aliases without a final newline and rejects truncated patches', () => {

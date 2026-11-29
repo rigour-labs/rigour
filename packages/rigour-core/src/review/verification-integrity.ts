@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import micromatch from 'micromatch';
+import { FileScanner } from '../utils/scanner.js';
 import { isGeneratedSource } from './generated-files.js';
 import { spawnSync } from 'child_process';
 import { candidateText, diffPath } from './verification-diff.js';
@@ -75,7 +75,7 @@ function matchesBlob(text: string, oid: string): boolean {
     return ['sha1', 'sha256'].some(algorithm => createHash(algorithm).update(header).update(text).digest('hex').startsWith(oid));
 }
 
-export function compareTestDefinitions(cwd: string, diff: string, files?: string[]): TestComparison | undefined {
+export function compareTestDefinitions(cwd: string, diff: string, files?: string[], ignore?: string[]): TestComparison | undefined {
     const before: Definition[] = [], after: Definition[] = [];
     const incomplete = new Set<string>();
     const reasons = new Map<string, string>();
@@ -84,11 +84,12 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
         const meta = section.split(/^@@ /m, 1)[0];
         const oldFile = diffPath(/^--- (.+)$/m.exec(meta)?.[1] ?? '', 'a/') || diffPath(/^rename from (.+)$/m.exec(meta)?.[1] ?? '', '');
         const newFile = diffPath(/^\+\+\+ (.+)$/m.exec(meta)?.[1] ?? '', 'b/') || diffPath(/^rename to (.+)$/m.exec(meta)?.[1] ?? '', '');
-        if (files?.length && ![oldFile, newFile].some(f => micromatch.isMatch(f, files, { dot: true }))) continue;
         if (!supported(oldFile) && !supported(newFile)) continue;
-        const file = newFile || oldFile;
+        const eligible = FileScanner.filterPaths([oldFile, newFile].filter(supported), { patterns: files ?? ['**/*'], ignore });
+        if (!eligible.length) continue;
+        const file = eligible.includes(newFile) ? newFile : oldFile;
         // A pure rename between test paths preserves every definition.
-        if (!section.includes('\n@@ ') && supported(oldFile) && supported(newFile) && /^similarity index 100%$/m.test(meta)) {
+        if (!section.includes('\n@@ ') && eligible.includes(oldFile) && eligible.includes(newFile) && /^similarity index 100%$/m.test(meta)) {
             comparedFiles.add(file);
             continue;
         }
@@ -103,7 +104,7 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
         const candidate = candidateText(base, section);
         if (candidate === undefined || (newFile ? !matchesBlob(candidate, index[2]) : candidate !== '')) { reasons.set(file, 'patch does not match its base'); continue; }
         for (const [file, source, list] of [[oldFile, base, before], [newFile, candidate, after]] as const) {
-            if (!supported(file) || isGeneratedSource(file, source)) continue;
+            if (!eligible.includes(file) || isGeneratedSource(file, source)) continue;
             comparedFiles.add(file);
             const parsed = testDefinitions(file, source);
             for (const definition of parsed.definitions) list.push(definition);
