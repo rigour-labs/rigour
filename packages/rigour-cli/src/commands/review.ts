@@ -20,7 +20,7 @@ import { appendTaskEvent, learningUsage, readiness, readinessJson, storedReviewe
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
-import { testChangeLines } from './review-test-changes.js';
+import { testChangeLines, testChangeSummary } from './review-test-changes.js';
 import { reviewRevision, whatWasChecked, type Checked } from './review-checked.js';
 import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } from './review-reviewer.js';
 import { printHuman, type HumanContext } from './review-human.js';
@@ -103,7 +103,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted && config.gates.verification_integrity?.enabled) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };
             appendTaskEvent(cwd, { kind: 'test-comparison', head: checked.head_sha, base: checked.base_sha,
-                lines: testChangeLines(result.testChanges), independent: !!trustedRef });
+                summary: testChangeSummary(result.testChanges), lines: testChangeLines(result.testChanges), independent: !!trustedRef });
         }
         // A branch review that did not ask for the reviewer reads the verdict the push already stored for this commit, if any.
         const stored = reviewer ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);

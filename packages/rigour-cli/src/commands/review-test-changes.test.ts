@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { summaryBody } from './review-post.js';
-import { testChangeLines, recordedTestChanges } from './review-test-changes.js';
+import { testChangeLines, testChangeSummary, recordedTestChanges } from './review-test-changes.js';
 import { eventsOfPr } from './studio-pulls-rounds.js';
 import type { ThreadEvent } from '@rigour-labs/core';
 
@@ -10,6 +10,7 @@ it('posts base-side evidence in the summary and preserves partial coverage', () 
     expect(text).toContain('base a.test.ts:8');
     expect(text).toContain('Incomplete comparison');
     expect(testChangeLines(undefined)).toEqual([]);
+    expect(testChangeSummary(tests)).toBe('1 unmatched · Incomplete comparison');
 });
 
 it('associates a deterministic comparison without requiring a model round and isolates reused branches', () => {

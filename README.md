@@ -8,7 +8,7 @@ With Rigour, a maintainer can save the decision: “Only retry jobs between the 
 
 ## Try it on a branch you’re reviewing
 
-From a Git repository with Node.js 22.13 or later, run:
+With Node.js 22.13 or later, run this in your Git repository.
 
 ```bash
 npx @rigour-labs/cli review --base origin/main
@@ -22,7 +22,7 @@ Use the branch you plan to merge into in place of `origin/main`. Rigour compares
 | --- | --- |
 | **Starting a task** | Ask for a brief on the files you’ll change. It brings together your repository’s written rules and relevant lessons from earlier reviews, with a source for each. [Briefing](docs/BRIEF.md) |
 | **Before a push** | Catch problems while you still have the change open. For example, Rigour can flag an import that doesn’t exist, then run your configured type check and related tests. The same Git hook works when a person, Claude Code, Cursor, or Codex pushes. [During development](docs/DEVELOPMENT.md) |
-| **Reviewing a pull request** | See findings on the change in GitHub. If a test that used to check a behavior was skipped or its definition disappeared, the advisory shows the declaration so you can decide whether the change was intentional. [Pull requests and CI](docs/CI.md) |
+| **Reviewing a pull request** | See findings on the change in GitHub. If a test that used to check a behavior was skipped or its definition disappeared, the review shows the declaration so you can decide whether the change was intentional. [Pull requests and CI](docs/CI.md) |
 | **After review** | Choose which review comments should guide future work. Teams can share approved lessons across clones, and use Studio to see what a particular review recorded. [Team setup](docs/TEAM_SETUP.md) · [Sharing lessons](docs/TEAM_DATABASE.md) |
 
 ## Use it with your team

@@ -10,9 +10,19 @@ export function testChangeLines(result?: TestComparison): string[] {
     return lines;
 }
 
+export function testChangeSummary(result?: TestComparison): string {
+    if (!result) return 'No supported test files in this comparison';
+    const counts = { skipped: 0, focused: 0, removed: 0 };
+    for (const change of result.changes) counts[change.change]++;
+    const parts = Object.entries(counts).filter(([, count]) => count > 0)
+        .map(([kind, count]) => count + ' ' + (kind === 'removed' ? 'unmatched' : kind));
+    if (result.incomplete.length) parts.push('Incomplete comparison');
+    return parts.join(' · ') || 'No test changes reported';
+}
+
 export function recordedTestChanges(events: ThreadEvent[]) {
     return events.flatMap(e => {
         if (e.kind !== 'test-comparison' || typeof e.head !== 'string' || typeof e.base !== 'string' || !Array.isArray(e.lines)) return [];
-        return [{ at: e.at, head: e.head, base: e.base, independent: e.independent === true, lines: e.lines.filter((v): v is string => typeof v === 'string') }];
+        return [{ summary: typeof e.summary === 'string' ? e.summary : undefined, at: e.at, head: e.head, base: e.base, independent: e.independent === true, lines: e.lines.filter((v): v is string => typeof v === 'string') }];
     });
 }
