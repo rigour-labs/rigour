@@ -60,7 +60,9 @@ export interface Context {
  */
 export function eventsOfPr(events: ThreadEvent[], pr: number | null): ThreadEvent[] {
     if (pr === null) return events;
-    return events.filter(e => !PR_KINDS.has(e.kind) || typeof e.pr !== 'number' || e.pr === pr);
+    const numbers = new Set(events.map(e => e.pr).filter(n => typeof n === 'number'));
+    const heads = new Set(events.filter(e => e.pr === pr && typeof e.head === 'string').map(e => e.head));
+    return events.filter(e => e.kind === 'test-comparison' ? e.pr === pr || (e.pr === undefined && (numbers.size === 1 || heads.has(e.head))) : !PR_KINDS.has(e.kind) || typeof e.pr !== 'number' || e.pr === pr);
 }
 
 const PR_KINDS = new Set<ThreadEvent['kind']>(['review', 'merge', 'outcome']);

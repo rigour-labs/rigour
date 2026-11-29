@@ -16,11 +16,12 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, reviewerBlocks } from '@rigour-labs/core';
+import { appendTaskEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, reviewerBlocks } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
-import { whatWasChecked, type Checked } from './review-checked.js';
+import { testChangeLines } from './review-test-changes.js';
+import { reviewRevision, whatWasChecked, type Checked } from './review-checked.js';
 import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } from './review-reviewer.js';
 import { printHuman, type HumanContext } from './review-human.js';
 import { printScope } from './review-scope.js';
@@ -84,6 +85,8 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const source = options.base ? { mode: 'base' as const, base: options.base } : { mode: 'working' as const };
         const goal = resolveSwitch('goal', config, options.goal);
         const goalDescription = goal.enabled ? readPrBody(cwd, options) : undefined;
+        const recordComparison = !!options.base && !options.files && diff === undefined && config.gates.verification_integrity?.enabled;
+        const startRevision = recordComparison ? reviewRevision(cwd, options) : undefined;
         const result = await reviewChange({
             cwd, config, diff, source,
             files: options.files ? options.files.split(',').map(f => f.trim()).filter(Boolean) : undefined,
@@ -96,7 +99,11 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         if (options.base) recordPrCatches(cwd, result.findings);
         const receipt = receiptFor(cwd, diff ?? changeDiff(cwd, source), config, !!options.independent);
         const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent }) : undefined;
-        const checked = options.json ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
+        const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
+        if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted && config.gates.verification_integrity?.enabled) {
+            appendTaskEvent(cwd, { kind: 'test-comparison', head: checked.head_sha, base: checked.base_sha,
+                lines: testChangeLines(result.testChanges), independent: !!trustedRef });
+        }
         // A branch review that did not ask for the reviewer reads the verdict the push already stored for this commit, if any.
         const stored = reviewer ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);
         const ready = readiness({ review: result, reviewer: reviewer ?? stored, receipt, description: readPullRequest(cwd, options, process.env)?.body, reviewerAsked: !!options.reviewer });
@@ -208,6 +215,8 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
         result.unlocated + result.fileFindings.length);
     if (options.json) return writeJson(outcome, summary);
     if (goal?.refused.length && !options.githubSummary) console.error(chalk.yellow(`Goal check: ${goal.refused.join('; ')}`));
+    const testLines = testChangeLines(result.testChanges);
+    if (testLines.length) console.log(['Test changes (advisory)', ...testLines.map(line => '    ' + line)].join('\n'));
     if (options.githubSummary || options.ci) {
         // The machine-read outputs say why a review is not a pass on stderr; the human one says it in its verdict.
         if (result.deepError) console.error(chalk.red(`Deep analysis did not run: ${result.deepError}`));
@@ -252,6 +261,7 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
     const json = JSON.stringify({
         status: result.status,
         readiness: readinessJson(ready),
+        ...(result.testChanges ? { test_changes: result.testChanges } : {}),
         ...(checked ? { checked } : {}),
         ...(goal ? { goal } : {}),
         score: stats?.score ?? 100,

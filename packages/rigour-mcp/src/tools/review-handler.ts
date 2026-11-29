@@ -57,6 +57,7 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
         const receipt = qualityReceipt(config, cwd, diff);
         return text({
             status: result.status,
+            ...(result.testChanges ? { test_changes: result.testChanges } : {}),
             readiness: await readinessReport(cwd, args, result, receipt),
             score: stats?.score ?? 100,
             ai_health_score: stats?.ai_health_score,

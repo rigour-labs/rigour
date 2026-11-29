@@ -1,0 +1,116 @@
+import micromatch from 'micromatch';
+import { isGeneratedSource } from './generated-files.js';
+import { spawnSync } from 'child_process';
+import { candidateText, diffPath } from './verification-diff.js';
+import { isTestFile } from './test-files.js';
+import { testDefinitions, type Definition, type TestLocation } from './test-definitions.js';
+
+export interface TestChange {
+    change: 'skipped' | 'focused' | 'removed';
+    kind: 'suite' | 'test';
+    before?: TestLocation;
+    after?: TestLocation;
+}
+
+export interface TestComparison {
+    files?: string[];
+    changes: TestChange[];
+    incomplete: string[];
+}
+
+const supported = (file: string) => isTestFile(file) && /\.[cm]?[jt]sx?$/.test(file);
+
+function location({ file, line, declaration }: Definition): TestLocation {
+    return { file, line, declaration };
+}
+
+/** Compare the full definitions on both sides. Consume each match once, including across files. */
+function changesBetween(before: Definition[], after: Definition[], incomplete: ReadonlySet<string>): TestChange[] {
+    const paired = new Map<Definition, Definition>();
+    const available = new Set(after);
+    const match = (key: (d: Definition) => string | undefined, unique = false) => {
+        const buckets = new Map<string, Definition[]>();
+        const counts = new Map<string, number>();
+        for (const d of available) {
+            const k = key(d);
+            if (k) { const items = buckets.get(k) ?? []; items.push(d); buckets.set(k, items); }
+        }
+        for (const d of before) {
+            const k = key(d);
+            if (k && !paired.has(d)) counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+        for (const d of before) {
+            if (paired.has(d)) continue;
+            const k = key(d);
+            const items = k ? buckets.get(k) : undefined;
+            if (!items?.length || (unique && (items.length !== 1 || counts.get(k!) !== 1))) continue;
+            const candidate = items.shift()!;
+            paired.set(d, candidate);
+            available.delete(candidate);
+        }
+    };
+    match(d => JSON.stringify([d.file, d.kind, d.group, d.name, d.mode]));
+    match(d => JSON.stringify([d.file, d.kind, d.group, d.name]));
+    match(d => JSON.stringify([d.kind, d.group, d.name]), true);
+    match(d => d.body && JSON.stringify([d.kind, d.body]), true);
+    const changes: TestChange[] = [];
+    const modified = (d: Definition, old?: Definition) => {
+        if (d.mode === 'normal' || d.mode === old?.mode) return;
+        changes.push({ change: d.mode === 'skip' ? 'skipped' : 'focused', kind: d.kind, after: location(d), ...(old ? { before: location(old) } : {}) });
+    };
+    for (const old of before) {
+        const candidate = paired.get(old);
+        if (candidate) modified(candidate, old);
+        else if (!incomplete.has(old.file) && old.kind === 'test' && old.runnable) changes.push({ change: 'removed', kind: old.kind, before: location(old) });
+    }
+    for (const d of available) modified(d);
+    return changes;
+}
+
+export function compareTestDefinitions(cwd: string, diff: string, files?: string[]): TestComparison | undefined {
+    const before: Definition[] = [], after: Definition[] = [];
+    const incomplete = new Set<string>();
+    const reasons = new Map<string, string>();
+    const comparedFiles = new Set<string>();
+    for (const section of diff.split(/^diff --git /m)) {
+        const meta = section.split(/^@@ /m, 1)[0];
+        const oldFile = diffPath(/^--- (.+)$/m.exec(meta)?.[1] ?? '', 'a/') || diffPath(/^rename from (.+)$/m.exec(meta)?.[1] ?? '', '');
+        const newFile = diffPath(/^\+\+\+ (.+)$/m.exec(meta)?.[1] ?? '', 'b/') || diffPath(/^rename to (.+)$/m.exec(meta)?.[1] ?? '', '');
+        if (files?.length && ![oldFile, newFile].some(f => micromatch.isMatch(f, files, { dot: true }))) continue;
+        if (!supported(oldFile) && !supported(newFile)) continue;
+        const file = newFile || oldFile;
+        // A pure rename between test paths preserves every definition.
+        if (!section.includes('\n@@ ') && supported(oldFile) && supported(newFile) && /^similarity index 100%$/m.test(meta)) {
+            comparedFiles.add(file);
+            continue;
+        }
+        const oid = /^index ([0-9a-f]+)\.\.[0-9a-f]+/m.exec(meta)?.[1];
+        if (!oid) { reasons.set(file, 'base blob not identified'); continue; }
+        let base = '';
+        if (oldFile) {
+            const read = spawnSync('git', ['cat-file', 'blob', oid], { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+            if (read.status !== 0) { reasons.set(file, 'base blob unavailable'); continue; }
+            base = read.stdout;
+        }
+        const candidate = candidateText(base, section);
+        if (candidate === undefined || (!newFile && candidate.trim())) { reasons.set(file, 'patch does not match its base'); continue; }
+        for (const [file, source, list] of [[oldFile, base, before], [newFile, candidate, after]] as const) {
+            if (!supported(file) || isGeneratedSource(file, source)) continue;
+            comparedFiles.add(file);
+            const parsed = testDefinitions(file, source);
+            for (const definition of parsed.definitions) list.push(definition);
+            if (parsed.partial) {
+                incomplete.add(file);
+                reasons.set(file, 'unsupported declaration or syntax');
+            }
+        }
+    }
+    if (!comparedFiles.size && !reasons.size) return undefined;
+    return { changes: changesBetween(before, after, incomplete), incomplete: [...reasons].map(([file, why]) => file + ' (' + why + ')').sort(), files: [...comparedFiles] };
+}
+
+export function testChangeText(change: TestChange): string {
+    const where = (d: TestLocation) => d.file + ':' + d.line + ' ' + d.declaration;
+    return [(change.change === 'removed' ? 'base test no longer matched' : change.kind + ' ' + change.change), ...(change.before ? ['base ' + where(change.before)] : []),
+        ...(change.after ? ['candidate ' + where(change.after)] : [])].join(' · ');
+}

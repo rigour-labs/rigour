@@ -38,6 +38,8 @@ import { fileSizeFailures } from './file-size.js';
 import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 
+import { compareTestDefinitions, type TestComparison } from './verification-integrity.js';
+
 export interface ReviewInput {
     cwd: string;
     config: Config;
@@ -59,6 +61,7 @@ export interface ReviewInput {
 }
 
 export interface ReviewResult {
+    testChanges?: TestComparison;
     status: 'PASS' | 'FAIL' | 'ERROR';
     findings: Failure[];
     fileFindings: Failure[];
@@ -121,14 +124,16 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const diff = input.diff ?? diffFromGit(input.cwd, input.source);
     const changedLines = withoutGenerated(input.cwd, parseDiff(diff));
     const targets = input.files?.length ? input.files : Object.keys(changedLines);
-    if (targets.length === 0) {
+    const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
+    const testChanges = input.config.gates.verification_integrity?.enabled ? compareTestDefinitions(input.cwd, diff, scopes) : undefined;
+    if (targets.length === 0 && !testChanges) {
         return { status: 'PASS', findings: [], fileFindings: [], contextFindings: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {}, unlocated: 0, excludedOutsideChangedLines: 0, preexisting: 0, preexistingByCheck: {}, outsideChangeByCheck: {}, changedLines, report: null, gateErrors: [], controlFilesChanged: controlFiles(diff), hints: [], covered: [], blockingByCheck: {} };
     }
     // The team's compiled checks run before the deep review, so it is told what they found and which lessons they covered.
     const compiled = compiledChecksOn(input.cwd, changedLines, input.config);
     const deep = input.deep ? { ...input.deep, focusLines: changedLinesByFile(changedLines), removedLines: removedByFile(diff), diff, settled: settledChecks(compiled.failures), covered: compiled.covered } : undefined;
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
-    const report = await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, await normalizeScopePatterns(input.cwd, targets), deep);
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep);
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
     if (input.diffTests && deep) report.failures.push(...withDiffTestCertainty(await diffTestFailures(input.cwd, input.source, deep), !!goal?.invariants.length));
@@ -170,11 +175,31 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     for (const f of goalFindings) owner.set(f, 'goal');
     if (checkedGoal) report.summary.goal = goalFindings.length ? 'FAIL' : 'PASS';
     const quiet = quietSplit(input.cwd, [...split.findings, ...goalFindings], input.config.review?.include_heuristics, input.trustedRef);
+    if (testChanges) {
+        const notes: Failure[] = testChanges.changes.map(change => {
+            const at = (change.after ?? change.before)!;
+            return { id: 'verification-integrity', title: change.change === 'removed' ? 'Base test no longer matched' : change.kind + ' ' + change.change,
+                details: change.kind + ' ' + change.change + ': ' + at.declaration, files: [at.file], line: at.line,
+                provenance: 'traditional', severity: 'low' };
+        });
+        if (notes.length) {
+            const visible = quietSplit(input.cwd, notes, false, input.trustedRef);
+            const kept = new Set(visible.advisory);
+            testChanges.changes = testChanges.changes.filter((_, i) => kept.has(notes[i]));
+            quiet.advisory.push(...visible.advisory);
+            quiet.muted += visible.muted;
+            quiet.dismissed += visible.dismissed;
+            Object.assign(quiet.dismissedByGate, visible.dismissedByGate);
+        }
+        for (const file of testChanges.files ?? []) changedLines[file] ??= new Set();
+        report.summary['verification-integrity'] = testChanges.incomplete.length ? 'SKIP' : testChanges.changes.length ? 'NOTE' : 'PASS';
+    }
     rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
     const gateErrors = crashedGates(report);
     const provenCrashed = gateErrors.some(id => isProven({ id } as Failure));
     return {
         status: deepError || provenCrashed ? 'ERROR' : quiet.speaking.length > 0 ? 'FAIL' : 'PASS',
+        ...(testChanges ? { testChanges } : {}),
         findings: quiet.speaking,
         advisory: quiet.advisory,
         muted: quiet.muted,

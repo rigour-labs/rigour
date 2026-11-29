@@ -94,7 +94,7 @@ function groups(threads: ThreadEvent[][]): Group[] {
     for (const events of threads) {
         const prs = [...new Set(events.map(e => e.pr).filter((p): p is number => typeof p === 'number'))];
         if (prs.length) prs.forEach(pr => add(`#${pr}`, pr, eventsOfPr(events, pr)));
-        else if (events.some(e => e.kind === 'review')) add(`branch:${events[events.length - 1].branch}`, null, events);
+        else if (events.some(e => e.kind === 'review' || e.kind === 'test-comparison')) add(`branch:${events[events.length - 1].branch}`, null, events);
     }
     return [...byKey.values()].map(g => ({ ...g, events: g.events.sort((a, b) => a.at.localeCompare(b.at)) }));
 }

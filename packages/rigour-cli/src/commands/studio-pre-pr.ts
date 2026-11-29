@@ -3,11 +3,12 @@
  * PR existed, what is still waiting, and what model review actually cost
  * (observed per run, never estimated). Keys are never read here.
  */
+import { recordedTestChanges } from './review-test-changes.js';
 import fs from 'fs';
 import path from 'path';
 import yaml from 'yaml';
 import {
-    buildReviewTask, ConfigSchema, diffFromGit, readDeepRuns, readLedger, summarizeDeepRuns,
+    readThread, taskOf, buildReviewTask, ConfigSchema, diffFromGit, readDeepRuns, readLedger, summarizeDeepRuns,
     type DeepRunSummary, type LedgerEntry, type ReviewTaskItem,
 } from '@rigour-labs/core';
 
@@ -19,6 +20,7 @@ export interface StudioPrePrReview {
     pending: ReviewTaskItem[];
     spend: DeepRunSummary;
     lastModel?: string;
+    testReview?: ReturnType<typeof recordedTestChanges>[number];
 }
 
 export function loadPrePrReview(cwd: string): StudioPrePrReview {
@@ -29,7 +31,10 @@ export function loadPrePrReview(cwd: string): StudioPrePrReview {
         const who = entry.reviewer.startsWith('byok:') ? 'byok' : entry.reviewer;
         byReviewer[who] = (byReviewer[who] ?? 0) + 1;
     }
+    const branch = taskOf(cwd)?.branch;
+    const tests = branch ? recordedTestChanges(readThread(cwd, 'branch:' + branch)?.events ?? []).at(-1) : undefined;
     return {
+        testReview: tests,
         reviewed: {
             total: ledger.length,
             fixed: ledger.filter(e => e.verdict === 'fixed').length,

@@ -1,0 +1,106 @@
+import ts from 'typescript';
+
+export interface TestLocation {
+    file: string;
+    line: number;
+    declaration: string;
+}
+
+export interface Definition extends TestLocation {
+    kind: 'suite' | 'test';
+    name: string;
+    group: string;
+    mode: 'normal' | 'skip' | 'only';
+    runnable: boolean;
+    body?: string;
+}
+
+const names = new Map(Object.entries({
+    describe: 'suite', suite: 'suite', test: 'test', it: 'test', fit: 'test.only', xit: 'test.skip',
+    xtest: 'test.skip', xdescribe: 'suite.skip', fdescribe: 'suite.only',
+}));
+
+/** Resolve imports and shadowed globals without loading the runner, config, or project dependencies. */
+function bindingsOf(source: ts.SourceFile) {
+    const scopes = new Map<ts.Node, Map<string, string>>();
+    function bind(scope: ts.Node, name: ts.BindingName, value = '') {
+        if (!ts.isIdentifier(name)) {
+            for (const item of name.elements) if (ts.isBindingElement(item)) bind(scope, item.name);
+            return;
+        }
+        const scopeNames = scopes.get(scope) ?? new Map<string, string>();
+        scopeNames.set(name.text, value);
+        scopes.set(scope, scopeNames);
+    }
+    function scan(node: ts.Node, scope: ts.Node, fn: ts.Node): void {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+            const runner = ['vitest', '@jest/globals'].includes(node.moduleSpecifier.text);
+            const clause = node.importClause;
+            if (clause?.name) bind(scope, clause.name);
+            const imports = clause?.namedBindings;
+            if (imports && ts.isNamespaceImport(imports)) bind(scope, imports.name, runner ? '*' : '');
+            if (imports && ts.isNamedImports(imports)) for (const spec of imports.elements) {
+                bind(scope, spec.name, runner ? names.get((spec.propertyName ?? spec.name).text) : '');
+            }
+            return;
+        }
+        if (ts.isFunctionDeclaration(node) && node.name) bind(scope, node.name);
+        if (ts.isFunctionLike(node)) {
+            scope = node;
+            fn = node;
+            for (const param of node.parameters) bind(scope, param.name);
+        } else if (ts.isBlock(node) || ts.isCatchClause(node) || ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) scope = node;
+        if (ts.isVariableDeclaration(node)) bind(ts.isVariableDeclarationList(node.parent) && !(node.parent.flags & ts.NodeFlags.BlockScoped) ? fn : scope, node.name);
+        ts.forEachChild(node, child => scan(child, scope, fn));
+    }
+    scan(source, source, source);
+    return (name: ts.Identifier) => {
+        for (let n: ts.Node | undefined = name; n; n = n.parent) {
+            const bound = scopes.get(n)?.get(name.text);
+            if (bound !== undefined) return bound;
+        }
+        return names.get(name.text);
+    };
+}
+
+export function testDefinitions(file: string, text: string): { definitions: Definition[]; partial: boolean } {
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const resolve = bindingsOf(source);
+    const definitions: Definition[] = [];
+    let partial = !!(source as ts.SourceFile & { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics?.length;
+    function visit(node: ts.Node, parents: string[], active: boolean): void {
+        if (ts.isCallExpression(node)) {
+            let expr = node.expression;
+            const modifiers: string[] = [];
+            while (ts.isPropertyAccessExpression(expr)) {
+                modifiers.unshift(expr.name.text);
+                expr = expr.expression as ts.LeftHandSideExpression;
+            }
+            let builtin = ts.isIdentifier(expr) ? resolve(expr) : undefined;
+            if (builtin === '*') builtin = names.get(modifiers.shift() ?? '');
+            if (builtin) {
+                const [type, aliasMode] = builtin.split('.');
+                const title = node.arguments[0];
+                if (!title || !ts.isStringLiteralLike(title) || modifiers.some(m => !['skip', 'todo', 'only', 'concurrent', 'sequential'].includes(m))) {
+                    partial = true;
+                    return;
+                }
+                const mode = aliasMode ?? modifiers.find(m => ['skip', 'todo', 'only'].includes(m));
+                const callback = node.arguments[1];
+                const runnable = active && mode !== 'skip' && mode !== 'todo';
+                definitions.push({
+                    kind: type === 'suite' ? 'suite' : 'test', name: title.text, group: JSON.stringify(parents),
+                    mode: mode === 'only' ? 'only' : mode ? 'skip' : 'normal', runnable, file,
+                    line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+                    declaration: node.expression.getText(source) + '(' + JSON.stringify(title.text) + ', …)',
+                    body: callback?.getText(source),
+                });
+                if (type === 'suite' && callback) visit(callback, [...parents, title.text], runnable);
+                return;
+            }
+        }
+        ts.forEachChild(node, child => visit(child, parents, active));
+    }
+    visit(source, [], true);
+    return { definitions, partial };
+}

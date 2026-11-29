@@ -23,7 +23,7 @@ export const THREADS_DIR = 'rigour/threads';
 /** A ticket key in a branch name: `feat/proj-123-thing` → `PROJ-123`. */
 const TICKET = /(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9]{1,9}-\d{1,7})(?=$|[^0-9])/;
 
-export type TaskEventKind = 'edit-check' | 'stop-review' | 'push' | 'review' | 'brief' | 'goal' | 'merge' | 'outcome';
+export type TaskEventKind = 'edit-check' | 'stop-review' | 'push' | 'test-comparison' | 'review' | 'brief' | 'goal' | 'merge' | 'outcome';
 
 export interface TaskEvent {
     kind: TaskEventKind;

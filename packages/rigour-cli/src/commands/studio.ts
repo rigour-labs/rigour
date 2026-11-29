@@ -385,7 +385,9 @@ async function handleApiRequest(
     if (url.pathname === '/api/setup') {
         try {
             const { checkRepoSetup } = await import('./repo-setup.js');
-            sendJson(res, 200, { checks: await checkRepoSetup(cwd) });
+            const { loadConfig, configSource } = await import('./review-config.js');
+            const config = await loadConfig(cwd, {});
+            sendJson(res, 200, { checks: await checkRepoSetup(cwd), testPolicy: { enabled: config.gates.verification_integrity.enabled, source: configSource(cwd, {}) } });
         } catch (e: any) {
             sendJson(res, 500, { error: e.message });
         }

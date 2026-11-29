@@ -1,0 +1,18 @@
+import { testChangeText, type TestComparison, type ThreadEvent } from '@rigour-labs/core';
+
+/** Keep the whole evidence in JSON; bound what is posted and kept in the branch thread. */
+export function testChangeLines(result?: TestComparison): string[] {
+    if (!result) return [];
+    const safe = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 500);
+    const lines = result.changes.slice(0, 12).map(c => safe(testChangeText(c)));
+    if (result.changes.length > 12) lines.push((result.changes.length - 12) + ' more in the JSON report');
+    if (result.incomplete.length) lines.push('Incomplete comparison · ' + safe(result.incomplete.slice(0, 4).join(', ')) + ' (' + result.incomplete.length + ' paths)');
+    return lines;
+}
+
+export function recordedTestChanges(events: ThreadEvent[]) {
+    return events.flatMap(e => {
+        if (e.kind !== 'test-comparison' || typeof e.head !== 'string' || typeof e.base !== 'string' || !Array.isArray(e.lines)) return [];
+        return [{ at: e.at, head: e.head, base: e.base, independent: e.independent === true, lines: e.lines.filter((v): v is string => typeof v === 'string') }];
+    });
+}
