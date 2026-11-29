@@ -78,3 +78,12 @@ it('reads Git-quoted test paths, aliased declarations and a directory-scoped rev
     const result = await reviewChange({ cwd: repo, files: ['./spec'], config: ConfigSchema.parse({}) });
     expect(result.testChanges?.changes).toMatchObject([{ change: 'skipped', after: { file, line: 2 } }]);
 });
+
+it('compares CommonJS test aliases without a final newline and rejects truncated patches', () => {
+    const file = path.join(repo, 'billing.test.cjs');
+    const base = "const { it: check } = require('@jest/globals');\ncheck('charge', () => charge());";
+    fs.writeFileSync(file, base); save(); fs.writeFileSync(file, base.replace("check('charge'", "check.only('charge'"));
+    const diff = diffFromGit(repo);
+    expect(compareTestDefinitions(repo, diff)?.changes).toMatchObject([{ change: 'focused' }]);
+    expect(compareTestDefinitions(repo, diff.split('\n@@')[0])?.incomplete).toHaveLength(1);
+});

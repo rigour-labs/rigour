@@ -101,6 +101,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted && config.gates.verification_integrity?.enabled) {
+            if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };
             appendTaskEvent(cwd, { kind: 'test-comparison', head: checked.head_sha, base: checked.base_sha,
                 lines: testChangeLines(result.testChanges), independent: !!trustedRef });
         }

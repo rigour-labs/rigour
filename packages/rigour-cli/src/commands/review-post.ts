@@ -45,7 +45,6 @@ export interface ReviewReport {
     /** Technically and product ready, and the coverage table (review-readiness.ts); absent in a report from before 7.1. */
     readiness?: Readiness;
     test_changes?: TestComparison;
-    checked?: { base_sha?: string | null; head_sha?: string | null; uncommitted?: boolean };
 }
 
 /** The quality receipt as `rigour review --json` writes it (review-receipt.ts). */
@@ -161,12 +160,13 @@ export function summaryBody(report: ReviewReport, total: number, inline: number,
 
 /** Link to immutable revisions only for a clean checkout. A deleted test has only a base location. */
 function revisionLinks(report: ReviewReport, repo: string): string {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || report.checked?.uncommitted !== false) return '';
+    const revisions = report.test_changes?.revisions;
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !revisions) return '';
     const links: string[] = [];
     for (const [i, change] of (report.test_changes?.changes ?? []).slice(0, 12).entries()) {
         for (const side of ['before', 'after'] as const) {
             const location = change[side];
-            const sha = side === 'before' ? report.checked.base_sha : report.checked.head_sha;
+            const sha = side === 'before' ? revisions.base : revisions.head;
             if (!location || !sha || !/^[a-f0-9]{40,64}$/.test(sha)) continue;
             const file = location.file.split('/').map(part => encodeURIComponent(part).replace(/[()]/g, c => c === '(' ? '%28' : '%29')).join('/');
             links.push('[' + (i + 1) + ' ' + side + '](/' + repo + '/blob/' + sha + '/' + file + '#L' + location.line + ')');

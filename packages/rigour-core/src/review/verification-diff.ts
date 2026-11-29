@@ -13,7 +13,7 @@ export function diffPath(header: string, prefix: string): string {
 
 /** Apply a Git text patch in memory. A truncated patch or mismatching context cannot establish a comparison. */
 export function candidateText(base: string, patch: string): string | undefined {
-    const old = base.split('\n');
+    const old = base.match(/[^\n]*\n|[^\n]+$/g) ?? [];
     const out: string[] = [];
     let cursor = 0;
     for (const hunk of patch.split(/^@@ /m).slice(1)) {
@@ -26,13 +26,14 @@ export function candidateText(base: string, patch: string): string | undefined {
         for (; cursor < start; cursor++) out.push(old[cursor]);
         if (out.length !== Number(range[3]) - (newCount ? 1 : 0)) return undefined;
         const before = cursor, after = out.length;
-        for (const line of lines) {
+        for (const [i, line] of lines.entries()) {
             if (!line || line.startsWith('\\')) continue;
             if (![' ', '-', '+'].includes(line[0])) return undefined;
-            if (line[0] !== '+' && old[cursor++] !== line.slice(1)) return undefined;
-            if (line[0] !== '-') out.push(line.slice(1));
+            const content = line.slice(1) + (lines[i + 1]?.startsWith('\\') ? '' : '\n');
+            if (line[0] !== '+' && old[cursor++] !== content) return undefined;
+            if (line[0] !== '-') out.push(content);
         }
         if (cursor - before !== oldCount || out.length - after !== newCount) return undefined;
     }
-    return out.concat(old.slice(cursor)).join('\n');
+    return out.concat(old.slice(cursor)).join('');
 }

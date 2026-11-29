@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import micromatch from 'micromatch';
 import { isGeneratedSource } from './generated-files.js';
 import { spawnSync } from 'child_process';
@@ -13,6 +14,7 @@ export interface TestChange {
 }
 
 export interface TestComparison {
+    revisions?: { base: string; head: string };
     files?: string[];
     changes: TestChange[];
     incomplete: string[];
@@ -67,6 +69,12 @@ function changesBetween(before: Definition[], after: Definition[], incomplete: R
     return changes;
 }
 
+/** Diff headers abbreviate a Git object ID. Verify every hunk arrived before claiming a comparison. */
+function matchesBlob(text: string, oid: string): boolean {
+    const header = 'blob ' + Buffer.byteLength(text) + '\0';
+    return ['sha1', 'sha256'].some(algorithm => createHash(algorithm).update(header).update(text).digest('hex').startsWith(oid));
+}
+
 export function compareTestDefinitions(cwd: string, diff: string, files?: string[]): TestComparison | undefined {
     const before: Definition[] = [], after: Definition[] = [];
     const incomplete = new Set<string>();
@@ -84,16 +92,16 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
             comparedFiles.add(file);
             continue;
         }
-        const oid = /^index ([0-9a-f]+)\.\.[0-9a-f]+/m.exec(meta)?.[1];
-        if (!oid) { reasons.set(file, 'base blob not identified'); continue; }
+        const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/m.exec(meta);
+        if (!index) { reasons.set(file, 'base blob not identified'); continue; }
         let base = '';
         if (oldFile) {
-            const read = spawnSync('git', ['cat-file', 'blob', oid], { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+            const read = spawnSync('git', ['cat-file', 'blob', index[1]], { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
             if (read.status !== 0) { reasons.set(file, 'base blob unavailable'); continue; }
             base = read.stdout;
         }
         const candidate = candidateText(base, section);
-        if (candidate === undefined || (!newFile && candidate.trim())) { reasons.set(file, 'patch does not match its base'); continue; }
+        if (candidate === undefined || (newFile ? !matchesBlob(candidate, index[2]) : candidate !== '')) { reasons.set(file, 'patch does not match its base'); continue; }
         for (const [file, source, list] of [[oldFile, base, before], [newFile, candidate, after]] as const) {
             if (!supported(file) || isGeneratedSource(file, source)) continue;
             comparedFiles.add(file);

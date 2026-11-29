@@ -50,7 +50,17 @@ function bindingsOf(source: ts.SourceFile) {
             fn = node;
             for (const param of node.parameters) bind(scope, param.name);
         } else if (ts.isBlock(node) || ts.isCatchClause(node) || ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) scope = node;
-        if (ts.isVariableDeclaration(node)) bind(ts.isVariableDeclarationList(node.parent) && !(node.parent.flags & ts.NodeFlags.BlockScoped) ? fn : scope, node.name);
+        if (ts.isVariableDeclaration(node)) {
+            const owner = ts.isVariableDeclarationList(node.parent) && !(node.parent.flags & ts.NodeFlags.BlockScoped) ? fn : scope;
+            const init = node.initializer;
+            const module = init && ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === 'require' ? init.arguments[0] : undefined;
+            const runner = module && ts.isStringLiteral(module) && ['vitest', '@jest/globals'].includes(module.text);
+            bind(owner, node.name, runner ? '*' : '');
+            if (runner && ts.isObjectBindingPattern(node.name)) for (const item of node.name.elements) {
+                const key = item.propertyName ?? item.name;
+                if (ts.isIdentifier(key)) bind(owner, item.name, names.get(key.text));
+            }
+        }
         ts.forEachChild(node, child => scan(child, scope, fn));
     }
     scan(source, source, source);
