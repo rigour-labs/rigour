@@ -48,8 +48,9 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
     notifyProgress("info", args.diff ? "Reviewing the provided diff..." : `Reviewing ${args.base ? `this branch against ${args.base}` : "uncommitted changes"}...`);
     try {
         const source: DiffSource = args.base ? { mode: 'base', base: args.base } : { mode: 'working' };
-        const result = await reviewChange({ cwd, config, diff: args.diff, source, files: args.files });
         const diff = args.diff ?? diffFromGit(cwd, source);
+        const result = await reviewChange({ cwd, config, diff, source: args.diff === undefined ? source : undefined,
+            diffIsFromGit: args.diff === undefined, files: args.files });
         const task = args.mode === 'agent' ? buildReviewTask(cwd, diff, config.gates.deep?.router, config.gates.deep?.review_lessons, config.gates.deep?.repo_rules) : undefined;
         const capture = recordReviewOutcome(cwd, result.findings, Object.keys(result.changedLines), 'review');
         if (task) recordLessonsServed(cwd, 'review', task.lessons.map(l => l.text));
