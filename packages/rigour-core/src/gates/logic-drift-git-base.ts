@@ -85,20 +85,21 @@ export function readManyAtCommit(cwd: string, commit: string, files: string[]): 
 /** Read multiple blobs in one process. Unknown object names have no entry in the result. */
 export function readGitBlobs(cwd: string, files: string[]): Map<string, string> {
     const contents = new Map<string, string>();
-    if (files.length === 0) return contents;
+    const requested = files.filter(file => !file.includes('\n'));
+    if (requested.length === 0) return contents;
     let out: Buffer;
     try {
-        out = execFileSync('git', ['cat-file', '--batch'], { cwd, input: files.join('\n') + '\n', stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
+        out = execFileSync('git', ['cat-file', '--batch'], { cwd, input: requested.join('\n') + '\n', stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
     } catch {
         return contents;
     }
     let at = 0;
-    for (const file of files) {
+    for (const file of requested) {
         const end = out.indexOf(0x0a, at);
         if (end < 0) break;
-        const header = out.subarray(at, end).toString('utf8').split(' ');
+        const header = /^[0-9a-f]+ (blob|tree|commit|tag) (\d+)$/.exec(out.subarray(at, end).toString('utf8'));
         at = end + 1;
-        if (header.length < 3) continue; // "<name> missing" or ambiguous
+        if (!header) continue; // "<name> missing" or ambiguous
         const size = Number(header[2]);
         if (header[1] === 'blob') contents.set(file, out.subarray(at, at + size).toString('utf8'));
         at += size + 1;
