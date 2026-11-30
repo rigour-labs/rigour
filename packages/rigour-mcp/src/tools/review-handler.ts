@@ -5,7 +5,7 @@
  * With no diff, the change is taken from git: uncommitted work (what the
  * agent just wrote, new files included), or the branch against `base`.
  */
-import { acknowledgeReview, buildQualityReceipt, buildReviewTask, receiptReport, diffFromGit, readiness, readinessJson, recordFixLessons, storedReviewerResult, recordLessonsServed, recordReviewOutcome, reviewChange, toReviewFinding, type Config, type QualityReceipt, type ReviewResult } from "@rigour-labs/core";
+import { acknowledgeReview, buildQualityReceipt, buildReviewTask, receiptReport, diffFromGit, readiness, readinessJson, recordFixLessons, storedReviewerResult, recordLessonsServed, recordReviewOutcome, reviewChange, toReviewFinding, type Config, type DiffSource, type QualityReceipt, type ReviewResult } from "@rigour-labs/core";
 import { notifyProgress } from '../utils/notifications.js';
 
 type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
@@ -47,8 +47,9 @@ async function readinessReport(cwd: string, args: ReviewArgs, result: ReviewResu
 export async function handleReview(config: Config, cwd: string, args: ReviewArgs): Promise<ToolResult> {
     notifyProgress("info", args.diff ? "Reviewing the provided diff..." : `Reviewing ${args.base ? `this branch against ${args.base}` : "uncommitted changes"}...`);
     try {
-        const diff = args.diff ?? diffFromGit(cwd, args.base ? { mode: 'base', base: args.base } : { mode: 'working' });
-        const result = await reviewChange({ cwd, config, diff, files: args.files });
+        const source: DiffSource = args.base ? { mode: 'base', base: args.base } : { mode: 'working' };
+        const result = await reviewChange({ cwd, config, diff: args.diff, source, files: args.files });
+        const diff = args.diff ?? diffFromGit(cwd, source);
         const task = args.mode === 'agent' ? buildReviewTask(cwd, diff, config.gates.deep?.router, config.gates.deep?.review_lessons, config.gates.deep?.repo_rules) : undefined;
         const capture = recordReviewOutcome(cwd, result.findings, Object.keys(result.changedLines), 'review');
         if (task) recordLessonsServed(cwd, 'review', task.lessons.map(l => l.text));

@@ -179,10 +179,13 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     if (checkedGoal) report.summary.goal = goalFindings.length ? 'FAIL' : 'PASS';
     const quiet = quietSplit(input.cwd, [...split.findings, ...goalFindings], input.config.review?.include_heuristics, input.trustedRef);
     if (testChanges) {
+        let mutedTestChanges = 0;
         const notes: Failure[] = testChanges.changes.map(change => {
             const at = (change.after ?? change.before)!;
+            const suite = (JSON.parse(at.group) as string[]).map(name => JSON.stringify(name)).join(' > ');
+            const declaration = suite ? suite + ' > ' + at.declaration : at.declaration;
             return { id: 'verification-integrity', title: change.change === 'removed' ? 'Base test no longer matched' : change.kind + ' ' + change.change,
-                details: change.kind + ' ' + change.change + ': ' + at.declaration, files: [at.file], line: at.line,
+                details: change.kind + ' ' + change.change + ': ' + declaration, files: [at.file], line: at.line,
                 provenance: 'traditional', severity: 'low' };
         });
         if (notes.length) {
@@ -190,12 +193,13 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
             const kept = new Set(visible.advisory);
             testChanges.changes = testChanges.changes.filter((_, i) => kept.has(notes[i]));
             quiet.advisory.push(...visible.advisory);
-            quiet.muted += visible.muted;
+            mutedTestChanges = visible.muted;
+            quiet.muted += mutedTestChanges;
             quiet.dismissed += visible.dismissed;
             Object.assign(quiet.dismissedByGate, visible.dismissedByGate);
         }
         for (const file of testChanges.files) changedLines[file] ??= new Set();
-        report.summary['verification-integrity'] = testChanges.changes.length ? 'NOTE' : testChanges.incomplete.length ? 'SKIP' : 'PASS';
+        report.summary['verification-integrity'] = testChanges.changes.length || mutedTestChanges ? 'NOTE' : testChanges.incomplete.length ? 'SKIP' : 'PASS';
     }
     rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
     const gateErrors = crashedGates(report);

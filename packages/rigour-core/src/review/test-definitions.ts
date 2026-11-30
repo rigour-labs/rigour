@@ -4,12 +4,12 @@ export interface TestLocation {
     file: string;
     line: number;
     declaration: string;
+    group: string;
 }
 
 export interface Definition extends TestLocation {
     kind: 'suite' | 'test';
     name: string;
-    group: string;
     mode: 'normal' | 'skip' | 'only';
     runnable: boolean;
     body?: string;

@@ -98,3 +98,24 @@ it('compares a pure Git rename out of test discovery to its base definitions', a
     const result = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
     expect(result.testChanges?.changes).toMatchObject([{ change: 'removed', before: { file: 'billing.test.ts' } }]);
 });
+
+it('keeps separate dismissal keys for same-named tests and reports muted changes as notes', async () => {
+    put('a.test.ts', [
+        "describe('first', () => { it('checks charge', () => expect(charge()).toBe(1)); });",
+        "describe('second', () => { it('checks charge', () => expect(charge()).toBe(2)); });",
+    ].join('\n'));
+    save();
+    fs.unlinkSync(path.join(repo, 'a.test.ts'));
+    const input = { cwd: repo, config: ConfigSchema.parse({}) };
+    const result = await reviewChange(input);
+    const findings = result.advisory.filter(f => f.id === 'verification-integrity');
+    expect(findings).toHaveLength(2);
+    expect(new Set(findings.map(findingKey)).size).toBe(2);
+    dismissFinding(repo, findingKey(findings[0]), 'first check retired');
+    fs.writeFileSync(path.join(repo, '.rigour', 'check-outcomes.json'), JSON.stringify({
+        'verification-integrity: Base test no longer matched': { fixed: 0, dismissed: 5 },
+    }));
+    const muted = await reviewChange(input);
+    expect(muted.testChanges?.changes).toEqual([]);
+    expect(muted.report?.summary['verification-integrity']).toBe('NOTE');
+});

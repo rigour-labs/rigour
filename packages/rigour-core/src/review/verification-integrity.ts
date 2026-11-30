@@ -22,8 +22,8 @@ export interface TestComparison {
 
 const supported = (file: string) => isTestFile(file) && /\.[cm]?[jt]sx?$/.test(file);
 
-function location({ file, line, declaration }: Definition): TestLocation {
-    return { file, line, declaration };
+function location({ file, line, declaration, group }: Definition): TestLocation {
+    return { file, line, declaration, group };
 }
 
 /** Compare the full definitions on both sides. Consume each match once, including across files. */
