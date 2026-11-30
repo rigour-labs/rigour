@@ -21,8 +21,12 @@ export function testChangeSummary(result?: TestComparison): string {
 }
 
 export function recordedTestChanges(events: ThreadEvent[]) {
+    const seen = new Set<string>();
     return events.flatMap(e => {
         if (e.kind !== 'test-comparison' || typeof e.head !== 'string' || typeof e.base !== 'string' || !Array.isArray(e.lines)) return [];
+        const key = JSON.stringify([e.branch, e.head, e.base, e.independent, e.summary, e.lines]);
+        if (seen.has(key)) return []; // Concurrent runs can record identical evidence.
+        seen.add(key);
         return [{ summary: typeof e.summary === 'string' ? e.summary : undefined, at: e.at, head: e.head, base: e.base, independent: e.independent === true, lines: e.lines.filter((v): v is string => typeof v === 'string') }];
     });
 }

@@ -75,12 +75,13 @@ function matchesBlob(text: string, oid: string): boolean {
     return ['sha1', 'sha256'].some(algorithm => createHash(algorithm).update(header).update(text).digest('hex').startsWith(oid));
 }
 
-export function compareTestDefinitions(cwd: string, diff: string, files?: string[], ignore?: string[]): TestComparison | undefined {
+export function compareTestDefinitions(cwd: string, diff: string, files?: string[], ignore?: string[], resolvedBase?: () => string | undefined): TestComparison | undefined {
     const before: Definition[] = [], after: Definition[] = [];
     const incomplete = new Set<string>();
     const reasons = new Map<string, string>();
     const comparedFiles = new Set<string>();
-    const patches = [];
+    const patches: Array<{ oldFile: string; newFile: string; eligible: string[]; file: string; section: string; oldRef: string; newOid?: string }> = [];
+    let baseRef: string | undefined;
     for (const section of diff.split(/^diff --git /m)) {
         const meta = section.split(/^@@ /m, 1)[0];
         const oldFile = diffPath(/^--- (.+)$/m.exec(meta)?.[1] ?? '', 'a/') || diffPath(/^rename from (.+)$/m.exec(meta)?.[1] ?? '', '');
@@ -95,16 +96,19 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
             continue;
         }
         const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/m.exec(meta);
-        if (!index) { reasons.set(file, 'base blob not identified'); continue; }
-        patches.push({ oldFile, newFile, eligible, file, section, index });
+        if (index) {
+            patches.push({ oldFile, newFile, eligible, file, section, oldRef: index[1], newOid: index[2] });
+        } else if (oldFile && newFile && /^similarity index 100%$/m.test(meta) && (baseRef ??= resolvedBase?.())) {
+            patches.push({ oldFile, newFile, eligible, file, section, oldRef: baseRef + ':' + oldFile });
+        } else reasons.set(file, 'base blob not identified');
     }
-    const ids = new Set(patches.filter(p => p.oldFile).map(p => p.index[1]));
+    const ids = new Set(patches.filter(p => p.oldFile).map(p => p.oldRef));
     const blobs = readGitBlobs(cwd, [...ids]);
-    for (const { oldFile, newFile, eligible, file, section, index } of patches) {
-        const base = oldFile ? blobs.get(index[1]) : '';
+    for (const { oldFile, newFile, eligible, file, section, oldRef, newOid } of patches) {
+        const base = oldFile ? blobs.get(oldRef) : '';
         if (base === undefined) { reasons.set(file, 'base blob unavailable'); continue; }
-        const candidate = candidateText(base, section);
-        if (candidate === undefined || (newFile ? !matchesBlob(candidate, index[2]) : candidate !== '')) { reasons.set(file, 'patch does not match its base'); continue; }
+        const candidate = newOid ? candidateText(base, section) : base;
+        if (candidate === undefined || (newOid && (newFile ? !matchesBlob(candidate, newOid) : candidate !== ''))) { reasons.set(file, 'patch does not match its base'); continue; }
         for (const [file, source, list] of [[oldFile, base, before], [newFile, candidate, after]] as const) {
             if (!eligible.includes(file) || isGeneratedSource(file, source)) continue;
             comparedFiles.add(file);

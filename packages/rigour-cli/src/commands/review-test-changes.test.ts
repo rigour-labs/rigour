@@ -15,6 +15,7 @@ it('posts base-side evidence in the summary and preserves partial coverage', () 
 
 it('associates a deterministic comparison without requiring a model round and isolates reused branches', () => {
     const test: ThreadEvent = { at: 'now', task: 't', branch: 'b', kind: 'test-comparison', head: '123', base: 'abc', lines: ['one change'] };
+    expect(recordedTestChanges([test, test])).toHaveLength(1);
     const one: ThreadEvent = { ...test, kind: 'merge', pr: 1, head: 'later' };
     expect(recordedTestChanges(eventsOfPr([test, one], 1))).toHaveLength(1);
     expect(recordedTestChanges(eventsOfPr([test, one, { ...one, pr: 2 }], 2))).toHaveLength(0);

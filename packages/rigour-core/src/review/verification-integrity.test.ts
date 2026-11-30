@@ -25,13 +25,13 @@ it('keeps a whole-file deletion advisory and honors its dismissal on the next re
     save();
     fs.unlinkSync(path.join(repo, 'charge.test.ts'));
     const input = { cwd: repo, config: ConfigSchema.parse({ review: { include_heuristics: true } }) };
+    const hook = await reviewChange({ ...input, compareTests: false });
+    expect(hook.testChanges).toBeUndefined();
+    expect(Object.keys(hook.changedLines)).toEqual([]);
     const result = await reviewChange(input);
     expect(result.status).toBe('PASS');
     expect(result.testChanges?.changes).toMatchObject([{ change: 'removed', before: { file: 'charge.test.ts', line: 1 } }]);
     expect(result.report?.summary['verification-integrity']).toBe('NOTE');
-    const hook = await reviewChange({ ...input, compareTests: false });
-    expect(hook.testChanges).toBeUndefined();
-    expect(Object.keys(hook.changedLines)).toEqual([]);
     dismissFinding(repo, findingKey(result.advisory[0]), 'contract retired');
     expect((await reviewChange(input)).testChanges?.changes).toEqual([]);
 });
@@ -90,4 +90,11 @@ it('compares CommonJS test aliases without a final newline and rejects truncated
     const diff = diffFromGit(repo);
     expect(compareTestDefinitions(repo, diff)?.changes).toMatchObject([{ change: 'focused' }]);
     expect(compareTestDefinitions(repo, diff.split('\n@@')[0])?.incomplete).toHaveLength(1);
+});
+
+it('compares a pure Git rename out of test discovery to its base definitions', async () => {
+    put('billing.test.ts', "it('charges once', () => charge());"); save();
+    git('mv', 'billing.test.ts', 'billing.disabled.ts');
+    const result = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
+    expect(result.testChanges?.changes).toMatchObject([{ change: 'removed', before: { file: 'billing.test.ts' } }]);
 });
