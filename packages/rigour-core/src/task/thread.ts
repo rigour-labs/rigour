@@ -255,6 +255,7 @@ function describe(e: ThreadEvent): string {
     const who = [e.agent, e.session ? `session ${String(e.session).slice(0, 8)}` : undefined].filter(Boolean).join(', ');
     const files = Array.isArray(e.files) ? `${(e.files as unknown[]).length} file(s)` : '';
     const what = e.kind === 'edit-check' ? `${files}, ${num(e.findings)} finding(s)`
+        : e.kind === 'test-comparison' ? String(e.summary ?? 'Test changes compared')
         : e.kind === 'stop-review' ? (e.blocked ? `blocked: ${num(e.blocking)} to fix` : 'passed')
             : e.kind === 'push' ? (e.passed === false ? `blocked: ${num(e.failed)} check(s) failed` : 'passed')
                 : e.kind === 'review' ? `${String(e.outcome)}, ${num(e.blocking)} blocking, ${num(e.should_fix)} should-fix${e.pr ? ` on #${e.pr}` : ''}`

@@ -102,10 +102,12 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };
-            const event = { kind: 'test-comparison' as const, head: checked.head_sha, base: checked.base_sha,
+            const pull = process.env.GITHUB_EVENT_PATH ? readPullRequest(cwd, {}, process.env) : undefined;
+            const pr = pull?.head === checked.head_sha ? pull.number : undefined;
+            const event = { ...(pr ? { pr } : {}), kind: 'test-comparison' as const, head: checked.head_sha, base: checked.base_sha,
                 summary: testChangeSummary(result.testChanges), lines: testChangeLines(result.testChanges), independent: !!trustedRef };
             const last = lastBranchEvent(cwd, event.kind);
-            if (!last || last.head !== event.head || last.base !== event.base || last.independent !== event.independent
+            if (!last || last.pr !== pr || last.head !== event.head || last.base !== event.base || last.independent !== event.independent
                 || last.summary !== event.summary || JSON.stringify(last.lines) !== JSON.stringify(event.lines)) appendTaskEvent(cwd, event);
 
         }
@@ -172,7 +174,7 @@ export function readPrBody(cwd: string, options: ReviewOptions, env: NodeJS.Proc
 }
 
 /** The pull request's title and body: --pr-body is the body alone; a GitHub Actions event has both. */
-function readPullRequest(cwd: string, options: ReviewOptions, env: NodeJS.ProcessEnv): { title?: string; body?: string } | undefined {
+function readPullRequest(cwd: string, options: ReviewOptions, env: NodeJS.ProcessEnv): { title?: string; body?: string; number?: number; head?: string } | undefined {
     if (options.prBody) {
         const bodyPath = path.resolve(cwd, options.prBody);
         if (!fs.existsSync(bodyPath)) throw new UsageError(`PR body file not found: ${bodyPath}`);
@@ -181,7 +183,7 @@ function readPullRequest(cwd: string, options: ReviewOptions, env: NodeJS.Proces
     if (!env.GITHUB_EVENT_PATH) return undefined;
     try {
         const pr = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf-8')).pull_request;
-        return pr ? { title: pr.title || undefined, body: pr.body || undefined } : undefined;
+        return pr ? { title: pr.title || undefined, body: pr.body || undefined, number: Number.isInteger(pr.number) ? pr.number : undefined, head: pr.head?.sha } : undefined;
     } catch {
         return undefined;
     }

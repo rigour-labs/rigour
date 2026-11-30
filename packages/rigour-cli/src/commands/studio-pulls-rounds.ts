@@ -56,13 +56,24 @@ export interface Context {
 
 /**
  * A branch reused for a second pull request carries both in one thread: a pull request keeps the review, merge and
- * outcome events that name it, or name none. A comparison on a reused branch must name this pull request or match a head recorded for it.
+ * outcome events that name it, or name none. A comparison must name this pull request or match a head recorded for it.
  */
 export function eventsOfPr(events: ThreadEvent[], pr: number | null): ThreadEvent[] {
     if (pr === null) return events;
-    const numbers = new Set(events.map(e => e.pr).filter(n => typeof n === 'number'));
-    const heads = new Set(events.filter(e => e.pr === pr && typeof e.head === 'string').map(e => e.head));
-    return events.filter(e => e.kind === 'test-comparison' ? e.pr === pr || (e.pr === undefined && (numbers.size === 1 || heads.has(e.head))) : !PR_KINDS.has(e.kind) || typeof e.pr !== 'number' || e.pr === pr);
+    const heads = new Map<string, Set<number>>();
+    for (const e of events) {
+        if (typeof e.head !== 'string' || typeof e.pr !== 'number') continue;
+        const key = e.branch + ':' + e.head;
+        const numbers = heads.get(key) ?? new Set<number>();
+        numbers.add(e.pr);
+        heads.set(key, numbers);
+    }
+    return events.filter(e => {
+        if (e.kind !== 'test-comparison') return !PR_KINDS.has(e.kind) || typeof e.pr !== 'number' || e.pr === pr;
+        if (typeof e.pr === 'number') return e.pr === pr;
+        const known = heads.get(e.branch + ':' + e.head);
+        return known?.size === 1 && known.has(pr);
+    });
 }
 
 const PR_KINDS = new Set<ThreadEvent['kind']>(['review', 'merge', 'outcome']);
