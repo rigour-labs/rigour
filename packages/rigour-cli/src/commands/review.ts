@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, reviewerBlocks } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, reviewerBlocks } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -85,7 +85,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const source = options.base ? { mode: 'base' as const, base: options.base } : { mode: 'working' as const };
         const goal = resolveSwitch('goal', config, options.goal);
         const goalDescription = goal.enabled ? readPrBody(cwd, options) : undefined;
-        const recordComparison = !!options.base && !options.files && diff === undefined && config.gates.verification_integrity?.enabled;
+        const recordComparison = !!options.base && !options.files && diff === undefined && config.gates.verification_integrity.enabled;
         const startRevision = recordComparison ? reviewRevision(cwd, options) : undefined;
         const result = await reviewChange({
             cwd, config, diff, source,
@@ -100,10 +100,14 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const receipt = receiptFor(cwd, diff ?? changeDiff(cwd, source), config, !!options.independent);
         const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
-        if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted && config.gates.verification_integrity?.enabled) {
+        if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };
-            appendTaskEvent(cwd, { kind: 'test-comparison', head: checked.head_sha, base: checked.base_sha,
-                summary: testChangeSummary(result.testChanges), lines: testChangeLines(result.testChanges), independent: !!trustedRef });
+            const event = { kind: 'test-comparison' as const, head: checked.head_sha, base: checked.base_sha,
+                summary: testChangeSummary(result.testChanges), lines: testChangeLines(result.testChanges), independent: !!trustedRef };
+            const last = lastBranchEvent(cwd, event.kind);
+            if (!last || last.head !== event.head || last.base !== event.base || last.independent !== event.independent
+                || last.summary !== event.summary || JSON.stringify(last.lines) !== JSON.stringify(event.lines)) appendTaskEvent(cwd, event);
+
         }
         // A branch review that did not ask for the reviewer reads the verdict the push already stored for this commit, if any.
         const stored = reviewer ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);

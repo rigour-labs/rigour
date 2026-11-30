@@ -50,6 +50,8 @@ export interface ReviewInput {
     files?: string[];
     /** Run changed functions before and after the change (needs deep, on the max or a cloud tier). */
     diffTests?: boolean;
+    /** Cost of test-definition evidence is only needed by consumers that display or score advisory notes. */
+    compareTests?: boolean;
     /** Deep analysis; `focusLines` and `removedLines` are filled from the diff. */
     deep?: Omit<DeepOptions, 'focusLines' | 'removedLines' | 'diff'>;
     /** Read dismissals and check outcomes at this commit (the base), not as the change left them. */
@@ -125,7 +127,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const changedLines = withoutGenerated(input.cwd, parseDiff(diff));
     const targets = input.files?.length ? input.files : Object.keys(changedLines);
     const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
-    const testChanges = input.config.gates.verification_integrity?.enabled ? compareTestDefinitions(input.cwd, diff, scopes, input.config.ignore) : undefined;
+    const testChanges = input.compareTests !== false && input.config.gates.verification_integrity.enabled ? compareTestDefinitions(input.cwd, diff, scopes, input.config.ignore) : undefined;
     if (targets.length === 0 && !testChanges) {
         return { status: 'PASS', findings: [], fileFindings: [], contextFindings: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {}, unlocated: 0, excludedOutsideChangedLines: 0, preexisting: 0, preexistingByCheck: {}, outsideChangeByCheck: {}, changedLines, report: null, gateErrors: [], controlFilesChanged: controlFiles(diff), hints: [], covered: [], blockingByCheck: {} };
     }
@@ -191,8 +193,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
             quiet.dismissed += visible.dismissed;
             Object.assign(quiet.dismissedByGate, visible.dismissedByGate);
         }
-        for (const file of testChanges.files ?? []) changedLines[file] ??= new Set();
-        report.summary['verification-integrity'] = testChanges.incomplete.length ? 'SKIP' : testChanges.changes.length ? 'NOTE' : 'PASS';
+        for (const file of testChanges.files) changedLines[file] ??= new Set();
+        report.summary['verification-integrity'] = testChanges.changes.length ? 'NOTE' : testChanges.incomplete.length ? 'SKIP' : 'PASS';
     }
     rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
     const gateErrors = crashedGates(report);

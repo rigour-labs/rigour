@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendBranchEvent, appendTaskEvent, eventsOfKind, readThread, taskOf, threadsDir, threadText } from './thread.js';
+import { appendBranchEvent, appendTaskEvent, eventsOfKind, lastBranchEvent, readThread, taskOf, threadsDir, threadText } from './thread.js';
 
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
@@ -154,4 +154,11 @@ describe('events across threads', () => {
         expect(appendBranchEvent(repo, 'never-here', { kind: 'merge', pr: 9 })).toBeUndefined();
         expect(eventsOfKind(repo, 'merge').map(e => e.pr)).toEqual([1]);
     });
+});
+
+it('reads the latest matching event across buffer boundaries on the active branch', () => {
+    expect(lastBranchEvent(repo, 'test-comparison')).toBeUndefined();
+    const event = appendTaskEvent(repo, { kind: 'test-comparison', summary: 'é'.repeat(10000) });
+    appendTaskEvent(repo, { kind: 'push', note: 'other'.repeat(8000) });
+    expect(lastBranchEvent(repo, 'test-comparison')).toEqual(event);
 });

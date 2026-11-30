@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { FileScanner } from '../utils/scanner.js';
 import { isGeneratedSource } from './generated-files.js';
-import { spawnSync } from 'child_process';
+import { readGitBlobs } from '../gates/logic-drift-git-base.js';
 import { candidateText, diffPath } from './verification-diff.js';
 import { isTestFile } from './test-files.js';
 import { testDefinitions, type Definition, type TestLocation } from './test-definitions.js';
@@ -15,7 +15,7 @@ export interface TestChange {
 
 export interface TestComparison {
     revisions?: { base: string; head: string };
-    files?: string[];
+    files: string[];
     changes: TestChange[];
     incomplete: string[];
 }
@@ -80,12 +80,13 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
     const incomplete = new Set<string>();
     const reasons = new Map<string, string>();
     const comparedFiles = new Set<string>();
+    const patches = [];
     for (const section of diff.split(/^diff --git /m)) {
         const meta = section.split(/^@@ /m, 1)[0];
         const oldFile = diffPath(/^--- (.+)$/m.exec(meta)?.[1] ?? '', 'a/') || diffPath(/^rename from (.+)$/m.exec(meta)?.[1] ?? '', '');
         const newFile = diffPath(/^\+\+\+ (.+)$/m.exec(meta)?.[1] ?? '', 'b/') || diffPath(/^rename to (.+)$/m.exec(meta)?.[1] ?? '', '');
         if (!supported(oldFile) && !supported(newFile)) continue;
-        const eligible = FileScanner.filterPaths([oldFile, newFile].filter(supported), { patterns: files ?? ['**/*'], ignore });
+        const eligible = FileScanner.filterPaths([oldFile, newFile].filter(file => supported(file) && !isGeneratedSource(file, '')), { patterns: files ?? ['**/*'], ignore });
         if (!eligible.length) continue;
         const file = eligible.includes(newFile) ? newFile : oldFile;
         // A pure rename between test paths preserves every definition.
@@ -95,12 +96,13 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
         }
         const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/m.exec(meta);
         if (!index) { reasons.set(file, 'base blob not identified'); continue; }
-        let base = '';
-        if (oldFile) {
-            const read = spawnSync('git', ['cat-file', 'blob', index[1]], { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
-            if (read.status !== 0) { reasons.set(file, 'base blob unavailable'); continue; }
-            base = read.stdout;
-        }
+        patches.push({ oldFile, newFile, eligible, file, section, index });
+    }
+    const ids = new Set(patches.filter(p => p.oldFile).map(p => p.index[1]));
+    const blobs = readGitBlobs(cwd, [...ids]);
+    for (const { oldFile, newFile, eligible, file, section, index } of patches) {
+        const base = oldFile ? blobs.get(index[1]) : '';
+        if (base === undefined) { reasons.set(file, 'base blob unavailable'); continue; }
         const candidate = candidateText(base, section);
         if (candidate === undefined || (newFile ? !matchesBlob(candidate, index[2]) : candidate !== '')) { reasons.set(file, 'patch does not match its base'); continue; }
         for (const [file, source, list] of [[oldFile, base, before], [newFile, candidate, after]] as const) {

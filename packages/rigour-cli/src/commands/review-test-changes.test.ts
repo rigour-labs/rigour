@@ -5,7 +5,7 @@ import { eventsOfPr } from './studio-pulls-rounds.js';
 import type { ThreadEvent } from '@rigour-labs/core';
 
 it('posts base-side evidence in the summary and preserves partial coverage', () => {
-    const tests = { changes: [{ kind: 'test' as const, change: 'removed' as const, before: { file: 'a.test.ts', line: 8, declaration: 'it("charges", …)' } }], incomplete: ['dynamic.test.ts'] };
+    const tests = { files: ['a.test.ts'], changes: [{ kind: 'test' as const, change: 'removed' as const, before: { file: 'a.test.ts', line: 8, declaration: 'it("charges", …)' } }], incomplete: ['dynamic.test.ts'] };
     const text = summaryBody({ status: 'PASS', failures: [], test_changes: tests }, 0, 0, 0);
     expect(text).toContain('base a.test.ts:8');
     expect(text).toContain('Incomplete comparison');

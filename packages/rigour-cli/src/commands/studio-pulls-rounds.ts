@@ -56,7 +56,7 @@ export interface Context {
 
 /**
  * A branch reused for a second pull request carries both in one thread: a pull request keeps the review, merge and
- * outcome events that name it, or name none.
+ * outcome events that name it, or name none. A comparison on a reused branch must name this pull request or match a head recorded for it.
  */
 export function eventsOfPr(events: ThreadEvent[], pr: number | null): ThreadEvent[] {
     if (pr === null) return events;

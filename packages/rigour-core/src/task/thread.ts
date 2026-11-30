@@ -119,6 +119,38 @@ export function appendTaskEvent(cwd: string, event: TaskEvent): ThreadEvent | un
     }
 }
 
+/** Read the newest event of this kind in the current branch, scanning backwards in bounded chunks. */
+export function lastBranchEvent(cwd: string, kind: TaskEventKind): ThreadEvent | undefined {
+    const branch = git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
+    const dir = branch && threadsDir(cwd);
+    if (!dir || !branch) return undefined;
+    let fd: number | undefined;
+    try {
+        fd = fs.openSync(path.join(dir, branchFile(branch)), 'r');
+        let end = fs.fstatSync(fd).size;
+        let suffix = Buffer.alloc(0);
+        while (end > 0) {
+            const start = Math.max(0, end - 16384);
+            const bytes = Buffer.alloc(end - start);
+            const count = fs.readSync(fd, bytes, 0, bytes.length, start);
+            const chunk = Buffer.concat([bytes.subarray(0, count), suffix]);
+            const first = start ? chunk.indexOf(10) : -1;
+            const lines = start && first === -1 ? [] : chunk.subarray(first + 1).toString().split('\n');
+            for (const line of lines.reverse()) {
+                if (!line.includes(kind)) continue;
+                try {
+                    const event = JSON.parse(line);
+                    if (event?.branch === branch && event.kind === kind) return event;
+                } catch { /* a partial or damaged line is not a recorded event */ }
+            }
+            suffix = start && first === -1 ? chunk : chunk.subarray(0, Math.max(first, 0));
+            end = start;
+        }
+    } catch { /* a checkout without a thread has no recorded event */ }
+    finally { if (fd !== undefined) fs.closeSync(fd); }
+    return undefined;
+}
+
 /** Every thread's events of one kind, oldest first: what the outcome loop reads across tasks (the reviews that found a lesson repeated). */
 export function eventsOfKind(cwd: string, kind: TaskEventKind): ThreadEvent[] {
     const dir = threadsDir(cwd);

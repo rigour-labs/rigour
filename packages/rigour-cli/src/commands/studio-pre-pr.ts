@@ -8,7 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import yaml from 'yaml';
 import {
-    readThread, taskOf, buildReviewTask, ConfigSchema, diffFromGit, readDeepRuns, readLedger, summarizeDeepRuns,
+    lastBranchEvent, buildReviewTask, ConfigSchema, diffFromGit, readDeepRuns, readLedger, summarizeDeepRuns,
     type DeepRunSummary, type LedgerEntry, type ReviewTaskItem,
 } from '@rigour-labs/core';
 
@@ -31,8 +31,8 @@ export function loadPrePrReview(cwd: string): StudioPrePrReview {
         const who = entry.reviewer.startsWith('byok:') ? 'byok' : entry.reviewer;
         byReviewer[who] = (byReviewer[who] ?? 0) + 1;
     }
-    const branch = taskOf(cwd)?.branch;
-    const tests = branch ? recordedTestChanges(readThread(cwd, 'branch:' + branch)?.events ?? []).at(-1) : undefined;
+    const latest = lastBranchEvent(cwd, 'test-comparison');
+    const tests = latest && recordedTestChanges([latest])[0];
     return {
         testReview: tests,
         reviewed: {
