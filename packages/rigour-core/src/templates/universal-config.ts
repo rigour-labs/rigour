@@ -252,6 +252,7 @@ export const UNIVERSAL_CONFIG: Config = {
             enabled: true,
             block: false,
         },
+        verification_integrity: { enabled: true },
         migration_order: {
             enabled: false,
             dirs: ['**/supabase/migrations'],

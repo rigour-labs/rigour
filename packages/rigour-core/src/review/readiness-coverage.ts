@@ -63,6 +63,9 @@ function checkRows({ review }: ReadinessInput): CoverageRow[] {
     const untied = Object.entries(blocking).filter(([check]) => !(check in summary)).reduce((n, [, count]) => n + count, 0);
     return Object.entries(summary).sort(([a], [b]) => a.localeCompare(b)).map(([check, status]): CoverageRow => {
         const row = { category: 'checks' as const, item: check };
+        if (check === 'verification-integrity' && review.testChanges?.incomplete.length) {
+            return { ...row, state: status === 'NOTE' ? 'noted' : 'not verified', detail: 'incomplete test comparison' };
+        }
         if (status === 'PASS') return { ...row, state: 'verified' };
         if (status === 'SKIP') return { ...row, state: 'not verified', detail: 'not run' };
         // A check whose findings are notes until the team opts in to blocking (the write contract): never failed.

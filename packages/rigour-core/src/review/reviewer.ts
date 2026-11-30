@@ -467,7 +467,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const record = (cached && store.readJson<ReviewRecord>(recordPath)) || buildRecord({ head, base: baseSha, scope, verdict, accounted, judges, lessonsServed: context.lessons, humanReviews: reviews.count, blind: options.blind, instructions: modeRecord.instructions, caveats: modeRecord.caveats });
         if (!cached || !fs.existsSync(recordPath)) store.writeJson(recordPath, record);
         const applied = lessonsApplied(verdict.lessons ?? [], context.servedLessons);
-        const goal = goalOn ? { goal: goalAnswers(verdict.goal ?? [], verify) } : {};
+        const goal = goalOn ? { goal: goalAnswers(verdict.goal ?? [], reuseVerify(verdict)) } : {};
         return { ...res, record, recordPath, ...(applied.length ? { lessonsApplied: applied } : {}), ...(verdict.coverage ? { coverage: verdict.coverage } : {}), ...(criteria ? { criteria } : {}), ...goal, lessonAnswers: lessonAnswers(verdict.lessons ?? []) };
     };
     if (!options.force && fs.existsSync(verdictFile) && fs.existsSync(openFile)) {
@@ -806,6 +806,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         }
         const raw = decide(verdict, previousOpen, verify, prior, dismissals);
         // What is stored, printed and posted is redacted; the verdict keeps which redacted quotes this review confirmed.
+        // Readiness also verifies quotes. Retain its confirmations alongside the other evidence before redaction.
+        if (goalOn && verdict.goal?.length) goalAnswers(verdict.goal, verify);
         const safe = redactDeep(verdict);
         if (safe.count) modeRecord = { ...modeRecord, caveats: [...(modeRecord.caveats ?? []), redactionCaveat(safe.count)!] };
         verdict = confirming.confirmed().length ? { ...safe.value, redacted_quotes: confirming.confirmed() } : safe.value;

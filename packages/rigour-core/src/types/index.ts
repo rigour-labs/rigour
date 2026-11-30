@@ -308,6 +308,7 @@ export const GatesSchema = z.object({
         enabled: z.boolean().optional().default(true),
         block: z.boolean().optional().default(false),
     }).optional().default({}),
+    verification_integrity: z.object({ enabled: z.boolean().default(true) }).optional().default({}),
     migration_order: z.object({
         enabled: z.boolean().optional().default(false),
         dirs: z.array(z.string()).optional().default(['**/supabase/migrations']),

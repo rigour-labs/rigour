@@ -86,3 +86,14 @@ describe.each(['false', 'true'])('storedReviewerResult, core.autocrlf %s', crlf 
         expect(await storedReviewerResult(repo, 'main')).toBeUndefined();
     });
 });
+
+it('reuses a checked goal quote after the reviewer redacted it', async () => {
+    setUp('false');
+    const file = store(git('rev-parse', 'HEAD'));
+    const verdict = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const goal = verdict.goal[0];
+    goal.quote = '[redacted: api_key]';
+    verdict.redacted_quotes = [JSON.stringify([goal.file, goal.line, goal.quote])];
+    fs.writeFileSync(file, JSON.stringify(verdict));
+    expect((await storedReviewerResult(repo, 'main'))?.goal?.[0].checked).toBe(true);
+});

@@ -165,6 +165,11 @@
             "summary": "Runs the checks a person compiled from verified review lessons (rigour learn-reviews --compile, then --approve-check): a symbol a lesson forbids, or one it requires a partner for, on a changed line. Only person-approved checks run.",
             "blocks": "Never by default; block: true makes them block"
         },
+        "gates.verification_integrity": {
+            "title": "Test changes",
+            "summary": "Compares Jest and Vitest definitions across a change and shows newly skipped, focused and removed tests.",
+            "blocks": "Never"
+        },
         "gates.migration_order": {
             "title": "Migrations added out of order",
             "summary": "Reports a SQL migration a change adds that sorts before the newest migration already on the base in the same directory. Off by default; teams whose migration runner applies files in name order turn it on.",
@@ -364,6 +369,7 @@
         "gates.orphan_files.block": "Make an orphaned file block. Off by default: it is reported as a note.",
         "gates.compiled_lessons.enabled": "Turns the compiled-lesson checks on or off.",
         "gates.compiled_lessons.block": "Make a compiled lesson's finding block. Off by default: it is reported as a note.",
+        "gates.verification_integrity.enabled": "Show advisory evidence of test changes during review.",
         "gates.migration_order.enabled": "Turns the out-of-order migration check on or off.",
         "gates.migration_order.dirs": "Glob patterns matched against the directory of each added .sql file; only migrations in matching directories are checked.",
         "gates.semantic_bugs.enabled": "Turns the proven semantic-bug rules on or off.",

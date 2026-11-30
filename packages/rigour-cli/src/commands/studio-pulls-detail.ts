@@ -4,6 +4,7 @@
  * merge. A step this machine has no event for is null; the page says how to record it.
  */
 import type { ReviewLesson, ThreadEvent } from '@rigour-labs/core';
+import { recordedTestChanges } from './review-test-changes.js';
 import { recordedAgent } from './studio-agents.js';
 import { num, short, strings } from './studio-pulls-data.js';
 import { appliedLessons, mergeOf, roundsOf, stateOf, type Context, type Merge, type PullState, type ReportedCost, type Round } from './studio-pulls-rounds.js';
@@ -25,6 +26,7 @@ export interface PullDetail {
         stop: { at: string; count: number; blocked: number; clean: number; agents: string[] } | null;
         push: { at: string; count: number; passed: number; failed: number } | null;
         reviews: Round[];
+        testReviews?: ReturnType<typeof recordedTestChanges>;
         human: { reviews: number | null; points: HumanPoint[] };
         merge: Merge | null;
     };
@@ -56,6 +58,7 @@ export function buildDetail(key: string, pr: number | null, events: ThreadEvent[
         steps: {
             brief: briefStep(events), edits: editStep(events), stop: stopStep(events), push: pushStep(events),
             reviews: rounds,
+            testReviews: recordedTestChanges(events),
             human: { reviews: humanReviews(rounds), points: pr === null ? [] : humanPoints(pr, ctx) },
             merge,
         },

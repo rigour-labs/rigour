@@ -13,6 +13,10 @@ const GENERATED_NAME = /(\.|-|_)(gen|generated|pb)\.[cm]?[jt]sx?$|\.d\.ts\.map$|
 const GENERATED_MARKER = /@generated\b|\bauto-?generated\b|\bDO NOT EDIT\b|\bThis file (?:is|was) (?:automatically )?generated\b/i;
 const HEADER_BYTES = 1024;
 
+export function isGeneratedSource(file: string, text: string): boolean {
+    return GENERATED_NAME.test(file) || GENERATED_MARKER.test(text.slice(0, HEADER_BYTES));
+}
+
 export function isGeneratedFile(cwd: string, file: string): boolean {
     if (GENERATED_NAME.test(file)) return true;
     let fd: number | undefined;

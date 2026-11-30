@@ -91,11 +91,12 @@ function fileFindingsByCheck(result: ReviewResult): string {
 function printQuietLines(result: ReviewResult, notes: boolean): void {
     const groups: Array<{ line: string; items?: string[] }> = [];
     const item = (f: { files?: string[]; line?: number; title: string }) => `${f.files?.[0] || '?'}:${f.line ?? '?'}  ${f.title}`;
-    const seen = result.advisory.length + result.fileFindings.length;
-    if (seen) groups.push({ line: `Also seen, never blocking: ${seen} note${seen === 1 ? '' : 's'}${notes ? '' : ' (rigour review --notes)'}`, items: result.advisory.map(item) });
+    const otherNotes = result.advisory.filter(item => item.id !== 'verification-integrity');
+    const seen = otherNotes.length + result.fileFindings.length;
+    if (seen) groups.push({ line: `Also seen, never blocking: ${seen} note${seen === 1 ? '' : 's'}${notes ? '' : ' (rigour review --notes)'}`, items: otherNotes.map(item) });
     const wholeFile = fileFindingsByCheck(result);
     // The count above includes these: with notes on a line too, say they are part of it.
-    if (wholeFile) groups.push({ line: `${result.advisory.length ? 'Of these, about' : 'About'} a changed file as a whole: ${wholeFile}${notes ? ' (listed below)' : ', shown with --notes'}.`, items: result.fileFindings.map(item) });
+    if (wholeFile) groups.push({ line: `${otherNotes.length ? 'Of these, about' : 'About'} a changed file as a whole: ${wholeFile}${notes ? ' (listed below)' : ', shown with --notes'}.`, items: result.fileFindings.map(item) });
     if (result.hints.length) groups.push({ line: `To confirm by hand: ${result.hints.length} hint${result.hints.length === 1 ? '' : 's'}${notes ? '' : ' (rigour review --notes)'}`, items: result.hints });
     // Two kinds, each with its own pointer: show_preexisting lists only the first.
     const before = result.preexisting;

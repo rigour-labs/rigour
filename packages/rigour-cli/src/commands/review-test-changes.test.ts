@@ -1,0 +1,24 @@
+import { expect, it } from 'vitest';
+import { summaryBody } from './review-post.js';
+import { testChangeLines, testChangeSummary, recordedTestChanges } from './review-test-changes.js';
+import { eventsOfPr } from './studio-pulls-rounds.js';
+import type { ThreadEvent } from '@rigour-labs/core';
+
+it('posts base-side evidence in the summary and preserves partial coverage', () => {
+    const tests = { files: ['a.test.ts'], changes: [{ kind: 'test' as const, change: 'removed' as const, before: { file: 'a.test.ts', line: 8, group: '[]', declaration: 'it("charges", …)' } }], incomplete: ['dynamic.test.ts'] };
+    const text = summaryBody({ status: 'PASS', failures: [], test_changes: tests }, 0, 0, 0);
+    expect(text).toContain('base a.test.ts:8');
+    expect(text).toContain('Incomplete comparison');
+    expect(testChangeLines(undefined)).toEqual([]);
+    expect(testChangeSummary(tests)).toBe('1 unmatched · Incomplete comparison');
+});
+
+it('associates a deterministic comparison without requiring a model round and isolates reused branches', () => {
+    const test: ThreadEvent = { at: 'now', task: 't', branch: 'b', kind: 'test-comparison', head: '123', base: 'abc', lines: ['one change'] };
+    expect(recordedTestChanges([test, test])).toHaveLength(1);
+    const one: ThreadEvent = { ...test, kind: 'merge', pr: 1, head: 'later' };
+    expect(recordedTestChanges(eventsOfPr([test, one], 1))).toHaveLength(0);
+    expect(recordedTestChanges(eventsOfPr([{ ...test, pr: 1 }, one], 1))).toHaveLength(1);
+    expect(recordedTestChanges(eventsOfPr([test, { ...one, head: test.head }], 1))).toHaveLength(1);
+    expect(recordedTestChanges(eventsOfPr([test, one, { ...one, pr: 2 }], 2))).toHaveLength(0);
+});
