@@ -12,10 +12,11 @@ export function testChangeLines(result?: TestComparison): string[] {
 
 export function testChangeSummary(result?: TestComparison): string {
     if (!result) return 'No supported test files in this comparison';
-    const counts = { skipped: 0, focused: 0, removed: 0 };
+    const counts = { skipped: 0, focused: 0, removed: 0, 'possibly-moved': 0 };
+    const words: Record<string, string> = { removed: 'unmatched', 'possibly-moved': 'possibly moved' };
     for (const change of result.changes) counts[change.change]++;
     const parts = Object.entries(counts).filter(([, count]) => count > 0)
-        .map(([kind, count]) => count + ' ' + (kind === 'removed' ? 'unmatched' : kind));
+        .map(([kind, count]) => count + ' ' + (words[kind] ?? kind));
     if (result.incomplete.length) parts.push('Incomplete comparison');
     return parts.join(' · ') || 'No test changes reported';
 }

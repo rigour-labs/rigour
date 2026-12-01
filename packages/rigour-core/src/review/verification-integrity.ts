@@ -7,7 +7,8 @@ import { isTestFile } from './test-files.js';
 import { testDefinitions, type Definition, type TestLocation } from './test-definitions.js';
 
 export interface TestChange {
-    change: 'skipped' | 'focused' | 'removed';
+    /** `possibly-moved`: a base test with no match in a candidate file that could not be fully read, so it may live on under a declaration the comparison cannot name. */
+    change: 'skipped' | 'focused' | 'removed' | 'possibly-moved';
     kind: 'suite' | 'test';
     before?: TestLocation;
     after?: TestLocation;
@@ -26,8 +27,16 @@ function location({ file, line, declaration, group }: Definition): TestLocation 
     return { file, line, declaration, group };
 }
 
+/** Which base files cannot support a claim that one of their tests is gone, and how far the claim can go. */
+interface PartialFiles { base: ReadonlySet<string>; candidate: ReadonlySet<string> }
+
+function unmatched(old: Definition, partial: PartialFiles): TestChange | undefined {
+    if (partial.base.has(old.file) || old.kind !== 'test' || !old.runnable) return undefined;
+    return { change: partial.candidate.has(old.file) ? 'possibly-moved' : 'removed', kind: old.kind, before: location(old) };
+}
+
 /** Compare the full definitions on both sides. Consume each match once, including across files. */
-function changesBetween(before: Definition[], after: Definition[], incomplete: ReadonlySet<string>): TestChange[] {
+function changesBetween(before: Definition[], after: Definition[], partial: PartialFiles): TestChange[] {
     const paired = new Map<Definition, Definition>();
     const available = new Set(after);
     const match = (key: (d: Definition) => string | undefined, unique = false) => {
@@ -62,8 +71,9 @@ function changesBetween(before: Definition[], after: Definition[], incomplete: R
     };
     for (const old of before) {
         const candidate = paired.get(old);
+        const gone = candidate ? undefined : unmatched(old, partial);
         if (candidate) modified(candidate, old);
-        else if (!incomplete.has(old.file) && old.kind === 'test' && old.runnable) changes.push({ change: 'removed', kind: old.kind, before: location(old) });
+        if (gone) changes.push(gone);
     }
     for (const d of available) modified(d);
     return changes;
@@ -77,7 +87,7 @@ function matchesBlob(text: string, oid: string): boolean {
 
 export function compareTestDefinitions(cwd: string, diff: string, files?: string[], ignore?: string[], resolvedBase?: () => string | undefined): TestComparison | undefined {
     const before: Definition[] = [], after: Definition[] = [];
-    const incomplete = new Set<string>();
+    const partial = { base: new Set<string>(), candidate: new Set<string>() };
     const reasons = new Map<string, string>();
     const comparedFiles = new Set<string>();
     const patches: Array<{ oldFile: string; newFile: string; eligible: string[]; file: string; section: string; oldRef: string; newOid?: string }> = [];
@@ -109,23 +119,37 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
         if (base === undefined) { reasons.set(file, 'base blob unavailable'); continue; }
         const candidate = newOid ? candidateText(base, section) : base;
         if (candidate === undefined || (newOid && (newFile ? !matchesBlob(candidate, newOid) : candidate !== ''))) { reasons.set(file, 'patch does not match its base'); continue; }
-        for (const [file, source, list] of [[oldFile, base, before], [newFile, candidate, after]] as const) {
+        // Both sides are keyed by the base path, so a rename and an in-place edit are judged alike.
+        for (const [file, source, list, side] of [[oldFile, base, before, partial.base], [newFile, candidate, after, partial.candidate]] as const) {
             if (!eligible.includes(file) || isGeneratedSource(file, source)) continue;
             comparedFiles.add(file);
             const parsed = testDefinitions(file, source);
             for (const definition of parsed.definitions) list.push(definition);
             if (parsed.partial) {
-                incomplete.add(file);
+                side.add(oldFile);
                 reasons.set(file, 'unsupported declaration or syntax');
             }
         }
     }
     if (!comparedFiles.size && !reasons.size) return undefined;
-    return { changes: changesBetween(before, after, incomplete), incomplete: [...reasons].map(([file, why]) => file + ' (' + why + ')').sort(), files: [...comparedFiles] };
+    return { changes: changesBetween(before, after, partial), incomplete: [...reasons].map(([file, why]) => file + ' (' + why + ')').sort(), files: [...comparedFiles] };
+}
+
+function headline(change: TestChange): string {
+    if (change.change === 'removed') return 'base test no longer matched';
+    if (change.change === 'possibly-moved') return 'base test possibly moved or renamed';
+    return change.kind + ' ' + change.change;
+}
+
+/** The title a review finding uses for a test change. */
+export function testChangeTitle(change: TestChange): string {
+    const text = headline(change);
+    return change.change === 'removed' || change.change === 'possibly-moved' ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
 export function testChangeText(change: TestChange): string {
     const where = (d: TestLocation) => d.file + ':' + d.line + ' ' + d.declaration;
-    return [(change.change === 'removed' ? 'base test no longer matched' : change.kind + ' ' + change.change), ...(change.before ? ['base ' + where(change.before)] : []),
+    const note = change.change === 'possibly-moved' ? ' (its file is only partly read)' : '';
+    return [headline(change) + note, ...(change.before ? ['base ' + where(change.before)] : []),
         ...(change.after ? ['candidate ' + where(change.after)] : [])].join(' · ');
 }
