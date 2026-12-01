@@ -56,7 +56,10 @@ it('matches a moved and retitled definition using its body', () => {
 it('preserves evidence from complete files alongside an unsupported definition', () => {
     put('a.test.ts', "it('retired', () => a());"); put('b.test.ts', "it('kept', () => b());"); save();
     fs.unlinkSync(path.join(repo, 'a.test.ts')); put('b.test.ts', "it(name, () => b());");
-    expect(compare()?.changes).toMatchObject([{ change: 'removed', before: { file: 'a.test.ts' } }]);
+    expect(compare()?.changes).toMatchObject([
+        { change: 'removed', before: { file: 'a.test.ts' } },
+        { change: 'possibly-moved', before: { file: 'b.test.ts' } },
+    ]);
     expect(compare()?.incomplete.join(' ')).toContain('b.test.ts');
 });
 
@@ -118,4 +121,46 @@ it('keeps separate dismissal keys for same-named tests and reports muted changes
     const muted = await reviewChange(input);
     expect(muted.testChanges?.changes).toEqual([]);
     expect(muted.report?.summary['verification-integrity']).toBe('NOTE');
+});
+
+it('reports base tests missing from a partly parsed candidate as possibly moved, not removed', async () => {
+    put('a.test.ts', ["it('one', () => one());", "it('two', () => two());", "it('three', () => three());"].join('\n')); save();
+    put('a.test.ts', ["it('one', () => one());", 'it(`smoke ${1}`, () => smoke());'].join('\n'));
+    const result = compare();
+    expect(result?.changes).toMatchObject([
+        { change: 'possibly-moved', before: { file: 'a.test.ts', line: 2 } },
+        { change: 'possibly-moved', before: { file: 'a.test.ts', line: 3 } },
+    ]);
+    expect(result?.incomplete.join(' ')).toContain('a.test.ts');
+    const review = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
+    expect(review.advisory.filter(f => f.id === 'verification-integrity').map(f => f.title)).toEqual(['Base test possibly moved or renamed', 'Base test possibly moved or renamed']);
+    expect(review.status).toBe('PASS');
+});
+
+it('keeps silent about base tests when the base file itself cannot be fully read', () => {
+    put('a.test.ts', ['it(`smoke ${1}`, () => smoke());', "it('two', () => two());"].join('\n')); save();
+    put('a.test.ts', 'it(`smoke ${1}`, () => smoke());');
+    expect(compare()?.changes).toEqual([]);
+});
+
+it('treats a rename into a partly parsed file like an in-place edit', () => {
+    const shared = Array.from({ length: 12 }, (_, i) => `const fixture${i} = { id: ${i}, label: 'fixture number ${i}' };`);
+    put('a.test.ts', [...shared, "it('one', () => one());", "it('two', () => two());"].join('\n')); save();
+    git('mv', 'a.test.ts', 'b.test.ts');
+    put('b.test.ts', [...shared, "it('one', () => one());", 'it(`smoke ${1}`, () => smoke());'].join('\n'));
+    git('add', '.');
+    const diff = diffFromGit(repo);
+    expect(diff).toContain('rename from a.test.ts');
+    expect(compareTestDefinitions(repo, diff)?.changes).toMatchObject([{ change: 'possibly-moved', before: { file: 'a.test.ts', line: 14 } }]);
+});
+
+it.each([['diff.noprefix'], ['diff.mnemonicPrefix']])('finds a new focused test when Git is set to %s', key => {
+    git('config', key, 'true');
+    put('a.test.ts', "it('pays', () => pay());"); save();
+    put('a.test.ts', "it.only('pays', () => pay());");
+    put('new.test.ts', "it.only('fresh', () => fresh());");
+    expect(compare()?.changes).toMatchObject([
+        { change: 'focused', after: { file: 'a.test.ts' } },
+        { change: 'focused', after: { file: 'new.test.ts' } },
+    ]);
 });

@@ -13,6 +13,13 @@ it('posts base-side evidence in the summary and preserves partial coverage', () 
     expect(testChangeSummary(tests)).toBe('1 unmatched · Incomplete comparison');
 });
 
+it('words a test missing from a partly read file as possibly moved, never as removed', () => {
+    const before = { file: 'a.test.ts', line: 2, group: '[]', declaration: 'it("two", …)' };
+    const tests = { files: ['a.test.ts'], changes: [{ kind: 'test' as const, change: 'possibly-moved' as const, before }], incomplete: ['a.test.ts (unsupported declaration or syntax)'] };
+    expect(testChangeSummary(tests)).toBe('1 possibly moved · Incomplete comparison');
+    expect(testChangeLines(tests)[0]).toBe('base test possibly moved or renamed (its file is only partly read) · base a.test.ts:2 it("two", …)');
+});
+
 it('associates a deterministic comparison without requiring a model round and isolates reused branches', () => {
     const test: ThreadEvent = { at: 'now', task: 't', branch: 'b', kind: 'test-comparison', head: '123', base: 'abc', lines: ['one change'] };
     expect(recordedTestChanges([test, test])).toHaveLength(1);

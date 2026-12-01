@@ -38,7 +38,7 @@ import { fileSizeFailures } from './file-size.js';
 import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 
-import { compareTestDefinitions, type TestComparison } from './verification-integrity.js';
+import { compareTestDefinitions, testChangeTitle, type TestComparison } from './verification-integrity.js';
 
 export interface ReviewInput {
     cwd: string;
@@ -186,7 +186,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
             const at = (change.after ?? change.before)!;
             const suite = (JSON.parse(at.group) as string[]).map(name => JSON.stringify(name)).join(' > ');
             const declaration = suite ? suite + ' > ' + at.declaration : at.declaration;
-            return { id: 'verification-integrity', title: change.change === 'removed' ? 'Base test no longer matched' : change.kind + ' ' + change.change,
+            return { id: 'verification-integrity', title: testChangeTitle(change),
                 details: change.kind + ' ' + change.change + ': ' + declaration, files: [at.file], line: at.line,
                 provenance: 'traditional', severity: 'low' };
         });
