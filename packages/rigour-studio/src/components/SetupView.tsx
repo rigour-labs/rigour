@@ -11,7 +11,7 @@ const CHIP: Record<SetupCheck['state'], string> = { working: 'ok', 'set up': '',
 
 /** "Setup": the same checks as `rigour doctor`: wired up, and seen firing this week. */
 export const SetupView: React.FC = () => {
-    const { data, error } = useStudioJson<{ checks: SetupCheck[] }>('/api/setup');
+    const { data, error } = useStudioJson<{ checks: SetupCheck[]; testPolicy?: { enabled: boolean; source: string } }>('/api/setup');
     if (error) return <div className="st-page"><LoadError what="setup" error={error} /></div>;
     if (!data) return <div className="st-page"><Skeleton rows={6} label="Checking setup" /></div>;
     return (
@@ -30,6 +30,7 @@ export const SetupView: React.FC = () => {
                     </div>
                 ))}
             </div>
+            {data.testPolicy && <section><h2>Test changes</h2><p>Local review policy · {data.testPolicy.enabled ? 'Advisory' : 'Off'} · {data.testPolicy.source}</p></section>}
             <SwitchSetup name="goal" />
             <SwitchSetup name="outcomes" />
             <SwitchSetup name="orchestrator" />

@@ -56,7 +56,7 @@ export async function backgroundReview(cwd: string, job: BackgroundJob, config: 
     try {
         shareDependencies(cwd, worktree);
         // The typed checks' hints (a nested scan, a value that only leaves through serialisation) are the reviewer's candidates to confirm.
-        const review = await reviewChange({ cwd: worktree, config, source: { mode: 'base', base: job.base }, typed: true });
+        const review = await reviewChange({ cwd: worktree, config, compareTests: false, source: { mode: 'base', base: job.base }, typed: true });
         // The worktree has the commit, not the team's untracked state: dismissals and reviewed functions come from the checkout.
         const result = await runReviewer(worktree, job.base, config, exec, log, { trigger: 'push', branch: job.branch, stateRoot: cwd, ...reviewerInputs(review) });
         log(`review of ${job.head.slice(0, 9)}: ${result.outcome}${result.reason ? ` (${result.reason})` : ''}${result.items.length ? `, ${result.items.length} open item(s)` : ''}`);

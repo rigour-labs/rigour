@@ -73,7 +73,7 @@ export async function changeReview(cwd: string, config: Config, sessionBaseline?
     const { source, against } = stopSource(cwd, sessionBaseline);
     const diff = diffFromGit(cwd, source);
     const goalDescription = await hookGoalDescription(cwd, config);
-    const result = await reviewChange({ cwd, config, diff, source, ...(goalDescription !== undefined ? { goalDescription } : {}) });
+    const result = await reviewChange({ cwd, config, compareTests: false, diff, source, ...(goalDescription !== undefined ? { goalDescription } : {}) });
     const branch = branchBase(cwd);
     const whole = branch && !branch.onMain ? branchFailures(cwd, branch.base, branch.mainRef, config) : [];
     // A check that could not run is never a pass; the attempt cap keeps a broken environment from looping forever.
