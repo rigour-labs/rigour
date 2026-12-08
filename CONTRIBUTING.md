@@ -34,6 +34,9 @@ To try your build on a repository: `node packages/rigour-cli/dist/bin.js review 
 - **Tests next to the code.** Every change comes with a `*.test.ts` beside what it changes, testing the
   behaviour a user would notice. Tests never touch a real home directory: each package's `vitest.setup.ts`
   points `RIGOUR_HOME` and `RIGOUR_AGENT_HOME` at throwaway folders, and no test runs a real agent CLI.
+- **A test that makes a git repository removes it** with `fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })`.
+  Each package's `vitest.setup.ts` turns off git's automatic garbage collection and maintenance (`gc.auto=0`,
+  `maintenance.auto=false`) for every git a test runs, so no git is still writing when the test cleans up.
 - **A setting exists only if code reads it.** Adding a `rigour.yml` setting means describing it in
   `scripts/docs/config-descriptions.json` and running `pnpm docs:config`; `pnpm test` fails when the
   [configuration reference](docs/CONFIG_REFERENCE.md) is out of date. Removing one means removing its
@@ -43,8 +46,8 @@ To try your build on a repository: `node packages/rigour-cli/dist/bin.js review 
   pull requests and its findings were real defects. See [What Rigour checks](docs/CHECKS.md).
 - **Docs describe what the code does today.** A claim the code does not make true is a bug. Update the page
   in `docs/` in the same pull request as the behaviour.
-- **Rigour reviews itself.** Before you open a pull request, `rigour review --base origin/main` must show
-  nothing to fix.
+- **Rigour reviews itself.** Before you open a pull request, `rigour review --base origin/next` (the branch it
+  merges into) must show nothing to fix.
 
 ### Adding a check
 
@@ -65,7 +68,6 @@ A push that changes it runs [Embedding parity](.github/workflows/embedding-parit
 this repository with the version on `main` and with the new one, on Linux and macOS, and prints each install's size.
 When the lowest cosine is at least 0.99, the index version stays. Below that, raise `EMBEDDING_TEXT_VERSION` in
 `embeddings.ts` so every index is rebuilt on first use, and say so in the release note.
-- A test that makes a git repository removes it with `fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })`. Each package's `vitest.setup.ts` turns off git's automatic garbage collection and maintenance (`gc.auto=0`, `maintenance.auto=false`) for every git a test runs, so no git is still writing when the test cleans up.
 
 ## Pull requests and releases
 
@@ -83,7 +85,13 @@ gates pass. See [the release checklist](RELEASE_CHECKLIST.md#how-a-release-reach
 CI runs the build, every package's tests and the accuracy suite on Linux, macOS and Windows. Keep a pull
 request to one concern, and say in its description why, what you decided and how you verified it.
 
+The pull request template lists what a reviewer will check.
+
 ## Reporting a problem
 
-Bugs and ideas: [GitHub issues](https://github.com/rigour-labs/rigour/issues). A security vulnerability:
-see [Security](docs/SECURITY.md#reporting-a-vulnerability).
+[Open an issue](https://github.com/rigour-labs/rigour/issues/new/choose) and pick the form that fits: a bug, a false
+positive (Rigour flagged something that is not a problem), or a lesson Rigour missed (a review point it should have
+learned or briefed). Questions and ideas go to [Discussions](https://github.com/rigour-labs/rigour/discussions). A
+security vulnerability: see [Security](docs/SECURITY.md#reporting-a-vulnerability).
+
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
