@@ -9,6 +9,11 @@
  * decides (lessons.ts lessonState): what later happened to the lines (outcomes.ts), a person's
  * decision, or the same point recurring across pull requests by different authors. The pull
  * request's author commenting on their own pull request is not a review point.
+ *
+ * Who may raise a point at all is not open, though: anyone can comment on a public repository's pull requests, so a
+ * point counts only from someone with a role on the repository (owner, member, collaborator), a GitHub App the
+ * repository installed, or a bot the team trusts; and on a merged pull request only one posted, and not edited,
+ * before it merged (reviewsCount).
  */
 import { changedSince, gitIn, withActedOn, type Git, type MergedPr, type ReviewBody, type ReviewComment } from './acted-on.js';
 import { outcomeFor, revertOf } from './outcomes.js';
@@ -174,14 +179,13 @@ async function mergedPrs(options: LearnFromReviewsOptions): Promise<MergedPr[]> 
             if (options.since && postedBefore(options.since, pr.merged_at)) continue;
             if (!postedBefore(options.until, pr.merged_at)) continue;
             const author = String(pr.user?.login ?? '');
-            const reviewer = (user: any) => !!user?.login && user.login !== author;
+            const counts = reviewsCount(author, pr.merged_at, options);
             const raw: any[] = await get(`${base}/pulls/${pr.number}/comments?per_page=100`);
             const reviews: any[] = await get(`${base}/pulls/${pr.number}/reviews?per_page=100`);
-            // As of --until: a merged pull request still gathers comments after it; those are not in the store as of then.
             prs.push({
                 number: pr.number, mergeSha: pr.merge_commit_sha, mergedAt: pr.merged_at,
-                comments: raw.filter(c => reviewer(c.user) && postedBefore(options.until, c.created_at)).flatMap(c => toComment(pr.number, c, author, options)),
-                reviews: reviews.filter(r => reviewer(r.user) && postedBefore(options.until, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(pr.number, r, author, options)),
+                comments: raw.filter(c => counts(c, c.created_at, c.updated_at)).flatMap(c => toComment(pr.number, c, author, options)),
+                reviews: reviews.filter(r => counts(r, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(pr.number, r, author, options)),
             });
             if (prs.length >= limit) break;
         }
@@ -207,13 +211,35 @@ async function onePr(options: LearnFromReviewsOptions, base: string, get: (url: 
     const atUntil = commits.filter(c => before(c.commit?.committer?.date)).at(-1)?.sha;
     const head = atUntil ?? pr.head?.sha;
     const author = String(pr.user?.login ?? '');
-    const reviewer = (user: any) => !!user?.login && user.login !== author;
+    const counts = reviewsCount(author, pr.merged_at, options);
     const raw = await all(`${base}/pulls/${options.pr}/comments`);
     const reviews = await all(`${base}/pulls/${options.pr}/reviews`);
     return {
         number: Number(options.pr), mergeSha: head, mergedAt: pr.merged_at ?? '',
-        comments: raw.filter(c => reviewer(c.user) && before(c.created_at)).flatMap(c => toComment(Number(options.pr), c, author, options)),
-        reviews: reviews.filter(r => reviewer(r.user) && before(r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(Number(options.pr), r, author, options)),
+        comments: raw.filter(c => counts(c, c.created_at, c.updated_at)).flatMap(c => toComment(Number(options.pr), c, author, options)),
+        reviews: reviews.filter(r => counts(r, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(Number(options.pr), r, author, options)),
+    };
+}
+
+/** Roles that may review a repository's pull requests; anyone else can comment on a public repository's. */
+const REVIEWER_ROLES = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+/**
+ * Whether a review comment or review on a pull request counts as a point: not its author's own; by someone with a
+ * role on the repository, a GitHub App (only one the repository installed can post), or a bot the team trusts; posted
+ * before `until`; and on a merged pull request, posted before the merge and not edited after it (a review has no edit
+ * time to check). An open pull request (`--pr`) has no merge to cut at.
+ */
+function reviewsCount(prAuthor: string, mergedAt: unknown, options: LearnFromReviewsOptions): (item: any, posted: unknown, edited?: unknown) => boolean {
+    const merged = typeof mergedAt === 'string' && mergedAt ? Date.parse(mergedAt) : undefined;
+    const atOrBefore = (at: unknown) => typeof at === 'string' && Date.parse(at) <= merged!;
+    return (item, posted, edited) => {
+        const login = item?.user?.login;
+        if (!login || login === prAuthor || !postedBefore(options.until, posted)) return false;
+        const role = REVIEWER_ROLES.has(String(item.author_association)) || item.user.type === 'Bot' || !!who(item.user, String(item.body ?? ''), options.trustedBots).trusted;
+        if (!role) return false;
+        if (merged === undefined) return true;
+        return typeof posted === 'string' && Date.parse(posted) < merged && (edited === undefined || atOrBefore(edited));
     };
 }
 

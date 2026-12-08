@@ -34,9 +34,9 @@ function github(head: string) {
         [`${api}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1`]: [{ number: 7, merged_at: '2026-10-01T00:00:00Z', merge_commit_sha: head, user: { login: 'dev-a' } }],
         [`${api}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=2`]: [],
         [`${api}/pulls/7/comments?per_page=100`]: [
-            { id: 11, path: 'src/orders.ts', original_line: 2, original_commit_id: head, body: `**Make the insert idempotent on the order id so a retry does not duplicate it.**\n${MARKER}`, user: OUR_BOT },
-            { id: 12, path: 'src/orders.ts', original_line: 2, original_commit_id: head, body: '**Wrap the database insert in a transaction with the audit write.**', user: OUR_BOT },
-            { id: 13, path: 'src/orders.ts', original_line: 2, original_commit_id: head, body: '**Rename the variable order to orderRow for clarity.**', user: OTHER_BOT },
+            { id: 11, created_at: '2026-08-30T00:00:00Z', author_association: 'MEMBER', path: 'src/orders.ts', original_line: 2, original_commit_id: head, body: `**Make the insert idempotent on the order id so a retry does not duplicate it.**\n${MARKER}`, user: OUR_BOT },
+            { id: 12, created_at: '2026-08-30T00:00:00Z', author_association: 'MEMBER', path: 'src/orders.ts', original_line: 2, original_commit_id: head, body: '**Wrap the database insert in a transaction with the audit write.**', user: OUR_BOT },
+            { id: 13, created_at: '2026-08-30T00:00:00Z', author_association: 'MEMBER', path: 'src/orders.ts', original_line: 2, original_commit_id: head, body: '**Rename the variable order to orderRow for clarity.**', user: OTHER_BOT },
         ],
         [`${api}/pulls/7/reviews?per_page=100`]: [],
     };

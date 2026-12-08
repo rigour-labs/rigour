@@ -2,6 +2,10 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+// No CI variable from the runner: the code under test decides by them (learning never promotes on recurrence in CI,
+// no judge runs code in CI), so a test means CI only when it says so, and runs the same on a laptop and in CI.
+for (const name of ['CI', 'GITHUB_ACTIONS', 'BUILDKITE', 'GITLAB_CI', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION']) delete process.env[name]; // telemetry.ts CI_MARKERS
+
 // The same isolation as core's and the CLI's: a throwaway Rigour home and agent home, no profiles, no reviewer choice
 // from the shell, and never the person's real Claude Code CLI.
 delete process.env.RIGOUR_REVIEWER_MODE;

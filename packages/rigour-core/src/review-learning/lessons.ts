@@ -5,8 +5,8 @@
  * Evidence only. Every review point, a person's, an AI's posted under a person's
  * login, or a bot's, is a candidate; who wrote it is recorded, never the gate. A
  * candidate becomes a lesson on evidence (lessonState): an outcome (a later fix
- * to the lines it pointed at), a person accepting it, or, weak alone, the same
- * point recurring across pull requests by different authors. Counter-evidence (the
+ * to the lines it pointed at), a person accepting it, or, weak alone and never in
+ * CI, the same point recurring across pull requests by different authors. Counter-evidence (the
  * lines shipped unchanged and nothing needed fixing within a window) holds it
  * back, and a person rejecting it makes it an anti-lesson the judges are told is
  * settled. Every piece of evidence stays on the lesson. Lessons stay in the
@@ -21,6 +21,7 @@ import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
+import { isCi } from '../utils/ci.js';
 
 const STORE = path.join('.rigour', 'review-lessons.json');
 const MAX_TEXT = 220;
@@ -173,7 +174,8 @@ export function lessonState(lesson: ReviewLesson): Pick<ReviewLesson, 'state' | 
     if (kinds.has('counter')) return { state: 'candidate' };
     // A lesson is never verified without a person: review bots agreeing with each other, trusted or not, are not a team's standard.
     if (raisedByNoPerson(lesson)) return { state: 'candidate' };
-    if (!whyNotRecurring(lesson)) return { state: 'verified', promotedBy: 'recurrence' };
+    // In CI no person is at the keyboard: recurrence there is evidence shown for a person to promote, never a promotion.
+    if (!whyNotRecurring(lesson)) return isCi(undefined) ? { state: 'candidate' } : { state: 'verified', promotedBy: 'recurrence' };
     // A person who kept a verified lesson (its reach, its wording, a compiled check) decided; the rule does not undo it.
     if (lesson.state === 'verified' && lesson.evidence.some(e => e.kind && KEPT_BY_A_PERSON.has(e.kind))) return { state: 'verified', promotedBy: lesson.promotedBy };
     return { state: 'candidate' };
