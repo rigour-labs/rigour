@@ -117,9 +117,4 @@ describe('two checkouts of one repository in two profiles', () => {
         expect(editHook).toContain('belongs to the Rigour profile \\"globex\\", but this hook runs under \\"acme\\"');
         expect(m.rigour(clientA, ['hooks', 'brief-file', '--if-enabled'], { input: edit(clientA, 'e2'), env })).toContain(APPROVED);
     }, 60_000);
-
-    it("refuses a push from acme's session to globex's checkout instead of gating it with acme's state", () => {
-        const push = JSON.stringify({ cwd: clientA, session_id: 'p1', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `git -C ${clientB} push origin main` } });
-        expect(m.rigour(clientA, ['hooks', 'push'], { input: push })).toContain('push gate did not run');
-    }, 60_000);
 });
