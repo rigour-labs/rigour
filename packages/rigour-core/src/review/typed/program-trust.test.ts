@@ -96,4 +96,22 @@ describe('the typed checks on a checkout whose code must not run', () => {
         await review();
         expect(ran(SYNC_MARKER)).toBe(true);
     }, 60_000);
+
+    it('with the bundled compiler, leaves out an option it does not know and says so; other config errors still block', async () => {
+        const tsconfig = (extra: string) => {
+            write('tsconfig.json', `{"compilerOptions":{"strict":true,"skipLibCheck":true,${extra}},"include":["src"]}\n`);
+            git('commit', '-qam', 'tsconfig');
+        };
+        tsconfig('"madeUpFutureOption":true');
+        const result = await review('main');
+        expect(result.gateErrors).toEqual([]);
+        expect(result.report?.summary.redundancy).toBe('PASS');
+        expect(result.hints.join('\n')).toMatch(/left out compiler option madeUpFutureOption: Rigour's bundled TypeScript \d/);
+        // On a person's own machine the project's compiler judges its own tsconfig, as before: an unknown option is an error.
+        expect((await review()).gateErrors).toContain('typed-checks-unavailable');
+        tsconfig('"madeUpFutureOption":true,"target":"es1999"');
+        const invalid = await review('main');
+        expect(invalid.gateErrors).toContain('typed-checks-unavailable');
+        expect(invalid.typedError).toMatch(/--target/);
+    }, 60_000);
 });

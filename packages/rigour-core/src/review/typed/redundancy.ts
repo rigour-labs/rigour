@@ -53,7 +53,11 @@ export function typedChecks(cwd: string, changedLines: Record<string, Set<number
     if ('skip' in loaded) return { failures: [], hints: [] };
     if ('notRun' in loaded) return { failures: [], hints: [], notRun: loaded.notRun };
     if ('error' in loaded) return { failures: [], hints: [], error: `${loaded.error} (install the dependencies, and run the framework's sync if it has one)` };
-    return redundancyFailures(loaded.program, changedLines, config);
+    const result = redundancyFailures(loaded.program, changedLines, config);
+    const ignored = loaded.program.ignoredOptions;
+    if (!ignored.length) return result;
+    const note = `The typed checks left out compiler option${ignored.length === 1 ? '' : 's'} ${ignored.join(', ')}: Rigour's bundled TypeScript ${loaded.program.ts.version} does not know ${ignored.length === 1 ? 'it' : 'them'}, and an independent or CI review never loads the project's own compiler.`;
+    return { ...result, hints: [note, ...result.hints] };
 }
 
 const RANGE = new Set(['gt', 'gte', 'lt', 'lte', 'eq', 'in', 'like', 'ilike']);
