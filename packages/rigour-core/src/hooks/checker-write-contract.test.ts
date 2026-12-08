@@ -27,7 +27,7 @@ describe('the edit hook and the write contract', () => {
     it('warns about a write the database will reject, as a note that never blocks', async () => {
         write('rigour.yml', yaml.stringify({ version: 1 }));
         write('src/sync.ts', UNEVEN);
-        const result = await runHookChecker({ cwd: repo, files: ['src/sync.ts'] });
+        const result = await runHookChecker({ cwd: repo, files: ['src/sync.ts'], write_budget_ms: 60_000 });
         expect(result.status).toBe('pass');
         expect(result.notes).toEqual([expect.objectContaining({ gate: 'write-contract', file: path.join('src', 'sync.ts'), line: 4, message: expect.stringContaining("don't all set `ran_at`") })]);
     });
@@ -35,11 +35,11 @@ describe('the edit hook and the write contract', () => {
     it('blocks it when the team opts in, and says nothing when the team turns it off', async () => {
         write('src/sync.ts', UNEVEN);
         write('rigour.yml', yaml.stringify({ version: 1, gates: { write_contract: { block: true } } }));
-        const blocked = await runHookChecker({ cwd: repo, files: ['src/sync.ts'] });
+        const blocked = await runHookChecker({ cwd: repo, files: ['src/sync.ts'], write_budget_ms: 60_000 });
         expect(blocked.status).toBe('fail');
         expect(blocked.failures.map(f => f.gate)).toEqual(['write-contract']);
         write('rigour.yml', yaml.stringify({ version: 1, gates: { write_contract: { enabled: false } } }));
-        const off = await runHookChecker({ cwd: repo, files: ['src/sync.ts'] });
+        const off = await runHookChecker({ cwd: repo, files: ['src/sync.ts'], write_budget_ms: 60_000 });
         expect(off.failures).toEqual([]);
         expect(off.notes).toBeUndefined();
     });
@@ -48,7 +48,7 @@ describe('the edit hook and the write contract', () => {
         write('rigour.yml', yaml.stringify({ version: 1 }));
         write('src/save.ts', "import type { SupabaseClient } from '@supabase/supabase-js';\nexport const save = (db: SupabaseClient, rows: object[]) => db.from('acme_jobs').insert(rows);\n");
         execFileSync('git', ['init', '-q'], { cwd: repo });
-        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'] });
+        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'], write_budget_ms: 60_000 });
         expect(result.status).toBe('pass');
         expect(result.failures).toEqual([]);
         expect(result.info).toEqual(['write contract: 1 write not judged: rows built elsewhere']);
@@ -78,11 +78,11 @@ describe('the edit hook and the write contract', () => {
         git('add', '-A');
         git('commit', '-qm', 'init');
         write('src/save.ts', save.replace("'jobs'", "'acme jobs'"));
-        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'] })).info).toBeUndefined();
+        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'], write_budget_ms: 60_000 })).info).toBeUndefined();
         write('src/save.ts', save.replace('insert(rows)', 'insert(rows, { count: "exact" })'));
-        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'] })).info).toEqual(['write contract: 1 write not judged: rows built elsewhere']);
+        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'], write_budget_ms: 60_000 })).info).toEqual(['write contract: 1 write not judged: rows built elsewhere']);
         fs.rmSync(path.join(repo, 'supabase'), { recursive: true });
-        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'] })).info).toEqual(['write contract: no migrations found']);
+        expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'], write_budget_ms: 60_000 })).info).toEqual(['write contract: no migrations found']);
     });
 
     describe('beyond the edited file', () => {
@@ -105,7 +105,7 @@ describe('the edit hook and the write contract', () => {
         it('reports an edit to the builder at the line it changed, naming the write it feeds', async () => {
             committed();
             write('src/build.ts', FIELD['src/build.ts'].replace('metadata: input.meta ?? {}', '...(input.meta ? { metadata: input.meta } : {})'));
-            const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'] });
+            const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
             expect(result.status).toBe('pass');
             expect(result.notes).toEqual([expect.objectContaining({ gate: 'write-contract', file: 'src/build.ts', line: 2, message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
         });
@@ -114,7 +114,7 @@ describe('the edit hook and the write contract', () => {
             committed();
             write('src/build.ts', FIELD['src/build.ts'].replace('metadata: input.meta ?? {}', '...(input.meta ? { metadata: input.meta } : {})'));
             write('src/store.ts', FIELD['src/store.ts'].replace("{ onConflict: 'id' }", "{ onConflict: 'id', count: 'exact' }"));
-            const result = await runHookChecker({ cwd: repo, files: ['src/store.ts'] });
+            const result = await runHookChecker({ cwd: repo, files: ['src/store.ts'], write_budget_ms: 60_000 });
             expect(result.notes).toEqual([expect.objectContaining({ file: path.join('src', 'store.ts'), line: 3, message: expect.stringContaining("don't all set `metadata`") })]);
         });
     });

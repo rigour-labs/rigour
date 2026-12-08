@@ -22,7 +22,7 @@ const INSIDE = "[^'\"`$]";
 const IMPORT = String.raw`(from[[:space:]]*|(import|require)[[:space:]]*\(?[[:space:]]*)` + `${QUOTE}${INSIDE}+${QUOTE}`;
 const SPECIFIER = /['"`]([^'"`$]+)['"`]$/;
 /** How long the full read may take: the first edit on a large repository pays it once, and later edits read it from disk. */
-const FULL_READ_MS = 2000;
+const FULL_READ_MS = 4000;
 const NOT_A_REPOSITORY = 'importers not searched: not a git repository';
 const GIT_FAILED = 'importers not searched: git could not list the imports';
 

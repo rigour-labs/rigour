@@ -37,14 +37,15 @@ beforeAll(() => {
 }, 300_000);
 afterAll(() => fs.rmSync(repo, { recursive: true, force: true }));
 
+/** One edit with the graph kept. An ample budget, so what it says never depends on how busy the machine is; its time is measured. */
 const timed = async () => {
     const started = performance.now();
-    const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'] });
+    const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
     return { result, ms: performance.now() - started };
 };
 
 describe('the edit hook on 15,000 modules', () => {
-    it('is quiet past the hop bound when nothing can write, with the graph kept, within its budget', async () => {
+    it('is quiet past the hop bound when nothing can write, with the graph kept, in well under a second', async () => {
         const first = performance.now();
         await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
         process.stdout.write(`hook, 15k modules, first edit (reads and keeps the graph): ${Math.round(performance.now() - first)} ms\n`);

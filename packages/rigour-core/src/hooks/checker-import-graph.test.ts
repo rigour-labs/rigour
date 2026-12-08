@@ -108,7 +108,7 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
 
     it('remembers a full read that ran out of time for a minute, says how to judge now, and reads again once that is up', async () => {
         commit(FIELD);
-        shimGrep('if [ ! -f "$(dirname "$0")/slow-once" ]; then touch "$(dirname "$0")/slow-once"; sleep 3; fi');
+        shimGrep('if [ ! -f "$(dirname "$0")/slow-once" ]; then touch "$(dirname "$0")/slow-once"; sleep 6; fi');
         write('src/build.ts', OPTIONAL);
         const limit = [expect.stringMatching(/^write contract: importers not searched: git ran past the time allowed; tried again in (60|59) s, or run `rigour check` to judge now$/)];
         expect((await hook('src/build.ts')).info).toEqual(limit);
@@ -242,7 +242,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         ['the hop bound, at hop 5', () => undefined, 60_000, chain(5), BEYOND],
         ['the file bound', () => undefined, 60_000, { ...CHAIN, ...many }, BEYOND],
         ['git failing', () => shimGrep('exit 128'), 60_000, CHAIN, NOT_SEARCHED('git could not list the imports')],
-        ['git out of time', () => shimGrep('sleep 3'), 60_000, CHAIN, NOT_SEARCHED('git ran past the time allowed')],
+        ['git out of time', () => shimGrep('sleep 6'), 60_000, CHAIN, NOT_SEARCHED('git ran past the time allowed')],
         ['no git repository', () => undefined, 60_000, 'no git', NOT_SEARCHED('not a git repository')],
     ])('says why when an edit to a carrier stops at %s', async (_, setup, budget, files, said) => {
         if (files === 'no git') for (const [rel, body] of Object.entries({ 'rigour.yml': yaml.stringify({ version: 1 }), ...CHAIN })) write(rel, body);
@@ -270,7 +270,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
 
     it('says why at once when a failed read is remembered', async () => {
         commit(CHAIN);
-        shimGrep('sleep 3');
+        shimGrep('sleep 6');
         write('src/build.ts', OPTIONAL);
         await hook('src/build.ts');
         expect((await hook('src/build.ts')).info).toEqual([NOT_SEARCHED('git ran past the time allowed')]);
