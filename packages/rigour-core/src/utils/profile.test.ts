@@ -60,6 +60,22 @@ describe('profiles', () => {
         expect(process.env.RIGOUR_ORGANIZATION_ID).toBeUndefined();
     });
 
+    it('takes back what an earlier profile set, and only that, before applying the next one or none', () => {
+        const acme = repo('work/acme/api');
+        const mine = repo('personal/tool');
+        const profiles: RigourProfile[] = [
+            { name: 'acme', match: [path.join(root, 'work/acme')], home: path.join(root, 'acme-home'), githubAccount: 'acme-dev', team: { organization: 'acme', team: 'web', actor: 'dev' } },
+            { name: 'bare', match: [path.join(root, 'bare')] },
+        ];
+        delete process.env.RIGOUR_HOME;
+        delete process.env.RIGOUR_PROFILE;
+        process.env.RIGOUR_REVIEW_LESSONS = path.join(root, 'mine.json'); // yours: no profile sets it
+        applyProfile(acme, profiles);
+        expect(applyProfile(mine, profiles)).toBeUndefined();
+        for (const name of ['RIGOUR_PROFILE', 'RIGOUR_PROFILE_SET', 'RIGOUR_HOME', 'RIGOUR_ORGANIZATION_ID', 'RIGOUR_GITHUB_ACCOUNT']) expect(process.env[name], name).toBeUndefined();
+        expect(process.env.RIGOUR_REVIEW_LESSONS).toBe(path.join(root, 'mine.json'));
+    });
+
     it('refuses to act for a repository of another profile than the one the process started with', () => {
         const acme = repo('work/acme/api');
         const mine = repo('personal/tool');
