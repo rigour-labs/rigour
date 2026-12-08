@@ -21,15 +21,15 @@ const SETUP_NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 
 const CACHE_RESTORE = 'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0';
 const CACHE_SAVE = 'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0';
 /** The learning state: files in the checkout's .rigour/, never the install directory (a restored install could be anyone's). */
-export const CACHE_PATHS = ['.rigour/review-lessons.json', '.rigour/outcomes.json'];
+const CACHE_PATHS = ['.rigour/review-lessons.json', '.rigour/outcomes.json'];
 
-export const RIGOUR_DIR = '${{ runner.temp }}/rigour';
+const RIGOUR_DIR = '${{ runner.temp }}/rigour';
 /** The node Rigour was installed with, copied beside it before the project's dependencies install. */
 export const RIGOUR_NODE = `"${RIGOUR_DIR}/node"`;
 /** The pinned CLI, run by that node: what every step calls instead of `rigour`. */
 export const RIGOUR_CLI = `${RIGOUR_NODE} "${RIGOUR_DIR}/node_modules/@rigour-labs/cli/dist/bin.js"`;
 /** npm flags that keep every .npmrc and npm_config_registry out of Rigour's own install. */
-export const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org';
+const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org';
 
 /**
  * Variables that act before a step's first command (bash sources BASH_ENV; the loader reads LD_* and DYLD_*), set
@@ -42,7 +42,7 @@ const BEFORE_FIRST_COMMAND = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_L
  * key and token and answer for the model and GitHub; the generated workflows run on GitHub's runners, which need
  * neither), npm_config_*, GIT_* (GIT_CONFIG_* can name a program git runs), LD_*, DYLD_* and SSL_CERT_*.
  */
-export const DROP_RUNTIME_ENV = 'for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done';
+const DROP_RUNTIME_ENV = 'for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done';
 
 /** Only the default branch: its cache scope is one no pull request's run can write. A schedule runs on it and has no payload. */
 export const DEFAULT_BRANCH_ONLY = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
