@@ -17,6 +17,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { getCliVersion } from '../utils/cli-version.js';
+import { detectDefaultBranch, type DefaultBranchSource } from './github-default-branch.js';
 import { githubWorkflows, type GeneratedWorkflow, type PackageManager } from './github-workflows.js';
 import { sharedBotWarnings } from './setup-migrations.js';
 
@@ -79,7 +80,7 @@ function installFor(root: string, enforce: boolean | undefined): PackageManager 
 }
 
 /** The workflows for the project at `root` (the working tree, or --open-pr's checkout of the default branch). */
-function workflowsFor(root: string, options: SetupGithubOptions, defaultBranch: string | undefined): GeneratedWorkflow[] {
+function workflowsFor(root: string, options: SetupGithubOptions, defaultBranch: string): GeneratedWorkflow[] {
     return githubWorkflows({
         version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun,
         install: installFor(root, options.enforce), installScripts: options.installScripts, defaultBranch,
@@ -101,25 +102,35 @@ function writeWorkflows(root: string, workflows: GeneratedWorkflow[], force = fa
 }
 
 export async function setupGithubCommand(cwd: string, options: SetupGithubOptions = {}, run: Run = defaultRun): Promise<number> {
-    const base = defaultBranch(cwd, run);
+    const base = detectDefaultBranch(cwd, run);
+    if (!base.ok) {
+        console.error(chalk.red(`${base.reason}. Name a plain default branch on GitHub, or write rigour-learn.yml's branches line by hand.`));
+        return 2;
+    }
     let workflows: GeneratedWorkflow[];
     try {
-        workflows = workflowsFor(cwd, options, base);
+        workflows = workflowsFor(cwd, options, base.branch);
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error(chalk.red(`${message}.${/exact version/.test(message) ? ' Name one with --rigour-version.' : ''}`));
         return 2;
     }
-    warn(cwd, options);
-    if (options.openPr) return openPr(cwd, base, options, run);
+    warn(cwd, options, base.branch, base.source);
+    if (options.openPr) return openPr(cwd, base.source === 'assumed' ? undefined : base.branch, options, run);
     const { written, kept } = writeWorkflows(cwd, workflows, options.force);
     report(written, kept);
     if (written.length) console.log(chalk.dim('  Commit them; protect .github/workflows/ with CODEOWNERS (docs/CI.md). Secrets and variables: docs/CI.md, "Set up with rigour setup --github".'));
     return 0;
 }
 
-/** What the team should know before committing these: scripts that run in the review job, a bot anyone can post as. */
-function warn(cwd: string, options: SetupGithubOptions): void {
+/**
+ * What the team should know before committing these: a default branch only assumed, scripts that run in the review
+ * job, a bot anyone can post as.
+ */
+function warn(cwd: string, options: SetupGithubOptions, branch: string, source: DefaultBranchSource): void {
+    if (source === 'assumed' && !options.openPr) {
+        console.error(chalk.yellow(`• Could not tell the default branch (git has no origin/HEAD and gh did not answer): assumed ${branch} for rigour-learn.yml's push filter. If yours is another, run \`git remote set-head origin --auto\`, then \`rigour setup --github --force\`, or edit its branches line.`));
+    }
     if (options.installScripts) {
         console.error(chalk.yellow("• --install-scripts: the project's install scripts run in the review job, so a pull request's own script runs before the review and can change what it reports. Do not rely on it as a required check (docs/CI.md)."));
     }
@@ -129,13 +140,6 @@ function warn(cwd: string, options: SetupGithubOptions): void {
 function report(written: string[], kept: string[]): void {
     for (const file of written) console.log(chalk.green(`✔ Wrote ${file}`));
     for (const file of kept) console.log(chalk.yellow(`• Kept ${file}: it is already there (--force replaces it)`));
-}
-
-/** origin's default branch, as git knows it (`origin/HEAD`). */
-function defaultBranch(cwd: string, run: Run): string | undefined {
-    const ref = run('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd);
-    const name = ref.stdout.trim();
-    return ref.code === 0 && name.startsWith('origin/') ? name.slice('origin/'.length) : undefined;
 }
 
 function step(run: Run, cwd: string, cmd: string, args: string[]): string {

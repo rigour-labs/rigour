@@ -99,7 +99,32 @@ describe('rigour setup --github', () => {
         const review = git(remote, 'show', `${PR_BRANCH}:.github/workflows/rigour-review.yml`);
         expect(review).toContain('pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile');
         expect(review).not.toContain('npm ci');
-        expect(git(remote, 'show', `${PR_BRANCH}:.github/workflows/rigour-learn.yml`)).toContain('branches: [main]');
+        expect(git(remote, 'show', `${PR_BRANCH}:.github/workflows/rigour-learn.yml`)).toContain("branches: ['main']");
+    });
+
+    it('names the default branch in the learn workflow, from gh when git does not know it, and assumes main, saying so, when neither does', async () => {
+        const learn = () => fs.readFileSync(path.join(cwd, '.github/workflows/rigour-learn.yml'), 'utf8');
+        git(cwd, 'remote', 'set-head', 'origin', '--delete');
+        const gh = (answer: string | null): Run => (cmd, args, dir) => cmd === 'gh'
+            ? (answer === null ? { code: 1, stdout: '', stderr: 'gh: not logged in' } : { code: 0, stdout: `${answer}\n`, stderr: '' })
+            : runner([])(cmd, args, dir);
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' }, gh('trunk'))).toBe(0);
+        expect(learn()).toContain("branches: ['trunk']");
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).not.toMatch(/assumed/);
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', force: true }, gh(null))).toBe(0);
+        expect(learn()).toContain("branches: ['main']");
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(/Could not tell the default branch.*assumed main/);
+        // --open-pr needs the real one: it branches off it.
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', openPr: true }, gh(null))).toBe(2);
+    });
+
+    it('refuses a default branch it cannot write into the learn workflow, writing nothing', async () => {
+        git(cwd, 'push', '-q', 'origin', 'main:rel+1');
+        git(cwd, 'fetch', '-q', 'origin');
+        git(cwd, 'remote', 'set-head', 'origin', 'rel+1');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' })).toBe(2);
+        expect(fs.existsSync(path.join(cwd, '.github'))).toBe(false);
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(/"rel\+1" \(from origin\/HEAD\) is not a plain branch name/);
     });
 
     it('installs with scripts off by default; --install-scripts turns them on and says what that costs', async () => {

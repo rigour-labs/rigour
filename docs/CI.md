@@ -221,7 +221,7 @@ package manager has other settings that name programs. That is why the advisory 
 | File | Runs on | Permissions | What it does |
 | --- | --- | --- | --- |
 | `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
-| `rigour-learn.yml` | each push to the default branch | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
+| `rigour-learn.yml` | each push to the default branch (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
 | `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
 Each has a concurrency group and a timeout: a new push cancels the old review, and the learn and nightly workflows
@@ -232,9 +232,19 @@ a comment beside it.
 
 Learning runs only on the default branch, on the push a merge makes or the nightly schedule (which GitHub always runs
 on the default branch), never on a `pull_request` event: a pull request's cache scope is one its own workflow runs can
-write, and a `pull_request` run restores from it first. A run started by hand on another branch is skipped. On the default
-branch the learn and nightly workflows share a cache only default-branch runs write, and the team database sync never
-runs in a pull request's context.
+write, and a `pull_request` run restores from it first. `rigour-learn.yml` triggers on `push` with
+`branches: ['<default branch>']`, so a push to a pull request's branch starts no run at all, and on `workflow_dispatch`,
+to learn again by hand from what the default branch's latest commit merged. Its job also checks
+`github.ref_name == github.event.repository.default_branch`, so a run started by hand on another branch, or a push
+after the default branch is renamed, is skipped. The nightly workflow's check also lets its `schedule` through, whose
+event names no branch. On the default branch the learn and nightly workflows share a cache only default-branch runs
+write, and the team database sync never runs in a pull request's context.
+
+`rigour setup --github` names the default branch from git (`origin/HEAD`), else from `gh repo view` when gh is
+installed and logged in. When neither answers it writes `main` and says it assumed it; run
+`git remote set-head origin --auto` and `rigour setup --github --force`, or edit the `branches:` line, if yours is
+another. It refuses a default branch whose name is not plain (letters, digits and `._/-`), writing nothing, rather
+than guess one. `--open-pr` needs the real one, since it branches off it.
 
 `rigour doctor` and Studio's **Setup** page list each one: "Reviews pull requests", "Learns when a pull request
 merges" and "Sweeps outcomes nightly", with the file that does it, or `rigour setup --github` when one is missing. The

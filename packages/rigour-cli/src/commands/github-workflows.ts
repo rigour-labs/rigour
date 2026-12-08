@@ -16,6 +16,7 @@
  * URLs refused, npm's `git` named), as defence in depth only; a project that needs scripts opts in
  * (`installScripts`), and the generated file says what that costs.
  */
+import { isSafeBranchName } from './github-default-branch.js';
 import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
 import { RIGOUR_CLI, RIGOUR_NODE, installRigour, rigourStep, setupSteps } from './github-workflow-steps.js';
 
@@ -35,7 +36,7 @@ export interface WorkflowOptions {
     /** Run the project's install scripts too (off by default): the pull request's own code then runs in the review job. */
     installScripts?: boolean;
     /** The repository's default branch, for the learn workflow's push filter (its job checks it either way). */
-    defaultBranch?: string;
+    defaultBranch: string;
 }
 
 export interface GeneratedWorkflow { kind: WorkflowKind; path: string; content: string }
@@ -50,7 +51,6 @@ const WORKFLOW_PATHS: Record<WorkflowKind, string> = {
 export const WORKFLOW_MARKER = (kind: WorkflowKind) => `# rigour:workflow ${kind}`;
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
 /** Corepack fetches the package manager package.json names: never from a URL the pull request wrote. */
 const COREPACK = { COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' };
@@ -70,10 +70,10 @@ const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Re
 export function githubWorkflows(options: WorkflowOptions): GeneratedWorkflow[] {
     if (!EXACT_VERSION.test(options.version)) throw new Error(`"${options.version}" is not an exact version (X.Y.Z): pin the release you tested, never latest`);
     if (options.enforce && options.installScripts) throw new Error('--install-scripts cannot go with --enforce: an enforcing review installs nothing from the pull request, so it can be a required check');
-    const branch = options.defaultBranch && BRANCH_NAME.test(options.defaultBranch) ? options.defaultBranch : undefined;
+    if (!isSafeBranchName(options.defaultBranch)) throw new Error(`${JSON.stringify(options.defaultBranch)} is not a plain branch name: the learn workflow's push filter names the default branch`);
     return [
         { kind: 'review', path: WORKFLOW_PATHS.review, content: reviewWorkflow(options) },
-        { kind: 'learn', path: WORKFLOW_PATHS.learn, content: learnWorkflow(options.version, about => header('learn', options.version, about), branch) },
+        { kind: 'learn', path: WORKFLOW_PATHS.learn, content: learnWorkflow(options.version, about => header('learn', options.version, about), options.defaultBranch) },
         { kind: 'outcomes', path: WORKFLOW_PATHS.outcomes, content: outcomesWorkflow(options.version, about => header('outcomes', options.version, about)) },
     ];
 }
