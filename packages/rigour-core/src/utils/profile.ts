@@ -74,35 +74,66 @@ export function profileFor(cwd: string, profiles: RigourProfile[] = readProfiles
  * The profile for `cwd` and the pattern that chose it: the most specific matching pattern wins, whatever the order of
  * the list, so a catch-all (`~/work`, `github.com/acme/*`) never takes a repository a narrower profile names. Specific
  * is how close the pattern is to the repository: an exact remote, or the repository's own folder, is 0; each owner or
- * folder level above it adds one; a folder inside the repository is closer still. On a tie, the earlier profile.
+ * folder level above it adds one; a folder inside the repository is closer still. On a tie between patterns of the
+ * same kind, the earlier profile; a tie between different profiles through different things (the checkout's folder,
+ * its main checkout's, its remote) picks none (profileAmbiguity), unless RIGOUR_PROFILE names one of them.
  */
 export function profileMatch(cwd: string, profiles: RigourProfile[] = readProfiles()): { profile: RigourProfile; pattern: string } | undefined {
-    if (profiles.length === 0) return undefined;
+    return decide(cwd, profiles).match;
+}
+
+/** Why no profile applies to `cwd` although several match it equally (see profileMatch); undefined otherwise. */
+export function profileAmbiguity(cwd: string, profiles: RigourProfile[] = readProfiles()): string | undefined {
+    return decide(cwd, profiles).ambiguity;
+}
+
+type Source = 'its folder' | "its main checkout's folder" | 'its remote';
+interface Candidate { profile: RigourProfile; pattern: string; distance: number; source: Source }
+
+function decide(cwd: string, profiles: RigourProfile[]): { match?: { profile: RigourProfile; pattern: string }; ambiguity?: string } {
+    const found = candidates(cwd, profiles);
+    if (found.length === 0) return {};
+    const closest = Math.min(...found.map(c => c.distance));
+    const tied = found.filter(c => c.distance === closest);
+    const first = tied[0];
+    const rival = tied.find(c => c.profile.name !== first.profile.name && c.source !== first.source);
+    const pick = (c: Candidate) => ({ match: { profile: c.profile, pattern: c.pattern } });
+    if (!rival) return pick(first);
+    const chosen = tied.find(c => c.profile.name === process.env.RIGOUR_PROFILE);
+    if (chosen) return pick(chosen);
+    const named = [...new Map(tied.map(c => [c.profile.name, c])).values()].map(c => `"${c.profile.name}" (${c.source}: ${c.pattern})`);
+    return { ambiguity: `${cwd} matches the Rigour profiles ${named.join(' and ')} equally, so Rigour applies none of them. Move the checkout, make one profile's match more specific, or set RIGOUR_PROFILE to the profile it belongs to.` };
+}
+
+/**
+ * Every profile pattern that fits `cwd`: by origin remote, by this checkout's folder, and for a git worktree by its main
+ * checkout's folder too, so a worktree made outside the folder a profile names (a temp folder, an agent's own) is still
+ * that repository's. In list order.
+ */
+function candidates(cwd: string, profiles: RigourProfile[]): Candidate[] {
+    if (profiles.length === 0) return [];
     const remote = resolvedRemote(originRemote(cwd), profiles);
-    // Where the repository is: this checkout, and for a git worktree also its main checkout, so a worktree made outside
-    // the folder a profile names (a temp folder, an agent's own) is still that repository's.
     const where = real(cwd);
-    const places = [{ where, top: depth(repositoryTop(cwd) ?? where) }];
+    const places: Array<{ where: string; top: number; source: Source }> = [{ where, top: depth(repositoryTop(cwd) ?? where), source: 'its folder' }];
     const main = mainCheckout(cwd);
-    if (main && !places.some(place => place.where === main)) places.push({ where: main, top: depth(main) });
-    let best: { profile: RigourProfile; pattern: string; distance: number } | undefined;
+    if (main && main !== where) places.push({ where: main, top: depth(main), source: "its main checkout's folder" });
+    const found: Candidate[] = [];
     for (const profile of profiles) {
-        for (const entry of profile.match) {
-            let distance: number;
-            if (isRemotePattern(entry)) {
-                if (!remote || !remoteMatches(remote, entry)) continue;
-                const want = hostPath(entry);
-                distance = depth(remote) - depth(want.endsWith('/*') ? want.slice(0, -2) : want);
-            } else {
-                const target = real(expandHome(entry));
-                const inside = places.filter(place => isInside(place.where, target));
-                if (inside.length === 0) continue;
-                distance = Math.min(...inside.map(place => place.top - depth(target)));
+        for (const pattern of profile.match) {
+            if (isRemotePattern(pattern)) {
+                if (!remote || !remoteMatches(remote, pattern)) continue;
+                const want = hostPath(pattern);
+                found.push({ profile, pattern, source: 'its remote', distance: depth(remote) - depth(want.endsWith('/*') ? want.slice(0, -2) : want) });
+                continue;
             }
-            if (!best || distance < best.distance) best = { profile, pattern: entry, distance };
+            const target = real(expandHome(pattern));
+            const inside = places.filter(place => isInside(place.where, target)).map(place => ({ ...place, distance: place.top - depth(target) }));
+            if (inside.length === 0) continue;
+            const nearest = inside.reduce((a, b) => (b.distance < a.distance ? b : a));
+            found.push({ profile, pattern, source: nearest.source, distance: nearest.distance });
         }
     }
-    return best && { profile: best.profile, pattern: best.pattern };
+    return found;
 }
 
 /** The variables the applied profile set (comma separated), so a later application can take back exactly those. */
@@ -179,7 +210,9 @@ export function pinnedHomeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
 
 /** Why this process must not act for `cwd` (it belongs to another profile than the one applied at start), or null. */
 export function profileMismatch(cwd: string, profiles?: RigourProfile[]): string | null {
-    const belongs = profileFor(cwd, profiles)?.name;
+    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles());
+    if (ambiguity) return `Refusing so one profile's memory and team never reach another: ${ambiguity}`;
+    const belongs = match?.profile.name;
     const running = process.env.RIGOUR_PROFILE;
     if (belongs === running) return null;
     return `This repository belongs to the Rigour profile "${belongs ?? '(none)'}", but this server started as "${running ?? '(none)'}". `
@@ -201,10 +234,38 @@ export function homelessProfileTeamNote(): string {
  */
 export function hookProfileConflict(cwd: string, profiles?: RigourProfile[]): string | null {
     if (process.env.RIGOUR_HOME && !process.env.RIGOUR_PROFILE) return null;
-    const belongs = profileFor(cwd, profiles)?.name;
+    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles());
+    if (ambiguity) return `Rigour skipped this: ${ambiguity}`;
+    const belongs = match?.profile.name;
     const running = process.env.RIGOUR_PROFILE;
     if (belongs === running) return null;
     return `Rigour skipped this: ${cwd} belongs to the Rigour profile "${belongs ?? '(none)'}", but this hook runs under "${running ?? '(none)'}". Run the agent from that repository so its own profile applies.`;
+}
+
+/**
+ * The requested paths (relative to `base`) that are in a repository `reasonFor` says this process must not act for, each
+ * with that reason: one git call per folder, one judgement per repository.
+ */
+export function foreignPaths(base: string, paths: string[], reasonFor: (root: string) => string | null = hookProfileConflict): Array<{ path: string; reason: string }> {
+    const roots = new Map<string, string>();
+    const reasons = new Map<string, string | null>();
+    const foreign: Array<{ path: string; reason: string }> = [];
+    for (const requested of paths) {
+        const dir = existingFolder(path.resolve(base, requested));
+        if (!roots.has(dir)) roots.set(dir, repositoryTop(dir) ?? dir);
+        const root = roots.get(dir)!;
+        if (!reasons.has(root)) reasons.set(root, reasonFor(root));
+        const reason = reasons.get(root);
+        if (reason) foreign.push({ path: requested, reason });
+    }
+    return foreign;
+}
+
+/** The path if it is a folder, else its nearest existing folder. */
+function existingFolder(target: string): string {
+    let dir = target;
+    while (!(fs.existsSync(dir) && fs.statSync(dir).isDirectory()) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    return dir;
 }
 
 function isRemotePattern(entry: string): boolean {
