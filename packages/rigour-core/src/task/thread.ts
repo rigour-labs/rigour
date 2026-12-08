@@ -16,6 +16,7 @@ import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { assertOwnRepository } from '../utils/profile.js';
 
 /** Under the repository's git folder (the common one, shared by every worktree). */
 export const THREADS_DIR = 'rigour/threads';
@@ -104,6 +105,7 @@ function branchSubjects(cwd: string): string[] {
 
 /** Appends one event to the checkout's task thread. Best effort: a thread never breaks the hook or command it runs in. */
 export function appendTaskEvent(cwd: string, event: TaskEvent): ThreadEvent | undefined {
+    if (!assertOwnRepository(cwd)) return undefined;
     try {
         const task = taskIn(cwd);
         if (!task?.dir) return undefined;

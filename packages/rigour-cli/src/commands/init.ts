@@ -11,9 +11,11 @@ import { isRigourMcpEntry, recordCreated } from './install-record.js';
 import { askTelemetryOnce } from './telemetry-consent.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { jsonText } from './json-file.js';
+import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
+    if (!assertOwnRepository(cwd)) return;
     try {
         const rigourDir = path.join(cwd, ".rigour");
         await fs.ensureDir(rigourDir);

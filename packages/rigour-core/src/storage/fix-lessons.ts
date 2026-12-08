@@ -14,6 +14,7 @@ import { openDatabase } from './db.js';
 import { decryptLocalPayload, encryptLocalPayload } from './local-encryption.js';
 import { getRepositoryId, queueLessonSync, registerRepository, txSafeLesson } from './lessons.js';
 import { loadTeamConfiguration } from './team-store.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 /** Distinct files a kind of fix must reach before its lesson is validated. */
 export const FILES_TO_VALIDATE = 2;
@@ -43,7 +44,7 @@ export function fixLessonSubject(fix: Pick<ResolvedFix, 'rule' | 'title' | 'deta
 
 /** Record resolved fixes as lesson evidence. Returns the ids of lessons created or updated. */
 export async function recordFixLessons(cwd: string, fixes: ResolvedFix[]): Promise<string[]> {
-    if (fixes.length === 0) return [];
+    if (fixes.length === 0 || !assertOwnRepository(cwd)) return [];
     const db = await openDatabase();
     if (!db) return [];
     try {

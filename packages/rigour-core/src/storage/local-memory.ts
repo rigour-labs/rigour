@@ -16,6 +16,7 @@ import { reinforcePattern, getStrongPatterns, getHardRules, decayPatterns } from
 import { Logger } from '../utils/logger.js';
 import { getRepositoryId } from './lessons.js';
 import fs from 'fs-extra';
+import { assertOwnRepository } from '../utils/profile.js';
 
 /** Minimum pattern strength to produce instant findings (skip LLM). */
 const INSTANT_MATCH_THRESHOLD = 0.7;
@@ -130,6 +131,7 @@ export async function persistAndReinforce(
     report: { status: string; failures: Failure[]; stats: any },
     meta?: { deepTier?: string; deepModel?: string },
 ): Promise<void> {
+    if (!assertOwnRepository(cwd)) return;
     const db = await openDatabase();
     if (!db) return;
 
