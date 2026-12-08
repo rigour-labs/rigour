@@ -1,5 +1,6 @@
 name: Lesson Rigour missed
 description: A point from your team's reviews that Rigour should have learned or briefed, and did not.
+labels: ["missed lesson"]
 body:
   - type: markdown
     attributes:
