@@ -110,6 +110,13 @@ describe('rigour doctor and a committed block opt-in', () => {
         expect(printed).not.toContain('✘');
     });
 
+    it('warns about a gates.environment.tools key that is not a bare command, naming it', async () => {
+        const printed = await run("version: 1\ngates:\n  environment:\n    tools:\n      ./scripts/check.sh: '>=1.0.0'\n      node: '>=18'\n");
+        expect(printed).toContain("⚠");
+        expect(printed).toContain("gates.environment.tools: './scripts/check.sh' is not a bare command name (like node or ruff), so the environment check never runs it");
+        expect(printed).not.toContain("'node' is not");
+    });
+
     it('warns when review.trusted_bots names a login every workflow posts as', async () => {
         const printed = await run('version: 1\nreview:\n  trusted_bots:\n    - login: github-actions[bot]\n');
         expect(printed).toContain('⚠');

@@ -5,7 +5,7 @@ import { execFileSync } from 'child_process';
 import { applyStateMerge, cleanContextCache, deadCacheRows, judgesUnderProfile, loadSettings, resolveDeepOptions, getCachedModel, legacyStateNote, planStateMerge, reviewerAvailability, rigourUserDir, SidecarProvider } from '@rigour-labs/core';
 import { appliedProfile } from '@rigour-labs/core/profile';
 import { checkRepoSetup, type SetupState } from './repo-setup.js';
-import { blockOptIns, configMigrations, sharedBotWarnings } from './setup-migrations.js';
+import { blockOptIns, configMigrations, sharedBotWarnings, toolNameWarnings } from './setup-migrations.js';
 import { pushGateLine, pushHookTarget, selfTestCommand, selfTestGitPushHook } from './hooks-git.js';
 import { pinnedCliCommand } from './hooks.js';
 import { semanticStatusLine } from './semantic.js';
@@ -169,6 +169,8 @@ export async function printRepoSetup(cwd: string): Promise<void> {
     }
     // A trusted review bot anyone running a workflow can post as: its points stay candidates, so a warning, not a failure.
     for (const warning of sharedBotWarnings(cwd)) console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow(warning)}`);
+    // A tool named by path: the check refuses it, so it checks nothing until the key is fixed.
+    for (const warning of toolNameWarnings(cwd)) console.log(`  ${chalk.yellow('⚠')} ${chalk.yellow(warning)}`);
     // A team's committed choice: information, never a failure.
     for (const optIn of blockOptIns(cwd)) console.log(`  ${chalk.yellow('○')} ${chalk.dim(optIn)}`);
     console.log('');

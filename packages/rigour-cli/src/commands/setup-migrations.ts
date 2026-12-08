@@ -6,7 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import yaml from 'yaml';
-import { sharedBotWarning, sharedTrustedBots, TEMPLATES } from '@rigour-labs/core';
+import { BARE_TOOL_NAME, sharedBotWarning, sharedTrustedBots, TEMPLATES } from '@rigour-labs/core';
 
 /** The edit hook older `rigour hooks init` wrote: it passes a variable the agent never sets, so no edit is checked. */
 export function isOldEditHook(config: string): boolean {
@@ -63,6 +63,14 @@ export function sharedBotWarnings(cwd: string): string[] {
     const bots: unknown = readConfig(cwd)?.toJS()?.review?.trusted_bots;
     const logins = Array.isArray(bots) ? bots.filter((b): b is { login: string } => typeof b?.login === 'string') : [];
     return sharedTrustedBots(logins).map(sharedBotWarning);
+}
+
+/** A warning for each gates.environment.tools key that is not a bare command: the environment check never runs it. */
+export function toolNameWarnings(cwd: string): string[] {
+    const tools: unknown = readConfig(cwd)?.toJS()?.gates?.environment?.tools;
+    if (!tools || typeof tools !== 'object') return [];
+    return Object.keys(tools).filter(tool => !BARE_TOOL_NAME.test(tool))
+        .map(tool => `gates.environment.tools: '${tool}' is not a bare command name (like node or ruff), so the environment check never runs it; fix the key in rigour.yml`);
 }
 
 /** Applies the automatic migrations to rigour.yml, keeping its comments and order; returns what it changed. */
