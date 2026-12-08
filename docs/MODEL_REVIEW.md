@@ -167,7 +167,9 @@ router does not apply: a local run costs nothing per call.
 
 The `--max` reference material is the lines the change removed, callees, callers and the pull
 request description. Only `--max` (or a cloud key) can run `--diff-tests`, which runs changed
-exported functions before and after the change.
+exported functions before and after the change. It runs the project's own test runner, so it is
+refused in CI and in an independent review (`--independent --base`), as `run_code` is: the review says
+so (`diff_tests_refused` in `--json`) and the tests are not run.
 
 **Where the files come from.** The engine is llama.cpp's `llama-cli` from a pinned GitHub
 release (`ggml-org/llama.cpp`), checked against a SHA-256 in Rigour's source and installed in

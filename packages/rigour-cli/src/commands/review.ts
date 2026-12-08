@@ -222,6 +222,7 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
         result.unlocated + result.fileFindings.length);
     if (options.json) return writeJson(outcome, summary);
     if (goal?.refused.length && !options.githubSummary) console.error(chalk.yellow(`Goal check: ${goal.refused.join('; ')}`));
+    if (result.diffTestsRefused) console.error(chalk.yellow(result.diffTestsRefused));
     const testLines = testChangeLines(result.testChanges);
     if (testLines.length) console.log(['Test changes (advisory)', ...testLines.map(line => '    ' + line)].join('\n'));
     if (options.githubSummary || options.ci) {
@@ -291,6 +292,7 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         gate_errors: result.gateErrors,
         ...(result.typedError ? { typed_error: result.typedError } : {}),
         ...(result.typedNotRun ? { typed_not_run: result.typedNotRun } : {}),
+        ...(result.diffTestsRefused ? { diff_tests_refused: result.diffTestsRefused } : {}),
         ...(receipt ? { receipt: receiptReport(receipt) } : {}),
         ...(reviewer ? { reviewer: reviewerJson(reviewer) } : {}),
     }, null, 2);

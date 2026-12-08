@@ -19,7 +19,7 @@ import { isGeneratedFile, withoutGenerated } from './generated-files.js';
 import { findingKey, isProven, quietSplit, shownSeverity } from './quiet.js';
 import { checkId, rememberReported } from './check-outcomes.js';
 import { diffFromGit, type DiffSource } from './git-diff.js';
-import { diffTestFailures, withDiffTestCertainty } from './diff-test-findings.js';
+import { diffTestFailures, diffTestsRefusal, withDiffTestCertainty } from './diff-test-findings.js';
 import { migrationOrderFailures } from './migration-order.js';
 import { compiledChecksOn } from '../review-learning/compiled-lessons.js';
 import { settledChecks, type CoveredLesson } from './settled-checks.js';
@@ -102,6 +102,8 @@ export interface ReviewResult {
     typedError?: string;
     /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute (`gateErrors` then names `typed-checks-unavailable`). */
     typedNotRun?: string;
+    /** Why --diff-tests did not run: this run may not run the change's code (CI, an independent review). */
+    diffTestsRefused?: string;
     /** The goal the description declared, when the goal check ran on one with something to check. */
     goal?: Goal;
     /** The lessons the team's compiled checks covered on this change: a model reviewer is told so instead of the lesson. */
@@ -144,7 +146,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep);
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
-    if (input.diffTests && deep) report.failures.push(...withDiffTestCertainty(await diffTestFailures(input.cwd, input.source, deep), !!goal?.invariants.length));
+    // The change's own test runner never runs in CI or an independent review, as run_code does not (reviewer/run-code.ts).
+    const diffTestsRefused = input.diffTests && deep ? diffTestsRefusal({ ci: isCi(undefined), independent: !!input.trustedRef }) : undefined;
+    if (diffTestsRefused) report.summary['diff-tests'] = 'SKIP';
+    else if (input.diffTests && deep) report.failures.push(...withDiffTestCertainty(await diffTestFailures(input.cwd, input.source, deep), !!goal?.invariants.length));
     // The review's own checks, each recorded in the summary beside the gates, so a report says everything that ran.
     const owner = new Map<Failure, string>();
     const reviewCheck = (id: string, key: keyof Config['gates'], failures: Failure[]) => {
@@ -239,6 +244,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         ...(deepError ? { deepError } : {}),
         ...(typed.error ? { typedError: typed.error } : {}),
         ...(typed.notRun ? { typedNotRun: typed.notRun } : {}),
+        ...(diffTestsRefused ? { diffTestsRefused } : {}),
         ...(checkedGoal ? { goal: checkedGoal } : {}),
     };
 }

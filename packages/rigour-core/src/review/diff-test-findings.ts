@@ -7,6 +7,13 @@ import { runDiffTests, type BehaviourChange } from '../deep/diff-tests/run.js';
 import { createProvider } from '../inference/index.js';
 import type { DeepOptions, Failure } from '../types/index.js';
 import type { DiffSource } from './git-diff.js';
+import { codeRunRefusal } from './reviewer/run-code.js';
+
+/** --diff-tests runs the change's own test runner (its node_modules/.bin/vitest or jest): refused where run_code is. */
+export function diffTestsRefusal(context: { ci: boolean; independent: boolean }): string | undefined {
+    const why = codeRunRefusal({ ...context, backtest: false });
+    return why && `--diff-tests refused: ${why}; the change's tests were not run`;
+}
 
 export async function diffTestFailures(cwd: string, source: DiffSource | undefined, deep: DeepOptions): Promise<Failure[]> {
     const provider = createProvider(deep);
