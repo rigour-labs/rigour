@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyProfile, appliedProfileHasHome, hostPath, profileFor, profileMatch, profileMismatch, type RigourProfile } from './profile.js';
+import { applyProfile, appliedProfileHasHome, hookProfileConflict, hostPath, profileFor, profileMatch, profileMismatch, type RigourProfile } from './profile.js';
 
 let root: string;
 const saved = { ...process.env };
@@ -78,6 +78,20 @@ describe('profiles', () => {
         expect(appliedProfileHasHome()).toBeUndefined();
         applyProfile(repo('bare/x'), profiles);
         expect(appliedProfileHasHome()).toBe(false);
+    });
+
+    it('tells a hook when the repository it acts on belongs to another profile than the one applied', () => {
+        const acme = repo('work/acme/api');
+        const mine = repo('personal/tool');
+        const profiles: RigourProfile[] = [{ name: 'acme', match: [path.join(root, 'work/acme')] }];
+        process.env.RIGOUR_HOME = path.join(root, 'isolated');
+        delete process.env.RIGOUR_PROFILE;
+        expect(hookProfileConflict(acme, profiles)).toBeNull(); // a home you set turned profiles off
+        delete process.env.RIGOUR_HOME;
+        expect(hookProfileConflict(acme, profiles)).toContain('belongs to the Rigour profile "acme", but this hook runs under "(none)"');
+        applyProfile(acme, profiles);
+        expect(hookProfileConflict(acme, profiles)).toBeNull();
+        expect(hookProfileConflict(mine, profiles)).toContain('runs under "acme"');
     });
 
     it('refuses to act for a repository of another profile than the one the process started with', () => {

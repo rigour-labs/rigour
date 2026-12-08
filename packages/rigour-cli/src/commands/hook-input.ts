@@ -4,8 +4,14 @@
  * a POSIX shell could run, so on Windows without Git Bash (Claude Code then runs hooks in PowerShell) every hook failed.
  */
 import { enabledHere } from './personal.js';
+import { hookRepository } from '../hook-target.js';
 
 let stdin: { from: NodeJS.ReadStream; text: Promise<string> } | undefined;
+
+/** The payload bin.ts already read from stdin to find the hook's repository: the command reads it from here. */
+export function presetHookStdin(text: string): void {
+    stdin = { from: process.stdin, text: Promise.resolve(text) };
+}
 
 /** The hook payload on stdin, read once per stream: `--if-enabled` reads it to find the repository, then the command. */
 export function hookStdin(): Promise<string> {
@@ -19,24 +25,12 @@ export function hookStdin(): Promise<string> {
     return stdin.text;
 }
 
-/** The repository a hook runs for: the agent's project directory, else the payload's cwd, else where the hook started. */
-function hookProjectDir(payload: string, env: NodeJS.ProcessEnv = process.env, fallback = process.cwd()): string {
-    if (env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
-    try {
-        const cwd = JSON.parse(payload || '{}')?.cwd;
-        if (typeof cwd === 'string' && cwd) return cwd;
-    } catch {
-        // not JSON: no cwd in it
-    }
-    return fallback;
-}
-
 /**
  * `--if-enabled`: run the hook only in a repository `rigour setup` switched on, from that repository's directory.
  * Elsewhere it exits 0 and writes nothing, since an agent may read any output as the hook's answer.
  */
 export async function runOnlyIfEnabled(): Promise<void> {
-    const dir = hookProjectDir(await hookStdin());
+    const dir = hookRepository(await hookStdin(), true, process.env, process.cwd());
     if (!enabledHere(dir)) process.exit(0);
     try {
         process.chdir(dir);

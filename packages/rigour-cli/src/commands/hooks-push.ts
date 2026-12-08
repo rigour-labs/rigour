@@ -16,6 +16,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { hookProfileConflict } from '@rigour-labs/core/profile';
 import {
     appendTaskEvent, branchBase, branchFailures, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     type Config, type Failure, type ReviewerResult,
@@ -41,6 +42,9 @@ export async function hooksPushCommand(stdin: string, fallbackCwd: string): Prom
     if (!isPush(command)) return { exitCode: 0, message: '' };
     const repo = repositoryOf(pushTarget(command) ?? payload.cwd ?? fallbackCwd);
     if (!repo) return { exitCode: 0, message: '' };
+    // A push to a repository of another profile is never gated with this profile's state, nor let through ungated.
+    const conflict = hookProfileConflict(repo);
+    if (conflict) return { exitCode: 2, message: `Rigour's push gate did not run. ${conflict}` };
     return pushGate(repo);
 }
 
