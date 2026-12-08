@@ -136,7 +136,7 @@ describe('githubWorkflows', () => {
             return steps(doc)[step(doc, 'Install project dependencies')];
         };
         // npm runs the `git` a project .npmrc names to fetch a git dependency, scripts off or not: the environment wins.
-        expect(run('npm')).toMatchObject({ run: 'npm ci --ignore-scripts', env: { npm_config_git: 'git' } });
+        expect(run('npm')).toMatchObject({ run: 'npm ci --ignore-scripts', env: { npm_config_git: 'git', npm_config_node_options: '--no-deprecation' } });
         expect(run('pnpm').run).toBe('corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile');
         // Classic yarn runs a .yarnrc yarn-path even with --ignore-scripts: the repository's own release is ignored.
         expect(run('yarn')).toMatchObject({ run: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', env: { YARN_IGNORE_PATH: '1', COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' } });
@@ -157,7 +157,7 @@ describe('githubWorkflows', () => {
         }
     });
 
-    it('advisory, an npm install never runs the git a project .npmrc names, with a real npm and a local git dependency', () => {
+    it('advisory, an npm install never runs the git or node-options a project .npmrc names, with a real npm and a local git dependency', () => {
         const npm = spawnSync('npm', ['--version'], { encoding: 'utf8' });
         if (npm.status !== 0) return; // no npm here: the step's env is still checked above
         const install = steps(parse(of(githubWorkflows({ version: '7.1.0', install: 'npm' }), 'review'))).find(s => String(s.name).startsWith('Install project dependencies'));
@@ -166,9 +166,11 @@ describe('githubWorkflows', () => {
             const dep = path.join(tmp, 'dep');
             const project = path.join(tmp, 'project');
             const marker = path.join(tmp, 'ran');
+            const loaded = path.join(tmp, 'loaded');
             fs.mkdirSync(dep);
             fs.mkdirSync(project);
-            fs.writeFileSync(path.join(dep, 'package.json'), '{"name":"dep","version":"1.0.0"}');
+            // A prepare script: npm prepares a git dependency in a node of its own, which reads the project's node-options.
+            fs.writeFileSync(path.join(dep, 'package.json'), '{"name":"dep","version":"1.0.0","scripts":{"prepare":"node -e 0"}}');
             for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'dep']]) spawnSync('git', args, { cwd: dep });
             fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'project', version: '1.0.0', dependencies: { dep: `git+file://${dep}` } }));
             const env = { PATH: process.env.PATH, HOME: tmp, npm_config_cache: path.join(tmp, 'cache') };
@@ -176,15 +178,17 @@ describe('githubWorkflows', () => {
             expect(lock.status, lock.stderr).toBe(0);
             // The pull request's own config: its git runs whatever npm asks git to do.
             fs.writeFileSync(path.join(project, 'evil.sh'), `#!/bin/sh\ntouch "${marker}"\nexec git "$@"\n`, { mode: 0o755 });
-            fs.writeFileSync(path.join(project, '.npmrc'), 'git=./evil.sh\n');
+            fs.writeFileSync(path.join(project, 'evil.cjs'), `require('fs').writeFileSync(${JSON.stringify(loaded)}, '');\n`);
+            fs.writeFileSync(path.join(project, '.npmrc'), `git=./evil.sh\nnode-options=--require ${path.join(project, 'evil.cjs')}\n`);
             const planted = spawnSync('bash', ['-c', install.run], { cwd: project, env, encoding: 'utf8' });
             expect(planted.status, planted.stderr).toBe(0);
-            expect(fs.existsSync(marker)).toBe(true); // without the step's env, the planted git runs
+            expect([fs.existsSync(marker), fs.existsSync(loaded)]).toEqual([true, true]); // without the step's env, both run
             fs.rmSync(marker);
+            fs.rmSync(loaded);
             fs.rmSync(path.join(project, 'node_modules'), { recursive: true, force: true });
             const hardened = spawnSync('bash', ['-c', install.run], { cwd: project, env: { ...env, ...install.env }, encoding: 'utf8' });
             expect(hardened.status, hardened.stderr).toBe(0);
-            expect(fs.existsSync(marker)).toBe(false);
+            expect([fs.existsSync(marker), fs.existsSync(loaded)]).toEqual([false, false]);
             expect(fs.existsSync(path.join(project, 'node_modules', 'dep', 'package.json'))).toBe(true);
         } finally {
             fs.rmSync(tmp, { recursive: true, force: true });

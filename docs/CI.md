@@ -198,11 +198,13 @@ install them in a separate job with no secrets. `CODEOWNERS` on those files gate
 request's own run reads.
 
 An advisory review (no `--enforce`) of a TypeScript project with a lockfile still gets an install step after Rigour's,
-**with its scripts off**: `npm ci --ignore-scripts` with `npm_config_git=git`, `pnpm install --frozen-lockfile
+**with its scripts off**: `npm ci --ignore-scripts` with `npm_config_git=git` and `npm_config_node_options=--no-deprecation`, `pnpm install --frozen-lockfile
 --ignore-scripts --ignore-pnpmfile`, `yarn install --frozen-lockfile --ignore-scripts` with `YARN_IGNORE_PATH=1`
 (Yarn 1), or `yarn install --immutable --mode=skip-build` with `YARN_ENABLE_SCRIPTS=false` and `YARN_IGNORE_PATH=1`
-(Yarn 2 and later). `npm_config_git=git` overrides a project `.npmrc` `git=` (the environment wins over it; pnpm and
-Yarn 1 run `git` from `PATH` and read no such setting). `YARN_IGNORE_PATH=1` makes Yarn ignore the release the
+(Yarn 2 and later). The two npm variables override a project `.npmrc` `git=` and `node-options=`, both of which npm
+uses while it fetches a git dependency, scripts off or not (the environment wins over the project's file; an empty
+`node-options` would fall back to it, hence a harmless value). pnpm and Yarn 1 run `git` from `PATH` and read no such
+`git` setting. `YARN_IGNORE_PATH=1` makes Yarn ignore the release the
 repository names (`yarn-path` in `.yarnrc`, `yarnPath` in `.yarnrc.yml`). Corepack runs with
 `COREPACK_ENABLE_UNSAFE_CUSTOM_URLS=0`, so a `packageManager` field pointing at a URL is refused. These are defence in
 depth for the settings we know of, not a boundary: Yarn 2 and later still load the plugins `.yarnrc.yml` lists, and a

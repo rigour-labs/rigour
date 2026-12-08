@@ -57,8 +57,9 @@ const COREPACK = { COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' };
 
 /** Each package manager's frozen install, with its scripts off (`safe`) and on; `env` turns off what flags cannot. */
 const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Record<string, string> }> = {
-    // npm runs the `git` a project .npmrc names to fetch a git dependency, scripts off or not; the environment wins over it.
-    npm: { safe: 'npm ci --ignore-scripts', scripts: 'npm ci', env: { npm_config_git: 'git' } },
+    // npm runs the `git` and the `node-options` a project .npmrc names while it fetches a git dependency, scripts off or
+    // not; the environment wins over both. node-options gets a harmless value: an empty one falls back to the project's.
+    npm: { safe: 'npm ci --ignore-scripts', scripts: 'npm ci', env: { npm_config_git: 'git', npm_config_node_options: '--no-deprecation' } },
     pnpm: { safe: 'corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile', scripts: 'corepack enable && pnpm install --frozen-lockfile', env: COREPACK },
     // Classic: never the repository's own yarn release (.yarnrc yarn-path), which would run even with --ignore-scripts.
     yarn: { safe: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', scripts: 'corepack enable && yarn install --frozen-lockfile', env: { ...COREPACK, YARN_IGNORE_PATH: '1' } },
