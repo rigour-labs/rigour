@@ -32,7 +32,7 @@ describe('the semantic runtime', () => {
         expect(retiredSemanticRuntimeInstalled()).toBe(true);
         install('@huggingface/transformers');
         expect(semanticRuntimeInstalled()).toBe(true);
-        expect(locateTransformers(home)).toBeDefined();
+        expect(locateTransformers()).toBeDefined();
     });
 
     it('keeps only the ONNX runtime binaries for this platform and architecture', () => {
