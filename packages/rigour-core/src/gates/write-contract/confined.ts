@@ -27,7 +27,7 @@ export function unread(cwd: string, file: string, untrusted: boolean): Unread | 
     const shown = `\`${file.split(path.sep).join('/')}\``;
     try {
         const real = fs.realpathSync(path.resolve(cwd, file));
-        if (untrusted && !inside(fs.realpathSync(cwd), real)) return { reason: `${shown} leads outside the repository`, large: false };
+        if (untrusted && !inside(repositoryRoot(cwd), real)) return { reason: `${shown} leads outside the repository`, large: false };
         const stat = fs.statSync(real);
         if (!stat.isFile()) return { reason: `${shown} is not a regular file`, large: false };
         return stat.size > MAX_READ_BYTES ? { reason: `${shown} is over ${MAX_READ_MB} MB`, large: true } : undefined;
@@ -57,6 +57,18 @@ export function refuseUnconfined(cwd: string, files: string[], untrusted: boolea
 export function touchedBy(cwd: string, file: string, scope: ReadonlySet<string>, base: string | undefined): boolean {
     if (scope.has(file)) return true;
     return !!base && spawnSync('git', ['diff', '--quiet', base, '--', file], { cwd, timeout: 5000 }).status !== 0;
+}
+
+const roots = new Map<string, string>();
+
+/** The repository's top level (its real path), or `cwd` itself outside a git repository. */
+function repositoryRoot(cwd: string): string {
+    const known = roots.get(cwd);
+    if (known) return known;
+    const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 5000 });
+    const root = fs.realpathSync(result.status === 0 && result.stdout.trim() ? result.stdout.trim() : cwd);
+    roots.set(cwd, root);
+    return root;
 }
 
 function inside(root: string, file: string): boolean {

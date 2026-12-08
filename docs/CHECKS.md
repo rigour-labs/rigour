@@ -282,7 +282,7 @@ migration or source over 20 MB is not read whole. One the change did not touch (
 out and the rest read (`migration not read: … is over 20 MB (the others were)`); one the change touched leaves the
 check inapplicable (`migrations could not be read: …`), and a source is a write not judged. With `rigour review
 --independent` or in CI, the checkout is the change's: a migration or changed source that leads outside the repository
-(a link), is not a regular file or cannot be
+(a link; one within the repository, as from a package to a shared folder, is read), is not a regular file or cannot be
 read, or one the change touched over 20 MB, is refused, and the check errors (`not read in an independent or CI review:
 …`) instead. Any check the team set to `block: true` that errors there makes the review ERROR, so a change cannot turn
 a block into a pass.

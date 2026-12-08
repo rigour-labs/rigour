@@ -148,4 +148,16 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the w
         await new WriteContractGate({ block: true }).run({ cwd: repo, untrusted: true, unjudged: writes => { unjudged = writes; } });
         expect(unjudged).toEqual([expect.objectContaining({ file: 'supabase/migrations/20250101000000_seed.sql', reason: 'limit', note: 'migration not read: `supabase/migrations/20250101000000_seed.sql` is over 20 MB (the others were)' })]);
     }, 60_000);
+
+    it('reads, in a repository run from a package, a migration linked elsewhere inside the repository', async () => {
+        write('shared/migrations/20260101000000_jobs.sql', fs.readFileSync(path.join(repo, 'supabase/migrations/20260101000000_jobs.sql'), 'utf8'));
+        const app = path.join(repo, 'packages/app');
+        fs.mkdirSync(path.join(app, 'supabase/migrations'), { recursive: true });
+        fs.symlinkSync('../../../../shared/migrations/20260101000000_jobs.sql', path.join(app, 'supabase/migrations/20260101000000_jobs.sql'));
+        write('packages/app/src/sync.ts', UNEVEN);
+        const gate = new WriteContractGate({ block: true });
+        expect((await gate.run({ cwd: app, patterns: ['src/sync.ts'], untrusted: true })).map(f => f.id)).toEqual(['write-contract']);
+        fs.symlinkSync(unreadable(), path.join(app, 'supabase/migrations/zz.sql'));
+        await expect(gate.run({ cwd: app, patterns: ['src/sync.ts'], untrusted: true })).rejects.toThrow('`supabase/migrations/zz.sql` leads outside the repository');
+    }, 30_000);
 });
