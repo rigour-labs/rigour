@@ -49,6 +49,7 @@ import { createSkillsCommand } from './commands/skills.js';
 import { checkForUpdates } from './utils/version.js';
 import { getCliVersion } from './utils/cli-version.js';
 import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
+import { ownFileListOrExit, ownPathsOrExit } from './commands/own-paths.js';
 import { configureHelp } from './cli-help.js';
 import chalk from 'chalk';
 
@@ -132,7 +133,7 @@ Examples:
   $ rigour check --ci                                     # CI environment
     `)
     .action(async (files: string[], options: any) => {
-        await checkCommand(process.cwd(), files, options);
+        await checkCommand(process.cwd(), ownPathsOrExit(process.cwd(), files), options);
     });
 
 program
@@ -163,7 +164,7 @@ Examples:
   $ rigour scan --ci                                # CI-friendly output
     `)
     .action(async (files: string[], options: any) => {
-        await scanCommand(process.cwd(), files, options);
+        await scanCommand(process.cwd(), ownPathsOrExit(process.cwd(), files), options);
     });
 
 program
@@ -327,7 +328,7 @@ Examples:
 Tip: Use in CI to gate only lines you changed — faster than full rigour check on large repos.
     `)
     .action(async (options: any) => {
-        await reviewCommand(process.cwd(), options);
+        await reviewCommand(process.cwd(), { ...options, files: ownFileListOrExit(process.cwd(), options.files) });
     });
 
 program
@@ -596,7 +597,7 @@ program
     .option('--files <list>', 'The files the task will touch, comma separated (default: the branch\'s changes and files the goal names)')
     .option('--json', 'Output the briefing in JSON format')
     .action(async (goal: string | undefined, options: any) => {
-        process.exit(await briefCommand(process.cwd(), goal, options));
+        process.exit(await briefCommand(process.cwd(), goal, { ...options, files: ownFileListOrExit(process.cwd(), options.files) }));
     });
 
 program

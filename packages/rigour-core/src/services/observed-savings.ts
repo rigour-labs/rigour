@@ -15,6 +15,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { assertOwnRepository } from '../utils/profile.js';
 
 const SCOPES = 'context-scopes.jsonl';
 const ACTIVITY = 'agent-activity.jsonl';
@@ -91,6 +92,7 @@ function normalize(cwd: string, file: string): string {
 }
 
 function append(cwd: string, name: string, entry: object): void {
+    if (!assertOwnRepository(cwd)) return;
     try {
         const dir = path.join(cwd, '.rigour');
         fs.mkdirSync(dir, { recursive: true });

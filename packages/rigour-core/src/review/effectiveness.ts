@@ -10,6 +10,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { assertOwnRepository } from '../utils/profile.js';
 
 export interface AgentEvent {
     type: string;
@@ -72,6 +73,7 @@ export function readAgentEvents(cwd: string): AgentEvent[] {
 
 /** Append an event in the same format the MCP server writes; never throws. */
 export function appendAgentEvent(cwd: string, event: AgentEvent): void {
+    if (!assertOwnRepository(cwd)) return;
     try {
         fs.mkdirSync(path.join(cwd, '.rigour'), { recursive: true });
         fs.appendFileSync(path.join(cwd, EVENTS), JSON.stringify({ id: randomUUID(), timestamp: new Date().toISOString(), ...event }) + '\n');

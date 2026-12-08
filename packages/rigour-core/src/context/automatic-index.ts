@@ -4,6 +4,7 @@ import { PatternIndexer, getDefaultIndexPath, loadPatternIndex, savePatternIndex
 import type { PatternIndex } from '../pattern-index/types.js';
 import { EMBEDDING_TEXT_VERSION } from '../pattern-index/embeddings.js';
 import { affectedDependents, buildDependencyGraph, updateDependencyGraph, type DependencyGraph } from './dependency-graph.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 export type SemanticIndexStatus = 'disabled' | 'warming' | 'ready' | 'degraded';
 
@@ -47,6 +48,7 @@ function statusPath(cwd: string): string {
 }
 
 async function writeStatus(cwd: string, status: AutomaticIndexStatus): Promise<void> {
+    if (!assertOwnRepository(cwd)) return;
     await fs.ensureDir(path.join(cwd, '.rigour'));
     await fs.writeJson(statusPath(cwd), status, { spaces: 2 });
 }
@@ -132,6 +134,7 @@ export async function ensureAutomaticIndex(
     const existing = await loadPatternIndex(indexPath);
     const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
     const index = existing ?? await indexer.buildIndex();
+    if (!assertOwnRepository(cwd)) return index; // another profile's repository: indexed for this call, never kept
 
     if (!existing) await savePatternIndex(index, indexPath);
     if (!(await fs.pathExists(path.join(cwd, '.rigour', 'dependency-graph.json')))) {
@@ -152,7 +155,7 @@ export async function ensureAutomaticIndex(
 export async function updateAutomaticIndexForFiles(cwd: string, changedFiles: string[]): Promise<{ index: PatternIndex; affectedFiles: string[] }> {
     const normalizedChangedFiles = projectRelativeFiles(cwd, changedFiles);
     const existing = await loadPatternIndex(getDefaultIndexPath(cwd));
-    if (!existing) return { index: await ensureAutomaticIndex(cwd), affectedFiles: normalizedChangedFiles };
+    if (!existing || !assertOwnRepository(cwd)) return { index: await ensureAutomaticIndex(cwd), affectedFiles: normalizedChangedFiles };
     const previousStatus = await getAutomaticIndexStatus(cwd);
     let graph: DependencyGraph | null = null;
     try { graph = await fs.readJson(path.join(cwd, '.rigour', 'dependency-graph.json')); } catch { /* baseline below */ }

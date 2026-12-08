@@ -21,7 +21,6 @@ import {
     formatDLPAlert,
     generateDLPHookFiles,
     recordInteractionEvidence,
-    runHookChecker,
     countUsage,
     scanInputForCredentials,
     updateAutomaticIndexForFiles,
@@ -33,7 +32,9 @@ import {
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
 import { rigourUserDir } from '@rigour-labs/core';
-import { groupFilesByRepo, recordEditCatches } from './hooks-check-repos.js';
+import { checkRepositories, foreignShellWrites, recordEditCatches } from './hooks-check-repos.js';
+import { PUSH_HOOK_TIMEOUT_S } from './hook-timeouts.js';
+import { assertOwnRepository, hookProfileConflict } from '@rigour-labs/core/profile';
 import { describePushGate, installGitPushHook } from './hooks-git.js';
 import { isRigourScript, mergeHooksInto, recordCreated } from './install-record.js';
 import { agentHome, asUserLevel, installedAgents } from './personal.js';
@@ -101,6 +102,7 @@ function getHookCliVersion(): string {
 const MAX_EVENT_LOG_LINES = 2000;
 
 async function logStudioEvent(cwd: string, event: Record<string, unknown>): Promise<void> {
+    if (!assertOwnRepository(cwd)) return;
     try {
         const rigourDir = path.join(cwd, '.rigour');
         await fs.ensureDir(rigourDir);
@@ -188,8 +190,6 @@ const BRIEF_HOOK_TIMEOUT_S = 20;
 
 /** Seconds Claude Code waits for the stop review before letting the agent stop. */
 const STOP_HOOK_TIMEOUT_S = 120;
-/** Seconds Claude Code waits for the push gate: the project's tests and the reviewer can take minutes. */
-const PUSH_HOOK_TIMEOUT_S = 1800;
 
 /** The push gate: same pinned CLI, `hooks push`. */
 function pushHookCommand(checker: CheckerCommandSpec): string {
@@ -922,17 +922,19 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
                 cursorMode = true;
             }
             hookEvent = payload.hook_event_name;
+            if (typeof payload.cwd === 'string' && payload.cwd) cwd = payload.cwd; // the agent's directory, as bin.ts chose the profile by
             // The session's first edit fixes the commit its stop review starts from (hooks-stop.ts).
             const session = payload.session_id || payload.conversation_id;
             if (typeof session === 'string') {
-                recordSessionBaseline(cwd, session);
+                if (!hookProfileConflict(cwd)) recordSessionBaseline(cwd, session); // never into another profile's home
                 hookSession = session;
             }
             // A shell call: the files it wrote, found from the working tree, not the command (shell-writes.ts).
             if (payload.tool_name === 'Bash') {
                 const repo = repositoryOf(typeof payload.cwd === 'string' ? payload.cwd : cwd);
                 const call = toolCallId(payload);
-                shellWrites = repo && call ? filesWrittenSince(repo, call) ?? [] : [];
+                const foreign = repo ? hookProfileConflict(repo) : null; // what the call wrote is recorded in that profile's home
+                shellWrites = repo && foreign ? foreignShellWrites(repo, call) : repo && call ? filesWrittenSince(repo, call) ?? [] : [];
             }
         } catch (parseErr: any) {
             // Not valid JSON — log for debugging (stderr only, stdout must stay clean)
@@ -959,18 +961,19 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
     }
 
     const agentId = options.agent || process.env.RIGOUR_AGENT_ID;
-    const runs = await Promise.all(groupFilesByRepo(cwd, files).map(async (group) => ({
-        ...group,
-        result: await runHookChecker({ cwd: group.root, files: group.files, timeout_ms: Number.isFinite(timeout) ? timeout : 5000, agentId }),
-    })));
+    const runs = await checkRepositories(cwd, files, { timeout_ms: Number.isFinite(timeout) ? timeout : 5000, ...(agentId ? { agentId } : {}) });
+    for (const run of runs) if (run.foreign) process.stderr.write(`[rigour] ${run.files.join(', ')}: only checked for credentials and protected paths. ${run.foreign}\n`);
     const result = mergeHookResults(runs.map(r => r.result));
     // A team's first week: the findings are said, and the edit goes through (report-only.ts).
-    const blocking = !!options.block && !(await Promise.all(runs.map(async run => reportOnly(run.root, await loadHookConfig(run.root).catch(() => undefined))))).some(Boolean);
+    // Each repository's own switch: one in its first week reports, another repository's failure still blocks.
+    const reporting = new Set((await Promise.all(runs.map(async run => (reportOnly(run.root, await loadHookConfig(run.root).catch(() => undefined)) ? run.root : '')))).filter(Boolean));
+    const blocks = (run: { root: string; result: HookCheckerResult }) => !!options.block && run.result.status === 'fail' && !reporting.has(run.root);
+    const blocking = runs.some(blocks);
 
     const counted = { agent: cursorMode ? 'cursor' : agentId };
     countUsage('hook_check', 1, counted);
-    for (const failure of result.failures) countUsage(`hook_finding:${failure.gate}`, 1, counted);
-    await Promise.allSettled(runs.flatMap(({ root, files: repoFiles, result: repoResult }) => {
+    for (const run of runs.filter(r => !r.foreign)) for (const failure of run.result.failures) countUsage(`hook_finding:${failure.gate}`, 1, counted); // never another profile's
+    await Promise.allSettled(runs.filter(run => !run.foreign).flatMap(({ root, files: repoFiles, result: repoResult }) => {
         const requestId = randomUUID();
         const outcome = repoResult.status === 'pass' ? 'success' : repoResult.status === 'fail' ? 'rejected' : 'error';
         return [
@@ -986,7 +989,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
             logStudioEvent(root, {
                 type: 'hook_check', requestId, outcome, status: repoResult.status, agentId,
                 // Only a --block hook stops the edit; without it (or in report-only) the findings are reported and the agent carries on.
-                blocked: blocking && repoResult.status === 'fail',
+                blocked: blocks({ root, result: repoResult }),
                 files: repoFiles, summary: `${repoFiles.length} file(s), ${repoResult.failures.length} finding(s)`,
                 findings: repoResult.failures.slice(0, 10).map(f => ({ gate: f.gate, file: f.file, line: f.line, message: f.message, severity: f.severity })),
             }),

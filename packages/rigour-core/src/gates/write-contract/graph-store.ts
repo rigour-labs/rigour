@@ -14,6 +14,7 @@ import { rigourHome } from '../../utils/user-state.js';
 import type { ImportGraph } from './git-imports.js';
 import { pathKey } from './path-key.js';
 import type { RepositoryKey } from './git-run.js';
+import { assertOwnRepository } from '../../utils/profile.js';
 
 const STORE = path.join('.rigour', 'import-graph.json');
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -44,6 +45,7 @@ export function readKept(cwd: string, key: RepositoryKey, now = Date.now()): Kep
 
 /** Keeps the graph for this state; when it cannot be kept, remembers that instead. */
 export function storeGraph(cwd: string, key: RepositoryKey, graph: ImportGraph, dirty: string[]): void {
+    if (!assertOwnRepository(cwd)) return;
     const relative = (file: string) => path.relative(cwd, file).split(path.sep).join('/');
     const stored: StoredGraph = { ...identity(key), files: graph.files.map(relative), imports: graph.imports.map(([file, specifier]) => [relative(file), specifier]), writes: graph.writes.map(relative), dirty };
     const text = JSON.stringify(stored);
@@ -57,6 +59,7 @@ export function storeGraph(cwd: string, key: RepositoryKey, graph: ImportGraph, 
  * and how to judge now. A repeated time-out waits twice as long as the last.
  */
 export function rememberFailure(cwd: string, key: RepositoryKey, reason: string, transient: boolean, now = Date.now()): string {
+    if (!assertOwnRepository(cwd)) return reason;
     const last = readStore(path.join(cwd, STORE)) ?? readStore(fallback(key));
     const repeats = transient && last && sameState(last, key) && isFailure(last) && last.transient ? last.repeats + 1 : 0;
     const wait = transient ? Math.min(FIRST_RETRY_MS * 2 ** repeats, LAST_RETRY_MS) : LAST_RETRY_MS;

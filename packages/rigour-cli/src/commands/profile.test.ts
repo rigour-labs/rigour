@@ -47,7 +47,7 @@ describe('rigour profile add with a name already there', () => {
         fs.mkdirSync(repo, { recursive: true });
         profileAddCommand('acme', { match: repo });
         profileAddCommand('catch-all', { match: path.join(root, 'work') });
-        profileAddCommand('acme', { match: repo, organization: 'acme', team: 'web', actor: 'dev' }); // re-added, after the catch-all
+        profileAddCommand('acme', { match: repo, home: path.join(root, 'acme-home'), organization: 'acme', team: 'web', actor: 'dev' }); // re-added, after the catch-all
         expect(readProfiles().map(p => p.name)).toEqual(['acme', 'catch-all']);
         expect(vi.mocked(console.log).mock.calls.map(call => String(call[0])).join('\n')).toContain('Profile acme replaced');
         expect(profileMatch(repo)?.profile.name).toBe('acme');
@@ -62,5 +62,14 @@ describe('rigour profile add --codex-home and --cursor-shared', () => {
             { name: 'synthetic-co', match: ['~/work/synthetic-co'], codexHome: '~/.codex-synthetic-co', cursorShared: true },
             { name: 'plain', match: ['~/work/plain'] },
         ]);
+    });
+});
+
+describe('rigour profile add with a team', () => {
+    it('needs the profile to have its own home, and says how to give it one', () => {
+        expect(() => profileAddCommand('acme', { match: '~/work/acme', organization: 'acme', team: 'web', actor: 'dev-a' })).toThrow('A profile with a team needs its own home');
+        expect(readProfiles()).toEqual([]);
+        profileAddCommand('acme', { match: '~/work/acme', home: path.join(root, 'acme'), organization: 'acme', team: 'web', actor: 'dev-a' });
+        expect(readProfiles()[0].team?.organization).toBe('acme');
     });
 });

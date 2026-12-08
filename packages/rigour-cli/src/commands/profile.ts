@@ -3,7 +3,7 @@
  */
 import chalk from 'chalk';
 import path from 'path';
-import { expandHome, profileMatch, profilesPath, readProfiles, writeProfiles, type RigourProfile } from '@rigour-labs/core/profile';
+import { expandHome, profileAmbiguity, profileMatch, profilesPath, readProfiles, writeProfiles, type RigourProfile } from '@rigour-labs/core/profile';
 import { homeFor, rigourUserDir } from '@rigour-labs/core';
 
 export function profileListCommand(): void {
@@ -17,8 +17,13 @@ export function profileListCommand(): void {
 
 /** Which profile applies here, and the home Rigour uses (this process applied it at start). */
 export function profileWhichCommand(cwd: string): void {
-    const match = profileMatch(cwd);
-    console.log(match ? `${chalk.bold(match.profile.name)} (matched ${match.pattern}, the most specific pattern for ${cwd})` : chalk.dim('No profile matches here: Rigour uses its default home.'));
+    const ambiguity = profileAmbiguity(cwd);
+    const chosen = ambiguity ? process.env.RIGOUR_PROFILE : undefined; // applied by your RIGOUR_PROFILE at start (bin.ts)
+    const match = ambiguity ? undefined : profileMatch(cwd);
+    if (ambiguity) console.log(chalk.yellow(ambiguity));
+    if (chosen) console.log(`${chalk.bold(chosen)} (chosen by your RIGOUR_PROFILE: its home is used, and nothing about this checkout is kept)`);
+    else if (match) console.log(`${chalk.bold(match.profile.name)} (matched ${match.pattern}, the most specific pattern for ${cwd})`);
+    else if (!ambiguity) console.log(chalk.dim('No profile matches here: Rigour uses its default home.'));
     console.log(chalk.dim(`  home: ${rigourUserDir()}`));
 }
 
@@ -49,6 +54,8 @@ export function profileAddCommand(name: string, options: ProfileAddOptions): voi
     const list = (value?: string) => (value ?? '').split(',').map(v => v.trim()).filter(Boolean);
     const teamParts = [options.organization, options.team, options.actor];
     if (teamParts.some(Boolean) && !teamParts.every(Boolean)) throw new Error('--organization, --team and --actor go together.');
+    // A team's queue, pulled lessons and settings live in the profile's home: without its own, they would be shared.
+    if (options.organization && !options.home) throw new Error(`A profile with a team needs its own home, or its team's queue and lessons would be shared with every repository on the default home. Add --home <dir>: rigour profile add ${name} --home <dir> --organization ${options.organization} --team ${options.team} --actor ${options.actor} ...`);
     const profile: RigourProfile = {
         name,
         match: list(options.match),

@@ -8,6 +8,7 @@ import { accessChange, readCandidateRules, readMembershipAccess, recordTeamAcces
 import { pushLesson, writePulledLesson } from './team-sync-lessons.js';
 import { diagnoseMissingMembership, explainSyncError, explainTeamConnectionError, missingReviewDecisionGrants, TABLE_GRANTS } from './team-diagnostics.js';
 import { rigourUserDir } from '../utils/user-state.js';
+import { appliedProfileHasHome, homelessProfileTeamNote } from '../utils/profile.js';
 import { addToTeamList } from './team-scope.js';
 import { markNotSent, outboxCounts, queuedChanges, QUEUED, SEND_BATCH, splitOutbox } from './team-outbox.js';
 import { getRepositoryId, originOf } from './repository-origin.js';
@@ -121,6 +122,7 @@ export function validateTeamDatabaseUrl(databaseUrl: string): void {
 }
 
 async function readTeamFile(): Promise<Partial<TeamConfiguration>> {
+    if (appliedProfileHasHome() === false) return {}; // a profile's team is its own, never the default home's team.json
     try {
         return await fs.readJson(TEAM_CONFIG_PATH);
     } catch {
@@ -146,6 +148,7 @@ async function missingTeamSettings(): Promise<string[]> {
 
 /** Said when team mode is off: which settings are missing, when some were given. */
 async function notConfigured(): Promise<string> {
+    if (appliedProfileHasHome() === false) return homelessProfileTeamNote();
     const missing = await missingTeamSettings();
     return missing.length
         ? `Team mode is not configured: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} missing (set ${missing.length === 1 ? 'it' : 'them'} in the environment, or run rigour team configure).`
@@ -153,6 +156,7 @@ async function notConfigured(): Promise<string> {
 }
 
 export async function loadTeamConfiguration(): Promise<TeamConfiguration | null> {
+    if (appliedProfileHasHome() === false) return null; // no team without the profile's own home (homelessProfileTeamNote)
     const file = await readTeamFile();
     const organizationId = nonEmpty(process.env.RIGOUR_ORGANIZATION_ID) ?? nonEmpty(file.organizationId);
     const teamId = nonEmpty(process.env.RIGOUR_TEAM_ID) ?? nonEmpty(file.teamId);
@@ -181,6 +185,7 @@ function databaseUrlFromCommand(): string | undefined {
 }
 
 export async function saveTeamConfiguration(config: TeamConfiguration): Promise<void> {
+    if (appliedProfileHasHome() === false) throw new Error(homelessProfileTeamNote());
     if (!config.databaseUrl) throw new Error('A PostgreSQL database URL is required.');
     validateTeamDatabaseUrl(config.databaseUrl);
     for (const [name, value] of Object.entries({

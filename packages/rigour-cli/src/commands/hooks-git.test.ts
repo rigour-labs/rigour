@@ -65,6 +65,22 @@ describe('the git pre-push hook', () => {
         expect(deletion).toEqual({ exitCode: 0, message: '' });
     });
 
+    it("never gates a repository of another profile than the one this run applied with that profile's state", async () => {
+        const zero = '0000000000000000000000000000000000000000';
+        let runs = 0;
+        const gate = async () => { runs += 1; return { exitCode: 0 as const, message: 'passed' }; };
+        const saved = process.env.RIGOUR_PROFILE;
+        process.env.RIGOUR_PROFILE = 'acme'; // applied, while this repository belongs to no profile
+        try {
+            const refused = await gitPushGateCommand(`refs/heads/main ${git('rev-parse', 'HEAD')} refs/heads/main ${zero}\n`, repo, gate);
+            expect(refused.exitCode).toBe(1);
+            expect(refused.message).toContain('belongs to the Rigour profile "(none)", but Rigour runs under "acme" here');
+            expect(runs).toBe(0);
+        } finally {
+            if (saved === undefined) delete process.env.RIGOUR_PROFILE; else process.env.RIGOUR_PROFILE = saved;
+        }
+    });
+
     it('gates only the checked-out commit: a push of another commit is refused before any check runs', async () => {
         const zero = '0000000000000000000000000000000000000000';
         let runs = 0;

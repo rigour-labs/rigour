@@ -25,6 +25,7 @@ import { GateRunner, countUsage, flushDailyUsage } from "@rigour-labs/core";
 // Utils
 import { loadConfig, loadMcpSettings, logStudioEvent, resolveCwd } from './utils/config.js';
 import { profileMismatch } from '@rigour-labs/core/profile';
+import { foreignPathsNote } from './utils/foreign-paths.js';
 import { bindServer } from './utils/notifications.js';
 import { getMcpVersion } from './utils/package-version.js';
 import { firstTeamSync, teamLessonsFor } from './utils/team-pull.js';
@@ -116,7 +117,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
     const cwd = resolveCwd(args);
     const requestId = randomUUID();
-    const foreign = profileMismatch(cwd);
+    const foreign = profileMismatch(cwd) ?? foreignPathsNote(cwd, args);
     if (foreign) return { content: [{ type: "text", text: `ERROR: ${foreign}` }], isError: true };
     // A fresh machine has pulled none of the team's lessons yet: the first sync starts now, not after this call.
     void firstTeamSync(cwd);

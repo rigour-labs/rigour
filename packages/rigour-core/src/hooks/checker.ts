@@ -37,6 +37,12 @@ export interface CheckerOptions {
     agentId?: string;
     /** How long the write contract may follow rows beyond the edited file, per edit (ms); 300 by default. */
     write_budget_ms?: number;
+    /**
+     * Only the checks that need nothing but the files (protected paths, memory and skills governance, and the security patterns: credentials and
+     * command injection), with the same verdict as a full run; nothing else read or kept. For a repository of another
+     * profile than the one applied, whose state is not this run's (the edit hook, hooks-check-repos.ts).
+     */
+    stateless?: boolean;
 }
 
 const JS_TS_PATTERN = /\.(ts|tsx|js|jsx|mts|mjs)$/;
@@ -195,10 +201,16 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
             }
 
             const judged: WriteJudgement[] = [];
+            const before = committedContent(cwd, resolved.relPath);
+            if (options.stateless) {
+                const split = splitIntroduced(statelessChecks(resolved.content, resolved.relPath, config, true), before === undefined ? [] : statelessChecks(before, resolved.relPath, config, false), resolved.content, before ?? '', config);
+                failures.push(...split.blocks);
+                notes.push(...split.notes);
+                continue;
+            }
             // One sources for the edit: one time budget, and git read once, for the file as edited and as committed.
             const sources = editSources(cwd, resolved.relPath, write_budget_ms);
             const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources, judged });
-            const before = committedContent(cwd, resolved.relPath);
             const beforeFailures = before === undefined ? undefined : await checkContent(before, resolved.relPath, cwd, config, { databases, sources });
             // Writes elsewhere this edit feeds: notes at the edit, whether or not the team blocks on the write contract.
             const fed = config.gates.write_contract?.enabled !== false ? await editDownstream(resolved.relPath, resolved.content, sources, databases) : undefined;
@@ -371,6 +383,17 @@ function checkUnhandledFetch(
             line: i + 1,
         });
     }
+}
+
+/** The protected-path, memory and skills governance, and security-pattern checks, as a full run makes them (`write`: of the edit, else of the file before it). */
+function statelessChecks(content: string, relPath: string, config: Config, write: boolean): FailureEntry[] {
+    const failures: FailureEntry[] = [];
+    if (write) {
+        checkProtectedPaths(relPath, config, failures);
+        checkGovernance(content, relPath, config, failures); // agent memory and skills files: their enforcement and credential scan
+    }
+    checkSecurityPatterns(content.split('\n'), relPath, failures);
+    return failures;
 }
 
 /**

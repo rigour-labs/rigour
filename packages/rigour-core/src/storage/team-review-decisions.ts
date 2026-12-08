@@ -17,6 +17,7 @@ import { mineKey, teamDecisionCachePath, type ReceivedDecision, type TeamDecisio
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { refusedRow } from './team-diagnostics.js';
 import { notTheTeamsRepository, repositoryAllowed, type TeamScope } from './team-scope.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 /** A person's decisions that are shared. A correction is not: it is learned from the person's own edit, and its text is the code they changed. */
 const SHARED_KINDS = new Set<LessonEvidence['kind']>(['accepted', 'rejected', 'dismissed', 'scoped', 'reworded', 'compiled', 'not-a-rule', 'took-back']);
@@ -138,6 +139,9 @@ type SyncInput = {
     scope: TeamScope & { teamId: string; actorId: string };
 };
 
+/** Why a sync run in a repository of another profile than the one applied moves no review decisions. */
+const NOT_THIS_PROFILES = "this repository is not this run's profile's (rigour profile which says why), so its review decisions are neither sent nor received";
+
 /** At most this many teammates' decisions a sync receives; the rest come with the next. */
 const MAX_RECEIVED = 500;
 /** How far before the newest decision received a sync reads again: a row can commit after a later one was read. */
@@ -151,6 +155,8 @@ const RECEIVE_OVERLAP_MS = 15 * 60_000;
  */
 export async function syncReviewDecisions(pool: DecisionPool, cache: DecisionCache, input: SyncInput): Promise<DecisionSync> {
     const { origin, scope } = input;
+    // Another profile's repository (or one profiles claim equally): its decisions are never this team's to send or receive.
+    if (!assertOwnRepository(input.cwd)) return { sent: 0, refused: 0, received: 0, held: NOT_THIS_PROFILES };
     if (!origin) return { sent: 0, refused: 0, received: 0, held: 'repository has no origin remote' };
     if (!repositoryAllowed(origin, scope)) return { sent: 0, refused: 0, received: 0, held: notTheTeamsRepository(origin, scope) };
     // The version first: a database from before review decisions has no salts table to read.
@@ -191,6 +197,7 @@ export interface DecisionPreview {
  */
 export async function previewReviewDecisions(cache: DecisionCache, input: SyncInput): Promise<DecisionPreview> {
     const { cwd, origin, repositoryId, person, scope } = input;
+    if (!assertOwnRepository(cwd)) return { yours: 0, yoursByKind: {}, notYours: {}, held: NOT_THIS_PROFILES };
     if (!origin) return { yours: 0, yoursByKind: {}, notYours: {}, held: 'repository has no origin remote' };
     if (!repositoryAllowed(origin, scope)) return { yours: 0, yoursByKind: {}, notYours: {}, held: notTheTeamsRepository(origin, scope) };
     const lessons = readStoredLessons(cwd);

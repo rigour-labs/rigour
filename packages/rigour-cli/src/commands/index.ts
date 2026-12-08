@@ -10,9 +10,11 @@ import chalk from 'chalk';
 import ora from 'ora';
 import fs from 'fs-extra';
 import { randomUUID } from 'crypto';
+import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
+    if (!assertOwnRepository(cwd)) return;
     try {
         const rigourDir = path.join(cwd, ".rigour");
         await fs.ensureDir(rigourDir);

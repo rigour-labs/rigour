@@ -6,6 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { Report } from '../types/index.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 const LOG = path.join('.rigour', 'deep-runs.jsonl');
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -32,7 +33,7 @@ export interface DeepRunSummary {
 }
 
 export function appendDeepRun(cwd: string, stats: DeepRunStats, at = new Date().toISOString()): void {
-    if (!stats.enabled || stats.status === 'error') return;
+    if (!stats.enabled || stats.status === 'error' || !assertOwnRepository(cwd)) return;
     try {
         const file = path.join(cwd, LOG);
         fs.mkdirSync(path.dirname(file), { recursive: true });

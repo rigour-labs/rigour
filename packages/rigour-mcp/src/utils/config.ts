@@ -11,6 +11,7 @@ import path from "path";
 import yaml from "yaml";
 import { randomUUID } from "crypto";
 import { ConfigSchema, rigourUserDir } from "@rigour-labs/core";
+import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // ─── Config Loading ───────────────────────────────────────────────
 /**
@@ -131,6 +132,7 @@ export async function saveMcpSettings(cwd: string, settings: McpSettings): Promi
 
 // ─── Studio Event Logging ─────────────────────────────────────────
 export async function logStudioEvent(cwd: string, event: any) {
+    if (!assertOwnRepository(cwd)) return;
     try {
         const rigourDir = path.join(cwd, ".rigour");
         await fs.ensureDir(rigourDir);
