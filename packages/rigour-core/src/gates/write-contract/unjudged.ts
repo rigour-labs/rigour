@@ -48,7 +48,7 @@ export function unjudgedReasons(writes: Reasons): string {
         const label = write.note ?? LABELS[write.reason];
         counts.set(label, (counts.get(label) ?? 0) + 1);
     }
-    return [...counts].map(([label, count]) => (counts.size === 1 ? label : `${count} ${label}`)).join(', ');
+    return [...counts].map(([label, count]) => (counts.size === 1 ? label : `${label} (${count})`)).join('; ');
 }
 
 /** By check, only the writes on a line the change touched (any of the lines they are written on); undefined when none are left. */

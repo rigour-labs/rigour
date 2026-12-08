@@ -24,12 +24,16 @@ const commit = (files: Record<string, string>) => {
     git('add', '-A');
     git('commit', '-qm', 'init');
 };
-/** A fresh hook process: its own module state, as each hook call is. */
-const hook = async (file: string) => {
+/**
+ * A fresh hook process: its own module state, as each hook call is. The time budget is given, so what a test sees never
+ * depends on how busy the machine is: ample by default, and short only where a test makes git slower than it for sure.
+ */
+const hook = async (file: string, budget = 60_000, cwd = repo) => {
     vi.resetModules();
     const { runHookChecker } = await import('./checker.js');
-    return runHookChecker({ cwd: repo, files: [file] });
+    return runHookChecker({ cwd, files: [file], write_budget_ms: budget });
 };
+const stored = () => JSON.parse(fs.readFileSync(path.join(repo, '.rigour', 'import-graph.json'), 'utf8'));
 /** Puts a `git` first on PATH that runs `script` (sh) for `git grep`, and the real git otherwise; `$LOG` records each grep. */
 const shimGrep = (script: string) => {
     shims = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-git-shim-'));
@@ -65,12 +69,10 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         commit(FIELD);
         shimGrep('sleep 1');
         write('src/build.ts', OPTIONAL);
-        const first = await hook('src/build.ts');
+        const first = await hook('src/build.ts', 300);
         expect(first.info).toEqual([expect.stringContaining('beyond 2 imports or 20 files')]);
-        expect(fs.existsSync(path.join(repo, '.rigour', 'import-graph.json'))).toBe(true);
-        const started = Date.now();
+        expect(stored().files).toContain('src/build.ts');
         const later = await hook('src/build.ts');
-        expect(Date.now() - started).toBeLessThan(900);
         expect(later.notes).toEqual([expect.objectContaining({ file: 'src/build.ts', line: 2, message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
         expect(greps()).toBe(1);
     });
@@ -92,12 +94,58 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         expect(greps()).toBe(1);
     });
 
-    it('is a limit, never an empty graph, when git grep fails, and is not kept', async () => {
+    it('is a limit, never an empty graph, when git grep fails; the failure is remembered, never kept as a graph', async () => {
         commit(FIELD);
         shimGrep('exit 128');
         write('src/build.ts', OPTIONAL);
-        expect((await hook('src/build.ts')).info).toEqual(['write contract: 1 write not judged: importers not searched: git could not list the imports']);
-        expect(fs.existsSync(path.join(repo, '.rigour', 'import-graph.json'))).toBe(false);
+        const limit = ['write contract: importers not searched: git could not list the imports'];
+        expect((await hook('src/build.ts')).info).toEqual(limit);
+        expect(stored()).toEqual(expect.objectContaining({ failed: 'importers not searched: git could not list the imports' }));
+        expect(stored().files).toBeUndefined();
+        expect((await hook('src/build.ts')).info).toEqual(limit);
+        expect(greps()).toBe(1);
+    });
+
+    it('remembers a full read that ran out of time, so later edits say so at once', async () => {
+        commit(FIELD);
+        shimGrep('sleep 3');
+        write('src/build.ts', OPTIONAL);
+        const limit = ['write contract: importers not searched: git ran past the time allowed'];
+        expect((await hook('src/build.ts')).info).toEqual(limit);
+        expect((await hook('src/build.ts')).info).toEqual(limit);
+        expect(greps()).toBe(1);
+    });
+
+    it('keeps the graph through `git add`: what is staged is read again, the rest is not', async () => {
+        commit(FIELD);
+        shimGrep('true');
+        await hook('src/build.ts');
+        write('src/build.ts', OPTIONAL);
+        git('add', 'src/build.ts');
+        expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
+        expect(greps()).toBe(1);
+    });
+
+    it('remembers a graph it could not keep (an unwritable .rigour) in the user\'s state, and says so at once', async () => {
+        commit(FIELD);
+        shimGrep('true');
+        fs.mkdirSync(path.join(repo, '.rigour'), { mode: 0o555 });
+        try {
+            write('src/build.ts', OPTIONAL);
+            expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
+            expect((await hook('src/build.ts')).info).toEqual(['write contract: importers not searched: the import graph could not be kept']);
+            expect(greps()).toBe(1);
+        } finally {
+            fs.chmodSync(path.join(repo, '.rigour'), 0o755);
+        }
+    });
+
+    it('reads the changed files of a project in a subfolder of the repository', async () => {
+        const inPackage = Object.fromEntries(Object.entries(FIELD).map(([file, body]) => [`pkg/${file}`, body]));
+        commit(inPackage);
+        await hook('src/build.ts', 60_000, path.join(repo, 'pkg'));
+        write('pkg/src/build.ts', OPTIONAL);
+        expect((await hook('src/build.ts', 60_000, path.join(repo, 'pkg'))).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
     });
 
     it('leaves out tests, as `rigour check` does: a test calling a write with odd rows is not one of its callers', async () => {

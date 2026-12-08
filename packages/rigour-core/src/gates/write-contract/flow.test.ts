@@ -217,7 +217,7 @@ describe('a change to the builder or the caller of a write it does not touch', (
         const config = ConfigSchema.parse({ version: 1, gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
         const review = await reviewChange({ cwd: repo, config });
         expect(review.advisory.map(f => [f.id, f.files, f.line])).toEqual([['write-contract', ['src/build.ts'], 7]]);
-    });
+    }, 30_000);
 });
 
 /** The field shape committed, then only the builder changed (to the optional key) in the working tree. */
@@ -236,6 +236,7 @@ const reviewed = async () => {
 };
 const LEVEL = (from: string, name: string, body: string) => `import { ${from} } from './${name}';\nexport const ${body};\n`;
 
+// Each runs a whole review (two, for the last), on a busy machine well past vitest's default 5 s; their time is not what they test.
 describe('the bounds of following a changed builder are never silent', () => {
     it('says so when the write is more imports away than it follows', async () => {
         builderChanged({
@@ -247,7 +248,7 @@ describe('the bounds of following a changed builder are never silent', () => {
         const { review, rows } = await reviewed();
         expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: expect.stringContaining('beyond 2 imports or 20 files') })]);
         expect(rows).toEqual([expect.objectContaining({ state: 'not verified', detail: expect.stringContaining('run `rigour check`') })]);
-    });
+    }, 30_000);
 
     it('says so when more files with writes are near than it judges, and ranks files with writes so decoys without them never take a slot', async () => {
         const decoys = (withWrite: boolean) => Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/a${String(i).padStart(2, '0')}.ts`,
@@ -260,7 +261,7 @@ describe('the bounds of following a changed builder are never silent', () => {
         fs.mkdirSync(repo);
         builderChanged(decoys(false));
         expect((await reviewed()).review.advisory.map(f => [f.files, f.line])).toEqual([[['src/build.ts'], 7]]);
-    });
+    }, 30_000);
 
     it('names every write one changed line feeds in one finding', async () => {
         fieldShape({

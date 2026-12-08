@@ -50,6 +50,11 @@ export interface WriteJudgement {
     inapplicable?: string;
     /** The check itself failed (the edit hook says so in one line rather than lose its other gates). */
     failed?: string;
+    /**
+     * What stopped it looking further where no write it could count was left unjudged (importers not searched), with
+     * the lines it applies to: said once, never counted as a write.
+     */
+    remarks?: { text: string; lines: number[] }[];
 }
 
 const NO_MIGRATIONS = 'no migrations found';

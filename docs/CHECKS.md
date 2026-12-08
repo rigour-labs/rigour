@@ -253,13 +253,15 @@ files (not tests) that import its module (two calls deep; each judged on its own
 `x.a ?`). A change to what can carry rows (an export the writes' files name, with the helpers it uses, or a call into an
 import; not a type) is followed to the writes it feeds (two imports, 20 files), reported on the changed line naming
 every write. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
-the commit and index (files changed since are read again). The client is traced to `createClient(url, key, { db: {
+the commit (files changed since are read again; a read that fails is remembered for 10 minutes, and an edit that
+reaches no write only says importers were not searched). The client is traced to `createClient(url, key, { db: {
 schema } })` or `.schema('s')`; untraced, a name in one schema only is that table.
 
 It does not judge a write when:
 
 - the rows' shape is unknown (something it does not follow, a computed key, a value changed later), or a bound was hit:
-  past the reach above, callers through a re-export, `require()` or `import()`, or importers not searched (no git);
+  past the reach above, callers through a re-export (an import exported again), `require()`, `import()` or
+  `import x = require()`, or importers not searched (no git, or git failing or out of time);
 - the table is not in one migrations folder or the client's schema; a name several schemas create with an untraced
   client; a schema set at runtime; or an untraced client in a file that never names supabase;
 - the replay does not model what touches the table (an unparsed statement, unknown ALTER, rename, inheritance,

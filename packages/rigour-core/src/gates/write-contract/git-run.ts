@@ -1,15 +1,18 @@
 /**
  * Running git for the import graph within a deadline, and what identifies the state of a repository the graph was read
- * at: its top level, the commit checked out, and the index (any `git add`, commit or checkout rewrites it).
+ * at: its top level, where the reader stands in it, and the commit checked out.
+ *
+ * The index is not part of it: the graph is of the files as they are, and `git status` names every file that differs
+ * from the commit, staged or not, or that git does not track; those are read again (git-imports.ts). So `git add` never
+ * forces a full read, and a new commit (or checkout) does.
  */
 import { spawnSync } from 'child_process';
-import fs from 'fs';
-import path from 'path';
 import { LimitReached } from './shape.js';
 
 const GIT_OUT_OF_TIME = 'importers not searched: git ran past the time allowed';
 
-export interface RepositoryKey { top: string; state: string }
+/** `top`: the repository's top level; `prefix`: where cwd is in it (`sub/dir/`, or empty); `state`: the commit, and the prefix. */
+export interface RepositoryKey { top: string; prefix: string; state: string }
 
 /**
  * The command's output; undefined when it fails (an exit code in `empty` is an empty result). Out of time, before it
@@ -24,19 +27,10 @@ export function git(cwd: string, args: string[], deadline: number, empty: number
     return result.status !== null && empty.includes(result.status) ? '' : undefined;
 }
 
-/** The repository's top level and state; undefined outside a git repository. */
+/** The repository's top level, prefix and state; undefined outside a git repository. */
 export function repositoryKey(cwd: string, deadline: number): RepositoryKey | undefined {
-    const paths = git(cwd, ['rev-parse', '--show-toplevel', '--git-path', 'index'], deadline)?.trim().split('\n');
-    if (!paths || paths.length < 2) return undefined;
-    const head = git(cwd, ['rev-parse', '-q', '--verify', 'HEAD'], deadline, [1])?.trim() ?? '';
-    const index = statOf(path.resolve(cwd, paths[1]));
-    return { top: paths[0], state: [head, index ? `${index.size}:${index.mtimeMs}` : 'no index'].join('\u0000') };
-}
-
-function statOf(file: string): fs.Stats | undefined {
-    try {
-        return fs.statSync(file);
-    } catch {
-        return undefined;
-    }
+    const lines = git(cwd, ['rev-parse', '--show-toplevel', '--show-prefix'], deadline)?.split('\n');
+    if (!lines || lines.length < 2) return undefined;
+    const head = git(cwd, ['rev-parse', '-q', '--verify', 'HEAD'], deadline, [1])?.trim() || 'no commit';
+    return { top: lines[0], prefix: lines[1], state: `${head}\u0000${lines[1]}` };
 }

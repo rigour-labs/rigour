@@ -30,7 +30,7 @@ const INDIRECT = /\bexport\s*\*|\brequire\s*\(|\bimport\s*\(/;
  * One changed file's reach: files with writes near it, each with how many imports away and the carriers that lead
  * there; the carriers that lead past the bound; and, when following stopped at a limit, what it said.
  */
-interface Reach { file: string; carriers: Carriers; near: Map<string, { hop: number; via: Set<string> }>; beyond: Set<string>; note?: string }
+interface Reach { file: string; carriers: Carriers; near: Map<string, { hop: number; via: Set<string> }>; beyond: Set<string>; note?: string; remark?: string }
 
 export function downstreamJudgement(changed: string[], sources: Sources, databases: Database[]): WriteJudgement {
     const judgement: WriteJudgement = { findings: [], unjudged: [] };
@@ -44,6 +44,7 @@ export function downstreamJudgement(changed: string[], sources: Sources, databas
     for (const reach of reaches) {
         const left = [...reach.near].filter(([file]) => !judged.has(file)).flatMap(([, { via }]) => [...via]);
         limited(judgement, reach, [...reach.beyond, ...left], sources);
+        if (reach.remark) (judgement.remarks ??= []).push({ text: reach.remark, lines: [...new Set([...reach.carriers.values()].flat())] });
     }
     return judgement;
 }
@@ -67,10 +68,22 @@ function reachOf(file: string, changed: Set<string>, sources: Sources): Reach[] 
         follow(reach, changed, sources, add);
     } catch (error) {
         if (!(error instanceof LimitReached)) throw error;
-        for (const name of carriers.keys()) reach.beyond.add(name);
-        reach.note = error.note;
+        stopped(reach, error, sources);
     }
     return [reach];
+}
+
+/**
+ * Following stopped at a limit. Only when the file can reach a write (one near it already, in it, or in what it imports)
+ * is that a write not judged; else there is no write to count, and what stopped it is said once, if it says.
+ */
+function stopped(reach: Reach, error: LimitReached, sources: Sources): void {
+    if (reach.near.size > 0 || hasWrite(reach.file) || sources.importsOf(reach.file).some(hasWrite)) {
+        for (const name of reach.carriers.keys()) reach.beyond.add(name);
+        reach.note = error.note;
+    } else {
+        reach.remark = error.note;
+    }
 }
 
 type Add = (files: string[], hop: number, via: Set<string>) => void;

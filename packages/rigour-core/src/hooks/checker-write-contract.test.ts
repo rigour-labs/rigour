@@ -57,9 +57,16 @@ describe('the edit hook and the write contract', () => {
     it('says the callers were not searched outside a git repository, once for the edit', async () => {
         write('rigour.yml', yaml.stringify({ version: 1 }));
         write('src/save.ts', "import { createClient } from '@supabase/supabase-js';\nconst db = createClient('u', 'k');\nexport const save = (rows: object[]) => db.from('acme_jobs').insert(rows);\n");
-        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'] });
+        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'], write_budget_ms: 60_000 });
         expect(result.status).toBe('pass');
         expect(result.info).toEqual(['write contract: 1 write not judged: importers not searched: not a git repository']);
+    });
+
+    it('outside a git repository, never counts a write an edit cannot reach: says once that importers were not searched', async () => {
+        write('rigour.yml', yaml.stringify({ version: 1 }));
+        write('src/util.ts', 'export type Label = { text: string };\nexport const tidy = (s: string) => s.trim();\n');
+        const result = await runHookChecker({ cwd: repo, files: ['src/util.ts'], write_budget_ms: 60_000 });
+        expect(result.info).toEqual(['write contract: importers not searched: not a git repository']);
     });
 
     it('says it only for writes on lines the edit changed, and that it does not apply without migrations', async () => {

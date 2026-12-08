@@ -44,6 +44,27 @@ describe('callers the flow cannot see', () => {
         expect(await check()).toEqual({ details: [], unjudged: ['callers through a re-export not followed'] });
     });
 
+    it.each([
+        ['`export { save }`', "import { save } from './save';\nexport { save };\n"],
+        ['`export { save as store }`', "import { save } from './save';\nexport { save as store };\n"],
+        ['`export default save`', "import { save } from './save';\nexport default save;\n"],
+        ['`export const store = save`', "import { save } from './save';\nexport const store = save;\n"],
+        ['`export const store = ns.save`', "import * as ns from './save';\nexport const store = ns.save;\n"],
+    ])('does not judge the write when a module hands the import on with %s', async (_, barrel) => {
+        write('src/index.ts', barrel);
+        expect(await check()).toEqual({ details: [], unjudged: ['callers through a re-export not followed'] });
+    });
+
+    it('still judges it when a module only calls the import', async () => {
+        write('src/index.ts', "import { save } from './save';\nexport const store = () => save([{ id: 'c', account_id: 'd' }]);\n");
+        expect(await check()).toEqual({ details: [], unjudged: [] });
+    });
+
+    it('does not judge the write when a caller loads its module with `import s = require()`', async () => {
+        write('src/legacy.ts', "import s = require('./save');\nexport const legacy = () => s.save([{ id: 'c' }]);\n");
+        expect(await check()).toEqual({ details: [], unjudged: ['callers through require() or import() not followed'] });
+    });
+
     it('does not judge the write when a caller loads its module with require()', async () => {
         write('src/legacy.js', "const { save } = require('./save');\nsave([{ id: 'c' }]);\n");
         expect(await check()).toEqual({ details: [], unjudged: ['callers through require() or import() not followed'] });

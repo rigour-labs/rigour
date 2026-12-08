@@ -35,6 +35,8 @@ export interface CheckerOptions {
     block_on_failure?: boolean;
     /** Bound writer identity — required when agent scopes are registered */
     agentId?: string;
+    /** How long the write contract may follow rows beyond the edited file, per edit (ms); 300 by default. */
+    write_budget_ms?: number;
 }
 
 const JS_TS_PATTERN = /\.(ts|tsx|js|jsx|mts|mjs)$/;
@@ -143,7 +145,7 @@ async function checkContent(content: string, relPath: string, cwd: string, confi
  */
 export async function runHookChecker(options: CheckerOptions): Promise<HookCheckerResult> {
     const start = Date.now();
-    const { cwd, files, timeout_ms = 5000, agentId } = options;
+    const { cwd, files, timeout_ms = 5000, agentId, write_budget_ms } = options;
     const failures: FailureEntry[] = [];
     const notes: FailureEntry[] = [];
     const info: string[] = [];
@@ -194,7 +196,7 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
 
             const judged: WriteJudgement[] = [];
             // One sources for the edit: one time budget, and git read once, for the file as edited and as committed.
-            const sources = editSources(cwd, resolved.relPath);
+            const sources = editSources(cwd, resolved.relPath, write_budget_ms);
             const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources, judged });
             const before = committedContent(cwd, resolved.relPath);
             const beforeFailures = before === undefined ? undefined : await checkContent(before, resolved.relPath, cwd, config, { databases, sources });

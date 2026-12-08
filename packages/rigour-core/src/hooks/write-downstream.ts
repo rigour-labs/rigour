@@ -16,8 +16,8 @@ import { unjudgedSummary } from '../gates/write-contract/unjudged.js';
 const BUDGET_MS = 300;
 
 /** The sources one edit is judged with, after and as committed: importers from git, until the budget is spent. */
-export function editSources(cwd: string, relPath: string): Sources {
-    return new Sources(cwd, { changed: [relPath], grep: true, budgetMs: BUDGET_MS });
+export function editSources(cwd: string, relPath: string, budgetMs = BUDGET_MS): Sources {
+    return new Sources(cwd, { changed: [relPath], grep: true, budgetMs });
 }
 
 /** The edited file's own writes, judged; an error in the check is a judgement that says so. */
@@ -50,6 +50,13 @@ async function guarded(judge: () => Promise<WriteJudgement>): Promise<WriteJudge
 export function writeInfo(judged: WriteJudgement[], changed: Set<number> | undefined): string[] {
     const failed = judged.find(result => result.failed)?.failed;
     if (failed !== undefined) return [`write contract: not judged: the check failed (${failed})`];
+    const unjudged = unjudgedInfo(judged, changed);
+    const remarks = judged.flatMap(result => result.remarks ?? []).filter(remark => !changed || remark.lines.some(line => changed.has(line)))
+        .map(remark => `write contract: ${remark.text}`).filter(line => !unjudged.some(said => said.endsWith(line.slice('write contract: '.length))));
+    return [...unjudged, ...new Set(remarks)];
+}
+
+function unjudgedInfo(judged: WriteJudgement[], changed: Set<number> | undefined): string[] {
     const inEdit = judged.flatMap(result => result.unjudged.map(write => ({ write, inapplicable: result.inapplicable })))
         .filter(({ write }) => !changed || write.lines.some(line => changed.has(line)));
     if (inEdit.length === 0) return [];
