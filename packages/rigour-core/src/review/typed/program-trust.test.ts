@@ -34,6 +34,9 @@ beforeEach(() => {
     git('config', 'user.name', 't');
     git('config', 'commit.gpgsign', 'false');
     write('package.json', '{"name":"fixture","devDependencies":{"typescript":"*"}}\n');
+    // Installed, not committed: a node_modules the pull request commits is not read at all in these reviews
+    // (no-node-modules.test.ts); this one stands for what an install could leave.
+    write('.gitignore', 'node_modules\n');
     // The planted compiler works (it is the real one underneath), so only the marker tells whether it was loaded.
     write('node_modules/typescript/package.json', '{"name":"typescript","main":"index.js"}\n');
     write('node_modules/typescript/index.js', `require('fs').writeFileSync(${JSON.stringify(path.join(repo, TS_MARKER))}, '');\nmodule.exports = require(${JSON.stringify(realTypescript)});\n`);
