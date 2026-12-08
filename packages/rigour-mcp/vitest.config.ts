@@ -13,5 +13,7 @@ export default defineConfig({
         // Windows runners spawn processes and touch files several times slower; the agent-loop integration test passes
         // the 5s default elsewhere and exceeds it there. A real hang still fails on Linux and macOS.
         testTimeout: process.platform === 'win32' ? 30_000 : 5_000,
+        // Setup hooks that build repositories, synthetic graphs or stores pass vitest's 10 s default on slower runners.
+        hookTimeout: process.platform === 'win32' ? 60_000 : 30_000,
     },
 });
