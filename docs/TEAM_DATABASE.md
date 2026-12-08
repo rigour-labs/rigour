@@ -348,7 +348,7 @@ rigour profile add acme \
   --database-url-command 'security find-generic-password -s rigour-acme -w'
 ```
 
-`--organization`, `--team` and `--actor` go together. The command runs at most once per Rigour process, with a 15-second limit; its output is used as the URL and never stored. A profile clears the team ids, repositories, URL, pgvector and personal-sync settings inherited from your shell. A profile does not carry `--pgvector` or `--sync-personal`: those come only from `rigour team configure` run in one of the profile's repositories, which saves the URL to the profile home's `team.json` as well. If the command fails, Rigour uses the URL in that file, if there is one. See [Several organizations on one machine](./PROFILES.md).
+`--organization`, `--team` and `--actor` go together. The command runs at most once per Rigour process, with a 15-second limit; its output is used as the URL and never stored. A profile clears the team ids, repositories, URL, pgvector and personal-sync settings inherited from your shell. A profile does not carry `--pgvector` or `--sync-personal`: those come only from `rigour team configure` run in one of the profile's repositories, which saves the URL to the profile home's `team.json` as well. If the command fails, Rigour uses the URL in that file, if there is one. A profile without a home of its own never reads the default home's `team.json`, and `rigour team configure` refuses in its repositories. See [Several organizations on one machine](./PROFILES.md).
 
 ### Settings from the environment
 

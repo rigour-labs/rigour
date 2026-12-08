@@ -26,11 +26,37 @@ rigour profile list
 
 Profiles live in `~/.rigour/profiles.json` in your real home (or `RIGOUR_PROFILES`). Repositories that match no profile use the default home, as before. A `RIGOUR_HOME` you set yourself turns profiles off for that run: no profile replaces the home you chose or brings its team, so a run you isolate stays isolated.
 
+A profile without `--home` shares the default home: its memory, lessons and keys sit with those of every repository that matches no profile and of every other profile without a home. Give each organization its own `--home` to keep them apart. Its team is still its own: it never takes the team saved in the default home's `team.json`, and `rigour team configure` refuses there (give the profile a home, or its team flags).
+
+What a profile sets for a run (`RIGOUR_HOME`, the team variables, `RIGOUR_GITHUB_ACCOUNT`) is recorded with it, and taken back when Rigour next applies a profile, so a Rigour process started from another one (an agent's tool call, a reviewer's judge) runs with the profile of its own repository, or with none. A value you set in your shell, which no profile set, stays: `RIGOUR_GITHUB_ACCOUNT` where the profile names no account, and `RIGOUR_REVIEW_LESSONS`, which no profile sets and which points every repository at that one lessons file.
+
 ## What it guarantees
 
-- **The CLI and the hooks** apply the profile of the repository they run in before anything else loads.
+- **The CLI and the hooks** apply the profile of the repository they act on before anything else loads. For an agent's hook, that is the repository its payload names (with `--if-enabled`, the agent's project directory), wherever the hook process started. A hook asked about a repository of another profile than the one it applied says so instead of answering from the wrong one: the briefing hooks give that one line in place of a briefing, the stop review is skipped with it, and the push gate refuses the push.
 - **The MCP server** applies the profile of the repository it serves (`RIGOUR_CWD`, else where it started), and refuses a tool call for a repository of another profile. A single server registered globally answers only for its own profile, never with the wrong memory or team.
 - **Team sync** sends only lessons from the team's own repositories (`--repositories`); everything else stays on the machine. See [Team database](./TEAM_DATABASE.md).
 - `RIGOUR_USER_MEMORY=off` keeps a server out of the memories you keep for all your repositories.
 - **The reviewer's judges** read nothing another organization keeps on this machine: claude runs isolated, codex runs only in the profile's own Codex home (or when the shared one holds nothing of anyone's), cursor only when the profile allows it. A judge skipped this way is never a pass. `rigour doctor` lists which judges run isolated and which are skipped and why. See [what each judge can see](./REVIEWER.md#what-each-judge-can-see).
 - **`rigour doctor`'s push-gate self-test** pushes from a scratch clone in the temp folder, under the home of the repository you ran it in. A profile whose match covers the temp folder never applies to it, so another organization's home or team is never used.
+
+## What isolation is tested
+
+End-to-end tests (`packages/rigour-cli/src/profile-isolation*.test.ts`) run the built `rigour` and `rigour-mcp` in their own processes, in real git repositories, with a throwaway home and a home per profile; nothing in Rigour's storage is replaced. Two organizations' profiles, plus a repository that matches none. They show:
+
+- Each repository applies its own profile's home; one that matches none, the default home.
+- Memory saved through `rigour_remember` (user and repository scope) and a validated lesson in the local store, in one profile's repository: returned by that repository's MCP recall; absent from the other profile's and the unprofiled repository's MCP recall (all memories, and by key), `rigour brief`, and Studio's learning and governance data and lesson list (their loaders, as the Studio server calls them). No file outside that profile's home and that repository's checkout holds them.
+- The telemetry choice and counters stay in the profile's home.
+- An MCP server refuses calls for a repository of another profile, or of none, in every direction.
+- A repository moved to another profile loses the old profile's memory and lessons, keeps its checkout's own `.rigour/memory.json`, and a server of the old profile refuses it.
+- Two checkouts of one remote in two profiles: one profile's team decisions (the decision cache a team sync writes) and local lessons reach its checkout's `rigour brief`, prompt hook, edit hook, `rigour review-task` (the reviewer's lessons) and Studio, and none of the other checkout's. Also when the hook process starts in one checkout and its payload names the other, for the prompt hook, the edit hook and the DLP pre-tool hook with `--brief`; with `--if-enabled` and the other profile's project, the edit hook says why it does not brief; a push to the other profile's checkout is refused.
+- Team settings: each profile resolves only its own organization, team, actor and database URL, with another organization's in the shell and in the default home's `team.json`; its URL command runs only in its own repositories (directly and in `rigour team sync`); a failing command falls back to its own home's `team.json` only. An unprofiled repository uses the shell's team settings. A profile without a home never takes the default home's team, and `team configure` refuses there.
+- Environment: a `RIGOUR_HOME` you set turns profiles off; what a profile set, inherited by a child Rigour process, is taken back in a repository of another profile or of none; your own `RIGOUR_GITHUB_ACCOUNT` and `RIGOUR_REVIEW_LESSONS` stay.
+- Against a real PostgreSQL (`profile-isolation.pg.test.ts`, run when `RIGOUR_TEST_DATABASE_URL` is set; not in CI): two organizations' team databases. What an agent shares goes to its own organization's database only; what one team published reaches its own repository's recall after a sync, and never the other profile's or the unprofiled repository's recall, home or database.
+
+Not covered by these tests:
+
+- Studio's HTTP server and its `/api/memory` page (the server starts a browser and embedding work); its loaders are called directly instead.
+- The MCP `rigour_brief` tool, MCP recall by `query` (meaning search), and a full `rigour review` with judges.
+- The stop hook's refusal, the `hooks check` file-check mode, and git's own pre-push hook (`hooks push --git`).
+- Telemetry sent over the network (never enabled in the tests).
+- Git worktrees of one repository placed under different profiles: Studio reads every worktree's `.rigour` as one repository's.
