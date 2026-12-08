@@ -49,6 +49,7 @@ import { createSkillsCommand } from './commands/skills.js';
 import { checkForUpdates } from './utils/version.js';
 import { getCliVersion } from './utils/cli-version.js';
 import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
+import { ownPathsOrExit } from './commands/own-paths.js';
 import { configureHelp } from './cli-help.js';
 import chalk from 'chalk';
 
@@ -132,7 +133,7 @@ Examples:
   $ rigour check --ci                                     # CI environment
     `)
     .action(async (files: string[], options: any) => {
-        await checkCommand(process.cwd(), files, options);
+        await checkCommand(process.cwd(), ownPathsOrExit(process.cwd(), files), options);
     });
 
 program
@@ -163,7 +164,7 @@ Examples:
   $ rigour scan --ci                                # CI-friendly output
     `)
     .action(async (files: string[], options: any) => {
-        await scanCommand(process.cwd(), files, options);
+        await scanCommand(process.cwd(), ownPathsOrExit(process.cwd(), files), options);
     });
 
 program
