@@ -21,6 +21,7 @@ import type { Failure } from '../types/index.js';
 import { checkId, recordOutcome } from './check-outcomes.js';
 import { appendStory, compactDiff, type CatchStage } from './stories.js';
 import { dismissedKeys, findingKey } from './quiet.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 const DIR = path.join('.rigour', 'agent-fixes');
 const MAX_FILE_BYTES = 200_000;
@@ -84,6 +85,7 @@ export interface FixCapture {
  * Each resolved fix is also kept as a story, credited to the stage that first reported it.
  */
 export function recordReviewOutcome(cwd: string, findings: Failure[], reviewedFiles: string[], stage: CatchStage = 'review'): FixCapture {
+    if (!assertOwnRepository(cwd)) return { opened: 0, resolved: 0, fixes: [], checkerChanged: 0 };
     const open = readOpen(cwd);
     const current = new Map(findings.flatMap(f => (f.files?.[0] ? [[`${f.id}:${f.files[0]}`, f] as const] : [])));
     const { resolved: fixes, checkerChanged } = resolveGone(cwd, open, current, new Set(reviewedFiles), stage);

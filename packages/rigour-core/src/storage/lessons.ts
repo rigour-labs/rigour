@@ -8,6 +8,7 @@ import { loadTeamConfiguration } from './team-store.js';
 import { getRepositoryId, originOf, sameRepositories, sameRepositoryIds } from './repository-origin.js';
 import { nextUpdatedAt, queueLessonSync } from './lesson-outbox.js';
 import { supersedeShared } from './team-memory-versions.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 export { getRepositoryId, queueLessonSync };
 
@@ -51,6 +52,7 @@ export interface InteractionEvidence {
 }
 
 export async function recordInteractionEvidence(cwd: string, evidence: InteractionEvidence): Promise<string | null> {
+    if (!assertOwnRepository(cwd)) return null;
     const db = await openDatabase();
     if (!db) return null;
     try {
@@ -99,6 +101,7 @@ export async function countInteractionEvidence(cwd: string): Promise<number> {
 
 
 export async function registerRepository(db: { run(sql: string, ...params: unknown[]): Promise<unknown> }, cwd: string, repositoryId: string): Promise<void> {
+    if (!assertOwnRepository(cwd)) return;
     // Non-git workspaces use their resolved path as the canonical local identity.
     const canonicalUri = (await originOf(cwd)) ?? path.resolve(cwd);
     const remoteName = canonicalUri.split('/').filter(Boolean).at(-1);
@@ -125,6 +128,7 @@ export async function registerRepository(db: { run(sql: string, ...params: unkno
  * null when the local store is unavailable.
  */
 export async function shareMemoryLesson(cwd: string, key: string, value: string): Promise<string | null> {
+    if (!assertOwnRepository(cwd)) return null;
     const db = await openDatabase();
     if (!db) return null;
     try {
