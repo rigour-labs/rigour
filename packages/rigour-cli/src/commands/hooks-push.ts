@@ -38,7 +38,7 @@ export async function hooksPushCommand(stdin: string, fallbackCwd: string): Prom
     // Every shell call: when it started, so the edit check after it finds the files it wrote (shell-writes.ts).
     const started = repositoryOf(payload.cwd ?? fallbackCwd);
     const call = toolCallId(payload);
-    if (started && call && !hookProfileConflict(started)) recordToolStart(started, call); // never into another profile's home
+    if (started && call) recordToolStart(started, call); // for another profile's repository, kept by the call's id alone
     const command = String(payload.tool_input?.command ?? '');
     if (!isPush(command)) return { exitCode: 0, message: '' };
     const from = payload.cwd ?? fallbackCwd;
