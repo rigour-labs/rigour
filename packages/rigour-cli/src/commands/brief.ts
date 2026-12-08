@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
 import { briefFile, briefingText, briefTask, fileBriefingText, threadsDir, type Briefing } from '@rigour-labs/core';
+import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { loadHookConfig } from './hooks-stop.js';
 
 /** The repository's top, where its rigour.yml, rules and briefing state live; the directory itself outside a repository. */
@@ -58,6 +59,9 @@ export async function hooksBriefCommand(stdin: string, fallbackCwd: string): Pro
     const session = payload.session_id;
     const { off, max, lessons } = await briefingOff(cwd);
     if (off || !session || briefedAlready(cwd, session)) return '';
+    // Never a briefing from another profile's state: say why there is none instead (bin.ts applies the payload's profile).
+    const conflict = hookProfileConflict(cwd);
+    if (conflict) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: conflict } });
     const briefing: Briefing = briefTask(cwd, { goal: payload.prompt, limit: max, session, agent: 'claude', ...(lessons ? { lessons } : {}) });
     markBriefed(cwd, session);
     const text = briefingText(briefing);
@@ -93,6 +97,8 @@ export async function fileBriefingContext(payload: FileHookPayload, fallbackCwd:
     const cwd = payload.cwd || fallbackCwd;
     const root = gitOut(cwd, ['rev-parse', '--show-toplevel']);
     if (!root) return '';
+    const conflict = hookProfileConflict(root);
+    if (conflict) return conflict; // never a briefing from another profile's state
     // Once per file per session, checked first and keyed on the path as the agent sent it (one session spells a file one
     // way): every later edit of the file costs this check only.
     const key = `${session}\u0000${path.resolve(cwd, target)}`;

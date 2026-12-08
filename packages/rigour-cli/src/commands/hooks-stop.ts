@@ -18,6 +18,7 @@ import { execFileSync } from 'child_process';
  * agent stop: a broken setup is surfaced, not silently skipped.
  */
 import fs from 'fs-extra';
+import { hookProfileConflict } from '@rigour-labs/core/profile';
 import path from 'path';
 import yaml from 'yaml';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
@@ -42,6 +43,11 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
     const cwd = payload.cwd || fallbackCwd;
     const session = payload.session_id || payload.conversation_id || 'default';
     if (!shouldReview(tool, payload)) return '';
+    const conflict = hookProfileConflict(cwd);
+    if (conflict) { // never reviewed with another profile's state
+        process.stderr.write(`Rigour stop review: ${conflict}\n`);
+        return '';
+    }
     // A turn that changed nothing since the last review has nothing new to say: no repeated list.
     let config: Config | undefined;
     try {

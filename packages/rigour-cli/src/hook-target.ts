@@ -1,0 +1,51 @@
+/**
+ * The repository an agent hook acts on, found before the rest of Rigour loads (bin.ts), so that repository's profile
+ * (home, team) is the one applied: a hook's payload names the agent's working directory, which need not be where the
+ * hook process started. Dependency-free on purpose, like core's profile.ts: nothing here may load Rigour's state.
+ */
+
+/** The hooks that read an agent's payload on stdin. */
+const PAYLOAD_HOOKS = new Set(['brief', 'brief-file', 'stop', 'push', 'check']);
+
+export interface HookTarget {
+    /** The folder whose profile applies. */
+    dir: string;
+    /** The payload, when this run is a hook that reads one: read here, and handed to the command (hook-input.ts). */
+    stdin?: string;
+}
+
+/** For `rigour hooks <payload hook>`: the payload and the repository it names; for anything else, `cwd`. */
+export async function hookTarget(args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env, input: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin): Promise<HookTarget> {
+    if (!readsPayload(args)) return { dir: cwd };
+    const stdin = await readAll(input);
+    return { dir: hookRepository(stdin, args.includes('--if-enabled'), env, cwd), stdin };
+}
+
+function readsPayload(args: string[]): boolean {
+    if (args[0] !== 'hooks' || !PAYLOAD_HOOKS.has(args[1])) return false;
+    if (args[1] === 'push') return !args.includes('--git'); // git's pre-push sends refs, not a payload
+    if (args[1] === 'check') return args.includes('--stdin');
+    return true;
+}
+
+/**
+ * The repository a hook runs for: with `--if-enabled`, the agent's project directory first (where that guard looks);
+ * then the payload's cwd; else where the hook started.
+ */
+export function hookRepository(payload: string, ifEnabled: boolean, env: NodeJS.ProcessEnv, fallback: string): string {
+    if (ifEnabled && env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
+    try {
+        const cwd = JSON.parse(payload || '{}')?.cwd;
+        if (typeof cwd === 'string' && cwd) return cwd;
+    } catch {
+        // not JSON: no cwd in it
+    }
+    return fallback;
+}
+
+async function readAll(input: NodeJS.ReadableStream & { isTTY?: boolean }): Promise<string> {
+    if (input.isTTY) return '';
+    const chunks: Buffer[] = [];
+    for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return Buffer.concat(chunks).toString('utf8');
+}

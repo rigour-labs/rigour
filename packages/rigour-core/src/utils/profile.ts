@@ -188,6 +188,20 @@ export function homelessProfileTeamNote(): string {
         + `Give the profile its own home (rigour profile add ${name} --home <dir>, with its other settings), or its team (--organization, --team, --actor, --database-url-command).`;
 }
 
+/**
+ * Why a hook must not act for `cwd`: the repository belongs to another profile than the one this process applied, so
+ * the state it would read is another profile's; null when they agree, or when a RIGOUR_HOME you set turned profiles off.
+ * The CLI applies the profile of the hook's repository before anything loads (bin.ts); this catches a hook whose
+ * payload names a repository other than that one.
+ */
+export function hookProfileConflict(cwd: string, profiles?: RigourProfile[]): string | null {
+    if (process.env.RIGOUR_HOME && !process.env.RIGOUR_PROFILE) return null;
+    const belongs = profileFor(cwd, profiles)?.name;
+    const running = process.env.RIGOUR_PROFILE;
+    if (belongs === running) return null;
+    return `Rigour skipped this: ${cwd} belongs to the Rigour profile "${belongs ?? '(none)'}", but this hook runs under "${running ?? '(none)'}". Run the agent from that repository so its own profile applies.`;
+}
+
 function isRemotePattern(entry: string): boolean {
     return /^[a-z0-9.-]+\.[a-z]{2,}\//i.test(entry.replace(/^[a-z]+:\/\//i, ''));
 }
