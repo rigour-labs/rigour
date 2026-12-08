@@ -53,6 +53,30 @@ describe('the packages a lockfile installs', () => {
         expect(names()).toEqual(['c', 'd']);
     });
 
+    it('reads a 20,000-package pnpm lockfile in under a second', () => {
+        const lines = ["lockfileVersion: '9.0'", 'packages:'];
+        for (let i = 0; i < 20_000; i++) lines.push(`  pkg-${i}@1.0.0:`, '    resolution: {integrity: sha512-x}');
+        write('pnpm-lock.yaml', lines.join('\n') + '\n');
+        const started = Date.now();
+        expect(lockedPackages(dir).size).toBe(20_000);
+        expect(Date.now() - started).toBeLessThan(1000);
+    });
+
+    it('reads an npm v1 lockfile nested past any real depth without crashing, up to the cap', () => {
+        // Built by hand: JSON.stringify itself would recurse that deep.
+        const text = '{"lockfileVersion":1,"dependencies":' + Array.from({ length: 20_000 }, (_, i) => `{"n${i}":{"dependencies":`).join('') + '{}' + '}}'.repeat(20_000) + '}';
+        write('package-lock.json', text);
+        expect(() => lockedPackages(dir)).not.toThrow();
+    });
+
+    it('does not read a lockfile over the size cap: nothing counts as installed', () => {
+        const fd = fs.openSync(path.join(dir, 'yarn.lock'), 'w');
+        fs.writeSync(fd, 'a@^1.0.0:\n  version "1.0.0"\n');
+        fs.ftruncateSync(fd, 51 * 1024 * 1024);
+        fs.closeSync(fd);
+        expect(names()).toEqual([]);
+    });
+
     it('is empty when there is no lockfile or it cannot be read', () => {
         expect(names()).toEqual([]);
         write('package-lock.json', '{not json');

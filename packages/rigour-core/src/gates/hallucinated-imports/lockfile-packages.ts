@@ -18,9 +18,16 @@ export function lockedPackages(cwd: string): Set<string> {
     return names;
 }
 
+/** Past this a lockfile is not read: unreadable, so nothing counts as installed (more findings, never fewer). */
+const MAX_LOCKFILE_BYTES = 50 * 1024 * 1024;
+/** npm v1 nests `dependencies`; past this depth a lockfile is not a real one. */
+const MAX_NPM_DEPTH = 64;
+
 function read(cwd: string, file: string): string | undefined {
     try {
-        return fs.readFileSync(path.join(cwd, file), 'utf8');
+        const full = path.join(cwd, file);
+        if (fs.statSync(full).size > MAX_LOCKFILE_BYTES) return undefined;
+        return fs.readFileSync(full, 'utf8');
     } catch {
         return undefined;
     }
@@ -35,21 +42,24 @@ function npmLock(text: string | undefined, names: Set<string>): void {
         const at = key.lastIndexOf('node_modules/');
         if (at >= 0) names.add(key.slice(at + 'node_modules/'.length));
     }
-    const walk = (deps: unknown) => {
-        if (!deps || typeof deps !== 'object') return;
+    // Iteratively, with a depth cap: a lockfile nested past it is not read further, never a crash.
+    const pending: Array<{ deps: unknown; depth: number }> = [{ deps: lock?.dependencies, depth: 0 }];
+    while (pending.length) {
+        const { deps, depth } = pending.pop()!;
+        if (!deps || typeof deps !== 'object' || depth > MAX_NPM_DEPTH) continue;
         for (const [name, entry] of Object.entries(deps as Record<string, any>)) {
             names.add(name);
-            walk(entry?.dependencies);
+            pending.push({ deps: entry?.dependencies, depth: depth + 1 });
         }
-    };
-    walk(lock?.dependencies);
+    }
 }
 
 /** `packages` and `snapshots` keys (`/a@1.0.0`, `@s/b@1.0.0(peer@2)`, v5's `/a/1.0.0`), and each importer's dependencies. */
 function pnpmLock(text: string | undefined, names: Set<string>): void {
     if (!text) return;
     let lock: any;
-    try { lock = yaml.parse(text); } catch { return; }
+    // uniqueKeys off: its duplicate check is quadratic in a mapping's size (a large lockfile took minutes).
+    try { lock = yaml.parse(text, { uniqueKeys: false }); } catch { return; }
     for (const key of [...Object.keys(lock?.packages ?? {}), ...Object.keys(lock?.snapshots ?? {})]) {
         const name = pnpmName(key);
         if (name) names.add(name);
