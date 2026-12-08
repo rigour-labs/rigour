@@ -425,8 +425,11 @@ the file covers the throwaway clone without a schema change.
 The repository root also contains a composite action (`action.yml`) that runs the same two commands.
 If you use it, reference a release tag, which has the form `vX.Y.Z`
 (`uses: rigour-labs/rigour@vX.Y.Z`), never `@main`, and set its `version` input to the same version:
-the input defaults to `latest`. When not enforcing, the action runs `node_modules/.bin/rigour` if the
-repository installs Rigour itself, and otherwise fetches the CLI with `npx`. It does not install your
+the input defaults to `latest`. With `enforce: true` the version is required and must be exact (`X.Y.Z`; anything else
+fails the job and says so), and the action installs it the way the workflows above do: into the runner's temp
+directory, from the public registry with every `.npmrc` ignored, its signatures verified, run by absolute path with
+its own `node`. Put it before any step that runs the pull request's code. When not enforcing, the action runs
+`node_modules/.bin/rigour` if the repository installs Rigour itself, and otherwise fetches the CLI with `npx`. It does not install your
 project's dependencies; add that step before it for a TypeScript project. Its inputs are listed in
 `action.yml`; `post-as: check-run` posts a check run ([below](#results-as-a-check-run)) and needs `checks: write` in
 the calling workflow.

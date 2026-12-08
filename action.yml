@@ -29,19 +29,59 @@ inputs:
     required: false
     default: comments
   enforce:
-    description: "true: fail this job when the review FAILs or ERRORs, so it can be a required check. The review then trusts nothing the PR wrote: every risky function is reviewed regardless of what agents recorded, dismissals and rigour.yml are read from the base branch, and the CLI is the named version, never the PR's own install. Default false: post the review and pass."
+    description: "true: fail this job when the review FAILs or ERRORs, so it can be a required check. The review then trusts nothing the PR wrote: every risky function is reviewed regardless of what agents recorded, dismissals and rigour.yml are read from the base branch, and the CLI is the exact `version` (required), installed outside the checkout from the public npm registry with every .npmrc ignored and its registry signatures verified, never the PR's own install. Use it before any step that runs the PR's code (an install with scripts on). Default false: post the review and pass."
     required: false
     default: 'false'
   version:
-    description: "@rigour-labs/cli version to fetch with npx, used only when the repository does not install Rigour itself (a devDependency is preferred: it goes through the repo's own lockfile and dependency review)."
+    description: "@rigour-labs/cli version. Enforcing: required, an exact X.Y.Z. Otherwise fetched with npx only when the repository does not install Rigour itself (a devDependency is preferred: it goes through the repo's own lockfile and dependency review)."
     required: false
     default: latest
 runs:
   using: composite
   steps:
+    # Every step that runs Rigour empties what acts before its first command and unsets, with bash builtins, the
+    # variables an earlier step could have written to $GITHUB_ENV to change node, npm, git or TLS (docs/CI.md).
+    - name: Check the pinned version
+      if: ${{ inputs.enforce == 'true' }}
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::enforce: true needs version set to an exact @rigour-labs/cli release (X.Y.Z), not \"$VERSION\": the check must not change without a pull request."
+          exit 1
+        fi
+    - name: Install Rigour
+      if: ${{ inputs.enforce == 'true' }}
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        BASH_ENV: ''
+        ENV: ''
+        LD_PRELOAD: ''
+        LD_AUDIT: ''
+        LD_LIBRARY_PATH: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        NODE_OPTIONS: ''
+        VERSION: ${{ inputs.version }}
+      run: |
+        for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+        mkdir -p "${{ runner.temp }}/rigour"
+        npm install --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --no-fund --no-audit "@rigour-labs/cli@${VERSION}"
+        npm audit signatures --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org
+        cp "$(command -v node)" "${{ runner.temp }}/rigour/node"
     - name: Review the change
       shell: bash
       env:
+        BASH_ENV: ''
+        ENV: ''
+        LD_PRELOAD: ''
+        LD_AUDIT: ''
+        LD_LIBRARY_PATH: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        NODE_OPTIONS: ''
         RIGOUR_API_KEY: ${{ inputs.api-key }}
         BASE_REF: ${{ github.base_ref }}
         PROVIDER: ${{ inputs.provider }}
@@ -50,6 +90,7 @@ runs:
         CLI: '@rigour-labs/cli@${{ inputs.version }}'
         ENFORCE: ${{ inputs.enforce }}
       run: |
+        for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
         args=(review --base "origin/${BASE_REF}" --json)
         [ "$ENFORCE" = "true" ] && args+=(--independent)
         if [ -n "$RIGOUR_API_KEY" ]; then
@@ -57,22 +98,33 @@ runs:
           [ -n "$MODEL" ] && args+=(--model-name "$MODEL")
           [ -n "$BASE_URL" ] && args+=(--api-base-url "$BASE_URL")
         fi
-        # Prefer the repository's own pinned install; fall back to npx only when Rigour is not a dependency.
-        # Enforcing, the PR's own lockfile must not choose the binary that judges it: always the named version.
-        if [ "$ENFORCE" != "true" ] && [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
+        # Enforcing: the pinned install, by absolute path with the node it was installed with; the PR's lockfile,
+        # .npmrc and PATH choose nothing. Otherwise the repository's own install, else npx.
+        if [ "$ENFORCE" = "true" ]; then run=("${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js")
+        elif [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
         # FAIL (exit 1) still produces a report to post; only a missing report is an error.
         "${run[@]}" "${args[@]}" > rigour-review.json || true
         test -s rigour-review.json
     - name: Post the review
       shell: bash
       env:
+        BASH_ENV: ''
+        ENV: ''
+        LD_PRELOAD: ''
+        LD_AUDIT: ''
+        LD_LIBRARY_PATH: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        NODE_OPTIONS: ''
         GITHUB_TOKEN: ${{ github.token }}
         CLI: '@rigour-labs/cli@${{ inputs.version }}'
         MAX_COMMENTS: ${{ inputs.max-comments }}
         POST_AS: ${{ inputs.post-as }}
         ENFORCE: ${{ inputs.enforce }}
       run: |
-        if [ "$ENFORCE" != "true" ] && [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
+        for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+        if [ "$ENFORCE" = "true" ]; then run=("${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js")
+        elif [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
         args=(review-post --report rigour-review.json --max-comments "$MAX_COMMENTS")
         # Only a check run adds flags, so a repository's own older Rigour still runs the default.
         if [ "$POST_AS" = "check-run" ]; then
@@ -83,9 +135,19 @@ runs:
     - name: Enforce the verdict
       if: ${{ inputs.enforce == 'true' }}
       shell: bash
+      env:
+        BASH_ENV: ''
+        ENV: ''
+        LD_PRELOAD: ''
+        LD_AUDIT: ''
+        LD_LIBRARY_PATH: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        NODE_OPTIONS: ''
       run: |
+        for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
         # After posting, so the PR shows why: FAIL (findings on changed lines) and ERROR (a check
         # that could not run) both block; only PASS lets a protected branch merge.
-        status=$(node -e "process.stdout.write(String(require('./rigour-review.json').status || 'ERROR'))")
+        status=$("${{ runner.temp }}/rigour/node" -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$PWD/rigour-review.json")
         echo "Rigour review: $status"
         [ "$status" = "PASS" ]
