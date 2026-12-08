@@ -85,16 +85,20 @@ describe('the engineering task', () => {
         appendTaskEvent(repo, { kind: 'edit-check', files: ['src/api.ts'], findings: 1 }); // before the first commit names the ticket
         commit('PROJ-5: the api');
         appendTaskEvent(repo, { kind: 'push', passed: true });
-        const other = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'thread-wt-')), 'wt');
-        git('worktree', 'add', '-q', '-b', 'feat/PROJ-5-ui', other, 'main');
-        fs.appendFileSync(path.join(other, 'a.ts'), '// ui\n');
-        execFileSync('git', ['-C', other, 'commit', '-qam', 'PROJ-5 the ui'], { encoding: 'utf8' });
-        appendTaskEvent(other, { kind: 'push', passed: true }); // written from the other worktree, into the same folder
-        const thread = readThread(repo, 'proj-5');
-        expect(thread?.task).toBe('PROJ-5');
-        expect(thread?.events.map(e => [e.kind, e.branch])).toEqual([['edit-check', 'feat/PROJ-5-api'], ['push', 'feat/PROJ-5-api'], ['push', 'feat/PROJ-5-ui']]);
-        expect(readThread(repo, 'feat/PROJ-5-ui')?.events).toHaveLength(1);
-        git('worktree', 'remove', '--force', other);
+        const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'thread-wt-'));
+        const other = path.join(parent, 'wt');
+        try {
+            git('worktree', 'add', '-q', '-b', 'feat/PROJ-5-ui', other, 'main');
+            fs.appendFileSync(path.join(other, 'a.ts'), '// ui\n');
+            execFileSync('git', ['-C', other, 'commit', '-qam', 'PROJ-5 the ui'], { encoding: 'utf8' });
+            appendTaskEvent(other, { kind: 'push', passed: true }); // written from the other worktree, into the same folder
+            const thread = readThread(repo, 'proj-5');
+            expect(thread?.task).toBe('PROJ-5');
+            expect(thread?.events.map(e => [e.kind, e.branch])).toEqual([['edit-check', 'feat/PROJ-5-api'], ['push', 'feat/PROJ-5-api'], ['push', 'feat/PROJ-5-ui']]);
+            expect(readThread(repo, 'feat/PROJ-5-ui')?.events).toHaveLength(1);
+        } finally {
+            fs.rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
     });
 
     it('keeps an append-only thread, read by ticket, branch, pull request or the checkout, oldest first, skipping a broken line', () => {

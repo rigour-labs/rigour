@@ -14,8 +14,9 @@ const URL = process.env.RIGOUR_TEST_DATABASE_URL;
 const DATABASE = `rigour_fresh_clone_${process.pid}`;
 
 describe.skipIf(!URL)('promoted team memories on a fresh clone, on a real PostgreSQL', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fresh-clone-home-'));
-    const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'fresh-clone-repo-'));
+    // Made in beforeAll: a skipped suite's afterAll never runs, so collecting it must leave nothing behind.
+    let home = '';
+    let clone = '';
     const saved = { ...process.env };
     const teamUrl = () => { const url = new globalThis.URL(URL!); url.pathname = `/${DATABASE}`; return url.toString(); };
     // The PostgreSQL driver is core's (optional) dependency, not this package's: load it from there.
@@ -27,6 +28,8 @@ describe.skipIf(!URL)('promoted team memories on a fresh clone, on a real Postgr
     const text = (result: { content: Array<{ text: string }> }) => result.content.map(c => c.text).join('\n');
 
     beforeAll(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'fresh-clone-home-'));
+        clone = fs.mkdtempSync(path.join(os.tmpdir(), 'fresh-clone-repo-'));
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
         await admin.query(`CREATE DATABASE ${DATABASE}`);
@@ -61,11 +64,11 @@ describe.skipIf(!URL)('promoted team memories on a fresh clone, on a real Postgr
     });
 
     afterAll(async () => {
+        for (const dir of [home, clone]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
         process.env = { ...saved };
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
         await admin.end();
-        for (const dir of [home, clone]) fs.rmSync(dir, { recursive: true, force: true });
     });
 
     it('answers the first recall with them, and lists them with no arguments', async () => {

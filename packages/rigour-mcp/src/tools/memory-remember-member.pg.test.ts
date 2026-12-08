@@ -26,8 +26,9 @@ CREATE POLICY lessons_write ON rigour.lessons FOR ALL USING (EXISTS (
 `;
 
 describe.skipIf(!URL)("a member's rigour_remember with scope team, on a real PostgreSQL", () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-member-home-'));
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-member-repo-'));
+    // Made in beforeAll: a skipped suite's afterAll never runs, so collecting it must leave nothing behind.
+    let home = '';
+    let repo = '';
     const saved = { ...process.env };
     const teamUrl = () => { const url = new globalThis.URL(URL!); url.pathname = `/${DATABASE}`; return url.toString(); };
     const memberUrl = () => { const url = new globalThis.URL(teamUrl()); url.username = MEMBER; url.password = 'synthetic-member-pass'; return url.toString(); };
@@ -40,6 +41,8 @@ describe.skipIf(!URL)("a member's rigour_remember with scope team, on a real Pos
     const text = (result: { content: Array<{ text: string }> }) => result.content.map(c => c.text).join('\n');
 
     beforeAll(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-member-home-'));
+        repo = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-member-repo-'));
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
         await admin.query(`CREATE DATABASE ${DATABASE}`);
@@ -62,12 +65,12 @@ describe.skipIf(!URL)("a member's rigour_remember with scope team, on a real Pos
     });
 
     afterAll(async () => {
+        for (const dir of [home, repo]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
         process.env = { ...saved };
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
         await admin.query(`DROP ROLE IF EXISTS ${MEMBER}`);
         await admin.end();
-        for (const dir of [home, repo]) fs.rmSync(dir, { recursive: true, force: true });
     });
 
     it('says sent where members may propose, and NOT SENT with the refusal where they may not', async () => {

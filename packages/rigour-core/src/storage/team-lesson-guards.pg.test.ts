@@ -19,13 +19,12 @@ const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..',
 const distModule = (name: string) => JSON.stringify(pathToFileURL(path.join(dist, `${name}.js`)).href);
 
 describe.skipIf(!URL || !fs.existsSync(dist))('the guards on team lessons, on a real PostgreSQL', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lesson-guards-'));
+    // Named here, made in beforeAll: a skipped suite's afterAll never runs, so collecting it must leave nothing behind.
+    const root = path.join(os.tmpdir(), `lesson-guards-${process.pid}`);
     const teamUrl = () => { const url = new globalThis.URL(URL!); url.pathname = `/${DATABASE}`; return url.toString(); };
     const pg = async (connectionString: string) => new (await import('pg')).Pool({ connectionString });
     const person = (name: string, actor: string) => {
         const repo = path.join(root, `${name}-repo`);
-        fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
-        fs.writeFileSync(path.join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://forge.example.com/example-org/widgets.git\n');
         const login = `rigour_guards_${name}_${process.pid}`;
         const url = () => { const u = new globalThis.URL(teamUrl()); u.username = login; u.password = 'synthetic-login-pass'; return u.toString(); };
         return { repo, home: path.join(root, `${name}-home`), actor, login, url };
@@ -64,6 +63,10 @@ console.log(JSON.stringify(await (${body})()));`;
         VALUES ($1, 'example-org', 'web', 'r', $2, 'team', 'promoted', 'memory', 'owner-rule: as the owner wrote it', '{"key": "owner-rule"}', 0.9, 'published:c', $3, $3)`, [id, actor, Date.now()]));
 
     beforeAll(async () => {
+        for (const who of [sme, member, outsider]) {
+            fs.mkdirSync(path.join(who.repo, '.git'), { recursive: true });
+            fs.writeFileSync(path.join(who.repo, '.git', 'config'), '[remote "origin"]\n\turl = https://forge.example.com/example-org/widgets.git\n');
+        }
         const server = await pg(URL!);
         await server.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
         await server.query(`CREATE DATABASE ${DATABASE}`);
@@ -85,11 +88,11 @@ console.log(JSON.stringify(await (${body})()));`;
     });
 
     afterAll(async () => {
+        fs.rmSync(root, { recursive: true, force: true });
         const server = await pg(URL!);
         await server.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
         for (const who of [sme, member, outsider]) await server.query(`DROP ROLE IF EXISTS ${who.login}`);
         await server.end();
-        fs.rmSync(root, { recursive: true, force: true });
     });
 
     it("never lets an operator an sme planted stand in for pg_catalog's inside the lesson guard", async () => {

@@ -1237,15 +1237,19 @@ describe("a human's prior point", () => {
 describe('searching the checkout for what a point calls missing', () => {
     it('finds the first line of the text anywhere in the tracked tree, and nothing untracked', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-search-'));
-        execFileSync('git', ['-C', dir, 'init', '-q']);
-        fs.mkdirSync(path.join(dir, 'src'));
-        fs.writeFileSync(path.join(dir, 'src', 'a.test.ts'), 'it("no account", () => {\n  expect(href).toBe("/checkout?origin=native");\n});\n');
-        fs.writeFileSync(path.join(dir, 'untracked.ts'), 'const ghost = 1;\n');
-        execFileSync('git', ['-C', dir, 'add', 'src']);
-        const search = checkoutSearch(dir);
-        expect(search('  expect(href).toBe("/checkout?origin=native");\n  more')).toBe('src/a.test.ts:2');
-        expect(search('const ghost = 1;')).toBeUndefined();
-        expect(search('   \n')).toBeUndefined();
+        try {
+            execFileSync('git', ['-C', dir, 'init', '-q']);
+            fs.mkdirSync(path.join(dir, 'src'));
+            fs.writeFileSync(path.join(dir, 'src', 'a.test.ts'), 'it("no account", () => {\n  expect(href).toBe("/checkout?origin=native");\n});\n');
+            fs.writeFileSync(path.join(dir, 'untracked.ts'), 'const ghost = 1;\n');
+            execFileSync('git', ['-C', dir, 'add', 'src']);
+            const search = checkoutSearch(dir);
+            expect(search('  expect(href).toBe("/checkout?origin=native");\n  more')).toBe('src/a.test.ts:2');
+            expect(search('const ghost = 1;')).toBeUndefined();
+            expect(search('   \n')).toBeUndefined();
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
     });
 });
 
