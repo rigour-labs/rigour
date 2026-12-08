@@ -255,7 +255,8 @@ function judgeCatches(round: LedgerRound, judged: JudgeRun): JudgeCatches {
 }
 
 async function collectItems(worktree: string, round: LedgerRound, config: Config, reviewer: boolean, exec: Exec, progress: Progress): Promise<Collected> {
-    const review = await reviewChange({ cwd: worktree, config, source: { mode: 'base', base: round.base }, typed: true });
+    // A replayed commit is not the person's code: its committed or installed node_modules never runs in Rigour.
+    const review = await reviewChange({ cwd: worktree, config, source: { mode: 'base', base: round.base }, typed: true, projectCode: false });
     const items = [
         ...review.findings.map(f => asItem(f, true)),
         ...[...review.advisory, ...review.contextFindings].map(f => asItem(f, false)),

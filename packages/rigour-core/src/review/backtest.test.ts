@@ -1,8 +1,10 @@
 import { execFileSync } from 'child_process';
 import fs from 'fs';
+import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CI_MARKERS } from '../telemetry/telemetry.js';
 import { ConfigSchema } from '../types/index.js';
 import { backtestPassed, formatBacktest, unadjudicatedTotal, ledgerProblems, loadLedger, runBacktest, score, LEDGER_PATH, type BacktestItem, type Ledger, type LedgerPoint, type LedgerRound } from './backtest.js';
 
@@ -209,6 +211,27 @@ describe('rigour backtest on a repository', () => {
         } });
         expect(seen.map(s => s.tree)).toEqual([seen[0].tree, seen[0].tree]);
         expect(seen.map(s => [s.util, s.leftover])).toEqual([[true, false], [false, false]]);
+    }, 60_000);
+
+    it('never loads the replayed commit\'s own typescript into Rigour', async () => {
+        const saved = Object.fromEntries(CI_MARKERS.map(name => [name, process.env[name]]));
+        for (const name of CI_MARKERS) delete process.env[name]; // a person's machine, where a working copy's compiler would be used
+        const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'backtest-ts-')), 'typescript-loaded');
+        const realTypescript = createRequire(import.meta.url).resolve('typescript');
+        write('package.json', '{"name":"fixture","devDependencies":{"typescript":"*"}}\n');
+        write('tsconfig.json', '{"compilerOptions":{"strict":true,"skipLibCheck":true},"include":["src"]}\n');
+        write('node_modules/typescript/package.json', '{"name":"typescript","main":"index.js"}\n');
+        write('node_modules/typescript/index.js', `require('fs').writeFileSync(${JSON.stringify(marker)}, '');\nmodule.exports = require(${JSON.stringify(realTypescript)});\n`);
+        git('add', '-A');
+        git('commit', '-qm', 'a commit that ships its own compiler');
+        const ledger: Ledger = { rounds: [{ id: 'r1', commit: git('rev-parse', 'HEAD'), base: git('rev-parse', 'main'), points: [], must_not_flag: [] }] };
+        try {
+            await runBacktest(repo, ConfigSchema.parse({ version: 1 }), ledger, { progress: () => undefined, configNow: true });
+            expect(fs.existsSync(marker)).toBe(false);
+        } finally {
+            for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+            fs.rmSync(path.dirname(marker), { recursive: true, force: true });
+        }
     }, 60_000);
 
     it('names a round or a commit it cannot find', async () => {

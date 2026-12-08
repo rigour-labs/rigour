@@ -61,6 +61,11 @@ export interface ReviewInput {
     trustedRef?: string;
     /** Run the typed checks (review/typed): the project's TypeScript program takes seconds, so at push, in `rigour review` and in a backtest, not at every stop. */
     typed?: boolean;
+    /**
+     * false: the checkout is not the person's own working copy (a replayed or detached worktree), so the typed checks
+     * never load its `typescript` nor run its `svelte-kit`. A trustedRef or CI implies false whatever is passed.
+     */
+    projectCode?: boolean;
     /** The pull request's description, when the goal check is on (switches.ts): the change is checked against the goal it declares. */
     goalDescription?: string;
 }
@@ -176,7 +181,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // A file this change took over the size limit: a note, or a block with gates.file_size.block (file-size.ts).
     report.failures.push(...fileSizeFailures(input.cwd, changedLines, baseCommit(input.cwd, input.source ?? (input.diff ? undefined : { mode: 'working' })), input.config));
     // An independent review or one in CI never runs the checkout's own typescript or svelte-kit (typed/program.ts).
-    const projectCode = !input.trustedRef && !isCi(undefined);
+    const projectCode = input.projectCode !== false && !input.trustedRef && !isCi(undefined);
     const typed: Redundancy = input.typed ? typedChecks(input.cwd, changedLines, input.config, { projectCode }) : { failures: [], hints: [] };
     // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
     // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
