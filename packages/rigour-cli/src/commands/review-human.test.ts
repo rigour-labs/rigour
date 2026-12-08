@@ -75,6 +75,12 @@ describe('rigour review, as a person reads it', () => {
         expect(text).toContain('⚠ Not finished: typed-checks-unavailable could not run (tsconfig.json cannot be loaded: bad JSON)');
     });
 
+    it('says why the typed checks were not run when this run may not execute the project\'s code', () => {
+        fs.mkdirSync(path.join(dir, 'node_modules'));
+        const text = show(result({ status: 'ERROR', gateErrors: ['typed-checks-unavailable'], typedNotRun: 'the tsconfig extends .svelte-kit' }));
+        expect(text).toContain('⚠ Not finished: typed-checks-unavailable could not run (the tsconfig extends .svelte-kit)');
+    });
+
     it('keeps notes and old-code issues to one quiet line each', () => {
         const text = show(result({ advisory: [finding(1)], fileFindings: [finding(2)], preexisting: 12, excludedOutsideChangedLines: 3 }));
         expect(text).toContain('Also seen, never blocking: 2 notes (rigour review --notes)');

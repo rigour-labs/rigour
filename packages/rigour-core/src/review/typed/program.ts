@@ -1,7 +1,9 @@
 /**
- * The project's TypeScript program, built once per review from its own tsconfig.json and its own
- * `typescript` (the compiler version and options then match what the project type-checks with;
- * Rigour's bundled compiler is the fallback). What the type checker knows (which literal is typed
+ * The project's TypeScript program, built once per review from its own tsconfig.json and, on a person's own
+ * machine, its own `typescript` (the compiler version and options then match what the project type-checks with;
+ * Rigour's bundled compiler is the fallback). An independent review or one in CI judges code it must not run:
+ * there only the bundled compiler is used and `svelte-kit sync` never runs, since the checkout's node_modules
+ * (a fork can commit one) would run inside Rigour (`projectCode: false`). What the type checker knows (which literal is typed
  * as T, which property is read where) is what the typed checks reason from. Files outside the
  * program (.svelte, a package under its own tsconfig) are kept as text and scanned by name only,
  * which can suppress a finding and never adds one.
@@ -29,17 +31,29 @@ export interface TypedProgram {
     /** Files the program does not type, as text. */
     textFiles: TextFile[];
     inProgram: Set<string>;
+    /** Compiler options in the tsconfig that the bundled compiler does not know, left out of the program (`projectCode: false`). */
+    ignoredOptions: string[];
 }
 
 const GIT_TIMEOUT_MS = 10_000;
 
-/** The program, `skip` when this is not a TypeScript project, or `error` when it is one that cannot be loaded. */
-export function loadProgram(root: string): { program: TypedProgram } | { skip: string } | { error: string } {
+/** Whether the project's own code (its `typescript`, its `svelte-kit`) may run to build the program. */
+export interface LoadOptions { projectCode: boolean }
+
+/**
+ * The program; `skip` when this is not a TypeScript project; `notRun` when building it needs the project's own code,
+ * which this run may not execute; `error` when it is one that cannot be loaded.
+ */
+export function loadProgram(root: string, options: LoadOptions): { program: TypedProgram } | { skip: string } | { notRun: string } | { error: string } {
     const tsconfig = path.join(root, 'tsconfig.json');
     if (!fs.existsSync(tsconfig)) return { skip: 'no tsconfig.json' };
-    const ts = projectTypescript(root);
-    let parsed = parseConfig(ts, tsconfig);
-    if ('error' in parsed && /\.svelte-kit\//.test(parsed.error) && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig);
+    const ts = options.projectCode ? projectTypescript(root) : ownTs as unknown as typeof TS;
+    // The bundled compiler may be older than the project's: an option it does not know is left out, not a failed load.
+    const tolerateUnknown = !options.projectCode;
+    let parsed = parseConfig(ts, tsconfig, tolerateUnknown);
+    const needsSync = 'error' in parsed && /\.svelte-kit\//.test(parsed.error);
+    if (needsSync && !options.projectCode) return { notRun: "the tsconfig extends .svelte-kit, which `svelte-kit sync` writes, and an independent or CI review never runs the project's code. Never run the sync, or any of the pull request's code, before an enforcing review: set gates.redundancy.enabled: false in the base branch's rigour.yml, or run svelte-kit sync in a separate job with no secrets and pass .svelte-kit/ to the enforcing job as an artifact." };
+    if (needsSync && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig, tolerateUnknown);
     if ('error' in parsed) return { error: `tsconfig.json cannot be loaded: ${parsed.error}` };
     const program = ts.createProgram({ rootNames: parsed.config.fileNames, options: { ...parsed.config.options, noEmit: true } });
     const rel = (sf: TS.SourceFile) => path.relative(root, sf.fileName).split(path.sep).join('/');
@@ -51,6 +65,7 @@ export function loadProgram(root: string): { program: TypedProgram } | { skip: s
             appSources: sources.filter(sf => !isTestFile(rel(sf))),
             textFiles: textFiles(root, inProgram),
             inProgram,
+            ignoredOptions: parsed.ignored,
         },
     };
 }
@@ -63,7 +78,10 @@ function projectTypescript(root: string): typeof TS {
     }
 }
 
-function parseConfig(ts: typeof TS, tsconfig: string): { config: TS.ParsedCommandLine } | { error: string } {
+/** "Unknown compiler option 'x'." and its "Did you mean" form: the compiler then leaves the option out of the parsed options. */
+const UNKNOWN_OPTION_CODES = new Set([5023, 5025]);
+
+function parseConfig(ts: typeof TS, tsconfig: string, tolerateUnknown: boolean): { config: TS.ParsedCommandLine; ignored: string[] } | { error: string } {
     try {
         const config = ts.getParsedCommandLineOfConfigFile(tsconfig, {}, {
             ...ts.sys,
@@ -73,8 +91,12 @@ function parseConfig(ts: typeof TS, tsconfig: string): { config: TS.ParsedComman
         });
         if (!config) return { error: 'unreadable' };
         // A missing `extends` target or an unknown option is a diagnostic, not an exception; tsc would fail on it too.
-        const errors = config.errors.filter(d => d.category === ts.DiagnosticCategory.Error).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
-        return errors.length ? { error: errors.join('; ') } : { config };
+        const diagnostics = config.errors.filter(d => d.category === ts.DiagnosticCategory.Error);
+        const unknown = tolerateUnknown ? diagnostics.filter(d => UNKNOWN_OPTION_CODES.has(d.code)) : [];
+        const text = (d: TS.Diagnostic) => ts.flattenDiagnosticMessageText(d.messageText, '\n');
+        const errors = diagnostics.filter(d => !unknown.includes(d)).map(text);
+        const ignored = unknown.map(d => /'([^']+)'/.exec(text(d))?.[1] ?? text(d));
+        return errors.length ? { error: errors.join('; ') } : { config, ignored };
     } catch (error: any) {
         return { error: String(error.message ?? error) };
     }

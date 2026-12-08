@@ -213,7 +213,7 @@ jobs:
             const r = require(process.argv[1]);
             if (!r.status) { console.error(JSON.stringify(r)); process.exit(1); }
             console.log("Verdict: " + r.status);
-            if (r.gate_errors?.length) console.log("Could not run: " + r.gate_errors.join(", ") + (r.typed_error ? " (" + r.typed_error + ")" : ""));
+            if (r.gate_errors?.length) console.log("Could not run: " + r.gate_errors.join(", ") + ((r.typed_error || r.typed_not_run) ? " (" + (r.typed_error || r.typed_not_run) + ")" : ""));
             if (r.deep?.error) console.log("Model review did not run: " + r.deep.error);
           ' "$RUNNER_TEMP/rigour-review.json"
 
@@ -249,10 +249,16 @@ function makes its record stale. An enforcing check ignores these records.
 The repository root also contains a composite action (`action.yml`) that runs the same two commands.
 If you use it, reference a release tag, which has the form `vX.Y.Z`
 (`uses: rigour-labs/rigour@vX.Y.Z`), never `@main`, and set its `version` input to the same version:
-the input defaults to `latest`. When not enforcing, the action runs `node_modules/.bin/rigour` if the
+the input defaults to `latest`, which is resolved from the registry; pinning is recommended. With
+`enforce: true` the action installs that version from registry.npmjs.org into the runner's temp directory
+(ignoring the checkout's `.npmrc` and `node_modules`, with install scripts off), checks it with
+`npm audit signatures`, and runs it from there; the steps that run Rigour clear `NODE_OPTIONS`,
+`LD_PRELOAD`, `BASH_ENV`, `ENV` and the `DYLD_*` loader variables an earlier step could have exported.
+When not enforcing, the action runs `node_modules/.bin/rigour` if the
 repository installs Rigour itself, and otherwise fetches the CLI with `npx`. It does not install your
-project's dependencies; add that step before it for a TypeScript project. Its inputs are listed in
-`action.yml`.
+project's dependencies. When not enforcing, add that step before it for a TypeScript project. When
+enforcing, read "No pull request code before the review" under [Make it a required check](#make-it-a-required-check). Its
+inputs are listed in `action.yml`.
 
 ## Make it a required check
 
@@ -278,8 +284,19 @@ With `--independent` the review trusts nothing the pull request wrote:
   enforcing check.
 
 **2. Use the pinned global install.** Keep `npm install -g "@rigour-labs/cli@${RIGOUR_VERSION}"` and
-call `rigour`, not `npx rigour`: the pull request's own lockfile should not choose the binary that
-judges it.
+call `rigour`, not `npx rigour`: `npx` prefers the checkout's own `node_modules` and reads its `.npmrc`, so
+the pull request would choose the binary that judges it. Run the review step with `NODE_OPTIONS`,
+`LD_PRELOAD` and `BASH_ENV` set to `''` in its `env`, in case an earlier step exported them from the
+checkout.
+
+**No pull request code before the review.** An enforcing job must not run any of the pull request's
+code in a step before Rigour: code run earlier in the job can change what later steps run (through
+`GITHUB_ENV`, `GITHUB_PATH`, `NODE_PATH`, `npm_config_*`, or files in the runner's temp directory). If
+the review needs the dependencies installed, install them without their scripts
+(`npm ci --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts`), and never run a
+framework's sync (`svelte-kit sync`) or a build before it. A SvelteKit project, whose tsconfig extends
+the generated `.svelte-kit/tsconfig.json`, then reports `typed-checks-unavailable` and blocks. Two safe
+ways out: set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
 
 **3. Fail after posting.** Add this as the last step, so the pull request shows why it failed:
 
@@ -386,11 +403,14 @@ when the report has no verdict (the review did not start), when it is not in Git
 `actions/checkout`.
 
 **The verdict is `ERROR`.** The summary comment gives the verdict, not the reason. The "Review the
-change" step's log prints it, from the report's `gate_errors`, `typed_error` and `deep.error` fields:
+change" step's log prints it, from the report's `gate_errors`, `typed_error`, `typed_not_run` and `deep.error` fields:
 
 - *Could not run: typed-checks-unavailable.* The project has a `tsconfig.json` Rigour could not load,
-  usually because dependencies are not installed. Install them before the review step, and run the
-  framework's sync step if it has one.
+  usually because dependencies are not installed. Install them before the review step (in an enforcing
+  job, with `--ignore-scripts`). In CI or with `--independent`, Rigour builds the program with its own
+  bundled TypeScript and never runs the checkout's code: a `tsconfig.json` that extends a generated one
+  (`.svelte-kit/tsconfig.json`) cannot be loaded, so the check cannot run (`typed_not_run` says so) and
+  blocks. Never run the sync before an enforcing review; instead set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
 - *Model review did not run.* A wrong key, provider, model name or base URL, or the provider failed.
   The message is the provider's error.
 

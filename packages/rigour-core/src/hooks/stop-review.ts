@@ -16,6 +16,7 @@
 import { createHash } from 'crypto';
 import type { Config, Failure } from '../types/index.js';
 import { reviewChange, type ReviewResult } from '../review/review.js';
+import { typedChecksReason } from '../review/typed/redundancy.js';
 import { buildReviewTask, type ReviewTaskItem } from '../review/review-task.js';
 import { diffFromGit, type DiffSource } from '../review/git-diff.js';
 import { branchBase } from '../gates/logic-drift-git-base.js';
@@ -78,7 +79,7 @@ export async function changeReview(cwd: string, config: Config, sessionBaseline?
     const whole = branch && !branch.onMain ? branchFailures(cwd, branch.base, branch.mainRef, config) : [];
     // A check that could not run is never a pass; the attempt cap keeps a broken environment from looping forever.
     const crashed: Failure[] = result.status === 'ERROR'
-        ? result.gateErrors.map(id => ({ id, title: 'A check could not run', details: id === 'typed-checks-unavailable' && result.typedError ? result.typedError : `${id} crashed instead of running`, severity: 'high', files: [], hint: 'Fix the environment (dependencies, generated config), then try again.' }))
+        ? result.gateErrors.map(id => ({ id, title: 'A check could not run', details: (id === 'typed-checks-unavailable' && typedChecksReason(result)) || `${id} crashed instead of running`, severity: 'high', files: [], hint: 'Fix the environment (dependencies, generated config), then try again.' }))
         : [];
     return { result, blocking: [...result.findings, ...whole, ...crashed], against, diff, ...(goalDescription !== undefined ? { goalDescription } : {}) };
 }

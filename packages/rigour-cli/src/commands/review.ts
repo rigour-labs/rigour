@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, reviewerBlocks } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, reviewerBlocks } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -222,12 +222,13 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
         result.unlocated + result.fileFindings.length);
     if (options.json) return writeJson(outcome, summary);
     if (goal?.refused.length && !options.githubSummary) console.error(chalk.yellow(`Goal check: ${goal.refused.join('; ')}`));
+    if (result.diffTestsRefused) console.error(chalk.yellow(result.diffTestsRefused));
     const testLines = testChangeLines(result.testChanges);
     if (testLines.length) console.log(['Test changes (advisory)', ...testLines.map(line => '    ' + line)].join('\n'));
     if (options.githubSummary || options.ci) {
         // The machine-read outputs say why a review is not a pass on stderr; the human one says it in its verdict.
         if (result.deepError) console.error(chalk.red(`Deep analysis did not run: ${result.deepError}`));
-        if (result.gateErrors.length) console.error(chalk.yellow(`Checks that could not run, so this is not a pass: ${result.gateErrors.join(', ')}${result.typedError ? ` (${result.typedError})` : ''}`));
+        if (result.gateErrors.length) console.error(chalk.yellow(`Checks that could not run, so this is not a pass: ${result.gateErrors.join(', ')}${typedChecksReason(result) ? ` (${typedChecksReason(result)})` : ''}`));
         if (options.githubSummary) return void console.log(renderGithubSummary(summary) + readinessSummary(ready));
         printCi(result);
         return printReadiness(ready, false);
@@ -290,6 +291,8 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         hints: result.hints,
         gate_errors: result.gateErrors,
         ...(result.typedError ? { typed_error: result.typedError } : {}),
+        ...(result.typedNotRun ? { typed_not_run: result.typedNotRun } : {}),
+        ...(result.diffTestsRefused ? { diff_tests_refused: result.diffTestsRefused } : {}),
         ...(receipt ? { receipt: receiptReport(receipt) } : {}),
         ...(reviewer ? { reviewer: reviewerJson(reviewer) } : {}),
     }, null, 2);
