@@ -249,7 +249,12 @@ function makes its record stale. An enforcing check ignores these records.
 The repository root also contains a composite action (`action.yml`) that runs the same two commands.
 If you use it, reference a release tag, which has the form `vX.Y.Z`
 (`uses: rigour-labs/rigour@vX.Y.Z`), never `@main`, and set its `version` input to the same version:
-the input defaults to `latest`. When not enforcing, the action runs `node_modules/.bin/rigour` if the
+the input defaults to `latest`, which is resolved from the registry; pinning is recommended. With
+`enforce: true` the action installs that version from registry.npmjs.org into the runner's temp directory
+(ignoring the checkout's `.npmrc` and `node_modules`, with install scripts off), checks it with
+`npm audit signatures`, and runs it from there; the steps that run Rigour clear `NODE_OPTIONS`,
+`LD_PRELOAD`, `BASH_ENV`, `ENV` and the `DYLD_*` loader variables an earlier step could have exported.
+When not enforcing, the action runs `node_modules/.bin/rigour` if the
 repository installs Rigour itself, and otherwise fetches the CLI with `npx`. It does not install your
 project's dependencies; add that step before it for a TypeScript project. Its inputs are listed in
 `action.yml`.
@@ -278,8 +283,10 @@ With `--independent` the review trusts nothing the pull request wrote:
   enforcing check.
 
 **2. Use the pinned global install.** Keep `npm install -g "@rigour-labs/cli@${RIGOUR_VERSION}"` and
-call `rigour`, not `npx rigour`: the pull request's own lockfile should not choose the binary that
-judges it.
+call `rigour`, not `npx rigour`: `npx` prefers the checkout's own `node_modules` and reads its `.npmrc`, so
+the pull request would choose the binary that judges it. Run the review step with `NODE_OPTIONS`,
+`LD_PRELOAD` and `BASH_ENV` set to `''` in its `env`, in case an earlier step exported them from the
+checkout.
 
 **3. Fail after posting.** Add this as the last step, so the pull request shows why it failed:
 
