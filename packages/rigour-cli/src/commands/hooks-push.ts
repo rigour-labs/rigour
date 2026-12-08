@@ -41,11 +41,13 @@ export async function hooksPushCommand(stdin: string, fallbackCwd: string): Prom
     if (started && call && !hookProfileConflict(started)) recordToolStart(started, call); // never into another profile's home
     const command = String(payload.tool_input?.command ?? '');
     if (!isPush(command)) return { exitCode: 0, message: '' };
-    const repo = repositoryOf(pushTarget(command) ?? payload.cwd ?? fallbackCwd);
+    const from = payload.cwd ?? fallbackCwd;
+    const target = pushTarget(command); // `cd ../x` and `git -C ../x` are where the agent's shell was
+    const repo = repositoryOf(target ? path.resolve(from, target) : from);
     if (!repo) return { exitCode: 0, message: '' };
     // A push to a repository of another profile is gated under that profile, never with this one's state.
     const conflict = hookProfileConflict(repo);
-    if (conflict) return gateInOwnProfile(repo, payload, conflict);
+    if (conflict) return await gateInOwnProfile(repo, payload, conflict);
     return pushGate(repo);
 }
 
