@@ -648,7 +648,10 @@ and agents apply review comments on their own. A candidate becomes a **lesson** 
   is not open: anyone can comment on a public repository's pull requests, so a point counts only from someone
   with a role on the repository (GitHub's `author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), a GitHub App
   (only one the repository installed can post) or a trusted bot (`review.trusted_bots`, below), and on a merged pull
-  request only if it was posted before the merge and its comment not edited after it. A point that is only
+  request only if it was posted before the merge and its comment not edited after it (GitHub gives a review body
+  no edit time, so a review body edited after the merge still counts). Any installed App counts, trusted or not: an
+  untrusted bot's point is recorded and listed with `--include-bots`, but it is never verified, served or counted
+  toward recurrence until a person promotes it (see below). A point that is only
   a file path, or a bot's line-range scaffolding with nothing after it, is never a candidate. Neither is a
   point that asks for nothing: a review tool's status and scaffolding (a verdict banner, an overview heading,
   "Files reviewed"), a line describing what the pull request does ("Adds caching for…"), praise or thanks, or a

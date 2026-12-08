@@ -227,8 +227,10 @@ const REVIEWER_ROLES = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 /**
  * Whether a review comment or review on a pull request counts as a point: not its author's own; by someone with a
  * role on the repository, a GitHub App (only one the repository installed can post), or a bot the team trusts; posted
- * before `until`; and on a merged pull request, posted before the merge and not edited after it (a review has no edit
- * time to check). An open pull request (`--pr`) has no merge to cut at.
+ * before `until`; and on a merged pull request, posted before the merge and, for a review comment, not edited after
+ * it. A review body has no edit time in GitHub's API: one edited after the merge still counts, as posted. An open pull
+ * request (`--pr`) has no merge to cut at. An App's points are counted but never verify or serve a lesson on their own
+ * (lessons.ts raisedOnlyByBots, raisedByNoPerson).
  */
 function reviewsCount(prAuthor: string, mergedAt: unknown, options: LearnFromReviewsOptions): (item: any, posted: unknown, edited?: unknown) => boolean {
     const merged = typeof mergedAt === 'string' && mergedAt ? Date.parse(mergedAt) : undefined;
