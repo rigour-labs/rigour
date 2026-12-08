@@ -17,7 +17,7 @@ import { downstreamJudgement } from './downstream.js';
 import { judgeWrite, type Database } from './findings.js';
 import { CANDIDATE, SKIPPED, SOURCE } from './files.js';
 import { Sources } from './sources.js';
-import type { UnjudgedWrite } from './unjudged.js';
+import { boundNote, type UnjudgedWrite } from './unjudged.js';
 import { fileText } from './file-cache.js';
 import { findWrites } from './writes.js';
 
@@ -41,12 +41,22 @@ export interface WriteFinding {
 }
 
 /**
- * Writes judged: what the database will reject, and the writes that could not be judged. With no migrations at all
- * the check does not apply: `noMigrations`, and `unjudged` lists the writes it saw, which callers do not report as such.
+ * Writes judged: what the database will reject, and the writes that could not be judged. With no migrations to judge
+ * against the check does not apply: `inapplicable` says why, and `unjudged` lists the writes it saw (where it applied).
  */
-export interface WriteJudgement { findings: WriteFinding[]; unjudged: UnjudgedWrite[]; noMigrations?: boolean }
+export interface WriteJudgement {
+    findings: WriteFinding[];
+    unjudged: UnjudgedWrite[];
+    inapplicable?: string;
+    /** The check itself failed (the edit hook says so in one line rather than lose its other gates). */
+    failed?: string;
+}
 
-export const NO_MIGRATIONS = 'no migrations found';
+const NO_MIGRATIONS = 'no migrations found';
+const MIGRATIONS_UNREADABLE = 'migrations could not be read';
+
+/** The databases to judge against, read on first call; `inapplicable` says why there are none, once read. */
+export interface Databases { (): Promise<Database[]>; inapplicable?: string }
 const SKIP = ['**/node_modules/**', '**/dist/**', '**/build/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/*.d.ts', '**/migrations/**', '**/seeds/**'];
 
 export class WriteContractGate extends Gate {
@@ -81,14 +91,16 @@ export class WriteContractGate extends Gate {
         return found.filter(file => SOURCE.test(file));
     }
 
-    /** Writes it could not judge; or, with no migrations to judge them against, that the check does not apply. */
+    /**
+     * Writes it could not judge; or, with no migrations to judge them against, that the check does not apply, beside the
+     * writes it saw, so a review says so only when the change touched one of them.
+     */
     private report(judged: WriteJudgement[], context: GateContext): void {
-        if (judged.some(result => result.noMigrations && result.unjudged.length > 0)) {
-            context.inapplicable?.(NO_MIGRATIONS);
-            return;
-        }
         const unjudged = judged.flatMap(result => result.unjudged);
-        if (unjudged.length > 0) context.unjudged?.(unjudged);
+        if (unjudged.length === 0) return;
+        const inapplicable = judged.find(result => result.inapplicable && result.unjudged.length > 0)?.inapplicable;
+        if (inapplicable) context.inapplicable?.(inapplicable);
+        context.unjudged?.(unjudged);
     }
 
     private failure(finding: WriteFinding): Failure {
@@ -101,12 +113,17 @@ export class WriteContractGate extends Gate {
 }
 
 /** The databases the migrations build, read once and only when a file has a write to judge. */
-export function lazyDatabases(cwd: string, globs: string[], ignore: string[]): () => Promise<Database[]> {
+export function lazyDatabases(cwd: string, globs: string[], ignore: string[]): Databases {
     let loaded: Promise<Database[]> | undefined;
-    return () => {
-        loaded ??= loadDatabases(cwd, globs, ignore).catch(unreadableMigrations);
+    const databases: Databases = () => {
+        loaded ??= loadDatabases(cwd, globs, ignore).catch(error => {
+            const none = unreadableMigrations(error);
+            databases.inapplicable = MIGRATIONS_UNREADABLE;
+            return none;
+        });
         return loaded;
     };
+    return databases;
 }
 
 /** File errors reading migrations (I/O, not code) a run cannot fix. */
@@ -122,7 +139,7 @@ function unreadableMigrations(error: unknown): Database[] {
 }
 
 /** What the database will reject among one file's writes, and which of them could not be judged. */
-export async function writeContractFindings(file: string, content: string, databases: () => Promise<Database[]>, sources = new Sources()): Promise<WriteJudgement> {
+export async function writeContractFindings(file: string, content: string, databases: Databases, sources = new Sources()): Promise<WriteJudgement> {
     if (!SOURCE.test(file) || SKIPPED.test(file.replace(/\\/g, '/')) || !CANDIDATE.test(content)) return { findings: [], unjudged: [] };
     const writes = findWrites(file, content, sources);
     if (writes.length === 0) return { findings: [], unjudged: [] };
@@ -132,7 +149,7 @@ export async function writeContractFindings(file: string, content: string, datab
     for (const write of writes) {
         const judged = judgeWrite(write, loaded);
         findings.push(...judged.issues.map(issue => ({ file, line: write.line, lines: write.lines, message: issue.message, hint: issue.hint })));
-        if (judged.unjudged) unjudged.push({ file, line: write.line, lines: write.lines, reason: judged.unjudged });
+        if (judged.unjudged) unjudged.push({ file, line: write.line, lines: write.lines, reason: judged.unjudged, ...boundNote(judged.unjudged, write.note) });
     }
-    return { findings, unjudged, ...(loaded.length === 0 ? { noMigrations: true } : {}) };
+    return { findings, unjudged, ...(loaded.length === 0 ? { inapplicable: databases.inapplicable ?? NO_MIGRATIONS } : {}) };
 }

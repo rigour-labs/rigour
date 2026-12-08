@@ -4,12 +4,15 @@
  * import them, two imports away, and what those import) are judged, and each one whose rows the flow read from a
  * changed file is reported there: at the line that made the key optional when there is one, naming where the write is.
  *
- * The reach is bounded (imports away, files judged, time). A bound that leaves out a file with a write is never
- * silent: the changed file gets a write not judged (limit), so readiness does not count the check as verified.
+ * Only what can carry rows is followed (carriers.ts): an export, through the importers that name it, and the code that
+ * calls what the file imports. The reach is bounded (imports away, files judged, time). A bound that leaves out a file
+ * with a write is never silent: the changed file gets a write not judged (limit) on the lines of the carriers that lead
+ * there, so a change elsewhere in the file (a type, an unrelated export) is not counted against it.
  */
 import path from 'path';
+import { ANY, CALLS, carriersOf, type Carriers } from './carriers.js';
 import { judgeWrite, type Database } from './findings.js';
-import { fileText } from './file-cache.js';
+import { fileSource, fileText } from './file-cache.js';
 import { CANDIDATE, SKIPPED } from './files.js';
 import type { WriteJudgement } from './index.js';
 import { attributeFed } from './downstream-report.js';
@@ -21,52 +24,105 @@ const MAX_HOPS = 2;
 /** Files with writes judged for one run's change: past it, writes further away are not looked at. */
 const MAX_FILES = 20;
 const BEYOND = `rows from this file may reach writes beyond ${MAX_HOPS} imports or ${MAX_FILES} files; run \`rigour check\``;
+const INDIRECT = /\bexport\s*\*|\brequire\s*\(|\bimport\s*\(/;
 
-/** One changed file's reach: files with writes near it, by imports away, and whether a file with a write lies past the bound. */
-interface Reach { file: string; near: Map<string, number>; beyond: boolean }
+/**
+ * One changed file's reach: files with writes near it, each with how many imports away and the carriers that lead
+ * there; the carriers that lead past the bound; and, when following stopped at a limit, what it said.
+ */
+interface Reach { file: string; carriers: Carriers; near: Map<string, { hop: number; via: Set<string> }>; beyond: Set<string>; note?: string }
 
 export function downstreamJudgement(changed: string[], sources: Sources, databases: Database[]): WriteJudgement {
     const judgement: WriteJudgement = { findings: [], unjudged: [] };
     const changedFiles = new Set(changed.map(file => sources.absolute(file)));
-    const reaches = [...changedFiles].map(file => reachOf(file, changedFiles, sources));
-    const ranked = rank(reaches);
+    const reaches = [...changedFiles].flatMap(file => reachOf(file, changedFiles, sources));
     const judged = new Set<string>();
-    for (const file of ranked.slice(0, MAX_FILES)) {
+    for (const file of rank(reaches).slice(0, MAX_FILES)) {
         if (!judgeFile(file, reaches, sources, databases, judgement)) break;
         judged.add(file);
     }
     for (const reach of reaches) {
-        if (reach.beyond || [...reach.near.keys()].some(file => !judged.has(file))) limited(judgement, reach.file, sources);
+        const left = [...reach.near].filter(([file]) => !judged.has(file)).flatMap(([, { via }]) => [...via]);
+        limited(judgement, reach, [...reach.beyond, ...left], sources);
     }
     return judgement;
 }
 
-/** The files with writes near one changed file: what it imports, its importers up to two imports away, and what they import. */
-function reachOf(file: string, changed: Set<string>, sources: Sources): Reach {
-    const near = new Map<string, number>();
-    const seen = new Set([file]);
-    const add = (files: string[], hop: number) => {
-        for (const f of files) if (!changed.has(f) && !near.has(f) && hasWrite(f)) near.set(f, hop);
+/** The files with writes near one changed file, by the carriers that lead there; none when nothing in it can carry rows. */
+function reachOf(file: string, changed: Set<string>, sources: Sources): Reach[] {
+    const source = fileSource(file);
+    const carriers = source ? carriersOf(source) : new Map<string, number[]>();
+    if (carriers.size === 0) return [];
+    const reach: Reach = { file, carriers, near: new Map(), beyond: new Set() };
+    const add = (files: string[], hop: number, via: Set<string>) => {
+        for (const f of files) {
+            if (changed.has(f) || !hasWrite(f)) continue;
+            const entry = reach.near.get(f) ?? { hop, via: new Set<string>() };
+            for (const name of via) entry.via.add(name);
+            reach.near.set(f, { hop: Math.min(hop, entry.hop), via: entry.via });
+        }
     };
     try {
-        add(sources.importsOf(file), 1);
-        let frontier = [file];
-        for (let hop = 1; hop <= MAX_HOPS; hop++) {
-            frontier = [...new Set(frontier.flatMap(f => sources.importersOf(f)))].filter(f => !seen.has(f));
-            for (const f of frontier) seen.add(f);
-            add([...frontier, ...frontier.flatMap(f => sources.importsOf(f))], hop);
-        }
-        return { file, near, beyond: pastBound(frontier, near, changed, seen, sources) };
+        if (carriers.has(CALLS)) add(sources.importsOf(file), 1, new Set([CALLS]));
+        follow(reach, changed, sources, add);
     } catch (error) {
-        if (error instanceof LimitReached) return { file, near, beyond: true };
-        throw error;
+        if (!(error instanceof LimitReached)) throw error;
+        for (const name of carriers.keys()) reach.beyond.add(name);
+        reach.note = error.note;
+    }
+    return [reach];
+}
+
+type Add = (files: string[], hop: number, via: Set<string>) => void;
+
+/** Importers that name an export, up to the bound, with what they import; and whether a file with a write lies one import past it. */
+function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add): void {
+    const exported = [...reach.carriers.keys()].filter(name => name !== CALLS);
+    const seen = new Set([reach.file]);
+    let frontier = new Map<string, Set<string>>();
+    for (const importer of sources.importersOf(reach.file)) {
+        const via = named(importer, exported);
+        if (via.size > 0) frontier.set(importer, via);
+    }
+    for (let hop = 1; hop <= MAX_HOPS + 1 && frontier.size > 0; hop++) {
+        for (const f of frontier.keys()) seen.add(f);
+        for (const [f, via] of frontier) {
+            if (hop > MAX_HOPS) { if (hasNear([f, ...sources.importsOf(f)], changed, reach)) for (const name of via) reach.beyond.add(name); continue; }
+            add([f, ...sources.importsOf(f)], hop, via);
+        }
+        frontier = nextFrontier(frontier, seen, sources);
     }
 }
 
-/** A file with a write one import past the bound: an importer of the last ones reached, or what it imports. */
-function pastBound(frontier: string[], near: Map<string, number>, changed: Set<string>, seen: Set<string>, sources: Sources): boolean {
-    const next = [...new Set(frontier.flatMap(f => sources.importersOf(f)))].filter(f => !seen.has(f));
-    return [...next, ...next.flatMap(f => sources.importsOf(f))].some(f => !changed.has(f) && !near.has(f) && hasWrite(f));
+/** The importers of the frontier not yet seen, each led to by the carriers that led to the file it imports. */
+function nextFrontier(frontier: Map<string, Set<string>>, seen: Set<string>, sources: Sources): Map<string, Set<string>> {
+    const next = new Map<string, Set<string>>();
+    for (const [f, via] of frontier) {
+        for (const importer of sources.importersOf(f)) {
+            if (seen.has(importer)) continue;
+            const entry = next.get(importer) ?? new Set<string>();
+            for (const name of via) entry.add(name);
+            next.set(importer, entry);
+        }
+    }
+    return next;
+}
+
+/** The exports an importer can be using: those it names, or all of them when it cannot be told (a default, `export *`, `require`). */
+function named(importer: string, exported: string[]): Set<string> {
+    const text = fileText(importer) ?? '';
+    if (INDIRECT.test(text)) return new Set(exported);
+    return new Set(exported.filter(name => name === ANY || mentions(text, name)));
+}
+
+/** The name written as a whole word (`$` and `_` are part of a name). */
+function mentions(text: string, name: string): boolean {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`).test(text);
+}
+
+function hasNear(files: string[], changed: Set<string>, reach: Reach): boolean {
+    return files.some(f => !changed.has(f) && !reach.near.has(f) && hasWrite(f));
 }
 
 function hasWrite(file: string): boolean {
@@ -76,7 +132,7 @@ function hasWrite(file: string): boolean {
 /** Every file in reach, once: nearest first, then by path, so the same change always judges the same files. */
 function rank(reaches: Reach[]): string[] {
     const distance = new Map<string, number>();
-    for (const reach of reaches) for (const [file, hop] of reach.near) distance.set(file, Math.min(hop, distance.get(file) ?? hop));
+    for (const reach of reaches) for (const [file, { hop }] of reach.near) distance.set(file, Math.min(hop, distance.get(file) ?? hop));
     const changed = new Set(reaches.map(reach => reach.file));
     return [...distance].filter(([file]) => !changed.has(file)).sort(([a, x], [b, y]) => x - y || a.localeCompare(b)).map(([file]) => file);
 }
@@ -89,7 +145,7 @@ function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: 
         for (const write of text ? findWrites(sources.relative(file), text, sources) : []) {
             const fed = reaches.find(reach => write.feeds?.has(reach.file));
             if (fed) attributeFed(judgement, write, judgeWrite(write, databases), { file: fed.file, relative: sources.relative(fed.file), at: sources.relative(file) });
-            else if (write.unreadable === 'limit') for (const reach of reaches.filter(r => r.near.has(file))) limited(judgement, reach.file, sources);
+            else if (write.unreadable === 'limit') for (const reach of reaches) limited(judgement, reach, [...(reach.near.get(file)?.via ?? [])], sources, write.note);
         }
         return true;
     } catch (error) {
@@ -98,10 +154,13 @@ function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: 
     }
 }
 
-/** A changed file whose rows may reach a write the bounds left out: a write not judged, on the whole file. */
-function limited(judgement: WriteJudgement, file: string, sources: Sources): void {
-    const relative = sources.relative(file);
-    if (judgement.unjudged.some(entry => entry.file === relative && entry.note === BEYOND)) return;
-    const lines = Array.from({ length: (fileText(file) ?? '').split('\n').length }, (_, i) => i + 1);
-    judgement.unjudged.push({ file: relative, line: 1, lines, reason: 'limit', note: BEYOND });
+/** A changed file whose rows may reach a write the bounds left out: a write not judged, on the lines of the carriers that lead there. */
+function limited(judgement: WriteJudgement, reach: Reach, via: string[], sources: Sources, note = reach.note): void {
+    const lines = [...new Set(via.flatMap(name => reach.carriers.get(name) ?? []))].sort((a, b) => a - b);
+    if (lines.length === 0) return;
+    const relative = sources.relative(reach.file);
+    const said = note ?? BEYOND;
+    const entry = judgement.unjudged.find(e => e.file === relative && e.note === said);
+    if (entry) entry.lines = [...new Set([...entry.lines, ...lines])].sort((a, b) => a - b);
+    else judgement.unjudged.push({ file: relative, line: lines[0], lines, reason: 'limit', note: said });
 }

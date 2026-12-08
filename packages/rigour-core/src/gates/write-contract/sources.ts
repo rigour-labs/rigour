@@ -12,6 +12,8 @@ import { Resolver } from './resolver.js';
 import { LimitReached } from './shape.js';
 
 const RUN_BUDGET = 1000;
+/** A way to reach a module that names none of its exports. */
+const INDIRECT = /\bexport\s*\*|\brequire\s*\(|\bimport\s*\(/;
 
 export interface SourcesScope {
     /** The files the run judges (relative to cwd). */
@@ -52,10 +54,14 @@ export class Sources {
         return target ? this.parse(target) : undefined;
     }
 
-    /** The files that import this module and mention `name`, parsed: where a call to it can be. */
+    /**
+     * The files that import this module and mention `name`, or that may reach it another way (`export *`, `require()`,
+     * `import()`), parsed: where a call to it can be.
+     */
     importers(module: ts.SourceFile, name: string): ts.SourceFile[] {
         const importers = this.importersOf(module.fileName);
-        return importers.filter(file => name === '' || (fileText(file) ?? '').includes(name)).map(file => this.parse(file)).filter((s): s is ts.SourceFile => !!s);
+        const mentions = (text: string) => name === '' || text.includes(name) || INDIRECT.test(text);
+        return importers.filter(file => mentions(fileText(file) ?? '')).map(file => this.parse(file)).filter((s): s is ts.SourceFile => !!s);
     }
 
     /** The files this one imports (relative, or a tsconfig alias), as absolute paths. */

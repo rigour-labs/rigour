@@ -37,6 +37,8 @@ export interface Write {
     conflictPredicate?: boolean;
     /** Why it cannot be judged, when reading it already says (a table name that is not literal, a bound the flow reached). */
     unreadable?: UnjudgedReason;
+    /** What to say about a bound reached instead of its reason's label (importers not searched). */
+    note?: string;
     /** By file (absolute), the lines the rows were read from in other files: where a change can feed this write. */
     feeds?: Map<string, number[]>;
     /** By key, where the code made it optional (a conditional spread, an `if`): where a finding about it belongs. */
@@ -91,18 +93,18 @@ function supabaseWrite(source: ts.SourceFile, node: ts.Node, sources: Sources, s
         ...optionsOf(first.args[1]),
         ...(first.method === 'insert' ? { onConflict: undefined } : {}),
         ...(!supabase && !client.supabase ? { unreadable: 'client' as const } : {}),
-        ...(client.limit ? { unreadable: 'limit' as const } : {}),
+        ...(client.limit ? { unreadable: 'limit' as const, ...(client.note ? { note: client.note } : {}) } : {}),
         feeds: new Map([...flow.state.lines].filter(([file]) => file !== source.fileName).map(([file, lines]) => [file, [...lines].sort((a, b) => a - b)])),
         origins: flow.state.origins,
     };
 }
 
 /** The client, or, when following it reached the run's budget, an untraced one that says so. */
-function traceClient(target: ts.Expression, flow: ReturnType<typeof newFlow>): Client & { limit?: boolean } {
+function traceClient(target: ts.Expression, flow: ReturnType<typeof newFlow>): Client & { limit?: boolean; note?: string } {
     try {
         return clientOf(target, flow);
     } catch (error) {
-        if (error instanceof LimitReached) return { schema: null, traced: false, supabase: true, limit: true };
+        if (error instanceof LimitReached) return { schema: null, traced: false, supabase: true, limit: true, note: error.note };
         throw error;
     }
 }
@@ -114,12 +116,12 @@ function tableOf(arg: ts.Expression, schema: string | undefined | null): Pick<Wr
 }
 
 /** The rows a write sends: one row (its variants as one set) or arrays of them (each alternative its own set). */
-function readRows(expression: ts.Expression, flow: ReturnType<typeof newFlow>): Pick<Write, 'batches' | 'bulk' | 'unreadable'> {
+function readRows(expression: ts.Expression, flow: ReturnType<typeof newFlow>): Pick<Write, 'batches' | 'bulk' | 'unreadable' | 'note'> {
     let shape: Shape | undefined;
     try {
         shape = shapeOf(expression, flow);
     } catch (error) {
-        if (error instanceof LimitReached) return { bulk: false, unreadable: 'limit' };
+        if (error instanceof LimitReached) return { bulk: false, unreadable: 'limit', ...(error.note ? { note: error.note } : {}) };
         throw error;
     }
     if (!shape || shape.record || shape.depth > 1) return { bulk: false };

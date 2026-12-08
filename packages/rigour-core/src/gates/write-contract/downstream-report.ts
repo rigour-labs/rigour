@@ -4,6 +4,7 @@
  */
 import type { Issue, Judgement } from './findings.js';
 import type { WriteJudgement } from './index.js';
+import { boundNote } from './unjudged.js';
 import type { Write } from './writes.js';
 
 /** Writes named in full in one finding; the rest are counted. */
@@ -21,7 +22,7 @@ export function attributeFed(judgement: WriteJudgement, write: Write, judged: Ju
         else judgement.findings.push({ file: fed.relative, line, lines, message: issue.message, hint: issue.hint, base: issue.message, writes: [at] });
     }
     for (const finding of judgement.findings) if (finding.writes) finding.message = `${finding.base} (${listed(finding.writes)})`;
-    if (judged.unjudged) judgement.unjudged.push({ file: fed.relative, line: lines[0], lines, reason: judged.unjudged });
+    if (judged.unjudged) judgement.unjudged.push({ file: fed.relative, line: lines[0], lines, reason: judged.unjudged, ...boundNote(judged.unjudged, write.note) });
 }
 
 /** `the upsert at a.ts:3`, or the first few and `+N more`. */

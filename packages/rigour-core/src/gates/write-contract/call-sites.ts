@@ -6,6 +6,7 @@
 import ts from 'typescript';
 import { moduleOf, type FunctionNode } from './functions.js';
 import { bindingOf, usesOf } from './scope.js';
+import { refuseIndirect } from './indirect-callers.js';
 import type { Flow } from './shape.js';
 
 /** A value a parameter receives: an argument written at a call, or an element of the array a callback iterates. */
@@ -56,6 +57,7 @@ function listedAs(top: ts.Statement, local: string): string[] {
 function importedUses(module: ts.SourceFile, exported: string, flow: Flow): ts.Expression[] {
     const uses: ts.Expression[] = [];
     for (const source of flow.state.sources.importers(module, exported === 'default' ? '' : exported)) {
+        refuseIndirect(source, module, exported, flow);
         for (const statement of source.statements) {
             if (ts.isImportDeclaration(statement) && statement.importClause && moduleOf(statement, flow) === module) uses.push(...clauseUses(statement.importClause, exported));
         }

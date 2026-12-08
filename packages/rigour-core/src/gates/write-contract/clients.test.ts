@@ -1,9 +1,11 @@
 /** Writes on clients it cannot or can trace, and a repository with no migrations at all. */
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GateRunner } from '../runner.js';
+import { reviewChange } from '../../review/review.js';
 import { unjudgedLines } from '../../services/report-notes.js';
 import { ConfigSchema } from '../../types/index.js';
 
@@ -42,12 +44,30 @@ describe('the client a write is on', () => {
 });
 
 describe('a repository with no migrations', () => {
-    it('does not apply: one information line, no list of writes it could not judge', async () => {
+    it('does not apply: one information line, the writes it saw only in the report for a review to place', async () => {
         write('src/jobs.ts', `import { createClient } from '@supabase/supabase-js';\nexport const save = () => createClient('u', 'k').from('acme_jobs').upsert(${UNEVEN});\n`);
         const report = await run();
         expect(report.summary['write-contract']).toBe('PASS');
-        expect(report.unjudged).toBeUndefined();
+        expect(report.unjudged?.['write-contract']?.map(u => u.line)).toEqual([2]);
         expect(report.inapplicable).toEqual({ 'write-contract': 'no migrations found' });
         expect(unjudgedLines(report)).toEqual(['write contract: no migrations found']);
+    });
+
+    it('in a review, says it does not apply only when the change touched a write it saw', async () => {
+        const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+        const jobs = `import { createClient } from '@supabase/supabase-js';\nexport const save = () => createClient('u', 'k').from('acme_jobs').upsert(${UNEVEN});\nexport const label = 'jobs';\n`;
+        write('src/jobs.ts', jobs);
+        git('init', '-q', '-b', 'main');
+        git('add', '-A');
+        git('commit', '-qm', 'jobs');
+        const config = ConfigSchema.parse({ version: 1, gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
+        write('src/jobs.ts', jobs.replace("'jobs';", "'acme jobs';"));
+        const elsewhere = await reviewChange({ cwd: repo, config });
+        expect(elsewhere.report?.inapplicable).toBeUndefined();
+        expect(elsewhere.report?.unjudged).toBeUndefined();
+        write('src/jobs.ts', jobs.replace('.upsert(', '.upsert(').replace("{ id: '2', name: 'b' }", "{ id: '3', name: 'b' }"));
+        const touched = await reviewChange({ cwd: repo, config });
+        expect(touched.report?.inapplicable).toEqual({ 'write-contract': 'no migrations found' });
+        expect(touched.report?.unjudged).toBeUndefined();
     });
 });

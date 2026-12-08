@@ -1,20 +1,30 @@
 /**
  * A repository's import graph from git, for a process that judges one file and cannot afford to read every file (the
- * edit hook): the source files git knows (tracked, and untracked ones it does not ignore), and every import
- * specifier in them, from one `git ls-files` and one `git grep`. Undefined outside a git repository; when git takes
- * longer than the time given, a limit is reached.
+ * edit hook): the source files git knows (tracked, and untracked ones it does not ignore, never tests or build output),
+ * and every import, re-export and `require()` specifier in them, from one `git ls-files` and one `git grep`.
+ *
+ * Reading it is slow on a large repository, and each hook is a new process, so the graph is kept on disk (graph-store.ts)
+ * for the commit and index it was read at. A later read checks those, asks `git status` which files differ, and reads
+ * only those again. Anything that stops it being read (not a repository, git out of time or failing) is a limit,
+ * never a graph with no imports, and is never kept.
  */
-import { spawnSync } from 'child_process';
+import fs from 'fs';
 import path from 'path';
+import { fileSpecifiers, fileText } from './file-cache.js';
+import { SKIPPED, SOURCE } from './files.js';
+import { git, repositoryKey, type RepositoryKey } from './git-run.js';
+import { readStoredGraph, storeGraph } from './graph-store.js';
 import { LimitReached } from './shape.js';
 
 const GLOBS = ['*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.jsx', '*.mjs', '*.cjs'];
-const IMPORT = String.raw`(from|import)[[:space:]]*\(?[[:space:]]*['"][^'"]+['"]`;
+const IMPORT = String.raw`(from[[:space:]]*|(import|require)[[:space:]]*\(?[[:space:]]*)['"][^'"]+['"]`;
 const SPECIFIER = /['"]([^'"]+)['"]$/;
 /** A graph read moments ago is still the repository's: several files in one hook call share it. */
 const FRESH_MS = 2000;
-/** How long git may take when the caller gives no time. */
-const GIT_TIMEOUT_MS = 5000;
+/** How long the full read may take: the first edit on a large repository pays it once, and later edits read it from disk. */
+const FULL_READ_MS = 5000;
+const NOT_A_REPOSITORY = 'importers not searched: not a git repository';
+const GIT_FAILED = 'importers not searched: git could not list the imports';
 
 export interface ImportGraph {
     /** Every source file (absolute). */
@@ -23,41 +33,62 @@ export interface ImportGraph {
     imports: [string, string][];
 }
 
-let last: { cwd: string; at: number; graph: ImportGraph | undefined } | undefined;
+let last: { cwd: string; at: number; graph: ImportGraph } | undefined;
 
-export function gitImportGraph(cwd: string, timeoutMs = GIT_TIMEOUT_MS): ImportGraph | undefined {
+/** The graph, within `budgetMs` for checking what is kept (the full read, when needed, may take longer). */
+export function gitImportGraph(cwd: string, budgetMs = FULL_READ_MS): ImportGraph {
     if (last?.cwd === cwd && Date.now() - last.at < FRESH_MS) return last.graph;
-    const deadline = Date.now() + timeoutMs;
-    const graph = readGraph(cwd, deadline);
+    const deadline = Date.now() + budgetMs;
+    const key = repositoryKey(cwd, deadline);
+    if (!key) throw new LimitReached(NOT_A_REPOSITORY);
+    const dirty = changedFiles(cwd, key, deadline);
+    const stored = readStoredGraph(cwd, key);
+    const graph = stored ? overlay(cwd, stored.graph, new Set([...stored.dirty, ...dirty])) : fullRead(cwd, key, dirty);
     last = { cwd, at: Date.now(), graph };
     return graph;
 }
 
-function readGraph(cwd: string, deadline: number): ImportGraph | undefined {
+function fullRead(cwd: string, key: RepositoryKey, dirty: string[]): ImportGraph {
+    const deadline = Date.now() + FULL_READ_MS;
     const listed = git(cwd, ['ls-files', '-co', '--exclude-standard', '--', ...GLOBS], deadline);
-    if (listed === undefined) return undefined;
-    const grepped = git(cwd, ['grep', '-o', '-I', '--untracked', '-E', '-e', IMPORT, '--', ...GLOBS], deadline) ?? '';
-    const files = listed.split('\n').filter(line => line && !/(^|\/)node_modules\//.test(line)).map(file => path.resolve(cwd, file));
+    const grepped = git(cwd, ['grep', '-o', '-I', '--untracked', '-E', '-e', IMPORT, '--', ...GLOBS], deadline, [1]);
+    if (listed === undefined || grepped === undefined) throw new LimitReached(GIT_FAILED);
+    const files = listed.split('\n').filter(line => line && kept(line)).map(file => path.resolve(cwd, file));
     const imports = grepped.split('\n').map(line => importOf(cwd, line)).filter((edge): edge is [string, string] => !!edge);
+    const graph = { files, imports };
+    storeGraph(cwd, key, graph, dirty);
+    return graph;
+}
+
+/** The kept graph with the files that differ from it now (or did when it was read) read again from disk. */
+function overlay(cwd: string, graph: ImportGraph, dirty: Set<string>): ImportGraph {
+    const again = new Set([...dirty].map(file => path.resolve(cwd, file)));
+    // A file that differs is read from disk; one deleted since is left out.
+    const present = [...again].filter(file => fileText(file) !== undefined);
+    const files = [...graph.files.filter(file => !again.has(file)), ...present];
+    const imports = [...graph.imports.filter(([file]) => !again.has(file)), ...present.flatMap(file => fileSpecifiers(file).map((s): [string, string] => [file, s]))];
     return { files, imports };
+}
+
+/** Source files (relative to cwd) that differ from the index or HEAD, or that git does not track; tests and build output left out. */
+function changedFiles(cwd: string, key: RepositoryKey, deadline: number): string[] {
+    const status = git(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], deadline);
+    if (status === undefined) throw new LimitReached(GIT_FAILED);
+    // git names the top level with links resolved (macOS /var is /private/var): compare with cwd resolved the same way.
+    const here = fs.realpathSync(cwd);
+    return status.split('\0').filter(entry => entry.length > 3).map(entry => path.relative(here, path.resolve(key.top, entry.slice(3))).split(path.sep).join('/'))
+        .filter(file => !file.startsWith('..') && SOURCE.test(file) && kept(file));
 }
 
 /** `src/a.ts:from './b'`: the file and the specifier. */
 function importOf(cwd: string, line: string): [string, string] | undefined {
     const colon = line.indexOf(':');
-    const specifier = colon > 0 ? SPECIFIER.exec(line.slice(colon + 1))?.[1] : undefined;
+    const specifier = colon > 0 && kept(line.slice(0, colon)) ? SPECIFIER.exec(line.slice(colon + 1))?.[1] : undefined;
     return specifier ? [path.resolve(cwd, line.slice(0, colon)), specifier] : undefined;
 }
 
-/**
- * The command's output; undefined when it fails (not a repository). `git grep` finding nothing is an empty result.
- * Out of time (before it starts or while it runs), a limit is reached: never read as a repository with no imports.
- */
-function git(cwd: string, args: string[], deadline: number): string | undefined {
-    const timeout = deadline - Date.now();
-    if (timeout <= 0) throw new LimitReached();
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024 });
-    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new LimitReached();
-    if (result.status === 0) return result.stdout;
-    return args[0] === 'grep' && result.status === 1 ? '' : undefined;
+/** Files the write contract reads, as `rigour check` does: never tests, build output, migrations or packages. */
+function kept(file: string): boolean {
+    return !SKIPPED.test(file);
 }
+

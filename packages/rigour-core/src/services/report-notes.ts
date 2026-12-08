@@ -28,6 +28,7 @@ export function unjudgedLines(report: Pick<Report, 'unjudged' | 'inapplicable'>)
     const name = (check: string) => check.replace(/-/g, ' ');
     return [
         ...Object.entries(report.inapplicable ?? {}).map(([check, reason]) => `${name(check)}: ${reason}`),
-        ...Object.entries(report.unjudged ?? {}).filter(([, writes]) => writes.length > 0).map(([check, writes]) => `${name(check)}: ${unjudgedSummary(writes)}`),
+        // A check that did not apply says so instead of listing the writes it saw.
+        ...Object.entries(report.unjudged ?? {}).filter(([check, writes]) => writes.length > 0 && !report.inapplicable?.[check]).map(([check, writes]) => `${name(check)}: ${unjudgedSummary(writes)}`),
     ];
 }

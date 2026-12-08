@@ -37,7 +37,7 @@ import { baseCommit, baseFindings, splitIntroduced } from './baseline.js';
 import { fileSizeFailures } from './file-size.js';
 import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
-import { unjudgedInChange } from '../gates/write-contract/unjudged.js';
+import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
 import { compareTestDefinitions, testChangeTitle, type TestComparison } from './verification-integrity.js';
 
@@ -142,7 +142,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep);
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
-    report.unjudged = unjudgedInChange(report.unjudged, changedLines);
+    const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
+    report.unjudged = inChange.unjudged;
+    report.inapplicable = inChange.inapplicable;
     const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
     if (input.diffTests && deep) report.failures.push(...withDiffTestCertainty(await diffTestFailures(input.cwd, input.source, deep), !!goal?.invariants.length));
     // The review's own checks, each recorded in the summary beside the gates, so a report says everything that ran.

@@ -22,14 +22,14 @@ const MAX_BYTES = 256 * 1024 * 1024;
 const TREE_FACTOR = 10;
 const files = new Map<string, Entry>();
 let bytes = 0;
-const IMPORT = /\b(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g;
+const IMPORT = /\b(?:from\s*|(?:import|require)\s*\(?\s*)['"]([^'"\n]+)['"]/g;
 
 /** The file's text, or undefined when it cannot be read. */
 export function fileText(file: string): string | undefined {
     return entry(file)?.text;
 }
 
-/** The module specifiers its imports and re-exports name. */
+/** The module specifiers its imports, re-exports and `require()` calls name. */
 export function fileSpecifiers(file: string): string[] {
     const found = entry(file);
     if (!found) return [];

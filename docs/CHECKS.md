@@ -249,15 +249,17 @@ tsconfig `paths` alias: object literals, where a key added only sometimes (`...(
 possibly missing; builders, as every object they return; `.map`, `.flatMap`, `.slice`, `.concat`, `.flat()`, array
 spreads, `Array.from(…, fn)`, loops that push, and `.filter` (one that tests a key only some rows set is not followed);
 lodash `chunk`/`groupBy` with `Object.values` and local helpers that slice; and a parameter, back to every call in the
-files that import its module (two calls deep; each caller judged on its own; a guard like `if (!x.a) throw` settles
-`x.a ?`). A change to a builder or caller is followed to the writes it feeds (two imports, 20 files; in the edit hook
-also 300 ms, git's import graph included), reported on the changed line naming every write; past a bound, the changed
-file gets a write not judged. The client is traced to `createClient(url, key, { db: { schema } })` or `.schema('s')`;
-untraced, a name in one schema only is that table.
+files (not tests) that import its module (two calls deep; each judged on its own; a guard like `if (!x.a) throw` settles
+`x.a ?`). A change to what can carry rows (an export the writes' files name, with the helpers it uses, or a call into an
+import; not a type) is followed to the writes it feeds (two imports, 20 files), reported on the changed line naming
+every write. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
+the commit and index (files changed since are read again). The client is traced to `createClient(url, key, { db: {
+schema } })` or `.schema('s')`; untraced, a name in one schema only is that table.
 
 It does not judge a write when:
 
-- the rows' shape is unknown (something it does not follow, a computed key, a value changed later), or a bound was hit;
+- the rows' shape is unknown (something it does not follow, a computed key, a value changed later), or a bound was hit:
+  past the reach above, callers through a re-export, `require()` or `import()`, or importers not searched (no git);
 - the table is not in one migrations folder or the client's schema; a name several schemas create with an untraced
   client; a schema set at runtime; or an untraced client in a file that never names supabase;
 - the replay does not model what touches the table (an unparsed statement, unknown ALTER, rename, inheritance,
@@ -265,8 +267,9 @@ It does not judge a write when:
   the write sets is not a column (the migrations are not the code's schema).
 
 Each is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE: `rigour check` prints `write
-contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the hook and readiness (not verified) do
-so for changed lines. With no migrations the check does not apply: `no migrations found`.
+contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the hook and readiness (not verified) do so
+for changed lines. With no migrations it does not apply (`no migrations found`, or `migrations could not be read`), said
+by a review or the hook only when the change touched a write. In the hook an error in the check is one line.
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:

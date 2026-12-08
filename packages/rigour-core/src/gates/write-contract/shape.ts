@@ -33,7 +33,12 @@ export interface FlowState {
 
 export interface Flow { state: FlowState; env: Env; hops: number }
 
-export class LimitReached extends Error {}
+/** A bound the flow reached; `note` says which when a plain "too far to follow" would not (importers not searched). */
+export class LimitReached extends Error {
+    constructor(readonly note?: string) {
+        super(note ?? 'limit reached');
+    }
+}
 
 const MAX_STEPS = 400;
 const MAX_FILES = 12;

@@ -7,6 +7,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lazyDatabases } from './index.js';
+import { GateRunner } from '../runner.js';
+import { ConfigSchema } from '../../types/index.js';
 
 const fault = vi.hoisted(() => ({ error: undefined as Error | undefined }));
 vi.mock('./contracts.js', async original => {
@@ -16,6 +18,11 @@ vi.mock('./contracts.js', async original => {
 
 let repo: string;
 const migration = () => path.join(repo, 'supabase/migrations/20260101000000_init.sql');
+const run = () => {
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'src/save.ts'), "import { createClient } from '@supabase/supabase-js';\nexport const save = () => createClient('u', 'k').from('acme_jobs').insert({ id: 'a' });\n");
+    return new GateRunner(ConfigSchema.parse({ version: 1 })).run(repo, ['src/**/*.ts']);
+};
 
 beforeEach(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'write-contract-load-'));
@@ -33,13 +40,24 @@ describe('reading the migrations', () => {
         expect(await lazyDatabases(repo, [], [])()).toHaveLength(1);
     });
 
-    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('stays silent when a migration cannot be read', async () => {
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not apply when a migration cannot be read, and says why', async () => {
         fs.chmodSync(migration(), 0o000);
-        expect(await lazyDatabases(repo, [], [])()).toEqual([]);
+        const databases = lazyDatabases(repo, [], []);
+        expect(await databases()).toEqual([]);
+        expect(databases.inapplicable).toBe('migrations could not be read');
+        expect((await run()).inapplicable).toEqual({ 'write-contract': 'migrations could not be read' });
     });
 
     it('surfaces a fault in the check instead of reading it as no migrations', async () => {
         fault.error = new TypeError('replay failed');
         await expect(lazyDatabases(repo, [], [])()).rejects.toThrow('replay failed');
+    });
+
+    it("a fault in the check is that check's error in rigour check, and every other check still runs", async () => {
+        fault.error = new TypeError('replay failed');
+        const report = await run();
+        expect(report.summary['write-contract']).toBe('ERROR');
+        expect(report.failures).toContainEqual(expect.objectContaining({ id: 'write-contract', details: 'replay failed' }));
+        expect(Object.entries(report.summary).filter(([id, status]) => id !== 'write-contract' && status !== 'ERROR').length).toBeGreaterThan(5);
     });
 });

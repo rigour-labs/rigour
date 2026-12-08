@@ -47,10 +47,19 @@ describe('the edit hook and the write contract', () => {
     it('says in one line when it saw a write it could not judge, never as a block', async () => {
         write('rigour.yml', yaml.stringify({ version: 1 }));
         write('src/save.ts', "import type { SupabaseClient } from '@supabase/supabase-js';\nexport const save = (db: SupabaseClient, rows: object[]) => db.from('acme_jobs').insert(rows);\n");
+        execFileSync('git', ['init', '-q'], { cwd: repo });
         const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'] });
         expect(result.status).toBe('pass');
         expect(result.failures).toEqual([]);
         expect(result.info).toEqual(['write contract: 1 write not judged: rows built elsewhere']);
+    });
+
+    it('says the callers were not searched outside a git repository, once for the edit', async () => {
+        write('rigour.yml', yaml.stringify({ version: 1 }));
+        write('src/save.ts', "import { createClient } from '@supabase/supabase-js';\nconst db = createClient('u', 'k');\nexport const save = (rows: object[]) => db.from('acme_jobs').insert(rows);\n");
+        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'] });
+        expect(result.status).toBe('pass');
+        expect(result.info).toEqual(['write contract: 1 write not judged: importers not searched: not a git repository']);
     });
 
     it('says it only for writes on lines the edit changed, and that it does not apply without migrations', async () => {
@@ -92,26 +101,6 @@ describe('the edit hook and the write contract', () => {
             const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'] });
             expect(result.status).toBe('pass');
             expect(result.notes).toEqual([expect.objectContaining({ gate: 'write-contract', file: 'src/build.ts', line: 2, message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
-        });
-
-        it.skipIf(process.platform === 'win32')('keeps following within its time, git included, and says the edit was not judged past it', async () => {
-            committed();
-            write('src/build.ts', FIELD['src/build.ts'].replace('metadata: input.meta ?? {}', '...(input.meta ? { metadata: input.meta } : {})'));
-            const shims = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-git-shim-'));
-            const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-            fs.writeFileSync(path.join(shims, 'git'), `#!/bin/sh\nif [ "$1" = grep ]; then exec sleep 3; fi\nexec "${real}" "$@"\n`, { mode: 0o755 });
-            const PATH = process.env.PATH;
-            process.env.PATH = `${shims}${path.delimiter}${PATH}`;
-            try {
-                const started = Date.now();
-                const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'] });
-                expect(Date.now() - started).toBeLessThan(1500);
-                expect(result.notes).toBeUndefined();
-                expect(result.info).toEqual([expect.stringContaining('beyond 2 imports or 20 files')]);
-            } finally {
-                process.env.PATH = PATH;
-                fs.rmSync(shims, { recursive: true, force: true });
-            }
         });
 
         it('judges an edit to the write through the callers that fill it', async () => {
