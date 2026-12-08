@@ -94,7 +94,8 @@ function reviewAbout(o: WorkflowOptions): string[] {
         'RIGOUR_API_KEY reaches the review step only.',
         ...(o.enforce
             ? ['Enforcing: nothing from the pull request is installed or run before Rigour. Without node_modules the review',
-                'reads the lockfile, and what it could not judge (the typed checks) it reports as not verified, never a pass.',
+                'reads the lockfile for imports, and the typed checks do not run: readiness shows them as not verified, and they',
+                'do not block.',
                 'Protect .github/workflows/ with CODEOWNERS (docs/CI.md, "Require it on the branch").']
             : []),
         ...(!o.enforce && o.install

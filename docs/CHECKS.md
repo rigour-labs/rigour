@@ -276,6 +276,10 @@ contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the 
 for changed lines. With no migrations it does not apply (`no migrations found`, or `migrations could not be read`), said
 by a review or the hook only when the change touched a write. In the hook an error in the check is one line.
 
+A write the check abstains on (out of its reach, or a migration statement it does not model) never blocks, even with
+`block: true`, so a pull request can sometimes cause an abstain instead of a finding; the not-judged note always says
+so, with its reason.
+
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:
 

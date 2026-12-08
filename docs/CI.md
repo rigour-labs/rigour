@@ -192,8 +192,9 @@ some of its settings run a program even with scripts off: a `.npmrc` `git=` sett
 lockfile make `npm ci --ignore-scripts` run the pull request's script, which could rewrite the installed Rigour to print
 PASS. So the enforcing job has no install step. Without `node_modules` the review reads the lockfile for what is
 installed (an import of a package the lockfile installs is not reported missing; one declared and locked nowhere still
-blocks), and the typed checks, which read types from `node_modules`, are not judged: `redundancy` reads SKIP with the
-reason (`typed_not_judged` in `--json`), shown as not verified, never as a pass. If something needs the dependencies,
+blocks), and the typed checks, which read types from `node_modules`, do not run: `redundancy` reads SKIP with the
+reason (`typed_not_judged` in `--json`), and readiness shows them as not verified. They do not block: the verdict is
+decided without them. If something needs the dependencies,
 install them in a separate job with no secrets. `CODEOWNERS` on those files gates what merges, not what a pull
 request's own run reads.
 
@@ -512,7 +513,7 @@ With `--independent` the review trusts nothing the pull request wrote:
 - The typed checks build the TypeScript program with Rigour's own bundled compiler, never the checkout's
   `node_modules/typescript` (a fork can commit one), and never run its `svelte-kit sync`. The same holds for any
   review in CI. An enforcing review installs no dependencies, so for a project that declares any the typed checks
-  are not judged (`typed_not_judged`, shown as not verified, never a pass). Where the dependencies are present, a
+  do not run (`typed_not_judged`): readiness shows them as not verified, and they do not block. Where the dependencies are present, a
   SvelteKit project whose `tsconfig.json` extends `.svelte-kit/` gets `typed-checks-unavailable` with the reason,
   which blocks: see "No pull request code before the review" below for the ways out. On a person's own machine
   Rigour still uses the project's compiler and its sync.

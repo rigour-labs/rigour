@@ -209,6 +209,9 @@ describe('githubWorkflows', () => {
         const strict = head(of(enforcing, 'review'));
         expect(strict).toContain('Rigour is installed first, outside the checkout, and run by absolute path with the node it was installed with');
         expect(strict).toContain('Enforcing: nothing from the pull request is installed or run before Rigour');
+        // Plainly: the typed checks do not run and do not block; they are not findings.
+        expect(strict).toMatch(/the typed checks do not run: readiness shows them as not verified, and they\n# do not block\./);
+        expect(strict).not.toContain('never a pass');
         expect(strict).toContain('RIGOUR_API_KEY reaches the review step only');
         const advisory = head(of(githubWorkflows({ version: '7.1.0', install: 'pnpm' }), 'review'));
         expect(advisory).toContain("Advisory: the project's dependencies install first, scripts off. An install still reads the pull request's own");
