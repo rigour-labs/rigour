@@ -81,10 +81,14 @@ function assignments(uses: ts.Identifier[], traced: ts.Identifier): Map<string, 
 /** Between the statement and the declaration's block there are only blocks, ifs and switches (no loop, try or function). */
 function onlyBranches(statement: ts.Statement, block: ts.Node): boolean {
     for (let node: ts.Node = statement.parent; node !== block; node = node.parent) {
-        if (!node || !(ts.isBlock(node) || ts.isIfStatement(node) || ts.isSwitchStatement(node) || ts.isCaseBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node))) return false;
+        if (!node || !isBranching(node)) return false;
         if (ts.isIfStatement(node) && narrowed(node.expression) === 'unknown') return false;
     }
     return true;
+}
+
+function isBranching(node: ts.Node): boolean {
+    return ts.isBlock(node) || ts.isIfStatement(node) || ts.isSwitchStatement(node) || ts.isCaseBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node);
 }
 
 /** The statements after the declaration in its block: the ones that run whenever it does, unless they branch. */

@@ -251,10 +251,9 @@ spreads, `Array.from(…, fn)`, loops that push, and `.filter` (one that tests a
 lodash `chunk`/`groupBy` with `Object.values` and local helpers that slice; and a parameter, back to every call in the
 files that import its module (two calls deep; each caller judged on its own; a guard like `if (!x.a) throw` settles
 `x.a ?`). A change to a builder or caller is followed to the writes it feeds (two imports, 20 files; in the edit hook
-also 300 ms, reading imports from git included), reported on the changed line naming every write; past a bound, the
-changed file gets a write not judged.
-The client is traced to `createClient(url, key, { db: { schema } })` or `.schema('s')`; untraced, a name in one schema
-only is that table.
+also 300 ms, git's import graph included), reported on the changed line naming every write; past a bound, the changed
+file gets a write not judged. The client is traced to `createClient(url, key, { db: { schema } })` or `.schema('s')`;
+untraced, a name in one schema only is that table.
 
 It does not judge a write when:
 

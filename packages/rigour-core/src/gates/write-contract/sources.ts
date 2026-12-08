@@ -105,8 +105,7 @@ export class Sources {
         // Reading the graph is part of the run's time: past it, a limit is reached (and the next call tries again).
         const graph = !this.scope.repo && this.scope.grep ? gitImportGraph(this.cwd, this.remainingMs()) : undefined;
         const resolver = graph ? new Resolver(this.cwd, new Set(graph.files)) : this.resolver;
-        const imports = graph ? graph.imports : this.universe().flatMap(file => fileSpecifiers(file).map((specifier): [string, string] => [file, specifier]));
-        for (const [file, specifier] of imports) {
+        for (const [file, specifier] of graph?.imports ?? this.universeImports()) {
             const target = resolver.resolve(file, specifier);
             if (!target) continue;
             const importers = reverse.get(target);
@@ -123,9 +122,10 @@ export class Sources {
         return Math.max(0, this.deadline! - Date.now());
     }
 
-    private universe(): string[] {
-        if (this.scope.repo) return this.scope.repo.map(file => this.absolute(file));
+    /** Each import over the repository's files, or the changed files and their imports: the file and the specifier. */
+    private universeImports(): [string, string][] {
         const changed = (this.scope.changed ?? []).map(file => this.absolute(file));
-        return [...new Set([...changed, ...changed.flatMap(file => this.importsOf(file))])];
+        const files = this.scope.repo ? this.scope.repo.map(file => this.absolute(file)) : [...new Set([...changed, ...changed.flatMap(file => this.importsOf(file))])];
+        return files.flatMap(file => fileSpecifiers(file).map((specifier): [string, string] => [file, specifier]));
     }
 }

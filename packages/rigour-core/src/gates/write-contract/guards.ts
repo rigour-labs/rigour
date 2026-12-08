@@ -12,13 +12,19 @@ export function narrowed(condition: ts.Expression): Narrowed {
     const text = squeeze(condition.getText());
     let verdict: Narrowed;
     for (const statement of precedingStatements(condition)) {
-        const guard = ts.isIfStatement(statement) && !statement.elseStatement && exits(statement.thenStatement) ? squeeze(statement.expression.getText()) : undefined;
-        if (guard === undefined || !guard.includes(text)) continue;
-        const says = guard === `!${text}` || guard === `!(${text})` ? true : guard === text ? false : 'unknown';
+        const says = guardSays(statement, text);
         if (says === 'unknown') return 'unknown';
-        verdict = says;
+        verdict = says ?? verdict;
     }
     return verdict;
+}
+
+/** What one statement, when it is a guard that exits, says about the condition (squeezed); undefined when nothing. */
+function guardSays(statement: ts.Statement, text: string): Narrowed {
+    if (!ts.isIfStatement(statement) || statement.elseStatement || !exits(statement.thenStatement)) return undefined;
+    const guard = squeeze(statement.expression.getText());
+    if (!guard.includes(text)) return undefined;
+    return guard === `!${text}` || guard === `!(${text})` ? true : guard === text ? false : 'unknown';
 }
 
 /** The statements before the one holding the node, in each block from the node out to its function's body. */
