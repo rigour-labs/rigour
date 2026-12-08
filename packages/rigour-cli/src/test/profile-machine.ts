@@ -65,8 +65,13 @@ export class Machine {
 
     /** `rigour <args>` in `cwd`, as its own process; stdout and stderr together. */
     rigour(cwd: string, args: string[], options: { input?: string; env?: Record<string, string> } = {}): string {
-        const run = spawnSync(process.execPath, [cliBin, ...args], { cwd, input: options.input ?? '', env: this.env(options.env), encoding: 'utf8', timeout: 60_000 });
+        const run = this.run(cwd, args, options);
         return `${run.stdout}${run.stderr}`;
+    }
+
+    /** `rigour <args>` in `cwd`, as its own process, for its exit code too. */
+    run(cwd: string, args: string[], options: { input?: string; env?: Record<string, string> } = {}): { status: number | null; stdout: string; stderr: string } {
+        return spawnSync(process.execPath, [cliBin, ...args], { cwd, input: options.input ?? '', env: this.env(options.env), encoding: 'utf8', timeout: 60_000 });
     }
 
     /** A module script run in `cwd` after the profile is applied there, as bin.ts applies it; prints what it returns as JSON. */
