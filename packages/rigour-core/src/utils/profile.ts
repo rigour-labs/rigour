@@ -100,27 +100,45 @@ export function profileMatch(cwd: string, profiles: RigourProfile[] = readProfil
     return best && { profile: best.profile, pattern: best.pattern };
 }
 
+/** The variables the applied profile set (comma separated), so a later application can take back exactly those. */
+const APPLIED_ENV = 'RIGOUR_PROFILE_SET';
+/** What a profile can set, taken back when an older process applied one without recording what it set. */
+const PROFILE_ENV = ['RIGOUR_HOME', ...TEAM_ENV, 'RIGOUR_GITHUB_ACCOUNT'];
+
 /**
  * Apply the profile for `cwd` to this process's environment; returns it, or undefined when none matches.
  * A RIGOUR_HOME you set yourself (not one a profile set: RIGOUR_PROFILE is unset) is a home you chose, so
- * no profile replaces it or brings its team: an isolated run stays isolated.
+ * no profile replaces it or brings its team: an isolated run stays isolated. What a profile applied earlier (in this
+ * process, or in the Rigour process this one was started from) is taken back first, so a repository of no profile, or
+ * of another, never runs with that profile's home, team or GitHub account.
  */
 export function applyProfile(cwd: string, profiles?: RigourProfile[]): RigourProfile | undefined {
     if (process.env.RIGOUR_HOME && !process.env.RIGOUR_PROFILE) return undefined;
     const profile = profileFor(cwd, profiles);
+    takeBackAppliedProfile();
     if (!profile) return undefined;
-    process.env.RIGOUR_PROFILE = profile.name;
-    if (profile.home) process.env.RIGOUR_HOME = expandHome(profile.home);
+    const set: Record<string, string> = {};
+    if (profile.home) set.RIGOUR_HOME = expandHome(profile.home);
     for (const name of TEAM_ENV) delete process.env[name];
     if (profile.team) {
-        process.env.RIGOUR_ORGANIZATION_ID = profile.team.organization;
-        process.env.RIGOUR_TEAM_ID = profile.team.team;
-        process.env.RIGOUR_ACTOR_ID = profile.team.actor;
-        if (profile.team.repositories?.length) process.env.RIGOUR_TEAM_REPOSITORIES = profile.team.repositories.join(',');
-        if (profile.team.databaseUrlCommand) process.env.RIGOUR_TEAM_DATABASE_URL_COMMAND = profile.team.databaseUrlCommand;
+        set.RIGOUR_ORGANIZATION_ID = profile.team.organization;
+        set.RIGOUR_TEAM_ID = profile.team.team;
+        set.RIGOUR_ACTOR_ID = profile.team.actor;
+        if (profile.team.repositories?.length) set.RIGOUR_TEAM_REPOSITORIES = profile.team.repositories.join(',');
+        if (profile.team.databaseUrlCommand) set.RIGOUR_TEAM_DATABASE_URL_COMMAND = profile.team.databaseUrlCommand;
     }
-    if (profile.githubAccount) process.env.RIGOUR_GITHUB_ACCOUNT = profile.githubAccount;
+    if (profile.githubAccount) set.RIGOUR_GITHUB_ACCOUNT = profile.githubAccount;
+    Object.assign(process.env, set, { RIGOUR_PROFILE: profile.name, [APPLIED_ENV]: Object.keys(set).join(',') });
     return profile;
+}
+
+/** Takes back what an applied profile set (RIGOUR_PROFILE and its record); a value you set yourself is never touched. */
+function takeBackAppliedProfile(): void {
+    if (!process.env.RIGOUR_PROFILE) return;
+    const recorded = process.env[APPLIED_ENV];
+    for (const name of recorded === undefined ? PROFILE_ENV : recorded.split(',').filter(Boolean)) delete process.env[name];
+    delete process.env.RIGOUR_PROFILE;
+    delete process.env[APPLIED_ENV];
 }
 
 /**
@@ -140,7 +158,7 @@ export function appliedProfile(profiles: RigourProfile[] = readProfiles()): Rigo
  * would apply that profile, with its home and team.
  */
 export function pinnedHomeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-    const { RIGOUR_PROFILE: _applied, ...rest } = env;
+    const { RIGOUR_PROFILE: _applied, [APPLIED_ENV]: _set, ...rest } = env;
     return { ...rest, RIGOUR_HOME: env.RIGOUR_HOME || os.homedir() };
 }
 
