@@ -265,7 +265,7 @@
         "gates.context.mining_depth": "Maximum number of files sampled to learn the project's environment variable names, which variants are then compared against.",
         "gates.environment.enabled": "Turns the environment alignment check on or off.",
         "gates.environment.enforce_contracts": "When on, tool version ranges are also read from the project, Node from package.json engines and ruff and mypy from pyproject.toml, and checked against the installed tools.",
-        "gates.environment.tools": "Map of tool name to a semver range; each tool is run with --version and reported if missing or outside the range, and an entry overrides a range read from the project.",
+        "gates.environment.tools": "Map of tool name to a semver range; a name is a bare command found on PATH (no path separators, not starting with . or -), anything else is a config error; each tool is run with --version and reported if missing or outside the range, and an entry overrides a range read from the project.",
         "gates.environment.required_env": "Environment variable names that must be set in the environment Rigour runs in; each one unset is reported.",
         "gates.retry_loop_breaker.enabled": "Turns the retry loop check on or off.",
         "gates.retry_loop_breaker.max_retries": "Number of consecutive recorded failures in one category at which the loop is reported.",

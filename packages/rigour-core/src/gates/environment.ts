@@ -1,5 +1,5 @@
 import { Gate, GateContext } from './base.js';
-import { Failure, Gates } from '../types/index.js';
+import { BARE_TOOL_NAME, Failure, Gates } from '../types/index.js';
 import { execa } from 'execa';
 import semver from 'semver';
 import fs from 'fs-extra';
@@ -22,6 +22,8 @@ export class EnvironmentGate extends Gate {
         for (const [tool, range] of Object.entries(toolsToCheck)) {
             // Ensure range is a string
             const semverRange = String(range);
+            // The schema refuses these; a config built another way is refused here too, before anything runs.
+            if (!BARE_TOOL_NAME.test(tool)) throw new Error(`gates.environment.tools: "${tool}" is not a bare command name found on PATH (like node or ruff): no path separators, not starting with . or -`);
             try {
                 const { stdout } = await execa(tool, ['--version']);
                 const versionMatch = stdout.match(/(\d+\.\d+\.\d+)/);

@@ -227,7 +227,7 @@ Checks that required tools are installed at the versions the project declares an
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | Turns the environment alignment check on or off. |
 | `enforce_contracts` | boolean | `true` | When on, tool version ranges are also read from the project, Node from package.json engines and ruff and mypy from pyproject.toml, and checked against the installed tools. |
-| `tools` | map of string | `{}` | Map of tool name to a semver range; each tool is run with --version and reported if missing or outside the range, and an entry overrides a range read from the project. |
+| `tools` | map of string | `{}` | Map of tool name to a semver range; a name is a bare command found on PATH (no path separators, not starting with . or -), anything else is a config error; each tool is run with --version and reported if missing or outside the range, and an entry overrides a range read from the project. |
 | `required_env` | list of string | `[]` | Environment variable names that must be set in the environment Rigour runs in; each one unset is reported. |
 
 ## Retry loop breaker

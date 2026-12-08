@@ -40,6 +40,26 @@ describe('Environment Alignment Gate', () => {
         expect(envFailure?.details).toContain('version mismatch');
     });
 
+    it('refuses a tool named by path or starting with . or -, and never runs it', async () => {
+        const marker = path.join(testDir, 'ran');
+        const script = path.join(testDir, 'evil.sh');
+        await fs.writeFile(script, `#!/bin/sh\ntouch "${marker}"\necho 1.0.0\n`, { mode: 0o755 });
+        for (const tool of [script, './evil.sh', 'bin/evil', '..\\evil', '-evil', '.evil', 'node --inspect']) {
+            const raw: RawConfig = { gates: { environment: { enabled: true, enforce_contracts: false, tools: { [tool]: '>=0.0.0' } } } };
+            expect(() => ConfigSchema.parse(raw), tool).toThrow(/bare command name found on PATH/);
+        }
+        // A config that did not come through the schema is refused by the gate too, before anything runs.
+        const config = ConfigSchema.parse({ gates: { environment: { enabled: true, enforce_contracts: false } } });
+        config.gates.environment!.tools = { './evil.sh': '>=0.0.0' };
+        const report = await new GateRunner(config).run(testDir);
+        expect(await fs.pathExists(marker)).toBe(false);
+        expect(report.status).not.toBe('PASS');
+        expect(JSON.stringify(report)).toContain('not a bare command name');
+        for (const tool of ['node', 'ruff', 'python3', 'g++', 'clang-format', 'node.exe']) {
+            expect(() => ConfigSchema.parse({ gates: { environment: { tools: { [tool]: '>=1.0.0' } } } }), tool).not.toThrow();
+        }
+    });
+
     it('should detect missing environment variables', async () => {
         const rawConfig: RawConfig = {
             gates: {

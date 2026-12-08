@@ -2,6 +2,12 @@ import { z } from 'zod';
 
 /** A model name handed to an agent CLI as an argument: one that starts with "-" would be read as a flag. */
 const ModelName = z.string().regex(/^[\w.:/@][\w.:/@-]*$/, 'a model name (letters, digits and . : / @ -), not starting with -');
+/**
+ * A tool the environment check runs as `<tool> --version`: a bare command name looked up on PATH, never a path (a
+ * pull request's rigour.yml could otherwise name a script it adds) or a name starting with "." or "-".
+ */
+export const BARE_TOOL_NAME = /^[A-Za-z0-9_+][A-Za-z0-9_.+-]*$/;
+const ToolName = z.string().regex(BARE_TOOL_NAME, 'a bare command name found on PATH (like node or ruff): no path separators, not starting with . or -');
 
 export const GatesSchema = z.object({
     max_file_lines: z.number().optional().default(500),
@@ -60,7 +66,7 @@ export const GatesSchema = z.object({
     environment: z.object({
         enabled: z.boolean().optional().default(true),
         enforce_contracts: z.boolean().optional().default(true), // Auto-discovery of versions from truth sources
-        tools: z.record(z.string()).optional().default({}), // Explicit overrides
+        tools: z.record(ToolName, z.string()).optional().default({}), // Explicit overrides
         required_env: z.array(z.string()).optional().default([]),
     }).optional().default({}),
     retry_loop_breaker: z.object({
