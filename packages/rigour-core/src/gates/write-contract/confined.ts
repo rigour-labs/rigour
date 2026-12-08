@@ -8,6 +8,7 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { pathKey } from './path-key.js';
 
 export const MAX_READ_MB = 20;
 const MAX_READ_BYTES = MAX_READ_MB * 1024 * 1024;
@@ -26,8 +27,8 @@ export interface Unread { reason: string; large: boolean }
 export function unread(cwd: string, file: string, untrusted: boolean): Unread | undefined {
     const shown = `\`${file.split(path.sep).join('/')}\``;
     try {
-        const real = fs.realpathSync(path.resolve(cwd, file));
-        if (untrusted && !inside(repositoryRoot(cwd), real)) return { reason: `${shown} leads outside the repository`, large: false };
+        const real = fs.realpathSync.native(path.resolve(cwd, file));
+        if (untrusted && !within(repositoryRoot(cwd), real)) return { reason: `${shown} leads outside the repository`, large: false };
         const stat = fs.statSync(real);
         if (!stat.isFile()) return { reason: `${shown} is not a regular file`, large: false };
         return stat.size > MAX_READ_BYTES ? { reason: `${shown} is over ${MAX_READ_MB} MB`, large: true } : undefined;
@@ -61,17 +62,25 @@ export function touchedBy(cwd: string, file: string, scope: ReadonlySet<string>,
 
 const roots = new Map<string, string>();
 
-/** The repository's top level (its real path), or `cwd` itself outside a git repository. */
+/**
+ * The repository's top level, or `cwd` itself outside a git repository: its real path as the system names it (on
+ * Windows, git gives forward slashes, and a temp folder can be a short `RUNNER~1` name; the native real path is long).
+ */
 function repositoryRoot(cwd: string): string {
     const known = roots.get(cwd);
     if (known) return known;
     const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 5000 });
-    const root = fs.realpathSync(result.status === 0 && result.stdout.trim() ? result.stdout.trim() : cwd);
+    const root = fs.realpathSync.native(result.status === 0 && result.stdout.trim() ? result.stdout.trim() : cwd);
     roots.set(cwd, root);
     return root;
 }
 
-function inside(root: string, file: string): boolean {
-    const relative = path.relative(root, file);
-    return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+/**
+ * Whether `file` is inside `root` (not the root itself): both in one form (pathKey: forward slashes, upper-case drive),
+ * and on Windows, whose paths ignore case, compared without it.
+ */
+export function within(root: string, file: string, paths: Parameters<typeof pathKey>[1] = path, platform: NodeJS.Platform = process.platform): boolean {
+    const fold = (key: string) => (platform === 'win32' ? key.toLowerCase() : key);
+    const top = fold(pathKey(root, paths)).replace(/\/$/, '');
+    return fold(pathKey(file, paths)).startsWith(`${top}/`);
 }
