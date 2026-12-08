@@ -1,0 +1,45 @@
+name: Lesson Rigour missed
+description: A point from your team's reviews that Rigour should have learned or briefed, and did not.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For example: a reviewer's comment that never became a candidate, or a lesson a person approved that the
+        briefing did not give for the file it is about. Please leave out anything private; reword the point if you need to.
+  - type: textarea
+    id: point
+    attributes:
+      label: The review point
+      description: What the reviewer said, and on which file and lines (renamed if you need to).
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it went missing
+      options:
+        - It never became a candidate (`rigour learn-reviews --list` does not show it)
+        - It is a lesson, but the briefing for its file left it out
+        - It is a lesson, but the review did not hold a change to it
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What Rigour showed
+      description: The output of `rigour learn-reviews --list`, `rigour brief --files <file>` or `rigour review`, whichever applies.
+      render: text
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Rigour version
+      description: "`rigour --version`"
+    validations:
+      required: true

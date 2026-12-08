@@ -1,0 +1,53 @@
+name: False positive
+description: Rigour reported or blocked something that is not a problem.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        To quiet one finding in your own repository today, a person can run `rigour dismiss <key> --reason "…"`.
+        This report is for fixing the check, so the next team does not see it. Please leave out anything private.
+  - type: input
+    id: check
+    attributes:
+      label: Check
+      description: The check's id as the review shows it, for example `hallucinated-imports`.
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding
+      description: What `rigour review` (or the hook) printed for it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The code it was about
+      description: The smallest snippet that triggers it, with names changed if you need to.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is not a problem
+    validations:
+      required: true
+  - type: dropdown
+    id: blocked
+    attributes:
+      label: Did it block?
+      options:
+        - It blocked (an edit, "done", a push or a pull request)
+        - It was reported but did not block
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Rigour version
+      description: "`rigour --version`"
+    validations:
+      required: true

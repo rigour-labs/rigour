@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/rigour-labs/rigour/discussions
+    about: Ask how to use Rigour, or share what a briefing looked like for your team.
+  - name: Security vulnerability
+    url: https://github.com/rigour-labs/rigour/security/advisories/new
+    about: Report it privately, never in a public issue.
