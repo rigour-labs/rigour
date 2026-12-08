@@ -12,10 +12,14 @@ const steps = (doc: any) => Object.values<any>(doc.jobs).flatMap(job => job.step
 const runText = (doc: any) => steps(doc).map(s => s.run ?? '').join('\n');
 const step = (doc: any, name: string) => steps(doc).findIndex(s => String(s.name).startsWith(name));
 const RIGOUR_DIR = '${{ runner.temp }}/rigour';
-const CLI = `"${RIGOUR_DIR}/node" "${RIGOUR_DIR}/lib/node_modules/@rigour-labs/cli/dist/bin.js"`;
+const CLI = `"${RIGOUR_DIR}/node" "${RIGOUR_DIR}/node_modules/@rigour-labs/cli/dist/bin.js"`;
+const DEFAULT_BRANCH_IF = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
+const PRE_COMMAND_ENV = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'NODE_OPTIONS'];
+const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org';
 
 describe('githubWorkflows', () => {
     const plain = githubWorkflows({ version: '7.1.0' });
+    const of3 = (install: 'yarn') => githubWorkflows({ version: '7.1.0', enforce: true, install });
     const enforcing = githubWorkflows({ version: '7.1.0', enforce: true, checkRun: true, install: 'npm', defaultBranch: 'main' });
 
     it('writes three workflows that parse as YAML, at their paths, each marked on its first line', () => {
@@ -29,13 +33,13 @@ describe('githubWorkflows', () => {
         }
     });
 
-    it('never uses pull_request_target, and pins the CLI to one exact version installed globally', () => {
+    it('never uses pull_request_target, and pins the CLI to one exact version installed outside the checkout', () => {
         for (const w of [...plain, ...enforcing]) {
             const doc = parse(w);
             expect(Object.keys(doc.on)).not.toContain('pull_request_target');
             expect(w.content).not.toMatch(/pull_request_target:|npx|@latest/);
             expect(Object.values<any>(doc.jobs)[0].env.RIGOUR_VERSION).toBe('7.1.0');
-            expect(runText(doc)).toContain('npm install --global --prefix "${{ runner.temp }}/rigour" "@rigour-labs/cli@${RIGOUR_VERSION}"');
+            expect(runText(doc)).toContain(`npm install --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} --no-fund --no-audit "@rigour-labs/cli@\${RIGOUR_VERSION}"`);
             const checkout = steps(doc).find(s => String(s.uses).startsWith('actions/checkout@'));
             expect(checkout.with).toMatchObject({ 'fetch-depth': 0, 'persist-credentials': false });
         }
@@ -70,14 +74,14 @@ describe('githubWorkflows', () => {
         const learn = parse(of(enforcing, 'learn'));
         expect(learn.on).toEqual({ push: { branches: ['main'] } });
         expect(parse(of(plain, 'learn')).on).toEqual({ push: null }); // default branch unknown: the job's if still holds
-        expect(learn.jobs.learn.if).toBe('github.ref_name == github.event.repository.default_branch');
+        expect(learn.jobs.learn.if).toBe(DEFAULT_BRANCH_IF);
         expect(steps(learn)[0].with.ref).toBeUndefined();
         expect(runText(learn)).toContain('gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls"');
         expect(runText(learn)).toContain(`${CLI} learn-reviews --pr "$pr"`);
         expect(runText(learn)).toContain(`${CLI} outcomes --pr "$pr" --outcomes`);
         const sync = steps(learn).find(s => s.name === 'Sync with the team database');
         expect(sync.if).toBeUndefined();
-        expect(Object.keys(sync.env)).toEqual(['RIGOUR_TEAM_DATABASE_URL', 'RIGOUR_TEAM_DATABASE_URL_COMMAND', 'RIGOUR_ORGANIZATION_ID', 'RIGOUR_TEAM_ID', 'RIGOUR_ACTOR_ID', 'RIGOUR_TEAM_REPOSITORIES']);
+        expect(Object.keys(sync.env)).toEqual(['RIGOUR_TEAM_DATABASE_URL', 'RIGOUR_TEAM_DATABASE_URL_COMMAND', 'RIGOUR_ORGANIZATION_ID', 'RIGOUR_TEAM_ID', 'RIGOUR_ACTOR_ID', 'RIGOUR_TEAM_REPOSITORIES', ...PRE_COMMAND_ENV]);
         expect(sync.run).toContain(`${CLI} team sync`);
         expect(sync.run).toMatch(/if \[ -z .*\]; then\n.*::notice::/);
     });
@@ -87,7 +91,7 @@ describe('githubWorkflows', () => {
         for (const kind of ['learn', 'outcomes'] as const) {
             const doc = parse(of(enforcing, kind));
             expect(Object.keys(doc.on)).not.toContain('pull_request');
-            expect(Object.values<any>(doc.jobs)[0].if).toBe('github.ref_name == github.event.repository.default_branch');
+            expect(Object.values<any>(doc.jobs)[0].if).toBe(DEFAULT_BRANCH_IF);
             const restore = steps(doc).find(s => String(s.uses).startsWith('actions/cache/restore@'));
             expect(restore.with['restore-keys']).toBe('rigour-learning-');
             expect(steps(doc).some(s => String(s.uses).startsWith('actions/cache/save@'))).toBe(true);
@@ -128,8 +132,10 @@ describe('githubWorkflows', () => {
         };
         expect(run('npm').run).toBe('npm ci --ignore-scripts');
         expect(run('pnpm').run).toBe('corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile');
-        expect(run('yarn').run).toBe('corepack enable && yarn install --frozen-lockfile --ignore-scripts');
-        expect(run('yarn-berry')).toMatchObject({ run: 'corepack enable && yarn install --immutable --mode=skip-build', env: { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1' } });
+        // Classic yarn runs a .yarnrc yarn-path even with --ignore-scripts: the repository's own release is ignored.
+        expect(run('yarn')).toMatchObject({ run: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', env: { YARN_IGNORE_PATH: '1', COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' } });
+        expect(run('yarn-berry')).toMatchObject({ run: 'corepack enable && yarn install --immutable --mode=skip-build', env: { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1', COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' } });
+        expect(run('pnpm').env).toEqual({ COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' });
         expect(run('npm', true).run).toBe('npm ci');
         const optedIn = of(githubWorkflows({ version: '7.1.0', enforce: true, install: 'npm', installScripts: true }), 'review').content;
         expect(optedIn).toMatch(/^# WARNING: .*scripts/m);
@@ -158,6 +164,76 @@ describe('githubWorkflows', () => {
             expect(uses.length).toBeGreaterThan(0);
             for (const line of uses) expect(line).toMatch(/uses: actions\/[a-z/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
         }
+    });
+
+    it('runs every Rigour step with what $GITHUB_ENV could set to change bash, the loader, node, npm or git dropped first', () => {
+        for (const w of [...plain, ...enforcing, ...of3('yarn')]) {
+            const rigourSteps = steps(parse(w)).filter(s => String(s.run ?? '').includes(`"${RIGOUR_DIR}/node"`));
+            expect(rigourSteps.length).toBeGreaterThan(0);
+            for (const s of rigourSteps) {
+                for (const name of PRE_COMMAND_ENV) expect(s.env?.[name], `${w.kind}: ${s.name}: ${name}`).toBe('');
+                expect(String(s.run).split('\n')[0]).toMatch(/^for v in \$\(compgen -e\); do case "\$v" in NODE_\*\|npm_config_\*/);
+            }
+        }
+    });
+
+    it('drops those variables in a real bash, keeping the ones Rigour reads', () => {
+        const install = steps(parse(of(plain, 'review')))[0 + step(parse(of(plain, 'review')), 'Install Rigour')];
+        const drop = String(install.run).split('\n')[0];
+        // Not LD_PRELOAD or DYLD_INSERT_LIBRARIES: they act on bash itself, which is why the step's env empties them.
+        const planted = { NODE_OPTIONS: '--require /tmp/evil.js', NODE_PATH: '/tmp', NODE_EXTRA_CA_CERTS: '/tmp/ca.pem', NODE_TLS_REJECT_UNAUTHORIZED: '0', npm_config_registry: 'https://evil.example.com', NPM_CONFIG_USERCONFIG: '/tmp/npmrc', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: '/tmp/evil', GIT_EXTERNAL_DIFF: '/tmp/evil', LD_LIBRARY_PATH: '/nonexistent', SSL_CERT_FILE: '/tmp/ca.pem' };
+        const kept = { GITHUB_TOKEN: 'token', RIGOUR_API_KEY: 'key', GITHUB_REPOSITORY: 'acme/app', BASE_REF: 'main' };
+        const out = spawnSync('bash', ['--noprofile', '--norc', '-c', `${drop}; env`], { env: { PATH: process.env.PATH, ...planted, ...kept }, encoding: 'utf8' });
+        expect(out.status).toBe(0);
+        const names = out.stdout.split('\n').map(line => line.split('=')[0]);
+        for (const name of Object.keys(planted)) expect(names, name).not.toContain(name);
+        for (const name of Object.keys(kept)) expect(names, name).toContain(name);
+    });
+
+    it('verifies the registry signatures of Rigour and its dependencies before anything runs it, ignoring every .npmrc', () => {
+        for (const w of [...plain, ...enforcing]) {
+            const doc = parse(w);
+            const run = String(steps(doc)[step(doc, 'Install Rigour')].run);
+            expect(run).not.toContain('--global');
+            const audit = run.indexOf(`npm audit signatures --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC}`);
+            expect(audit).toBeGreaterThan(run.indexOf('npm install --prefix'));
+            expect(audit).toBeLessThan(run.indexOf(`${CLI} --version`));
+        }
+    });
+
+    it('runs the nightly sweep on its schedule: a schedule has no payload to name the default branch, and always runs on it', () => {
+        const nightly = parse(of(plain, 'outcomes'));
+        expect(Object.keys(nightly.on)).toEqual(['schedule', 'workflow_dispatch']);
+        // The guard as GitHub evaluates it, for each event: schedule passes without a repository in the payload.
+        const passes = (ctx: { event_name: string; ref_name: string; event: any }) => ctx.event_name === 'schedule' || ctx.ref_name === ctx.event.repository?.default_branch;
+        expect(nightly.jobs.sweep.if).toBe(DEFAULT_BRANCH_IF);
+        expect(passes({ event_name: 'schedule', ref_name: 'main', event: {} })).toBe(true);
+        expect(passes({ event_name: 'workflow_dispatch', ref_name: 'main', event: { repository: { default_branch: 'main' } } })).toBe(true);
+        expect(passes({ event_name: 'workflow_dispatch', ref_name: 'feature', event: { repository: { default_branch: 'main' } } })).toBe(false);
+        expect(passes({ event_name: 'push', ref_name: 'feature', event: { repository: { default_branch: 'main' } } })).toBe(false);
+    });
+
+    it('queues the learn and nightly workflows in one group that never cancels, so neither overwrites the other\'s cache', () => {
+        const groups = (['learn', 'outcomes'] as const).map(kind => parse(of(plain, kind)).concurrency);
+        expect(groups).toEqual([{ group: 'rigour-learning', 'cancel-in-progress': false }, { group: 'rigour-learning', 'cancel-in-progress': false }]);
+    });
+
+    it('caches only learning state in the checkout, never the directory Rigour and node are installed in', () => {
+        for (const w of [...plain, ...enforcing]) {
+            for (const s of steps(parse(w)).filter(s => String(s.uses).startsWith('actions/cache'))) {
+                const paths = String(s.with.path).split('\n').map(p => p.trim()).filter(Boolean);
+                expect(paths.length).toBeGreaterThan(0);
+                for (const p of paths) expect(p).toMatch(/^\.rigour\/[\w-]+\.json$/);
+            }
+        }
+    });
+
+    it('documents state caching in a directory of its own, never the one Rigour and node are installed in (docs/CI.md)', () => {
+        const doc = fs.readFileSync(new URL('../../../../docs/CI.md', import.meta.url), 'utf8');
+        const cached = [...doc.matchAll(/^\s+path: (.+)$/gm)].map(m => m[1].trim());
+        expect(cached.length).toBeGreaterThan(0);
+        for (const p of cached) expect(p).not.toMatch(/^\$\{\{ runner\.temp \}\}\/rigour(\/|$)/);
+        expect(doc).not.toMatch(/\$RUNNER_TEMP\/rigour\//);
     });
 
     it('passes actionlint when it is installed', () => {

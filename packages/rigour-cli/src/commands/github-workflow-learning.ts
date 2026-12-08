@@ -2,9 +2,10 @@
  * The two learning workflows `rigour setup --github` writes (github-workflows.ts): learning when a pull request
  * merges, and the nightly outcomes sweep. Both run only on the default branch: learning on the push a merge makes
  * (never a `pull_request` event, whose cache scope the pull request's own runs can write), so the cache they share is
- * one only the default branch writes, and the team database sync never runs in a pull request's context.
+ * one only the default branch writes, and the team database sync never runs in a pull request's context. They share
+ * one concurrency group that never cancels: two runs restoring and saving the same cache at once would lose one's work.
  */
-import { DEFAULT_BRANCH_ONLY, RIGOUR_CLI, installRigour, restoreLearning, saveLearning, setupSteps, teamSyncStep } from './github-workflow-steps.js';
+import { DEFAULT_BRANCH_ONLY, RIGOUR_CLI, installRigour, restoreLearning, rigourStep, saveLearning, setupSteps, teamSyncStep } from './github-workflow-steps.js';
 
 type Header = (about: string[]) => string[];
 
@@ -15,6 +16,13 @@ function learnEnv(version: string): string[] {
         '      GH_TOKEN: ${{ github.token }} # read pull requests, their reviews and check runs',
     ];
 }
+
+/** One queue for both workflows: each restores the cache the last one saved. */
+const CONCURRENCY = [
+    'concurrency:',
+    '  group: rigour-learning',
+    '  cancel-in-progress: false',
+];
 
 const PERMISSIONS = [
     'permissions:',
@@ -41,9 +49,7 @@ export function learnWorkflow(version: string, header: Header, defaultBranch?: s
         '',
         ...PERMISSIONS,
         '',
-        'concurrency:',
-        '  group: rigour-learn-${{ github.sha }}',
-        '  cancel-in-progress: false',
+        ...CONCURRENCY,
         '',
         'jobs:',
         '  learn:',
@@ -55,17 +61,17 @@ export function learnWorkflow(version: string, header: Header, defaultBranch?: s
         ...setupSteps(),
         ...installRigour(),
         ...restoreLearning(),
-        '      - name: Learn from the pull requests this push merged',
-        '        run: |',
-        '          prs=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq \'.[] | select(.merged_at != null) | .number\')',
-        '          if [ -z "$prs" ]; then',
-        '            echo "::notice::No merged pull request brought ${GITHUB_SHA} to this branch: nothing to learn."',
-        '            exit 0',
-        '          fi',
-        '          for pr in $prs; do',
-        `            ${RIGOUR_CLI} learn-reviews --pr "$pr"`,
-        `            ${RIGOUR_CLI} outcomes --pr "$pr" --outcomes`,
-        '          done',
+        ...rigourStep('Learn from the pull requests this push merged', [], [
+            '          prs=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq \'.[] | select(.merged_at != null) | .number\')',
+            '          if [ -z "$prs" ]; then',
+            '            echo "::notice::No merged pull request brought ${GITHUB_SHA} to this branch: nothing to learn."',
+            '            exit 0',
+            '          fi',
+            '          for pr in $prs; do',
+            `            ${RIGOUR_CLI} learn-reviews --pr "$pr"`,
+            `            ${RIGOUR_CLI} outcomes --pr "$pr" --outcomes`,
+            '          done',
+        ]),
         ...teamSyncStep(),
         ...saveLearning(),
         '',
@@ -86,9 +92,7 @@ export function outcomesWorkflow(version: string, header: Header): string {
         '',
         ...PERMISSIONS,
         '',
-        'concurrency:',
-        '  group: rigour-outcomes',
-        '  cancel-in-progress: false',
+        ...CONCURRENCY,
         '',
         'jobs:',
         '  sweep:',
@@ -100,10 +104,10 @@ export function outcomesWorkflow(version: string, header: Header): string {
         ...setupSteps(),
         ...installRigour(),
         ...restoreLearning(),
-        '      - name: Sweep outcomes and reviews',
-        '        run: |',
-        `          ${RIGOUR_CLI} learn-reviews --limit 50`,
-        `          ${RIGOUR_CLI} outcomes --last 50 --outcomes`,
+        ...rigourStep('Sweep outcomes and reviews', [], [
+            `          ${RIGOUR_CLI} learn-reviews --limit 50`,
+            `          ${RIGOUR_CLI} outcomes --last 50 --outcomes`,
+        ]),
         ...teamSyncStep(),
         ...saveLearning(),
         '',

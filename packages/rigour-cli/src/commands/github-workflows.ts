@@ -6,12 +6,13 @@
  * Each workflow: the CLI pinned to one exact version, installed before anything the pull request controls runs and
  * called by absolute path (github-workflow-steps.ts), the fewest permissions it needs, a concurrency group, and fork
  * safety: a plain `pull_request` trigger (never `pull_request_target`), so a fork's pull request gets no secrets and a
- * read-only token. The project's dependencies install with their lifecycle scripts off: a pull request's postinstall
- * would otherwise run in the job that judges it, before the review and with its token. A project that needs them
- * opts in (`installScripts`), and the generated file says what that costs.
+ * read-only token. The project's dependencies install with their lifecycle scripts off and the package manager's
+ * own release fixed (yarn's yarnPath ignored, corepack's custom URLs refused): a pull request's postinstall or its
+ * own `yarn` would otherwise run in the job that judges it, before the review and with its token. A project that
+ * needs scripts opts in (`installScripts`), and the generated file says what that costs.
  */
 import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
-import { RIGOUR_CLI, RIGOUR_NODE, installRigour, setupSteps } from './github-workflow-steps.js';
+import { RIGOUR_CLI, RIGOUR_NODE, installRigour, rigourStep, setupSteps } from './github-workflow-steps.js';
 
 export type WorkflowKind = 'review' | 'learn' | 'outcomes';
 /** The project's package manager, as its lockfile says (`yarn-berry`: a yarn.lock with `__metadata`). */
@@ -46,13 +47,17 @@ export const WORKFLOW_MARKER = (kind: WorkflowKind) => `# rigour:workflow ${kind
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
+/** Corepack fetches the package manager package.json names: never from a URL the pull request wrote. */
+const COREPACK = { COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' };
+
 /** Each package manager's frozen install, with its scripts off (`safe`) and on; `env` turns off what flags cannot. */
 const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Record<string, string> }> = {
     npm: { safe: 'npm ci --ignore-scripts', scripts: 'npm ci' },
-    pnpm: { safe: 'corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile', scripts: 'corepack enable && pnpm install --frozen-lockfile' },
-    yarn: { safe: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', scripts: 'corepack enable && yarn install --frozen-lockfile' },
+    pnpm: { safe: 'corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile', scripts: 'corepack enable && pnpm install --frozen-lockfile', env: COREPACK },
+    // Classic: never the repository's own yarn release (.yarnrc yarn-path), which would run even with --ignore-scripts.
+    yarn: { safe: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', scripts: 'corepack enable && yarn install --frozen-lockfile', env: { ...COREPACK, YARN_IGNORE_PATH: '1' } },
     // Berry: no build scripts, and never the repository's own yarn release (yarnPath). Plugins in .yarnrc.yml still load.
-    'yarn-berry': { safe: 'corepack enable && yarn install --immutable --mode=skip-build', scripts: 'corepack enable && yarn install --immutable', env: { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1' } },
+    'yarn-berry': { safe: 'corepack enable && yarn install --immutable --mode=skip-build', scripts: 'corepack enable && yarn install --immutable', env: { ...COREPACK, YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1' } },
 };
 
 export function githubWorkflows(options: WorkflowOptions): GeneratedWorkflow[] {
@@ -136,12 +141,10 @@ function projectInstall(manager: PackageManager, scripts: boolean): string[] {
 }
 
 function reviewStep(enforce: boolean): string[] {
-    return [
-        '      - name: Review the change',
-        '        env:',
+    return rigourStep('Review the change', [
         '          RIGOUR_API_KEY: ${{ secrets.RIGOUR_API_KEY }}',
         '          BASE_REF: ${{ github.base_ref }}',
-        '        run: |',
+    ], [
         `          args=(review --base "origin/\${BASE_REF}" --json${enforce ? ' --independent' : ''})`,
         '          if [ -n "$RIGOUR_API_KEY" ]; then',
         '            args+=(--deep --provider "$RIGOUR_PROVIDER")',
@@ -151,26 +154,20 @@ function reviewStep(enforce: boolean): string[] {
         `          ${RIGOUR_CLI} "\${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?`,
         '          echo "rigour review exited $code"',
         `          ${RIGOUR_NODE} -e 'const r = require(process.argv[1]); if (!r.status) { console.error(JSON.stringify(r)); process.exit(1); } console.log("Verdict: " + r.status);' "$RUNNER_TEMP/rigour-review.json"`,
-    ];
+    ]);
 }
 
 function postStep(o: WorkflowOptions): string[] {
     const as = o.checkRun ? ` --as check-run${o.enforce ? ' --blocking' : ''}` : '';
-    return [
-        '      - name: Post the review',
-        '        env:',
-        '          GITHUB_TOKEN: ${{ github.token }}',
-        '        run: |',
+    return rigourStep('Post the review', ['          GITHUB_TOKEN: ${{ github.token }}'], [
         `          ${RIGOUR_CLI} review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2${as}`,
-    ];
+    ]);
 }
 
 function enforceStep(): string[] {
-    return [
-        '      - name: Enforce the verdict # after posting, so the pull request shows why',
-        '        run: |',
+    return rigourStep('Enforce the verdict # after posting, so the pull request shows why', [], [
         `          status=$(${RIGOUR_NODE} -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$RUNNER_TEMP/rigour-review.json")`,
         '          echo "Rigour review: $status"',
         '          [ "$status" = "PASS" ]',
-    ];
+    ]);
 }

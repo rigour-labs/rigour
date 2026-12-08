@@ -3,10 +3,15 @@
  * team database sync and the learning cache.
  *
  * Rigour is installed before anything the pull request controls runs, into the runner's temp directory (outside the
- * checkout, so the project's own .npmrc never applies), with a copy of the node binary it was installed with. Every
- * later step runs that node on that install by absolute path: a binary a pull request puts first on PATH replaces
- * neither. The paths are `${{ runner.temp }}` expressions the runner fills in, never environment variables a step
- * could rewrite through $GITHUB_ENV.
+ * checkout), from the public registry with every npm config file ignored, its registry signatures verified, with a
+ * copy of the node binary it was installed with. Every later step runs that node on that install by absolute path: a
+ * binary a pull request puts first on PATH replaces neither. The paths are `${{ runner.temp }}` expressions the runner
+ * fills in, never environment variables a step could rewrite through $GITHUB_ENV.
+ *
+ * Every step that runs Rigour also drops what an earlier step may have written to $GITHUB_ENV to change how bash,
+ * the loader, node, npm or git behave (rigourStep). That narrows one channel; it is not a boundary. Code an earlier
+ * step ran could change the install itself, so the guarantee rests on nothing the pull request controls running
+ * before Rigour: the project installs with its scripts off and its package manager's own release ignored.
  *
  * Every third-party action is pinned to a full commit SHA, its release named beside it.
  */
@@ -15,16 +20,46 @@ const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 const SETUP_NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0';
 const CACHE_RESTORE = 'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0';
 const CACHE_SAVE = 'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0';
-const CACHE_PATHS = ['.rigour/review-lessons.json', '.rigour/outcomes.json'];
+/** The learning state: files in the checkout's .rigour/, never the install directory (a restored install could be anyone's). */
+export const CACHE_PATHS = ['.rigour/review-lessons.json', '.rigour/outcomes.json'];
 
-const RIGOUR_DIR = '${{ runner.temp }}/rigour';
+export const RIGOUR_DIR = '${{ runner.temp }}/rigour';
 /** The node Rigour was installed with, copied beside it before the project's dependencies install. */
 export const RIGOUR_NODE = `"${RIGOUR_DIR}/node"`;
 /** The pinned CLI, run by that node: what every step calls instead of `rigour`. */
-export const RIGOUR_CLI = `${RIGOUR_NODE} "${RIGOUR_DIR}/lib/node_modules/@rigour-labs/cli/dist/bin.js"`;
+export const RIGOUR_CLI = `${RIGOUR_NODE} "${RIGOUR_DIR}/node_modules/@rigour-labs/cli/dist/bin.js"`;
+/** npm flags that keep every .npmrc and npm_config_registry out of Rigour's own install. */
+export const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org';
 
-/** Only the default branch: its cache scope is one no pull request's run can write. */
-export const DEFAULT_BRANCH_ONLY = 'github.ref_name == github.event.repository.default_branch';
+/**
+ * Variables that act before a step's first command (bash sources BASH_ENV; the loader reads LD_* and DYLD_*), set
+ * empty in the step's own `env:`, which the runner applies over $GITHUB_ENV. NODE_OPTIONS is the runner's own example.
+ */
+const BEFORE_FIRST_COMMAND = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'NODE_OPTIONS'];
+/**
+ * Then, with bash builtins only, every variable of the families that change what node, npm, git or TLS run or trust:
+ * NODE_* (NODE_OPTIONS, NODE_PATH; NODE_EXTRA_CA_CERTS and NODE_TLS_REJECT_UNAUTHORIZED would let a proxy read the API
+ * key and token and answer for the model and GitHub; the generated workflows run on GitHub's runners, which need
+ * neither), npm_config_*, GIT_* (GIT_CONFIG_* can name a program git runs), LD_*, DYLD_* and SSL_CERT_*.
+ */
+export const DROP_RUNTIME_ENV = 'for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done';
+
+/** Only the default branch: its cache scope is one no pull request's run can write. A schedule runs on it and has no payload. */
+export const DEFAULT_BRANCH_ONLY = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
+
+/** A step that runs Rigour: its own env, then the variables above emptied and dropped before the first command of `run`. */
+export function rigourStep(name: string, env: string[], run: string[], extra: string[] = []): string[] {
+    return [
+        `      - name: ${name}`,
+        ...extra,
+        '        env:',
+        ...env,
+        ...BEFORE_FIRST_COMMAND.map(v => `          ${v}: ''`),
+        '        run: |',
+        `          ${DROP_RUNTIME_ENV}`,
+        ...run,
+    ];
+}
 
 /** Checkout and Node. */
 export function setupSteps(): string[] {
@@ -40,34 +75,31 @@ export function setupSteps(): string[] {
 }
 
 export function installRigour(): string[] {
-    return [
-        '      - name: Install Rigour # first, outside the checkout: nothing the pull request installs can replace it',
-        '        working-directory: ${{ runner.temp }}',
-        '        run: |',
-        `          npm install --global --prefix "${RIGOUR_DIR}" "@rigour-labs/cli@\${RIGOUR_VERSION}"`,
+    return rigourStep('Install Rigour # first, outside the checkout: nothing the pull request installs can replace it', [], [
+        `          mkdir -p "${RIGOUR_DIR}"`,
+        `          npm install --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} --no-fund --no-audit "@rigour-labs/cli@\${RIGOUR_VERSION}"`,
+        `          npm audit signatures --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} # fails on a package whose registry signature does not verify`,
         `          cp "$(command -v node)" "${RIGOUR_DIR}/node"`,
         `          ${RIGOUR_CLI} --version`,
-    ];
+    ], ['        working-directory: ${{ runner.temp }}']);
 }
 
 /** The team database, as the bot's own `member` login: skipped, saying so, when it is not configured. */
 export function teamSyncStep(): string[] {
-    return [
-        '      - name: Sync with the team database',
-        '        env:',
+    return rigourStep('Sync with the team database', [
         '          RIGOUR_TEAM_DATABASE_URL: ${{ secrets.RIGOUR_TEAM_DATABASE_URL }}',
         '          RIGOUR_TEAM_DATABASE_URL_COMMAND: ${{ vars.RIGOUR_TEAM_DATABASE_URL_COMMAND }}',
         '          RIGOUR_ORGANIZATION_ID: ${{ vars.RIGOUR_ORGANIZATION_ID }}',
         '          RIGOUR_TEAM_ID: ${{ vars.RIGOUR_TEAM_ID }}',
         '          RIGOUR_ACTOR_ID: ${{ vars.RIGOUR_ACTOR_ID }}',
         '          RIGOUR_TEAM_REPOSITORIES: ${{ vars.RIGOUR_TEAM_REPOSITORIES }}',
-        '        run: |',
+    ], [
         '          if [ -z "$RIGOUR_TEAM_DATABASE_URL$RIGOUR_TEAM_DATABASE_URL_COMMAND" ]; then',
         '            echo "::notice::No team database configured (docs/CI.md, Set up with rigour setup --github): nothing synced."',
         '            exit 0',
         '          fi',
         `          ${RIGOUR_CLI} team sync`,
-    ];
+    ]);
 }
 
 function cachePaths(): string[] {

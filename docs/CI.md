@@ -163,16 +163,30 @@ tree alone: it commits in a temporary git worktree, pushes `rigour/github-workfl
 step is chosen from the default branch's lockfile, not your working tree's.
 
 **What judges the pull request is installed before the pull request can run anything.** Each workflow installs the
-pinned CLI first, into the runner's temp directory (outside the checkout, so the project's `.npmrc` never applies), with
-a copy of the `node` it was installed with, and every later step runs that `node` on that install by absolute path. A
-binary a pull request puts first on `PATH` replaces neither. `RIGOUR_API_KEY` is given to the review step only.
+pinned CLI first, into the runner's temp directory, outside the checkout, from `https://registry.npmjs.org` with every
+`.npmrc` ignored (`--userconfig /dev/null`), then runs `npm audit signatures` on that install, which fails the job if a
+package's registry signature does not verify. It keeps a copy of the `node` it was installed with, and every later
+step runs that `node` on that install by absolute path. A binary a pull request puts first on `PATH` replaces neither.
+`RIGOUR_API_KEY` is given to the review step only.
+
+Every step that runs Rigour also sets `BASH_ENV`, `ENV`, `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`,
+`DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH` and `NODE_OPTIONS` empty in its own `env:` (the runner applies a step's
+`env:` over `$GITHUB_ENV`), and its first line unsets, with bash builtins, every `NODE_*`, `npm_config_*`, `GIT_*`,
+`LD_*`, `DYLD_*` and `SSL_CERT_*` variable. An earlier step could otherwise have written one of them to `$GITHUB_ENV`
+to load its own code into node or bash, point git at a program, or trust its own certificate (`NODE_EXTRA_CA_CERTS`)
+and read the key and token through a proxy. A self-hosted runner behind a TLS-inspecting proxy that needs its own
+certificate authority must edit that line. This narrows one channel and is not a boundary: code that already ran in
+the job could change the install itself. That is why nothing the pull request controls runs before Rigour.
 
 A TypeScript project with a lockfile gets its install step after that, **with its scripts off**: `npm ci
 --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, `yarn install --frozen-lockfile
---ignore-scripts` (Yarn 1), or `yarn install --immutable --mode=skip-build` with `YARN_ENABLE_SCRIPTS=false` and
-`YARN_IGNORE_PATH=1` (Yarn 2 and later). A pull request's `postinstall` would otherwise run in the job that judges it,
-before the review: it could put a fake `rigour` on the path that prints PASS, and on a pull request from the same
-repository it would run with the job's token. Yarn 2 and later still load the plugins `.yarnrc.yml` lists, which are
+--ignore-scripts` with `YARN_IGNORE_PATH=1` (Yarn 1), or `yarn install --immutable --mode=skip-build` with
+`YARN_ENABLE_SCRIPTS=false` and `YARN_IGNORE_PATH=1` (Yarn 2 and later). `YARN_IGNORE_PATH=1` makes Yarn ignore the
+release the repository names (`yarn-path` in `.yarnrc`, `yarnPath` in `.yarnrc.yml`), which is the repository's own
+code and would run even with scripts off. Corepack runs with `COREPACK_ENABLE_UNSAFE_CUSTOM_URLS=0`, so a
+`packageManager` field pointing at a URL is refused. A pull request's `postinstall` would otherwise run in the job that
+judges it, before the review: it could put a fake `rigour` on the path that prints PASS, and on a pull request from the
+same repository it would run with the job's token. Yarn 2 and later still load the plugins `.yarnrc.yml` lists, which are
 the repository's code: protect `.yarnrc.yml` and `.yarn/` with `CODEOWNERS` like the workflows.
 
 > **Warning: `--install-scripts`.** A project whose typed checks need what an install script generates (a Prisma
@@ -186,14 +200,15 @@ the repository's code: protect `.yarnrc.yml` and `.yarn/` with `CODEOWNERS` like
 | `rigour-learn.yml` | each push to the default branch | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
 | `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
-Each has a concurrency group (a new push cancels the old review; learning runs are never cancelled half-way) and a
-timeout. None uses `pull_request_target`, and none checks out a fork's code with secrets: a fork's pull request gets
+Each has a concurrency group and a timeout: a new push cancels the old review, and the learn and nightly workflows
+queue in one group, `rigour-learning`, that never cancels, so neither saves over the cache the other is using. None uses `pull_request_target`, and none checks out a fork's code with secrets: a fork's pull request gets
 no secrets and a read-only token, so its review runs the deterministic checks. Protect `.github/workflows/` with a
 `CODEOWNERS` entry ([why](#require-it-on-the-branch)). Every action is pinned to a full commit SHA, with its release in
 a comment beside it.
 
-Learning runs only on the default branch, on the push a merge makes, never on a `pull_request` event: a pull request's
-cache scope is one its own workflow runs can write, and a `pull_request` run restores from it first. On the default
+Learning runs only on the default branch, on the push a merge makes or the nightly schedule (which GitHub always runs
+on the default branch), never on a `pull_request` event: a pull request's cache scope is one its own workflow runs can
+write, and a `pull_request` run restores from it first. A run started by hand on another branch is skipped. On the default
 branch the learn and nightly workflows share a cache only default-branch runs write, and the team database sync never
 runs in a pull request's context.
 
@@ -261,10 +276,24 @@ jobs:
 
       # First, before anything the pull request controls runs, outside the checkout; later steps run this node
       # on this install by absolute path, so nothing the pull request installs can replace either.
+      # Every step that runs Rigour empties these, and its first line drops NODE_*, npm_config_*, GIT_*, LD_*,
+      # DYLD_* and SSL_CERT_* variables an earlier step could have written to $GITHUB_ENV (see above).
       - name: Install Rigour
         working-directory: ${{ runner.temp }}
+        env:
+          BASH_ENV: ''
+          ENV: ''
+          LD_PRELOAD: ''
+          LD_AUDIT: ''
+          LD_LIBRARY_PATH: ''
+          DYLD_INSERT_LIBRARIES: ''
+          DYLD_LIBRARY_PATH: ''
+          NODE_OPTIONS: ''
         run: |
-          npm install --global --prefix "${{ runner.temp }}/rigour" "@rigour-labs/cli@${RIGOUR_VERSION}"
+          for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+          mkdir -p "${{ runner.temp }}/rigour"
+          npm install --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --no-fund --no-audit "@rigour-labs/cli@${RIGOUR_VERSION}"
+          npm audit signatures --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org
           cp "$(command -v node)" "${{ runner.temp }}/rigour/node"
 
       # TypeScript projects: install dependencies so the typed checks can load tsconfig.json, with their scripts
@@ -275,9 +304,18 @@ jobs:
 
       - name: Review the change
         env:
+          BASH_ENV: ''
+          ENV: ''
+          LD_PRELOAD: ''
+          LD_AUDIT: ''
+          LD_LIBRARY_PATH: ''
+          DYLD_INSERT_LIBRARIES: ''
+          DYLD_LIBRARY_PATH: ''
+          NODE_OPTIONS: ''
           RIGOUR_API_KEY: ${{ secrets.RIGOUR_API_KEY }}
           BASE_REF: ${{ github.base_ref }}
         run: |
+          for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
           args=(review --base "origin/${BASE_REF}" --json)
           if [ -n "$RIGOUR_API_KEY" ]; then
             args+=(--deep --provider "$RIGOUR_PROVIDER")
@@ -285,7 +323,7 @@ jobs:
             [ -n "$RIGOUR_API_BASE_URL" ] && args+=(--api-base-url "$RIGOUR_API_BASE_URL")
           fi
           code=0
-          "${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/lib/node_modules/@rigour-labs/cli/dist/bin.js" "${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?
+          "${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js" "${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?
           echo "rigour review exited $code"
           # Print the verdict and why a review did not finish. A report without a status is a run
           # that did not start (bad rigour.yml, a git error): print it and stop.
@@ -299,9 +337,18 @@ jobs:
 
       - name: Post the review
         env:
+          BASH_ENV: ''
+          ENV: ''
+          LD_PRELOAD: ''
+          LD_AUDIT: ''
+          LD_LIBRARY_PATH: ''
+          DYLD_INSERT_LIBRARIES: ''
+          DYLD_LIBRARY_PATH: ''
+          NODE_OPTIONS: ''
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          "${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/lib/node_modules/@rigour-labs/cli/dist/bin.js" review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2
+          for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+          "${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js" review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2
 ```
 
 Notes on the workflow:
@@ -332,8 +379,9 @@ the reviewer's verdict (kept in the clone's git directory) go with the clone, so
 Save them at the end of a run and read them back at the start of the next:
 
 ```bash
-rigour review-export --bundle "$RUNNER_TEMP/rigour/review-state.json"   # end of a run
-rigour review-import --if-present "$RUNNER_TEMP/rigour/review-state.json" # start of the next
+mkdir -p "$RUNNER_TEMP/rigour-state"
+rigour review-export --bundle "$RUNNER_TEMP/rigour-state/review-state.json"   # end of a run
+rigour review-import --if-present "$RUNNER_TEMP/rigour-state/review-state.json" # start of the next
 ```
 
 The file holds the acks (with their notes) and the branch's last verdict with its open items, keyed by branch, head
@@ -349,20 +397,22 @@ written by that pull request's own workflow runs, so a bundle restored there may
 time, never to decide a check: an enforcing run (`--independent`) and every review in CI read neither acks nor a
 stored verdict, imported or not, and readiness shows the model review as "not verified (stored verdict not trusted in
 enforcing run)" (or "in CI"), never as passed. Do not restore it in an enforcing workflow. For a cloud agent's own
-runs, carry it with `actions/cache`, keyed by branch and commit:
+runs, carry it with `actions/cache`, keyed by branch and commit, in a directory of its own: never cache
+`${{ runner.temp }}/rigour`, where the workflows install Rigour and `node`, since a pull request's run could then
+save a changed install for the next run to execute.
 
 ```yaml
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ${{ runner.temp }}/rigour
+          path: ${{ runner.temp }}/rigour-state
           key: rigour-review-state-${{ github.head_ref }}-${{ github.event.pull_request.head.sha }}
           restore-keys: rigour-review-state-${{ github.head_ref }}-
-      - run: rigour review-import --if-present "$RUNNER_TEMP/rigour/review-state.json"
+      - run: rigour review-import --if-present "$RUNNER_TEMP/rigour-state/review-state.json"
       # ... the agent's run ...
-      - run: rigour review-export --bundle "$RUNNER_TEMP/rigour/review-state.json"
+      - run: mkdir -p "$RUNNER_TEMP/rigour-state" && rigour review-export --bundle "$RUNNER_TEMP/rigour-state/review-state.json"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ${{ runner.temp }}/rigour
+          path: ${{ runner.temp }}/rigour-state
           key: rigour-review-state-${{ github.head_ref }}-${{ github.event.pull_request.head.sha }}
 ```
 
@@ -427,7 +477,17 @@ install.
 
 ```yaml
       - name: Enforce the verdict
+        env:
+          BASH_ENV: ''
+          ENV: ''
+          LD_PRELOAD: ''
+          LD_AUDIT: ''
+          LD_LIBRARY_PATH: ''
+          DYLD_INSERT_LIBRARIES: ''
+          DYLD_LIBRARY_PATH: ''
+          NODE_OPTIONS: ''
         run: |
+          for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
           status=$("${{ runner.temp }}/rigour/node" -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$RUNNER_TEMP/rigour-review.json")
           echo "Rigour review: $status"
           [ "$status" = "PASS" ]
