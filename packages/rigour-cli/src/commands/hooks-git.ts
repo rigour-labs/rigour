@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { pinnedHomeEnv } from '@rigour-labs/core/profile';
+import { hookProfileConflict, pinnedHomeEnv } from '@rigour-labs/core/profile';
 import { pushGate } from './hooks-push.js';
 
 const MARK = 'rigour hooks push --git';
@@ -160,6 +160,8 @@ export const APPENDED_COMMENT = '# Rigour push gate (rigour hooks init): the sam
 export async function gitPushGateCommand(stdin: string, cwd: string, gate: typeof pushGate = pushGate): Promise<{ exitCode: 0 | 1; message: string }> {
     const refs = stdin.split('\n').map(line => line.trim().split(/\s+/)).filter(parts => parts.length === 4 && !/^0+$/.test(parts[1]));
     if (refs.length === 0) return { exitCode: 0, message: '' }; // deleting a remote branch: nothing is sent
+    const foreign = hookProfileConflict(cwd); // bin.ts applied this folder's profile: a mismatch is never gated with another's state
+    if (foreign) return { exitCode: 1, message: `Push refused: Rigour's push gate did not run. ${foreign}` };
     const notHead = refsNotAtHead(cwd, refs, gitOutput(cwd, ['rev-parse', 'HEAD']) ?? '');
     if (notHead) return { exitCode: 1, message: notHead };
     const dirty = gitOutput(cwd, ['status', '--porcelain', '--untracked-files=no']);

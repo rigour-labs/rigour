@@ -17,6 +17,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
+import { gateInOwnProfile } from './push-elsewhere.js';
 import {
     appendTaskEvent, branchBase, branchFailures, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     type Config, type Failure, type ReviewerResult,
@@ -37,14 +38,14 @@ export async function hooksPushCommand(stdin: string, fallbackCwd: string): Prom
     // Every shell call: when it started, so the edit check after it finds the files it wrote (shell-writes.ts).
     const started = repositoryOf(payload.cwd ?? fallbackCwd);
     const call = toolCallId(payload);
-    if (started && call) recordToolStart(started, call);
+    if (started && call && !hookProfileConflict(started)) recordToolStart(started, call); // never into another profile's home
     const command = String(payload.tool_input?.command ?? '');
     if (!isPush(command)) return { exitCode: 0, message: '' };
     const repo = repositoryOf(pushTarget(command) ?? payload.cwd ?? fallbackCwd);
     if (!repo) return { exitCode: 0, message: '' };
-    // A push to a repository of another profile is never gated with this profile's state, nor let through ungated.
+    // A push to a repository of another profile is gated under that profile, never with this one's state.
     const conflict = hookProfileConflict(repo);
-    if (conflict) return { exitCode: 2, message: `Rigour's push gate did not run. ${conflict}` };
+    if (conflict) return gateInOwnProfile(repo, payload, conflict);
     return pushGate(repo);
 }
 
@@ -166,7 +167,7 @@ export function repositoryOf(dir: string): string | undefined {
     return result.status === 0 ? result.stdout.trim() : undefined;
 }
 
-function parse(stdin: string): { cwd?: string; tool_use_id?: unknown; session_id?: unknown; tool_input?: { command?: unknown } } {
+function parse(stdin: string): { cwd?: string; tool_use_id?: unknown; session_id?: unknown; tool_input?: { command?: unknown }; [key: string]: unknown } {
     try {
         const parsed = JSON.parse(stdin || '{}');
         return parsed && typeof parsed === 'object' ? parsed : {};
