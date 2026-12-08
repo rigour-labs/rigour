@@ -8,7 +8,9 @@ This checklist is release-blocking for end-user readiness.
 
 1. **A merge to `next`** with a `feat:` or `fix:` commit: semantic-release publishes every package as a release
    candidate (`6.9.0-rc.1`, `rc.2`, ...) under the `next` dist-tag. `npm install @rigour-labs/cli` is unaffected;
-   `npm install @rigour-labs/cli@next` gets the candidate.
+   `npm install @rigour-labs/cli@next` gets the candidate. A candidate gets a git tag (semantic-release computes the
+   next version from the tags) but no GitHub Release: only a stable version from `main` becomes one, so the Releases page
+   has one release per version. The configuration is `release.config.mjs`.
 2. **Release Gates** run on the published candidate (automatic, `scripts/release-gates.mjs`, in throwaway folders with
    their own HOME and npm cache):
    - a clean install of every package from an empty cache, failing on any deprecation warning;
@@ -26,7 +28,9 @@ This checklist is release-blocking for end-user readiness.
    candidate's tarballs (`npm pack @rigour-labs/<package>@next`): a check for anything that must never be published,
    kept out of this repository by design. On main, semantic-release publishes the final version
    under `pending`, the same gates and smoke run on it, and only then does **Promote to latest** move `latest`, publish
-   the Homebrew formula and the MCP Registry entry. **Homebrew Smoke** then installs from the tap on macOS.
+   the Homebrew formula and the MCP Registry entry. The stable version's GitHub Release carries the release notes:
+   features, then fixes and performance improvements; chore, test, ci and docs commits are left out. **Homebrew Smoke**
+   then installs from the tap on macOS.
 4. After a release, merge `main` back into `next` so the next candidate starts from it.
 
 A pull request's title is its release intent, and every commit on its branch must release no more than the title
