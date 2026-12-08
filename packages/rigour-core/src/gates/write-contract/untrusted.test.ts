@@ -86,6 +86,16 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the w
         expect(local.report?.inapplicable).toEqual({ 'write-contract': 'migrations could not be read' });
     }, 30_000);
 
+    it('fails closed the same in CI, with no base to trust: CI never trusts the checkout', async () => {
+        change(() => link('supabase/migrations/zz.sql', unreadable()));
+        process.env.CI = 'true';
+        try {
+            expect((await review(false)).status).toBe('ERROR');
+        } finally {
+            delete process.env.CI;
+        }
+    }, 30_000);
+
     it('fails closed on a migration too large to read; locally it is a note naming the cap', async () => {
         // Outside, too large to read as one string; inside, past the cap.
         change(() => {

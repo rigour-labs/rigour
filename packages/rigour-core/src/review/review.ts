@@ -233,8 +233,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     }
     rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
     const gateErrors = crashedGates(report);
-    // A crashed gate the team made blocking, in an independent review, is a block the change may have caused: never a pass.
-    const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (!!input.trustedRef && blocks(input.config, id)));
+    // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
+    const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));
     return {
         status: deepError || provenCrashed ? 'ERROR' : quiet.speaking.length > 0 ? 'FAIL' : 'PASS',
         ...(testChanges ? { testChanges } : {}),
