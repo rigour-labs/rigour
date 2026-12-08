@@ -115,7 +115,13 @@ function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add):
         for (const [f, via] of frontier) add([f, ...sources.importsOf(f)], hop, via);
         frontier = nextFrontier(frontier, seen, sources);
     }
-    if (frontier.size > 0 && mayWrite([...frontier.keys()], sources)) for (const via of frontier.values()) for (const name of via) reach.beyond.add(name);
+    pastBound(reach, frontier, sources);
+}
+
+/** Importers left past the bound: their carriers lead beyond it when what they reach may write. */
+function pastBound(reach: Reach, frontier: Map<string, Set<string>>, sources: Sources): void {
+    if (frontier.size === 0 || !mayWrite([...frontier.keys()], sources)) return;
+    for (const via of frontier.values()) for (const name of via) reach.beyond.add(name);
 }
 
 /** Files walked past the bound before it is taken as reaching a write (the walk reads text only, never parses). */
