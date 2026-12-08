@@ -99,7 +99,8 @@ type Add = (files: string[], hop: number, via: Set<string>) => void;
 
 /**
  * Importers that name an export, up to the bound, with what they import. Importers still left past the bound may lead
- * to a write through files not read: that is always a write not judged, whether or not one is in sight.
+ * to a write through files not read: a write not judged, unless the import graph shows none of them, nor anything that
+ * imports them or that they import, has a write in it (mayWrite).
  */
 function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add): void {
     const exported = [...reach.carriers.keys()].filter(name => name !== CALLS);
@@ -109,14 +110,33 @@ function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add):
         const via = named(importer, exported);
         if (via.size > 0) frontier.set(importer, via);
     }
-    for (let hop = 1; hop <= MAX_HOPS + 1 && frontier.size > 0; hop++) {
+    for (let hop = 1; hop <= MAX_HOPS && frontier.size > 0; hop++) {
         for (const f of frontier.keys()) seen.add(f);
-        for (const [f, via] of frontier) {
-            if (hop > MAX_HOPS) for (const name of via) reach.beyond.add(name);
-            else add([f, ...sources.importsOf(f)], hop, via);
-        }
+        for (const [f, via] of frontier) add([f, ...sources.importsOf(f)], hop, via);
         frontier = nextFrontier(frontier, seen, sources);
     }
+    if (frontier.size > 0 && mayWrite([...frontier.keys()], sources)) for (const via of frontier.values()) for (const name of via) reach.beyond.add(name);
+}
+
+/** Files walked past the bound before it is taken as reaching a write (the walk reads text only, never parses). */
+const MAX_CLOSURE = 5000;
+
+/**
+ * Whether rows passed on by these importers can reach a write: any of them, their importers (to the end), or what any of
+ * those import, has text a write could be in (the same prefilter the check reads files by, so it over-approximates).
+ * Proving none takes the whole walk; past its bound, or out of time (a limit thrown), it is taken as a write.
+ */
+function mayWrite(start: string[], sources: Sources): boolean {
+    const seen = new Set(start);
+    const queue = [...start];
+    for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+        if (seen.size > MAX_CLOSURE) return true;
+        if ([file, ...sources.importsOf(file)].some(hasWrite)) return true;
+        for (const importer of sources.importersOf(file)) {
+            if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
+        }
+    }
+    return false;
 }
 
 /** The importers of the frontier not yet seen, each led to by the carriers that led to the file it imports. */

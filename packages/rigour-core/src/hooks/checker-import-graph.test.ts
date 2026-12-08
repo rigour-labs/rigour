@@ -252,6 +252,22 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         expect((await hook('src/build.ts', budget)).info).toEqual([said]);
     });
 
+    /** `chain(hops)` with the write at its end replaced by `tail` (no write, or text the prefilter takes for one). */
+    const quiet = (hops: number, tail: string) => ({ ...chain(hops), 'src/sync.ts': `import { step${hops - 1} } from './m${hops - 1}';\nexport const sync = () => step${hops - 1}({ id: 'a' });\n${tail}` });
+    it.each([4, 5])('says nothing past the hop bound when nothing beyond can write (a chain of %i)', async hops => {
+        commit(quiet(hops, ''));
+        write('src/build.ts', OPTIONAL);
+        const result = await hook('src/build.ts');
+        expect(result.info).toBeUndefined();
+        expect(result.notes).toBeUndefined();
+    });
+
+    it('still counts past the bound when text beyond looks like a write it would not judge (over-approximating is fine)', async () => {
+        commit(quiet(4, "export const sql = 'INSERT INTO audit_log VALUES (1)';\n"));
+        write('src/build.ts', OPTIONAL);
+        expect((await hook('src/build.ts')).info).toEqual([BEYOND]);
+    });
+
     it('says why at once when a failed read is remembered', async () => {
         commit(CHAIN);
         shimGrep('sleep 3');
