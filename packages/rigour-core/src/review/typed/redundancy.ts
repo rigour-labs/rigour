@@ -20,7 +20,9 @@
  * Scoped to lines the change touched and members it declared, or whose every host it wrote; a
  * pre-existing member with one touched writer is the team's backlog, not this change's.
  */
+import fs from 'fs';
 import micromatch from 'micromatch';
+import path from 'path';
 import type * as TS from 'typescript';
 import type { Config, Failure } from '../../types/index.js';
 import { emitsDeclarations } from '../package-layout.js';
@@ -37,6 +39,11 @@ export interface Redundancy {
     error?: string;
     /** Building the program needs the project's own code, which this run may not execute: not run, a gate error like `error` (review.ts). */
     notRun?: string;
+    /**
+     * The project's dependencies are not installed and this run may not install or load them (an independent or CI
+     * review): the program would type every imported package as `any`, so the checks are not judged, and said (SKIP).
+     */
+    notJudged?: string;
 }
 
 export const TYPED_CHECKS = 'typed-checks-unavailable';
@@ -49,6 +56,9 @@ export function typedChecksReason(result: { typedError?: string; typedNotRun?: s
 /** The typed checks on a change: nothing when it touches no TypeScript or the project has no tsconfig. */
 export function typedChecks(cwd: string, changedLines: Record<string, Set<number>>, config: Config, options: LoadOptions): Redundancy {
     if (!config.gates.redundancy?.enabled || !Object.keys(changedLines).some(file => /\.[cm]?ts$/.test(file) && !isTestFile(file))) return { failures: [], hints: [] };
+    if (!fs.existsSync(path.join(cwd, 'tsconfig.json'))) return { failures: [], hints: [] };
+    const notInstalled = options.projectCode ? undefined : dependenciesNotInstalled(cwd);
+    if (notInstalled) return { failures: [], hints: [], notJudged: notInstalled };
     const loaded = loadProgram(cwd, options);
     if ('skip' in loaded) return { failures: [], hints: [] };
     if ('notRun' in loaded) return { failures: [], hints: [], notRun: loaded.notRun };
@@ -58,6 +68,17 @@ export function typedChecks(cwd: string, changedLines: Record<string, Set<number
     if (!ignored.length) return result;
     const note = `The typed checks left out compiler option${ignored.length === 1 ? '' : 's'} ${ignored.join(', ')}: Rigour's bundled TypeScript ${loaded.program.ts.version} does not know ${ignored.length === 1 ? 'it' : 'them'}, and an independent or CI review never loads the project's own compiler.`;
     return { ...result, hints: [note, ...result.hints] };
+}
+
+/** Why the typed checks cannot be judged here: package.json declares dependencies and none are installed. */
+function dependenciesNotInstalled(cwd: string): string | undefined {
+    if (fs.existsSync(path.join(cwd, 'node_modules'))) return undefined;
+    let pkg: any;
+    try { pkg = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')); } catch { return undefined; }
+    const declared = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].some(field => Object.keys(pkg?.[field] ?? {}).length > 0);
+    return declared
+        ? "the project's dependencies are not installed (an enforcing review installs nothing from the pull request), so every imported package would read as any: not judged"
+        : undefined;
 }
 
 const RANGE = new Set(['gt', 'gte', 'lt', 'lte', 'eq', 'in', 'like', 'ilike']);

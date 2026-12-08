@@ -30,6 +30,8 @@ import { checkJSImports, collectJSImportSpecs, type JsImportContext } from './js
 import { NuxtRoots, SvelteKitRoots } from './framework-modules.js';
 import { checkPyImports } from './python-resolver.js';
 import { discoverWorkspacePackages, loadPackageJson } from './manifest-discovery.js';
+import { lockedPackages } from './lockfile-packages.js';
+import { unreadPackageExtends } from './tsconfig-paths.js';
 
 export interface HallucinatedImport {
     file: string;
@@ -39,6 +41,8 @@ export interface HallucinatedImport {
     reason: string;
     /** The resolver could not read what the file may import (no manifest found): a note, never a block. */
     uncertain?: boolean;
+    /** Why it could not, when not a missing manifest. */
+    uncertainWhy?: string;
 }
 
 export interface HallucinatedImportsConfig {
@@ -108,8 +112,10 @@ export class HallucinatedImportsGate extends Gate {
         const tsPathCacheByDir = new Map<string, any>();
 
         const hasNodeModules = await fs.pathExists(path.join(context.cwd, 'node_modules'));
+        const unread = hasNodeModules ? undefined : await unreadPackageExtends(context.cwd);
         const jsContext: JsImportContext = {
             cwd: context.cwd, projectFiles, rootDeps, depCacheByDir, hasNodeModules, hallucinated, tsPathCacheByDir,
+            ...(hasNodeModules ? {} : { lockedPackages: lockedPackages(context.cwd), ...(unread ? { unreadExtends: unread } : {}) }),
             kitRoots: new SvelteKitRoots(context.cwd),
             nuxtRoots: new NuxtRoots(context.cwd),
             shouldIgnore: (importPath) => this.shouldIgnore(importPath),
@@ -164,11 +170,12 @@ export class HallucinatedImportsGate extends Gate {
             const file = imports[0].file;
             const details = imports.map(i => `  L${i.line}: import '${i.importPath}' — ${i.reason}`).join('\n');
             if (imports[0].uncertain) {
+                const why = imports[0].uncertainWhy;
                 failures.push({
                     ...this.createFailure(
-                        `Imports that could not be checked in ${file} (no manifest found for it):\n${details}`,
+                        `Imports that could not be checked in ${file} (${why ?? 'no manifest found for it'}):\n${details}`,
                         [file],
-                        'Rigour found no manifest (Cargo.toml) for this file, so it cannot tell whether these are declared. Check them, or add the manifest.',
+                        why ? 'Rigour could not tell whether these resolve. Check them.' : 'Rigour found no manifest (Cargo.toml) for this file, so it cannot tell whether these are declared. Check them, or add the manifest.',
                         'Hallucinated Imports',
                         imports[0].line,
                         undefined,

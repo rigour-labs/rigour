@@ -75,6 +75,28 @@ async function readChain(configPath: string, visited: Set<string>): Promise<Effe
     return effective;
 }
 
+/**
+ * A package the root tsconfig chain extends that is not here (node_modules absent): its options, path aliases among
+ * them, could not be read. Undefined when every package it extends was found, or it extends none.
+ */
+export async function unreadPackageExtends(cwd: string): Promise<string | undefined> {
+    const seen = new Set<string>();
+    const walk = async (configPath: string): Promise<string | undefined> => {
+        const resolved = path.resolve(configPath);
+        if (seen.has(resolved)) return undefined;
+        seen.add(resolved);
+        const parsed = await readLooseJson(resolved);
+        for (const extendsPath of extendsList(parsed?.extends)) {
+            const target = await resolveExtends(resolved, extendsPath);
+            const missing = target ? await walk(target) : extendsPath.startsWith('.') || path.isAbsolute(extendsPath) ? undefined : extendsPath;
+            if (missing) return missing;
+        }
+        return undefined;
+    };
+    const root = path.join(cwd, 'tsconfig.json');
+    return await fs.pathExists(root) ? walk(root) : undefined;
+}
+
 function extendsList(value: unknown): string[] {
     if (typeof value === 'string') return [value];
     return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];

@@ -67,7 +67,7 @@ function checkRows({ review }: ReadinessInput): CoverageRow[] {
             return { ...row, state: status === 'NOTE' ? 'noted' : 'not verified', detail: 'incomplete test comparison' };
         }
         if (status === 'PASS') return { ...row, state: 'verified' };
-        if (status === 'SKIP') return { ...row, state: 'not verified', detail: 'not run' };
+        if (status === 'SKIP') return { ...row, state: 'not verified', detail: check === 'redundancy' && review.typedNotJudged ? review.typedNotJudged : 'not run' };
         // A check whose findings are notes until the team opts in to blocking (the write contract): never failed.
         if (status === 'NOTE') return { ...row, state: 'noted', detail: 'notes, not blocking' };
         if (status !== 'FAIL') return { ...row, state: 'not verified', detail: 'could not run' };

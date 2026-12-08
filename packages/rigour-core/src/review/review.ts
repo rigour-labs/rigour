@@ -107,6 +107,8 @@ export interface ReviewResult {
     typedError?: string;
     /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute (`gateErrors` then names `typed-checks-unavailable`). */
     typedNotRun?: string;
+    /** Why the typed checks were not judged (SKIP): the dependencies are not installed and this run may not install them. */
+    typedNotJudged?: string;
     /** Why --diff-tests did not run: this run may not run the change's code (CI, an independent review). */
     diffTestsRefused?: string;
     /** The goal the description declared, when the goal check ran on one with something to check. */
@@ -186,6 +188,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
     // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
     if (typed.error || typed.notRun) report.summary[TYPED_CHECKS] = 'ERROR';
+    // Not judged for want of the dependencies an enforcing review never installs: shown as not verified, never a pass.
+    else if (typed.notJudged) report.summary.redundancy = 'SKIP';
     else if (input.typed) reviewCheck('redundancy', 'redundancy', typed.failures);
     const split = splitByChangedLines(report.failures, changedLines, deep ? changedFunctionSpans(input.cwd, changedLines) : {}, removedByFile(diff));
     const outside = new Set(split.outsideFindings);
@@ -249,6 +253,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         ...(deepError ? { deepError } : {}),
         ...(typed.error ? { typedError: typed.error } : {}),
         ...(typed.notRun ? { typedNotRun: typed.notRun } : {}),
+        ...(typed.notJudged ? { typedNotJudged: typed.notJudged } : {}),
         ...(diffTestsRefused ? { diffTestsRefused } : {}),
         ...(checkedGoal ? { goal: checkedGoal } : {}),
     };
