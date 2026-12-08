@@ -47,6 +47,7 @@ describe('the composite action', () => {
             const step = named(name);
             for (const v of ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'NODE_OPTIONS']) expect(step.env[v], `${name}: ${v}`).toBe('');
             expect(String(step.run).split('\n')[0], name).toMatch(/^for v in \$\(compgen -e\); do case "\$v" in NODE_\*\|npm_config_\*/);
+            expect(String(step.run).split('\n')[1], name).toMatch(/^export GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="\$RUNNER_TEMP\/rigour-no-config" .*core\.fsmonitor .*core\.hooksPath GIT_CONFIG_VALUE_1=\/dev\/null$/);
         }
     });
 

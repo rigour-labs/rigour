@@ -40,7 +40,10 @@ runs:
   using: composite
   steps:
     # Every step that runs Rigour empties what acts before its first command and unsets, with bash builtins, the
-    # variables an earlier step could have written to $GITHUB_ENV to change node, npm, git or TLS (docs/CI.md).
+    # variables an earlier step could have written to $GITHUB_ENV to change node, npm, git or TLS; git then reads no
+    # global or system configuration and runs no fsmonitor or hook (docs/CI.md). This narrows one channel and is not a
+    # boundary: a directory an earlier step put first on PATH ($GITHUB_PATH) still decides which git runs, so use this
+    # action before any step that runs the pull request's code.
     - name: Check the pinned version
       if: ${{ inputs.enforce == 'true' }}
       shell: bash
@@ -67,6 +70,7 @@ runs:
         VERSION: ${{ inputs.version }}
       run: |
         for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
         mkdir -p "${{ runner.temp }}/rigour"
         npm install --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --no-fund --no-audit "@rigour-labs/cli@${VERSION}"
         npm audit signatures --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org
@@ -91,6 +95,7 @@ runs:
         ENFORCE: ${{ inputs.enforce }}
       run: |
         for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
         args=(review --base "origin/${BASE_REF}" --json)
         [ "$ENFORCE" = "true" ] && args+=(--independent)
         if [ -n "$RIGOUR_API_KEY" ]; then
@@ -123,6 +128,7 @@ runs:
         ENFORCE: ${{ inputs.enforce }}
       run: |
         for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
         if [ "$ENFORCE" = "true" ]; then run=("${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js")
         elif [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
         args=(review-post --report rigour-review.json --max-comments "$MAX_COMMENTS")
@@ -146,6 +152,7 @@ runs:
         NODE_OPTIONS: ''
       run: |
         for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
         # After posting, so the PR shows why: FAIL (findings on changed lines) and ERROR (a check
         # that could not run) both block; only PASS lets a protected branch merge.
         status=$("${{ runner.temp }}/rigour/node" -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$PWD/rigour-review.json")

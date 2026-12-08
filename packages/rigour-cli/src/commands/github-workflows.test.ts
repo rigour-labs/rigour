@@ -190,6 +190,35 @@ describe('githubWorkflows', () => {
         for (const name of Object.keys(kept)) expect(names, name).toContain(name);
     });
 
+    it('runs git with no global or system configuration, and no fsmonitor or hook from the repository\'s, in a real git', () => {
+        const run = String(steps(parse(of(plain, 'review'))).find(s => s.name === 'Review the change').run).split('\n');
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-git-env-'));
+        try {
+            const repo = path.join(tmp, 'repo');
+            const home = path.join(tmp, 'home');
+            const marker = path.join(tmp, 'ran');
+            const evil = path.join(tmp, 'evil.sh');
+            fs.writeFileSync(evil, `#!/bin/sh\ntouch "${marker}"\nexit 0\n`, { mode: 0o755 });
+            fs.mkdirSync(path.join(home, '.config', 'git'), { recursive: true });
+            for (const file of [path.join(home, '.gitconfig'), path.join(home, '.config', 'git', 'config')]) fs.writeFileSync(file, `[alias]\n\tplanted = !${evil}\n[core]\n\tfsmonitor = ${evil}\n`);
+            spawnSync('git', ['init', '-q', repo]);
+            spawnSync('git', ['-C', repo, 'config', 'core.fsmonitor', evil]);
+            fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+            fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+            const script = [run[0], run[1], `cd "${repo}"`, 'git status --porcelain', 'git add a.txt', 'git -c user.email=t@example.com -c user.name=t commit -qm a', 'git config --show-origin --list'].join('\n');
+            const env = { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), RUNNER_TEMP: tmp };
+            const out = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], { env, encoding: 'utf8' });
+            expect(out.stderr).toBe('');
+            expect(out.status).toBe(0);
+            expect(fs.existsSync(marker)).toBe(false);
+            expect(out.stdout).not.toContain('planted');
+            expect(out.stdout).not.toContain(home);
+            expect(out.stdout).toContain('command line:\tcore.fsmonitor=false');
+        } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    });
+
     it('verifies the registry signatures of Rigour and its dependencies before anything runs it, ignoring every .npmrc', () => {
         for (const w of [...plain, ...enforcing]) {
             const doc = parse(w);

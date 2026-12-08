@@ -9,9 +9,11 @@
  * fills in, never environment variables a step could rewrite through $GITHUB_ENV.
  *
  * Every step that runs Rigour also drops what an earlier step may have written to $GITHUB_ENV to change how bash,
- * the loader, node, npm or git behave (rigourStep). That narrows one channel; it is not a boundary. Code an earlier
- * step ran could change the install itself, so the guarantee rests on nothing the pull request controls running
- * before Rigour: the project installs with its scripts off and its package manager's own release ignored.
+ * the loader, node, npm or git behave, and reads no git configuration but the repository's, with its fsmonitor and
+ * hooks off (rigourStep). That narrows one channel; it is not a boundary. A directory an earlier step put first on
+ * PATH through $GITHUB_PATH still decides which `git` Rigour runs, and code an earlier step ran could change the
+ * install itself, so the guarantee rests on nothing the pull request controls running before Rigour: the project
+ * installs with its scripts off and its package manager's own release ignored.
  *
  * Every third-party action is pinned to a full commit SHA, its release named beside it.
  */
@@ -43,6 +45,12 @@ const BEFORE_FIRST_COMMAND = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_L
  * neither), npm_config_*, GIT_* (GIT_CONFIG_* can name a program git runs), LD_*, DYLD_* and SSL_CERT_*.
  */
 const DROP_RUNTIME_ENV = 'for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done';
+/**
+ * Then git reads no global or system configuration (HOME's .gitconfig, XDG_CONFIG_HOME's git/config, /etc/gitconfig,
+ * each a file an earlier step could write) and, over the repository's own, runs no fsmonitor and no hooks: both name
+ * programs git would run. XDG_CONFIG_HOME points at a directory under the runner's temp that nothing creates.
+ */
+const GIT_NO_PROGRAMS = 'export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null';
 
 /** Only the default branch: its cache scope is one no pull request's run can write. A schedule runs on it and has no payload. */
 export const DEFAULT_BRANCH_ONLY = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
@@ -57,6 +65,7 @@ export function rigourStep(name: string, env: string[], run: string[], extra: st
         ...BEFORE_FIRST_COMMAND.map(v => `          ${v}: ''`),
         '        run: |',
         `          ${DROP_RUNTIME_ENV}`,
+        `          ${GIT_NO_PROGRAMS}`,
         ...run,
     ];
 }

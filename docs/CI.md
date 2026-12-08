@@ -174,9 +174,14 @@ Every step that runs Rigour also sets `BASH_ENV`, `ENV`, `LD_PRELOAD`, `LD_AUDIT
 `env:` over `$GITHUB_ENV`), and its first line unsets, with bash builtins, every `NODE_*`, `npm_config_*`, `GIT_*`,
 `LD_*`, `DYLD_*` and `SSL_CERT_*` variable. An earlier step could otherwise have written one of them to `$GITHUB_ENV`
 to load its own code into node or bash, point git at a program, or trust its own certificate (`NODE_EXTRA_CA_CERTS`)
-and read the key and token through a proxy. A self-hosted runner behind a TLS-inspecting proxy that needs its own
-certificate authority must edit that line. This narrows one channel and is not a boundary: code that already ran in
-the job could change the install itself. That is why nothing the pull request controls runs before Rigour.
+and read the key and token through a proxy. Its second line makes git read no global or system configuration
+(`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, and `XDG_CONFIG_HOME` pointed at an empty path under the
+runner's temp directory; `HOME` is kept) and, over the repository's own configuration, run no fsmonitor and no hooks
+(`core.fsmonitor=false`, `core.hooksPath=/dev/null`), since each names a program git would run. A self-hosted runner behind a TLS-inspecting proxy that needs its own
+certificate authority must edit that line. This narrows one channel and is not a boundary: nothing inside a step can undo
+a directory an earlier step put first on `PATH` through `$GITHUB_PATH` (it decides which `git` Rigour runs), and code
+that already ran in the job could change the install itself. That is why nothing the pull request controls runs
+before Rigour, and why the composite action must come before any step that runs the pull request's code.
 
 A TypeScript project with a lockfile gets its install step after that, **with its scripts off**: `npm ci
 --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, `yarn install --frozen-lockfile
@@ -291,6 +296,7 @@ jobs:
           NODE_OPTIONS: ''
         run: |
           for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
           mkdir -p "${{ runner.temp }}/rigour"
           npm install --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --no-fund --no-audit "@rigour-labs/cli@${RIGOUR_VERSION}"
           npm audit signatures --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org
@@ -316,6 +322,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
           args=(review --base "origin/${BASE_REF}" --json)
           if [ -n "$RIGOUR_API_KEY" ]; then
             args+=(--deep --provider "$RIGOUR_PROVIDER")
@@ -348,6 +355,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
           "${{ runner.temp }}/rigour/node" "${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js" review-post --report "$RUNNER_TEMP/rigour-review.json" --max-comments 2
 ```
 
@@ -491,6 +499,7 @@ install.
           NODE_OPTIONS: ''
         run: |
           for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
           status=$("${{ runner.temp }}/rigour/node" -e "process.stdout.write(String(require(process.argv[1]).status || 'ERROR'))" "$RUNNER_TEMP/rigour-review.json")
           echo "Rigour review: $status"
           [ "$status" = "PASS" ]
