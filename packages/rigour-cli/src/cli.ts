@@ -7,6 +7,7 @@ import { explainCommand } from './commands/explain.js';
 import { runLoop } from './commands/run.js';
 import { guideCommand } from './commands/guide.js';
 import { setupCommand } from './commands/setup.js';
+import { setupGithubCommand } from './commands/setup-github.js';
 import { indexCommand } from './commands/index.js';
 import { studioCommand } from './commands/studio.js';
 import { exportAuditCommand } from './commands/export-audit.js';
@@ -29,7 +30,7 @@ import { deepStatsCommand } from './commands/deep-stats.js';
 import { deepCommand } from './commands/deep.js';
 import { reviewCommand } from './commands/review.js';
 import { reviewStatsCommand } from './commands/review-stats.js';
-import { reviewAckCommand, reviewExportCommand, reviewTaskCommand } from './commands/review-task.js';
+import { reviewAckCommand, reviewExportCommand, reviewImportCommand, reviewTaskCommand } from './commands/review-task.js';
 import { reviewPostCommand } from './commands/review-post.js';
 import { learnReviewsCommand } from './commands/learn-reviews.js';
 import { dismissCommand } from './commands/dismiss.js';
@@ -252,7 +253,15 @@ program
     .option('--no-brief', 'Do not brief the agent with the team\'s rules and lessons (on by default: from each session\'s first prompt, and on the first edit of each file)')
     .option('--report-only', 'A team\'s first week: the edit check, the stop review and the push gate (git\'s pre-push hook too) say what they would block and block nothing. A real credential is still refused. With --team, for everyone (rigour.yml)')
     .option('--block', 'Make the gates block again after --report-only')
-    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean }) => {
+    .option('--github', "Write Rigour's GitHub workflows instead: review on each pull request, learn on merge, a nightly outcomes sweep (docs/CI.md)")
+    .option('--open-pr', 'With --github: commit them on a new branch off the default branch and open a pull request (needs gh); the working tree is left alone')
+    .option('--enforce', 'With --github: the review fails the job on FAIL or ERROR, reviewing with --independent (a required check)')
+    .option('--check-run', 'With --github: post findings as a check run with annotations instead of inline comments')
+    .option('--rigour-version <version>', 'With --github: the exact @rigour-labs/cli version to pin (default: the installed one)')
+    .option('--force', 'With --github: replace a workflow file that is already there')
+    .option('--install-scripts', "With --github: run the project's install scripts in the review job (off by default: a pull request's own script would run before the review and could change what it reports)")
+    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
+        if (options.github) process.exit(await setupGithubCommand(process.cwd(), options));
         if (options.reportOnly && options.block) {
             console.error('Choose one: --report-only or --block.');
             process.exit(2);
@@ -343,8 +352,17 @@ program
 program
     .command('review-export')
     .description('Write .rigour/reviewed.json (hashes and verdicts only) so the PR bot skips what was reviewed before the PR')
-    .action(() => {
-        reviewExportCommand(process.cwd());
+    .option('--bundle <file>', 'Instead: write the acks and the reviewer\'s last verdict on this branch to one file, for a clone that will be thrown away (rigour review-import reads it back)')
+    .action(async (options: { bundle?: string }) => {
+        await reviewExportCommand(process.cwd(), options);
+    });
+
+program
+    .command('review-import <file>')
+    .description('Read back what rigour review-export --bundle saved: acks (matched by each function\'s content hash) and, on the same branch, the reviewer\'s last verdict')
+    .option('--if-present', 'A missing file is not an error (the first run on a pull request)')
+    .action(async (file: string, options: { ifPresent?: boolean }) => {
+        process.exit(await reviewImportCommand(process.cwd(), file, options));
     });
 
 program
@@ -352,6 +370,8 @@ program
     .description('Post a `rigour review --json` report on the pull request (GitHub Actions): a few inline comments and one summary')
     .requiredOption('--report <path>', 'The JSON report from rigour review --json')
     .option('--max-comments <n>', 'Inline comments at most (default 2)', '2')
+    .option('--as <how>', 'comments (default): a few inline comments; check-run: every finding as an annotation on one check run (needs checks: write). The summary comment is posted either way')
+    .option('--blocking', 'With --as check-run: FAIL and ERROR conclude failure, for a required check (default: neutral)')
     .action(async (options: any) => {
         await reviewPostCommand(options);
     });

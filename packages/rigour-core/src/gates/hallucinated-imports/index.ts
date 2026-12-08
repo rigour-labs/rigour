@@ -30,6 +30,13 @@ import { checkJSImports, collectJSImportSpecs, type JsImportContext } from './js
 import { NuxtRoots, SvelteKitRoots } from './framework-modules.js';
 import { checkPyImports } from './python-resolver.js';
 import { discoverWorkspacePackages, loadPackageJson } from './manifest-discovery.js';
+import { lockedPackages, MAX_LOCKFILE_BYTES } from './lockfile-packages.js';
+import { repoReader } from './repo-reader.js';
+import { unreadPackageExtends } from './tsconfig-paths.js';
+
+/** A tsconfig bigger than this is not one. */
+const TSCONFIG_BYTES = 8 * 1024 * 1024;
+import { installedNodeModules } from '../../utils/node-modules.js';
 
 export interface HallucinatedImport {
     file: string;
@@ -39,6 +46,8 @@ export interface HallucinatedImport {
     reason: string;
     /** The resolver could not read what the file may import (no manifest found): a note, never a block. */
     uncertain?: boolean;
+    /** Why it could not, when not a missing manifest. */
+    uncertainWhy?: string;
 }
 
 export interface HallucinatedImportsConfig {
@@ -108,9 +117,17 @@ export class HallucinatedImportsGate extends Gate {
         const depCacheByDir = new Map<string, Set<string>>();
         const tsPathCacheByDir = new Map<string, any>();
 
-        const hasNodeModules = await fs.pathExists(path.join(context.cwd, 'node_modules'));
+        // An independent or CI review never trusts a node_modules the pull request committed or linked (utils/node-modules.ts).
+        const hasNodeModules = installedNodeModules(context.cwd, !!context.untrusted);
+        // What the pull request could steer (a tsconfig's extends, what its lockfile "installs") is read at the base.
+        const unread = hasNodeModules ? undefined : unreadPackageExtends(context.cwd, repoReader(context.cwd, context.trustedRef, TSCONFIG_BYTES), hasNodeModules);
         const jsContext: JsImportContext = {
             cwd: context.cwd, projectFiles, rootDeps, depCacheByDir, hasNodeModules, hallucinated, tsPathCacheByDir,
+            ...(hasNodeModules ? {} : {
+                lockedPackages: lockedPackages(repoReader(context.cwd, context.trustedRef, MAX_LOCKFILE_BYTES)),
+                lockfileWhere: context.trustedRef ? "the base branch's lockfile" : 'the lockfile',
+                ...(unread ? { unreadExtends: unread } : {}),
+            }),
             kitRoots: new SvelteKitRoots(context.cwd),
             nuxtRoots: new NuxtRoots(context.cwd),
             shouldIgnore: (importPath) => this.shouldIgnore(importPath),
@@ -165,11 +182,12 @@ export class HallucinatedImportsGate extends Gate {
             const file = imports[0].file;
             const details = imports.map(i => `  L${i.line}: import '${i.importPath}' — ${i.reason}`).join('\n');
             if (imports[0].uncertain) {
+                const why = imports[0].uncertainWhy;
                 failures.push({
                     ...this.createFailure(
-                        `Imports that could not be checked in ${file} (no manifest found for it):\n${details}`,
+                        `Imports that could not be checked in ${file} (${why ?? 'no manifest found for it'}):\n${details}`,
                         [file],
-                        'Rigour found no manifest (Cargo.toml) for this file, so it cannot tell whether these are declared. Check them, or add the manifest.',
+                        why ? 'Rigour could not tell whether these resolve. Check them.' : 'Rigour found no manifest (Cargo.toml) for this file, so it cannot tell whether these are declared. Check them, or add the manifest.',
                         'Hallucinated Imports',
                         imports[0].line,
                         undefined,

@@ -639,10 +639,19 @@ and agents apply review comments on their own. A candidate becomes a **lesson** 
   checkout: a decision recorded as nobody would never reach the team (see [the team database](TEAM_DATABASE.md));
 - **recurrence**, weak alone: the same point raised by people (review bots never count) on two or more pull
   requests by different authors, and raised by two or more different reviewers, or by one reviewer on three or
-  more pull requests at least seven days apart (by when each point was posted). A lesson an earlier version
+  more pull requests at least seven days apart (by when each point was posted). Only on a person's machine: in CI
+  (`CI`, `GITHUB_ACTIONS` or another CI variable set) recurrence is shown as evidence and the lesson stays a
+  candidate until a person promotes it, since no person is there to decide. A lesson an earlier version
   verified by a looser rule goes back to a candidate with the rule it missed ("one reviewer, 2 PRs over 3 days;
   needs ≥3 PRs over ≥7 days or a second reviewer"), shown in Studio and `rigour learn-reviews --list`; a lesson a
-  person promoted, corrected, scoped, re-worded or compiled stays as they left it. A point that is only
+  person promoted, corrected, scoped, re-worded or compiled stays as they left it. Who may raise a point
+  is not open: anyone can comment on a public repository's pull requests, so a point counts only from someone
+  with a role on the repository (GitHub's `author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), a GitHub App
+  (only one the repository installed can post) or a trusted bot (`review.trusted_bots`, below), and on a merged pull
+  request only if it was posted before the merge and its comment not edited after it (GitHub gives a review body
+  no edit time, so a review body edited after the merge still counts). Any installed App counts, trusted or not: an
+  untrusted bot's point is recorded and listed with `--include-bots`, but it is never verified, served or counted
+  toward recurrence until a person promotes it (see below). A point that is only
   a file path, or a bot's line-range scaffolding with nothing after it, is never a candidate. Neither is a
   point that asks for nothing: a review tool's status and scaffolding (a verdict banner, an overview heading,
   "Files reviewed"), a line describing what the pull request does ("Adds caching for…"), praise or thanks, or a
@@ -669,6 +678,27 @@ saying "only review bots raised it (no person)", in Studio and in `rigour learn-
 candidates only review bots raised are hidden from both by default and counted ("N candidates from review
 bots, hidden"); `--include-bots` or **Show bot points** lists them. Who raised a point comes only from the review
 points: a later fix on its lines never makes a bot's candidate a person's. `--list --json` keeps every lesson.
+
+**Your own review bot.** A team that runs its own reviewer automation can mark it a trusted review source in
+`rigour.yml`, without `--include-bots` letting every bot in:
+
+```yaml
+review:
+  trusted_bots:
+    - login: acme-review[bot]
+      marker: "<!-- acme-review -->"   # recommended: only comments carrying it count
+```
+
+A point counts as the trusted bot's only when its login matches (case aside) and, when the entry names a `marker`,
+its text carries the marker. Prefer your bot's own login (a GitHub App). A shared login is weak even with a marker:
+every workflow in a repository posts as `github-actions[bot]`, so anyone who can run one (a pull request's own
+workflow included) can write as your bot, marker and all. `rigour doctor`, `rigour setup --github` and
+`rigour learn-reviews` (once per run) warn when the list names one. A trusted bot's point is evidence like a person's
+point: its candidates are listed (`rigour learn-reviews --list`, Studio) and served where candidates are served
+(`gates.deep.review_lessons: all`), not hidden as a bot's. It never counts toward recurrence, so a person still
+decides every promotion (`--promote`). Reading the reviews again applies the list as it is then: a bot taken off it
+is a plain bot again on its points, nothing deleted. Studio names its points "trusted bot", other bots' "bot". Empty
+by default: every bot is untrusted.
 
 **What happens after the merge never promotes on its own.** A later commit on the main branch that changes the lines a point named and says it fixed something, or a revert of the pull request, is recorded on the candidate (`rigour learn-reviews` records it as `lines`). Lessons an earlier version promoted on that alone are back to candidates, each with a `reclassified` record, listed first in Studio. The [outcome loop](OUTCOMES.md) goes further: It follows a point's lines
 through every later commit as the code moves (within three lines either side, inside the window); a

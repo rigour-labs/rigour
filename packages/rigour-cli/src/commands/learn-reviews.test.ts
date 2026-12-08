@@ -167,3 +167,23 @@ describe('a bot point with a later fix on its lines, in the people list', () => 
         expect(listed).toContain('1 candidate(s) from review bots, hidden');
     });
 });
+
+describe('rigour learn-reviews and a trusted bot on a shared login', () => {
+    it('warns once per run, before reading GitHub, that anyone running a workflow can post as it', async () => {
+        fs.writeFileSync(path.join(repo, 'rigour.yml'), 'version: 1\nreview:\n  trusted_bots:\n    - login: github-actions[bot]\n      marker: "<!-- acme-review -->"\n    - login: acme-review[bot]\n');
+        vi.stubEnv('GITHUB_TOKEN', 'test-token');
+        const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const exitCode = process.exitCode;
+        try {
+            await learnReviewsCommand(repo, {});
+        } finally {
+            process.exitCode = exitCode;
+            vi.unstubAllEnvs();
+        }
+        const warned = err.mock.calls.flat().map(String).filter(line => line.includes('review.trusted_bots lists'));
+        expect(warned).toHaveLength(1);
+        expect(warned[0]).toContain('github-actions[bot]');
+        expect(warned[0]).not.toContain('acme-review[bot]');
+    });
+});

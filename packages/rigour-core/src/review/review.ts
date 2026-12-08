@@ -108,6 +108,8 @@ export interface ReviewResult {
     typedError?: string;
     /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute (`gateErrors` then names `typed-checks-unavailable`). */
     typedNotRun?: string;
+    /** Why the typed checks were not judged (SKIP): the dependencies are not installed and this run may not install them. */
+    typedNotJudged?: string;
     /** Why --diff-tests did not run: this run may not run the change's code (CI, an independent review). */
     diffTestsRefused?: string;
     /** The goal the description declared, when the goal check ran on one with something to check. */
@@ -149,7 +151,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const compiled = compiledChecksOn(input.cwd, changedLines, input.config);
     const deep = input.deep ? { ...input.deep, focusLines: changedLinesByFile(changedLines), removedLines: removedByFile(diff), diff, settled: settledChecks(compiled.failures), covered: compiled.covered } : undefined;
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
-    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep);
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted: !!input.trustedRef || isCi(undefined) });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
     const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
@@ -191,6 +193,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
     // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
     if (typed.error || typed.notRun) report.summary[TYPED_CHECKS] = 'ERROR';
+    // Not judged for want of the dependencies an enforcing review never installs: shown as not verified, never a pass.
+    else if (typed.notJudged) report.summary.redundancy = 'SKIP';
     else if (input.typed) reviewCheck('redundancy', 'redundancy', typed.failures);
     const split = splitByChangedLines(report.failures, changedLines, deep ? changedFunctionSpans(input.cwd, changedLines) : {}, removedByFile(diff));
     const outside = new Set(split.outsideFindings);
@@ -254,6 +258,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         ...(deepError ? { deepError } : {}),
         ...(typed.error ? { typedError: typed.error } : {}),
         ...(typed.notRun ? { typedNotRun: typed.notRun } : {}),
+        ...(typed.notJudged ? { typedNotJudged: typed.notJudged } : {}),
         ...(diffTestsRefused ? { diffTestsRefused } : {}),
         ...(checkedGoal ? { goal: checkedGoal } : {}),
     };

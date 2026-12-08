@@ -109,10 +109,16 @@ function whereFrom(item: EvidenceItem): string {
     return item.kind === 'correction' ? 'An edit after the agent' : 'Not from a pull request';
 }
 
+/** A trusted bot (review.trusted_bots) is named as one; any other bot as a bot. */
+function botLabel(item: EvidenceItem): string {
+    if (item.source !== 'bot') return '';
+    return item.trusted ? ' (trusted bot)' : ' (bot)';
+}
+
 const EvidenceLine: React.FC<{ item: EvidenceItem }> = ({ item }) => (
     <div className="mem-trail-item">
         <span>{whereFrom(item)}{item.at ? ` · ${ago(item.at)}` : ''} · </span>
-        {BY_PERSON.has(item.kind) && item.author ? <><strong>{item.author}</strong>{item.team ? ' (team)' : ''}{item.source === 'bot' ? ' (bot)' : ''} </> : null}
+        {BY_PERSON.has(item.kind) && item.author ? <><strong>{item.author}</strong>{item.team ? ' (team)' : ''}{botLabel(item)} </> : null}
         {EVIDENCE_WORDS[item.kind] ?? item.kind}
         {item.detail ? <span>: {item.detail}</span> : null}
     </div>

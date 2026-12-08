@@ -64,7 +64,7 @@ export interface Journey {
     evidence?: EvidenceItem[];
 }
 
-export interface EvidenceItem { kind: string; pr: number; author: string; source?: 'person' | 'bot'; detail?: string; at?: string; team?: true }
+export interface EvidenceItem { kind: string; pr: number; author: string; source?: 'person' | 'bot'; trusted?: true; detail?: string; at?: string; team?: true }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A lesson agents have not been given for this long since it was learned is called unused. */

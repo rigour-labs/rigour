@@ -14,6 +14,8 @@ export interface EvidenceItem {
     /** Who made the point, or who decided (a git email, or a teammate's display name from the team database). */
     author: string;
     source?: 'person' | 'bot';
+    /** A review bot the team trusts (review.trusted_bots): shown as such, not as any bot. */
+    trusted?: true;
     /** Why: the fixing commit, the window, or the reason a person gave. */
     detail?: string;
     at?: string;
@@ -30,6 +32,7 @@ export function evidenceTrail(lesson: ReviewLesson): EvidenceItem[] {
             pr: e.pr,
             author: e.team?.name ?? e.author,
             ...(e.source ? { source: e.source } : {}),
+            ...(e.trusted ? { trusted: true as const } : {}),
             ...(e.detail ? { detail: e.detail } : {}),
             ...(at ? { at } : {}),
             ...(e.team ? { team: true as const } : {}),
