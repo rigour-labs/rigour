@@ -35,6 +35,7 @@ import { partialWiringFailures } from './partial-wiring.js';
 import { isControlFile } from './trusted-state.js';
 import { baseCommit, baseFindings, splitIntroduced } from './baseline.js';
 import { fileSizeFailures } from './file-size.js';
+import { isCi } from './reviewer/run-code.js';
 import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 
@@ -99,6 +100,8 @@ export interface ReviewResult {
     hints: string[];
     /** Why the typed checks could not run on a TypeScript project (`gateErrors` then names `typed-checks-unavailable`). */
     typedError?: string;
+    /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute. */
+    typedNotRun?: string;
     /** The goal the description declared, when the goal check ran on one with something to check. */
     goal?: Goal;
     /** The lessons the team's compiled checks covered on this change: a model reviewer is told so instead of the lesson. */
@@ -167,8 +170,11 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     ], input.config.gates.change_sweep?.block));
     // A file this change took over the size limit: a note, or a block with gates.file_size.block (file-size.ts).
     report.failures.push(...fileSizeFailures(input.cwd, changedLines, baseCommit(input.cwd, input.source ?? (input.diff ? undefined : { mode: 'working' })), input.config));
-    const typed: Redundancy = input.typed ? typedChecks(input.cwd, changedLines, input.config) : { failures: [], hints: [] };
+    // An independent review or one in CI never runs the checkout's own typescript or svelte-kit (typed/program.ts).
+    const projectCode = !input.trustedRef && !isCi(undefined);
+    const typed: Redundancy = input.typed ? typedChecks(input.cwd, changedLines, input.config, { projectCode }) : { failures: [], hints: [] };
     if (typed.error) report.summary[TYPED_CHECKS] = 'ERROR'; // a check that could not run is a crashed gate, never a pass
+    else if (typed.notRun) report.summary.redundancy = 'SKIP'; // not judged, and shown as not run: never a pass
     else if (input.typed) reviewCheck('redundancy', 'redundancy', typed.failures);
     const split = splitByChangedLines(report.failures, changedLines, deep ? changedFunctionSpans(input.cwd, changedLines) : {}, removedByFile(diff));
     const outside = new Set(split.outsideFindings);
@@ -231,6 +237,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         blockingByCheck: blockingByCheck(quiet.speaking, [...report.failures, ...goalFindings], owner),
         ...(deepError ? { deepError } : {}),
         ...(typed.error ? { typedError: typed.error } : {}),
+        ...(typed.notRun ? { typedNotRun: typed.notRun } : {}),
         ...(checkedGoal ? { goal: checkedGoal } : {}),
     };
 }
