@@ -11,6 +11,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import fs from 'fs-extra';
 import path from 'path';
 import { repoStateDir } from '../utils/user-state.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 export type ArbitrationDecision = 'approve' | 'reject';
 
@@ -34,6 +35,7 @@ async function readStore(cwd: string): Promise<TokenStore> {
 }
 
 async function writeStore(cwd: string, store: TokenStore): Promise<void> {
+    if (!assertOwnRepository(cwd)) return;
     await fs.ensureDir(path.dirname(storePath(cwd)), { mode: 0o700 });
     await fs.writeJson(storePath(cwd), store, { spaces: 2, mode: 0o600 });
 }

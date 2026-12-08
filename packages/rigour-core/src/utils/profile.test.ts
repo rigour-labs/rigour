@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyProfile, hostPath, profileFor, profileMatch, profileMismatch, type RigourProfile } from './profile.js';
+import { applyProfile, appliedProfileHasHome, assertOwnRepository, droppedWrites, hookProfileConflict, profileAmbiguity, hostPath, profileFor, profileMatch, profileMismatch, type RigourProfile } from './profile.js';
 
 let root: string;
 const saved = { ...process.env };
@@ -58,6 +58,68 @@ describe('profiles', () => {
         expect(applied).toBeUndefined();
         expect(process.env.RIGOUR_HOME).toBe(path.join(root, 'isolated'));
         expect(process.env.RIGOUR_ORGANIZATION_ID).toBeUndefined();
+    });
+
+    it('takes back what an earlier profile set, and only that, before applying the next one or none', () => {
+        const acme = repo('work/acme/api');
+        const mine = repo('personal/tool');
+        const profiles: RigourProfile[] = [
+            { name: 'acme', match: [path.join(root, 'work/acme')], home: path.join(root, 'acme-home'), githubAccount: 'acme-dev', team: { organization: 'acme', team: 'web', actor: 'dev' } },
+            { name: 'bare', match: [path.join(root, 'bare')] },
+        ];
+        delete process.env.RIGOUR_HOME;
+        delete process.env.RIGOUR_PROFILE;
+        process.env.RIGOUR_REVIEW_LESSONS = path.join(root, 'mine.json'); // yours: no profile sets it
+        applyProfile(acme, profiles);
+        expect(appliedProfileHasHome()).toBe(true);
+        expect(applyProfile(mine, profiles)).toBeUndefined();
+        for (const name of ['RIGOUR_PROFILE', 'RIGOUR_PROFILE_SET', 'RIGOUR_HOME', 'RIGOUR_ORGANIZATION_ID', 'RIGOUR_GITHUB_ACCOUNT']) expect(process.env[name], name).toBeUndefined();
+        expect(process.env.RIGOUR_REVIEW_LESSONS).toBe(path.join(root, 'mine.json'));
+        expect(appliedProfileHasHome()).toBeUndefined();
+        applyProfile(repo('bare/x'), profiles);
+        expect(appliedProfileHasHome()).toBe(false);
+    });
+
+    it('tells a hook when the repository it acts on belongs to another profile than the one applied', () => {
+        const acme = repo('work/acme/api');
+        const mine = repo('personal/tool');
+        const profiles: RigourProfile[] = [{ name: 'acme', match: [path.join(root, 'work/acme')] }];
+        process.env.RIGOUR_HOME = path.join(root, 'isolated');
+        delete process.env.RIGOUR_PROFILE;
+        expect(hookProfileConflict(acme, profiles)).toBeNull(); // a home you set turned profiles off
+        delete process.env.RIGOUR_HOME;
+        expect(hookProfileConflict(acme, profiles)).toContain('belongs to the Rigour profile "acme", but Rigour runs under "(none)" here');
+        applyProfile(acme, profiles);
+        expect(hookProfileConflict(acme, profiles)).toBeNull();
+        expect(hookProfileConflict(mine, profiles)).toContain('runs under "acme"');
+    });
+
+    it('keeps nothing about a repository of another profile, and counts what it dropped', () => {
+        const acme = repo('work/acme/api');
+        const mine = repo('personal/tool');
+        const profiles: RigourProfile[] = [{ name: 'acme', match: [path.join(root, 'work/acme')] }];
+        process.env.RIGOUR_PROFILES = path.join(root, 'profiles.json');
+        fs.writeFileSync(process.env.RIGOUR_PROFILES, JSON.stringify({ profiles }));
+        delete process.env.RIGOUR_HOME;
+        applyProfile(acme);
+        const before = droppedWrites();
+        expect(assertOwnRepository(acme)).toBe(true);
+        expect(assertOwnRepository(mine)).toBe(false);
+        expect(droppedWrites()).toBe(before + 1);
+    });
+
+    it('settles a tie by RIGOUR_PROFILE only as a person\'s choice, never as a profile a Rigour process applied', () => {
+        const main = repo('work/acme/api');
+        const tree = path.join(root, 'work/globex/acme-wt');
+        execFileSync('git', ['-C', main, '-c', 'user.email=a@example.com', '-c', 'user.name=a', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init']);
+        execFileSync('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'wt', tree]);
+        const profiles: RigourProfile[] = [{ name: 'acme', match: [path.join(root, 'work/acme')] }, { name: 'globex', match: [path.join(root, 'work/globex')] }];
+        delete process.env.RIGOUR_PROFILE_SET;
+        process.env.RIGOUR_PROFILE = 'acme'; // yours
+        expect(profileAmbiguity(tree, profiles)).toBeUndefined();
+        expect(hookProfileConflict(tree, profiles)).toContain('equally'); // still never this run's to keep anything about
+        process.env.RIGOUR_PROFILE_SET = ''; // applied by a Rigour process (one that set nothing else), and inherited
+        expect(profileAmbiguity(tree, profiles)).toContain('equally');
     });
 
     it('refuses to act for a repository of another profile than the one the process started with', () => {

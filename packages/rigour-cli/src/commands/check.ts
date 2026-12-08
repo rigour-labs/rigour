@@ -11,6 +11,7 @@ import { EXIT_PASS, EXIT_FAIL, EXIT_CONFIG_ERROR, EXIT_INTERNAL_ERROR, exitCodeF
 import { deepProvider } from './deep-provider.js';
 import { UsageError } from './review-config.js';
 import { scoreNote } from './score-note.js';
+import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 export interface CheckOptions {
     ci?: boolean;
@@ -33,6 +34,7 @@ export interface CheckOptions {
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
+    if (!assertOwnRepository(cwd)) return;
     try {
         const rigourDir = path.join(cwd, ".rigour");
         await fs.ensureDir(rigourDir);

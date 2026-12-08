@@ -17,6 +17,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { sshHostName } from './ssh-host.js';
+export { assertOwnRepository, droppedWrites } from './own-repository.js';
 
 export interface RigourProfile {
     name: string;
@@ -74,53 +75,122 @@ export function profileFor(cwd: string, profiles: RigourProfile[] = readProfiles
  * The profile for `cwd` and the pattern that chose it: the most specific matching pattern wins, whatever the order of
  * the list, so a catch-all (`~/work`, `github.com/acme/*`) never takes a repository a narrower profile names. Specific
  * is how close the pattern is to the repository: an exact remote, or the repository's own folder, is 0; each owner or
- * folder level above it adds one; a folder inside the repository is closer still. On a tie, the earlier profile.
+ * folder level above it adds one; a folder inside the repository is closer still. On a tie between patterns of the
+ * same kind, the earlier profile; a tie between different profiles through different things (the checkout's folder,
+ * its main checkout's, its remote) picks none (profileAmbiguity), unless RIGOUR_PROFILE names one of them.
  */
 export function profileMatch(cwd: string, profiles: RigourProfile[] = readProfiles()): { profile: RigourProfile; pattern: string } | undefined {
-    if (profiles.length === 0) return undefined;
-    const where = real(cwd);
+    return decide(cwd, profiles).match;
+}
+
+/** Why no profile applies to `cwd` although several match it equally (see profileMatch); undefined otherwise. */
+export function profileAmbiguity(cwd: string, profiles: RigourProfile[] = readProfiles()): string | undefined {
+    return decide(cwd, profiles).ambiguity;
+}
+
+type Source = 'its folder' | "its main checkout's folder" | 'its remote';
+interface Candidate { profile: RigourProfile; pattern: string; distance: number; source: Source }
+
+/**
+ * `honourChoice`: a tie may be settled by RIGOUR_PROFILE, as a person's choice: only when no profile set it (no
+ * RIGOUR_PROFILE_SET; one a Rigour process applied, and a child inherited, is never a choice), and only for which profile
+ * a run applies. Whether this run may act for, or keep anything about, a checkout never takes a choice: a tie is a conflict.
+ */
+function decide(cwd: string, profiles: RigourProfile[], honourChoice = process.env[APPLIED_ENV] === undefined): { match?: { profile: RigourProfile; pattern: string }; ambiguity?: string } {
+    const found = candidates(cwd, profiles);
+    if (found.length === 0) return {};
+    const closest = Math.min(...found.map(c => c.distance));
+    const tied = found.filter(c => c.distance === closest);
+    const first = tied[0];
+    const rival = tied.find(c => c.profile.name !== first.profile.name && c.source !== first.source);
+    const pick = (c: Candidate) => ({ match: { profile: c.profile, pattern: c.pattern } });
+    if (!rival) return pick(first);
+    const chosen = honourChoice ? tied.find(c => c.profile.name === process.env.RIGOUR_PROFILE) : undefined;
+    if (chosen) return pick(chosen);
+    const named = [...new Map(tied.map(c => [c.profile.name, c])).values()].map(c => `"${c.profile.name}" (${c.source}: ${c.pattern})`);
+    return { ambiguity: `${cwd} matches the Rigour profiles ${named.join(' and ')} equally, so Rigour applies none of them. Move the checkout, make one profile's match more specific, or set RIGOUR_PROFILE to the profile whose home a run there uses; even then Rigour keeps nothing about it.` };
+}
+
+/**
+ * Every profile pattern that fits `cwd`: by origin remote, by this checkout's folder, and for a git worktree by its main
+ * checkout's folder too, so a worktree made outside the folder a profile names (a temp folder, an agent's own) is still
+ * that repository's. In list order.
+ */
+function candidates(cwd: string, profiles: RigourProfile[]): Candidate[] {
+    if (profiles.length === 0) return [];
     const remote = resolvedRemote(originRemote(cwd), profiles);
-    const top = depth(repositoryTop(cwd) ?? where);
-    let best: { profile: RigourProfile; pattern: string; distance: number } | undefined;
+    const where = real(cwd);
+    const places: Array<{ where: string; top: number; source: Source }> = [{ where, top: depth(repositoryTop(cwd) ?? where), source: 'its folder' }];
+    const main = mainCheckout(cwd);
+    if (main && main !== where) places.push({ where: main, top: depth(main), source: "its main checkout's folder" });
+    const found: Candidate[] = [];
     for (const profile of profiles) {
-        for (const entry of profile.match) {
-            let distance: number;
-            if (isRemotePattern(entry)) {
-                if (!remote || !remoteMatches(remote, entry)) continue;
-                const want = hostPath(entry);
-                distance = depth(remote) - depth(want.endsWith('/*') ? want.slice(0, -2) : want);
-            } else {
-                const target = real(expandHome(entry));
-                if (!isInside(where, target)) continue;
-                distance = top - depth(target);
+        for (const pattern of profile.match) {
+            if (isRemotePattern(pattern)) {
+                if (!remote || !remoteMatches(remote, pattern)) continue;
+                const want = hostPath(pattern);
+                found.push({ profile, pattern, source: 'its remote', distance: depth(remote) - depth(want.endsWith('/*') ? want.slice(0, -2) : want) });
+                continue;
             }
-            if (!best || distance < best.distance) best = { profile, pattern: entry, distance };
+            const target = real(expandHome(pattern));
+            const inside = places.filter(place => isInside(place.where, target)).map(place => ({ ...place, distance: place.top - depth(target) }));
+            if (inside.length === 0) continue;
+            const nearest = inside.reduce((a, b) => (b.distance < a.distance ? b : a));
+            found.push({ profile, pattern, source: nearest.source, distance: nearest.distance });
         }
     }
-    return best && { profile: best.profile, pattern: best.pattern };
+    return found;
 }
+
+/** The variables the applied profile set (comma separated), so a later application can take back exactly those. */
+const APPLIED_ENV = 'RIGOUR_PROFILE_SET';
+/** What a profile can set, taken back when an older process applied one without recording what it set. */
+const PROFILE_ENV = ['RIGOUR_HOME', ...TEAM_ENV, 'RIGOUR_GITHUB_ACCOUNT'];
 
 /**
  * Apply the profile for `cwd` to this process's environment; returns it, or undefined when none matches.
  * A RIGOUR_HOME you set yourself (not one a profile set: RIGOUR_PROFILE is unset) is a home you chose, so
- * no profile replaces it or brings its team: an isolated run stays isolated.
+ * no profile replaces it or brings its team: an isolated run stays isolated. What a profile applied earlier (in this
+ * process, or in the Rigour process this one was started from) is taken back first, so a repository of no profile, or
+ * of another, never runs with that profile's home, team or GitHub account.
  */
 export function applyProfile(cwd: string, profiles?: RigourProfile[]): RigourProfile | undefined {
     if (process.env.RIGOUR_HOME && !process.env.RIGOUR_PROFILE) return undefined;
     const profile = profileFor(cwd, profiles);
+    takeBackAppliedProfile();
     if (!profile) return undefined;
-    process.env.RIGOUR_PROFILE = profile.name;
-    if (profile.home) process.env.RIGOUR_HOME = expandHome(profile.home);
+    const set: Record<string, string> = {};
+    if (profile.home) set.RIGOUR_HOME = expandHome(profile.home);
     for (const name of TEAM_ENV) delete process.env[name];
     if (profile.team) {
-        process.env.RIGOUR_ORGANIZATION_ID = profile.team.organization;
-        process.env.RIGOUR_TEAM_ID = profile.team.team;
-        process.env.RIGOUR_ACTOR_ID = profile.team.actor;
-        if (profile.team.repositories?.length) process.env.RIGOUR_TEAM_REPOSITORIES = profile.team.repositories.join(',');
-        if (profile.team.databaseUrlCommand) process.env.RIGOUR_TEAM_DATABASE_URL_COMMAND = profile.team.databaseUrlCommand;
+        set.RIGOUR_ORGANIZATION_ID = profile.team.organization;
+        set.RIGOUR_TEAM_ID = profile.team.team;
+        set.RIGOUR_ACTOR_ID = profile.team.actor;
+        if (profile.team.repositories?.length) set.RIGOUR_TEAM_REPOSITORIES = profile.team.repositories.join(',');
+        if (profile.team.databaseUrlCommand) set.RIGOUR_TEAM_DATABASE_URL_COMMAND = profile.team.databaseUrlCommand;
     }
-    if (profile.githubAccount) process.env.RIGOUR_GITHUB_ACCOUNT = profile.githubAccount;
+    if (profile.githubAccount) set.RIGOUR_GITHUB_ACCOUNT = profile.githubAccount;
+    Object.assign(process.env, set, { RIGOUR_PROFILE: profile.name, [APPLIED_ENV]: Object.keys(set).join(',') });
     return profile;
+}
+
+/** Takes back what an applied profile set (RIGOUR_PROFILE and its record); a value you set yourself is never touched. */
+function takeBackAppliedProfile(): void {
+    if (!process.env.RIGOUR_PROFILE) return;
+    const recorded = process.env[APPLIED_ENV];
+    for (const name of recorded === undefined ? PROFILE_ENV : recorded.split(',').filter(Boolean)) delete process.env[name];
+    delete process.env.RIGOUR_PROFILE;
+    delete process.env[APPLIED_ENV];
+}
+
+/**
+ * Whether the profile this process applied gave it a home of its own; undefined when no profile applied. A profile
+ * without one shares the default home, whose team settings (team.json) are not the profile's (team-store.ts).
+ */
+export function appliedProfileHasHome(): boolean | undefined {
+    if (!process.env.RIGOUR_PROFILE) return undefined;
+    const recorded = process.env[APPLIED_ENV];
+    return recorded === undefined ? !!process.env.RIGOUR_HOME : recorded.split(',').includes('RIGOUR_HOME');
 }
 
 /**
@@ -140,17 +210,80 @@ export function appliedProfile(profiles: RigourProfile[] = readProfiles()): Rigo
  * would apply that profile, with its home and team.
  */
 export function pinnedHomeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-    const { RIGOUR_PROFILE: _applied, ...rest } = env;
+    const { RIGOUR_PROFILE: _applied, [APPLIED_ENV]: _set, ...rest } = env;
     return { ...rest, RIGOUR_HOME: env.RIGOUR_HOME || os.homedir() };
 }
 
 /** Why this process must not act for `cwd` (it belongs to another profile than the one applied at start), or null. */
 export function profileMismatch(cwd: string, profiles?: RigourProfile[]): string | null {
-    const belongs = profileFor(cwd, profiles)?.name;
+    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles(), false);
+    if (ambiguity) return `Refusing so one profile's memory and team never reach another: ${ambiguity}`;
+    const belongs = match?.profile.name;
     const running = process.env.RIGOUR_PROFILE;
     if (belongs === running) return null;
     return `This repository belongs to the Rigour profile "${belongs ?? '(none)'}", but this server started as "${running ?? '(none)'}". `
         + 'Refusing so one profile\'s memory and team never reach another: start Rigour from this repository (or with RIGOUR_CWD set to it).';
+}
+
+/**
+ * Why there is no team mode under a profile without a home of its own: its outbox, pulled lessons and team.json would be
+ * the default home's, shared with every repository there. A team needs the profile's own home.
+ */
+export function homelessProfileTeamNote(): string {
+    const name = process.env.RIGOUR_PROFILE;
+    return `This repository's Rigour profile "${name}" has no home of its own, so it has no team mode: its queue, pulled lessons and team settings would be the default home's, shared with every repository there. `
+        + `Give it its own home: rigour profile add ${name} --home <dir>, with its other settings.`;
+}
+
+/**
+ * Why a hook must not act for `cwd`: the repository belongs to another profile than the one this process applied, so
+ * the state it would read is another profile's; null when they agree, or when a RIGOUR_HOME you set turned profiles off.
+ * The CLI applies the profile of the hook's repository before anything loads (bin.ts); this catches a hook whose
+ * payload names a repository other than that one.
+ */
+export function hookProfileConflict(cwd: string, profiles?: RigourProfile[]): string | null {
+    if (process.env.RIGOUR_HOME && !process.env.RIGOUR_PROFILE) return null;
+    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles(), false);
+    if (ambiguity) return `Rigour skipped this: ${ambiguity}`;
+    const belongs = match?.profile.name;
+    const running = process.env.RIGOUR_PROFILE;
+    if (belongs === running) return null;
+    return `Rigour skipped this: ${cwd} belongs to the Rigour profile "${belongs ?? '(none)'}", but Rigour runs under "${running ?? '(none)'}" here. Run Rigour, or the agent, from that repository so its own profile applies.`;
+}
+
+/**
+ * The requested paths (relative to `base`) that are in a repository `reasonFor` says this process must not act for, each
+ * with that reason: one git call per folder, one judgement per repository.
+ */
+export function foreignPaths(base: string, paths: string[], reasonFor: (root: string) => string | null = hookProfileConflict): Array<{ path: string; reason: string }> {
+    const roots = new Map<string, string>();
+    const reasons = new Map<string, string | null>();
+    const foreign: Array<{ path: string; reason: string }> = [];
+    for (const requested of paths) {
+        const dir = existingFolder(realFile(path.resolve(base, requested))); // a link into another repository is that repository's
+        if (!roots.has(dir)) roots.set(dir, repositoryTop(dir) ?? dir);
+        const root = roots.get(dir)!;
+        if (!reasons.has(root)) reasons.set(root, reasonFor(root));
+        const reason = reasons.get(root);
+        if (reason) foreign.push({ path: requested, reason });
+    }
+    return foreign;
+}
+
+/** The file a path names, through any symlink; the path itself when it does not exist (yet). */
+function realFile(target: string): string {
+    try {
+        return fs.realpathSync.native(target);
+    } catch {
+        return real(target);
+    }
+}
+
+/** The path if it is a folder, else its nearest existing folder. */
+function existingFolder(target: string): string {
+    let dir = target;
+    while (!(fs.existsSync(dir) && fs.statSync(dir).isDirectory()) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    return dir;
 }
 
 function isRemotePattern(entry: string): boolean {
@@ -190,6 +323,18 @@ function depth(location: string): number {
 function repositoryTop(cwd: string): string | undefined {
     const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
     return result.status === 0 ? real(result.stdout.trim()) : undefined;
+}
+
+/**
+ * A git worktree's main checkout (the folder holding the shared git directory), or undefined for a main checkout itself,
+ * a bare repository or outside git. Bounded, and with no fsmonitor, as it runs before every command.
+ */
+function mainCheckout(cwd: string): string | undefined {
+    const result = spawnSync('git', ['-c', 'core.fsmonitor=false', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], { cwd, encoding: 'utf8', timeout: 5000 });
+    if (result.status !== 0) return undefined;
+    const [common, own] = result.stdout.trim().split('\n').map(line => real(line.trim()));
+    if (!common || common === own || path.basename(common) !== '.git') return undefined;
+    return path.dirname(common);
 }
 
 function originRemote(cwd: string): string | undefined {

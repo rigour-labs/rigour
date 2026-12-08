@@ -11,6 +11,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { repoStateDir } from '../utils/user-state.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 interface SessionEntry {
     baseline?: string;
@@ -44,6 +45,7 @@ function update(cwd: string, session: string, change: (entry: SessionEntry) => S
     const now = Date.now();
     for (const [id, entry] of Object.entries(store)) if (now - entry.at > SESSION_TTL_MS) delete store[id];
     store[session] = { ...change(store[session] ?? { at: now }), at: now };
+    if (!assertOwnRepository(cwd)) return store[session];
     fs.mkdirSync(path.dirname(storePath(cwd)), { recursive: true, mode: 0o700 });
     fs.writeFileSync(storePath(cwd), JSON.stringify(store), { mode: 0o600 });
     return store[session];

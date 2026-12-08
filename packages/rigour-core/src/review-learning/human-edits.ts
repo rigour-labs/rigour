@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { compactDiff } from '../review/stories.js';
 import { mergeLessons, updateLessons, type ReviewLesson } from './lessons.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 const DIR = path.join('.rigour', 'agent-writes');
 const MAX_FILE_BYTES = 200_000;
@@ -41,6 +42,7 @@ function atHead(cwd: string, file: string): string | undefined {
 
 /** Each file as the agent just left it (repository-relative paths). */
 export function recordAgentWrites(cwd: string, files: string[]): void {
+    if (!assertOwnRepository(cwd)) return;
     const head = headOf(cwd);
     for (const file of files) {
         try {
