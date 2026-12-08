@@ -80,7 +80,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the w
         change(() => link('supabase/migrations/zz.sql', unreadable()));
         const independent = await review(true);
         expect(independent.status).toBe('ERROR');
-        expect(independent.report?.failures.find(f => f.id === 'write-contract')?.details).toBe('not read in an independent review: `supabase/migrations/zz.sql` leads outside the repository');
+        expect(independent.report?.failures.find(f => f.id === 'write-contract')?.details).toBe('not read in an independent or CI review: `supabase/migrations/zz.sql` leads outside the repository');
         const local = await review(false);
         expect(local.status).toBe('PASS');
         expect(local.report?.inapplicable).toEqual({ 'write-contract': 'migrations could not be read' });
@@ -106,10 +106,11 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the w
         expect(independent.status).toBe('ERROR');
         expect(independent.report?.summary['write-contract']).toBe('ERROR');
         fs.rmSync(path.join(repo, 'supabase/migrations/zz.sql'));
-        expect((await review(true)).report?.failures.find(f => f.id === 'write-contract')?.details).toBe('not read in an independent review: `supabase/migrations/zz_inside.sql` is over 20 MB');
+        expect((await review(true)).report?.failures.find(f => f.id === 'write-contract')?.details).toBe('not read in an independent or CI review: `supabase/migrations/zz_inside.sql` is over 20 MB');
+        // Locally there is no base to compare with, and git shows the file only as binary: it is left out, said, and the rest read.
         const local = await review(false);
-        expect(local.status).toBe('PASS');
-        expect(local.report?.inapplicable).toEqual({ 'write-contract': 'migrations could not be read: `supabase/migrations/zz_inside.sql` is over 20 MB' });
+        expect(local.status).toBe('FAIL');
+        expect(local.findings.map(f => f.id)).toEqual(['write-contract']);
     }, 60_000);
 
     it('fails closed on a changed source linked outside the checkout; locally it reads it', async () => {
@@ -117,7 +118,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the w
         change(() => link('src/leak.ts', path.join(outside, 'leak.ts')));
         const independent = await review(true);
         expect(independent.status).toBe('ERROR');
-        expect(independent.report?.failures.find(f => f.id === 'write-contract')?.details).toBe('not read in an independent review: `src/leak.ts` leads outside the repository');
+        expect(independent.report?.failures.find(f => f.id === 'write-contract')?.details).toBe('not read in an independent or CI review: `src/leak.ts` leads outside the repository');
         expect((await review(false)).status).toBe('FAIL');
     }, 30_000);
 
@@ -128,6 +129,23 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the w
         let unjudged: UnjudgedWrite[] = [];
         expect(await gate.run({ cwd: repo, patterns: ['big.ts'], unjudged: writes => { unjudged = writes; } })).toEqual([]);
         expect(unjudged).toEqual([expect.objectContaining({ file: 'big.ts', reason: 'limit', note: 'not read: `big.ts` is over 20 MB' })]);
-        await expect(gate.run({ cwd: repo, patterns: ['big.ts'], untrusted: true })).rejects.toThrow('not read in an independent review: `big.ts` is over 20 MB');
+        await expect(gate.run({ cwd: repo, patterns: ['big.ts'], untrusted: true })).rejects.toThrow('not read in an independent or CI review: `big.ts` is over 20 MB');
     });
+
+    it('skips a migration past the cap that the change never touched, with a note, and reads the rest', async () => {
+        git('checkout', '-q', 'main');
+        sparse(path.join(repo, 'supabase/migrations/20250101000000_seed.sql'), 21);
+        git('add', '-A');
+        git('commit', '-qm', 'seed');
+        git('checkout', '-qB', 'change');
+        change(() => undefined);
+        for (const independent of [true, false]) {
+            const result = await review(independent);
+            expect(result.status).toBe('FAIL');
+            expect(result.findings.map(f => f.id)).toEqual(['write-contract']);
+        }
+        let unjudged: UnjudgedWrite[] = [];
+        await new WriteContractGate({ block: true }).run({ cwd: repo, untrusted: true, unjudged: writes => { unjudged = writes; } });
+        expect(unjudged).toEqual([expect.objectContaining({ file: 'supabase/migrations/20250101000000_seed.sql', reason: 'limit', note: 'migration not read: `supabase/migrations/20250101000000_seed.sql` is over 20 MB (the others were)' })]);
+    }, 60_000);
 });

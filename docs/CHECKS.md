@@ -278,11 +278,14 @@ Each is reported with its reason, never as a finding or a change to PASS, FAIL o
 contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the hook and readiness (not verified) do so
 for changed lines. With no migrations it does not apply (`no migrations found`, or `migrations could not be read`), said
 by a review or the hook only when the change touched a write. In the hook an error in the check is one line. A
-migration or source over 20 MB is not read (`migrations could not be read: … is over 20 MB`; a source is a write not
-judged). With `rigour review --independent` or in CI, the checkout is the change's: a migration or changed source that
-leads outside the repository (a link), is not a regular file, cannot be read or is over 20 MB is refused, and the check
-errors (`not read in an independent review: …`) instead. Any check the team set to `block: true` that errors there
-makes the review ERROR, so a change cannot turn a block into a pass.
+migration or source over 20 MB is not read whole. One the change did not touch (a seed the base already had) is left
+out and the rest read (`migration not read: … is over 20 MB (the others were)`); one the change touched leaves the
+check inapplicable (`migrations could not be read: …`), and a source is a write not judged. With `rigour review
+--independent` or in CI, the checkout is the change's: a migration or changed source that leads outside the repository
+(a link), is not a regular file or cannot be
+read, or one the change touched over 20 MB, is refused, and the check errors (`not read in an independent or CI review:
+…`) instead. Any check the team set to `block: true` that errors there makes the review ERROR, so a change cannot turn
+a block into a pass.
 
 A write the check abstains on (out of its reach, or a migration statement it does not model) never blocks, even with
 `block: true`, so a pull request can sometimes cause an abstain instead of a finding; the not-judged note always says
