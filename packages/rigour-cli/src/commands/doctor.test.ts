@@ -110,6 +110,27 @@ describe('rigour doctor and a committed block opt-in', () => {
         expect(printed).not.toContain('✘');
     });
 
+    it('warns about a gates.environment.tools key that is not a bare command, naming it', async () => {
+        const printed = await run("version: 1\ngates:\n  environment:\n    tools:\n      ./scripts/check.sh: '>=1.0.0'\n      node: '>=18'\n");
+        expect(printed).toContain("⚠");
+        expect(printed).toContain("gates.environment.tools: './scripts/check.sh' is not a bare command name (like node or ruff), so the environment check never runs it");
+        expect(printed).not.toContain("'node' is not");
+    });
+
+    it('warns when review.trusted_bots names a login every workflow posts as', async () => {
+        const printed = await run('version: 1\nreview:\n  trusted_bots:\n    - login: github-actions[bot]\n');
+        expect(printed).toContain('⚠');
+        expect(printed).toContain('review.trusted_bots lists github-actions[bot], a login every workflow posts as');
+        expect(await run('version: 1\nreview:\n  trusted_bots:\n    - login: acme-review[bot]\n')).not.toContain('review.trusted_bots lists');
+    });
+
+    it('calls the learning workflows optional when absent, never missing', async () => {
+        const printed = await run('version: 1\n');
+        expect(printed).toContain('Learns when a pull request merges: Not set up (optional)');
+        expect(printed).toContain('Sweeps outcomes nightly: Not set up (optional)');
+        expect(printed).toContain('add: rigour setup --github');
+    });
+
     it('prints no opt-in line without the key', async () => {
         const printed = await run('version: 1\ngates:\n  deprecated_apis:\n    enabled: true\n');
         expect(printed).not.toContain('deprecated_apis: blocks');

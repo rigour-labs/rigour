@@ -1,7 +1,14 @@
 import { z } from 'zod';
+import { UNJUDGED_REASONS } from '../gates/write-contract/unjudged.js';
 
 /** A model name handed to an agent CLI as an argument: one that starts with "-" would be read as a flag. */
 const ModelName = z.string().regex(/^[\w.:/@][\w.:/@-]*$/, 'a model name (letters, digits and . : / @ -), not starting with -');
+/**
+ * A tool the environment check runs as `<tool> --version`: a bare command name looked up on PATH, never a path (a
+ * pull request's rigour.yml could otherwise name a script it adds) or a name starting with "." or "-". Any other key
+ * still loads (an older rigour.yml keeps working); the check refuses to run it and says so, and doctor flags it.
+ */
+export const BARE_TOOL_NAME = /^[A-Za-z0-9_+][A-Za-z0-9_.+-]*$/;
 
 export const GatesSchema = z.object({
     max_file_lines: z.number().optional().default(500),
@@ -449,6 +456,16 @@ export const ConfigSchema = z.object({
         goal: z.enum(['off', 'on', 'required']).optional().default('off'),
         /** The GitHub account whose token fetches the pull request's previous review (`gh auth token --user`). */
         github_account: z.string().optional(),
+        /**
+         * The team's own review automation, trusted as a review source by `rigour learn-reviews`: a bot login, ideally
+         * with a marker its comments carry (anyone posting as a shared login such as github-actions[bot] could otherwise
+         * count). Its points are listed and served like a person's candidates instead of hidden as a bot's; they never
+         * count toward recurrence, so a person still decides every promotion. Empty by default: every bot is untrusted.
+         */
+        trusted_bots: z.array(z.object({
+            login: z.string().min(1),
+            marker: z.string().min(1).optional(),
+        }).strict()).optional().default([]),
         /** The reviewer (review/reviewer.ts): the person's own coding-agent CLIs, headless and read-only. `enabled` runs it at push; `rigour review --reviewer` runs it on request. */
         reviewer: z.object({
             enabled: z.boolean().optional().default(false),
@@ -625,6 +642,10 @@ export const ReportSchema = z.object({
     summary: z.record(StatusSchema),
     /** Why a check reported SKIP: it could not check (for example, no main branch to compare with). */
     skips: z.record(z.string()).optional(),
+    /** By check, what it saw and could not judge (the write contract's writes), and why: information, never a finding. */
+    unjudged: z.record(z.array(z.object({ file: z.string(), line: z.number(), lines: z.array(z.number()), reason: z.enum(UNJUDGED_REASONS), note: z.string().optional() }))).optional(),
+    /** By check, why it did not apply to this run (the write contract with no migrations): neither verified nor a finding. */
+    inapplicable: z.record(z.string()).optional(),
     failures: z.array(FailureSchema),
     stats: z.object({
         duration_ms: z.number(),

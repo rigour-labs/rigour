@@ -84,6 +84,11 @@ export class VerdictStore {
         return new VerdictStore(dir);
     }
 
+    /** The store's own directory, for carrying a branch's verdict to another clone (review/review-state.ts). */
+    get root(): string {
+        return this.dir;
+    }
+
     /** The verdict reviewed under this content key, unless it is older than CONTENT_TTL_MS or its verdict is gone. */
     contentEntry(key: string): ContentEntry | undefined {
         const entry = this.readJson<ContentEntry>(path.join(this.dir, 'content', `${key}.json`));

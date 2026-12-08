@@ -18,10 +18,13 @@ import { resolveTsPathTarget } from '../gates/hallucinated-imports/ts-path-targe
 import type { HookCheckerResult } from './types.js';
 import { scanInputForCredentials } from './input-validator.js';
 import { evaluateWriteScope, loadAgentScopesFromDisk } from '../firewall/scope-enforcement.js';
-import { lazyDatabases, writeContractFindings } from '../gates/write-contract/index.js';
-import type { Database } from '../gates/write-contract/findings.js';
+import { lazyDatabases, type Databases, type WriteJudgement } from '../gates/write-contract/index.js';
+import type { Sources } from '../gates/write-contract/sources.js';
+import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
+import { changedLines } from './changed-lines.js';
 
-type Databases = () => Promise<Database[]>;
+/** What the write contract reads a file with; `judged` collects its judgement of the file, when it is wanted. */
+interface WriteContext { databases: Databases; sources: Sources; judged?: WriteJudgement[] }
 
 type FailureEntry = HookCheckerResult['failures'][number];
 
@@ -32,6 +35,8 @@ export interface CheckerOptions {
     block_on_failure?: boolean;
     /** Bound writer identity — required when agent scopes are registered */
     agentId?: string;
+    /** How long the write contract may follow rows beyond the edited file, per edit (ms); 300 by default. */
+    write_budget_ms?: number;
     /**
      * Only the checks that need nothing but the files (protected paths, memory and skills governance, and the security patterns: credentials and
      * command injection), with the same verdict as a full run; nothing else read or kept. For a repository of another
@@ -87,7 +92,7 @@ async function resolveFile(filePath: string, cwd: string): Promise<{ absPath: st
 /**
  * Run all fast gates on a single file's content.
  */
-async function checkFile(content: string, relPath: string, cwd: string, config: Config, databases: Databases): Promise<FailureEntry[]> {
+async function checkFile(content: string, relPath: string, cwd: string, config: Config, writes: WriteContext): Promise<FailureEntry[]> {
     const failures: FailureEntry[] = [];
 
     // Gate 0a: Protected paths — BLOCK writes to .github/, rigour.yml, etc.
@@ -96,11 +101,11 @@ async function checkFile(content: string, relPath: string, cwd: string, config: 
     // Gate 0b: Memory & Skills Governance — block writes to agent-native memory paths
     checkGovernance(content, relPath, config, failures);
 
-    return [...failures, ...await checkContent(content, relPath, cwd, config, databases)];
+    return [...failures, ...await checkContent(content, relPath, cwd, config, writes)];
 }
 
 /** The gates that judge what the file holds rather than the write itself: run on the file before the change too. */
-async function checkContent(content: string, relPath: string, cwd: string, config: Config, databases: Databases): Promise<FailureEntry[]> {
+async function checkContent(content: string, relPath: string, cwd: string, config: Config, writes: WriteContext): Promise<FailureEntry[]> {
     const failures: FailureEntry[] = [];
     const lines = content.split('\n');
 
@@ -132,7 +137,9 @@ async function checkContent(content: string, relPath: string, cwd: string, confi
 
     // Gate 5: Writes the database will reject, judged against the repository's migrations
     if (config.gates.write_contract?.enabled !== false) {
-        for (const f of await writeContractFindings(relPath, content, databases)) failures.push({ gate: 'write-contract', file: relPath, message: f.message, severity: 'high', line: f.line });
+        const judged = await editFindings(relPath, content, writes.databases, writes.sources);
+        for (const f of judged.findings) failures.push({ gate: 'write-contract', file: relPath, message: f.message, severity: 'high', line: f.line });
+        writes.judged?.push(judged);
     }
 
     return failures;
@@ -144,9 +151,10 @@ async function checkContent(content: string, relPath: string, cwd: string, confi
  */
 export async function runHookChecker(options: CheckerOptions): Promise<HookCheckerResult> {
     const start = Date.now();
-    const { cwd, files, timeout_ms = 5000, agentId } = options;
+    const { cwd, files, timeout_ms = 5000, agentId, write_budget_ms } = options;
     const failures: FailureEntry[] = [];
     const notes: FailureEntry[] = [];
+    const info: string[] = [];
     let timedOut = false;
 
     try {
@@ -192,6 +200,7 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 }
             }
 
+            const judged: WriteJudgement[] = [];
             const before = committedContent(cwd, resolved.relPath);
             if (options.stateless) {
                 const split = splitIntroduced(statelessChecks(resolved.content, resolved.relPath, config, true), before === undefined ? [] : statelessChecks(before, resolved.relPath, config, false), resolved.content, before ?? '', config);
@@ -199,10 +208,18 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 notes.push(...split.notes);
                 continue;
             }
-            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, databases);
-            const split = before === undefined
+            // One sources for the edit: one time budget, and git read once, for the file as edited and as committed.
+            const sources = editSources(cwd, resolved.relPath, write_budget_ms);
+            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources, judged });
+            const beforeFailures = before === undefined ? undefined : await checkContent(before, resolved.relPath, cwd, config, { databases, sources });
+            // Writes elsewhere this edit feeds: notes at the edit, whether or not the team blocks on the write contract.
+            const fed = config.gates.write_contract?.enabled !== false ? await editDownstream(resolved.relPath, resolved.content, sources, databases) : undefined;
+            if (fed) judged.push(fed);
+            notes.push(...(fed?.findings ?? []).map(f => ({ gate: 'write-contract', file: f.file, message: f.message, severity: 'high', line: f.line })));
+            info.push(...writeInfo(judged, before === undefined ? undefined : changedLines(before, resolved.content)));
+            const split = before === undefined || beforeFailures === undefined
                 ? { blocks: fileFailures, notes: [] }
-                : splitIntroduced(fileFailures, await checkContent(before, resolved.relPath, cwd, config, databases), resolved.content, before, config);
+                : splitIntroduced(fileFailures, beforeFailures, resolved.content, before, config);
             // A file's length is a team's preference, and a write contract finding a warning until the team opts in:
             // each blocks only with its gate's `block`, else it is a note.
             const blocks = (f: FailureEntry) => (f.gate === 'file-size' ? !!config.gates.file_size?.block : f.gate === 'write-contract' ? !!config.gates.write_contract?.block : true);
@@ -223,6 +240,8 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
             status: failures.length > 0 ? 'fail' : 'pass',
             failures,
             ...(notes.length ? { notes } : {}),
+            // Writes the check saw and could not judge: said in one line, never a block or a failure.
+            ...(info.length ? { info } : {}),
             duration_ms: Date.now() - start,
         };
 

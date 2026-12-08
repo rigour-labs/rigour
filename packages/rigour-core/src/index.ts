@@ -45,10 +45,12 @@ export { ranCodeLabel } from './review/reviewer/run-code.js';
 export { branchBase, type BranchBase } from './gates/logic-drift-git-base.js';
 export { acknowledgeReview, type ReviewAck, type AckResult } from './review/review-ack.js';
 export { exportReviewed, readLedger, reviewedKeys, isReviewed, recordReview, REVIEWED_FILE, type LedgerEntry, type ReviewedKey, type ReviewVerdict } from './review/ledger.js';
+export { exportReviewState, importReviewState, parseReviewState, type ReviewStateBundle, type ReviewStateImport } from './review/review-state.js';
 export { rankChangedFunctions, scoreRisk, functionHash, findFunction, type FunctionRisk, type RiskSignals } from './deep/risk.js';
 export { routeFiles, type RouterPolicy, type RouterStats } from './deep/router.js';
 export { appendDeepRun, readDeepRuns, summarizeDeepRuns, type DeepRun, type DeepRunSummary } from './review/deep-runs.js';
 export { learnFromReviews, type LearnFromReviewsOptions, type LearnFromReviewsResult } from './review-learning/learn-from-reviews.js';
+export { sharedBotWarning, sharedTrustedBots } from './review-learning/shared-bots.js';
 export { decideCompiledCheck, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck } from './review-learning/compiled-lessons.js';
 export { ruleWriterFor } from './review/reviewer/rule-writer.js';
 export { backtestLast, formatLast, scoreLast, LAST_LEDGER_PATH, type LastReport } from './review/backtest-last.js';
@@ -142,7 +144,7 @@ export type { IncrementalResult } from './services/incremental-cache.js';
 // Terminal Renderer (rich CLI/MCP output)
 export { renderScoreGauge, renderSeveritySection, renderGateGrid, renderBrainStatus, renderFullReport, renderMcpHeadline, renderFixAttribution } from './services/terminal-renderer.js';
 export type { RenderOptions, GateResult } from './services/terminal-renderer.js';
-export { blockingGates, noteLine, reportNotes } from './services/report-notes.js';
+export { blockingGates, noteLine, reportNotes, unjudgedLines } from './services/report-notes.js';
 // Context Telemetry & 4-Layer Caching Engine
 export * from './context/cache-engine.js';
 export * from './context/context-session.js';

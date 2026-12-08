@@ -85,10 +85,10 @@ function noCriteriaWhy({ reviewer, description }: ReadinessInput): string[] {
 }
 
 /** Why the criteria nobody checked were not checked: the model's goal step, or the goal check, did not run. */
-function notRunWhy({ reviewer }: ReadinessInput, unverified: CoverageRow[]): string[] {
+function notRunWhy({ reviewer, storedNotTrusted }: ReadinessInput, unverified: CoverageRow[]): string[] {
     const why: string[] = [];
     if (unverified.some(row => row.detail === NOT_CHECKED)) {
-        const missing = reviewerMissing(reviewer);
+        const missing = reviewerMissing(reviewer, storedNotTrusted);
         if (missing) why.push(`model review ${missing}`);
         else if (reviewer?.mode?.specialists?.missing.includes('rules-and-goal')) why.push('the rules-and-goal step did not return');
         else why.push('the goal step did not run (review.goal is off)');

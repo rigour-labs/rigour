@@ -1020,6 +1020,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
 
     // What the file already had before this change: said, never blocking.
     for (const note of result.notes ?? []) process.stderr.write(`[rigour/${note.gate}] note: ${note.file}${note.line ? `:${note.line}` : ''}: ${note.message}\n`);
+    for (const line of result.info ?? []) process.stderr.write(`[rigour] info: ${line}\n`);
     if (result.status === 'fail') {
         for (const failure of result.failures) {
             const loc = failure.line ? `:${failure.line}` : '';
@@ -1040,6 +1041,7 @@ function writeContractWarning(notes: HookCheckerResult['failures']): string {
 function mergeHookResults(results: HookCheckerResult[]): HookCheckerResult {
     const failures = results.flatMap(r => r.failures);
     const notes = results.flatMap(r => r.notes ?? []);
+    const info = results.flatMap(r => r.info ?? []);
     const status = results.some(r => r.status === 'error') ? 'error' : failures.length > 0 ? 'fail' : 'pass';
-    return { status, failures, ...(notes.length ? { notes } : {}), duration_ms: Math.max(0, ...results.map(r => r.duration_ms)) };
+    return { status, failures, ...(notes.length ? { notes } : {}), ...(info.length ? { info } : {}), duration_ms: Math.max(0, ...results.map(r => r.duration_ms)) };
 }

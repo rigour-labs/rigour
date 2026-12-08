@@ -8,6 +8,7 @@ import type { ReadinessInput } from './readiness.js';
 import { plural, reviewerMissing } from './readiness.js';
 import { criteriaRows } from './readiness-product.js';
 import type { ReviewRecord } from './reviewer/record.js';
+import { unjudgedCount, unjudgedReasons } from '../gates/write-contract/unjudged.js';
 
 export type CoverageState = 'verified' | 'failed' | 'noted' | 'not verified';
 
@@ -29,7 +30,7 @@ const NOT_RECORDED = 'not in the stored record';
 export function coverageRows(input: ReadinessInput): CoverageRow[] {
     if (!input.review.report) return [];
     const record = verdictRecord(input);
-    const missing = reviewerMissing(input.reviewer);
+    const missing = reviewerMissing(input.reviewer, input.storedNotTrusted);
     return [
         ...checkRows(input),
         ...unitRows(input, record),
@@ -55,26 +56,40 @@ function notChecked(category: CoverageCategory, item: string, missing: string | 
 
 /**
  * Every check the run reached. A check fails only when a blocking finding came from it; one whose findings never block
- * is noted. When a blocking finding cannot be tied to a check, no failed check can be shown to be only notes.
+ * is noted. When a blocking finding cannot be tied to a check, no failed check can be shown to be only notes. What a
+ * check saw in the change and could not judge (the write contract's writes) is not verified, beside whatever else it
+ * found; a check that did not apply (no migrations) is not verified either.
  */
 function checkRows({ review }: ReadinessInput): CoverageRow[] {
     const summary = review.report?.summary ?? {};
-    const blocking = review.blockingByCheck;
-    const untied = Object.entries(blocking).filter(([check]) => !(check in summary)).reduce((n, [, count]) => n + count, 0);
-    return Object.entries(summary).sort(([a], [b]) => a.localeCompare(b)).map(([check, status]): CoverageRow => {
-        const row = { category: 'checks' as const, item: check };
-        if (check === 'verification-integrity' && review.testChanges?.incomplete.length) {
-            return { ...row, state: status === 'NOTE' ? 'noted' : 'not verified', detail: 'incomplete test comparison' };
-        }
-        if (status === 'PASS') return { ...row, state: 'verified' };
-        if (status === 'SKIP') return { ...row, state: 'not verified', detail: 'not run' };
-        // A check whose findings are notes until the team opts in to blocking (the write contract): never failed.
-        if (status === 'NOTE') return { ...row, state: 'noted', detail: 'notes, not blocking' };
-        if (status !== 'FAIL') return { ...row, state: 'not verified', detail: 'could not run' };
-        if (blocking[check]) return { ...row, state: 'failed', detail: plural(blocking[check], 'blocking finding') };
-        if (untied) return { ...row, state: 'failed', detail: 'a blocking finding could not be tied to its check' };
-        return { ...row, state: 'noted', detail: 'notes only, never blocking' };
+    const unjudged = review.report?.unjudged ?? {};
+    const inapplicable = review.report?.inapplicable ?? {};
+    return Object.entries(summary).sort(([a], [b]) => a.localeCompare(b)).flatMap(([check, status]): CoverageRow[] => {
+        const row = checkRow(check, status, review);
+        if (inapplicable[check] && row.state === 'verified') return [{ ...row, state: 'not verified', detail: inapplicable[check] }];
+        const abstained = unjudged[check] ?? [];
+        if (abstained.length === 0) return [row];
+        const notJudged: CoverageRow = { ...row, state: 'not verified', detail: `${unjudgedCount(abstained)} (${unjudgedReasons(abstained)})` };
+        return row.state === 'verified' ? [notJudged] : [row, notJudged];
     });
+}
+
+function checkRow(check: string, status: string, review: ReadinessInput['review']): CoverageRow {
+    const summary = review.report?.summary ?? {};
+    const blocking = review.blockingByCheck;
+    const untied = Object.entries(blocking).filter(([name]) => !(name in summary)).reduce((n, [, count]) => n + count, 0);
+    const row = { category: 'checks' as const, item: check };
+    if (check === 'verification-integrity' && review.testChanges?.incomplete.length) {
+        return { ...row, state: status === 'NOTE' ? 'noted' : 'not verified', detail: 'incomplete test comparison' };
+    }
+    if (status === 'PASS') return { ...row, state: 'verified' };
+    if (status === 'SKIP') return { ...row, state: 'not verified', detail: check === 'redundancy' && review.typedNotJudged ? review.typedNotJudged : 'not run' };
+    // A check whose findings are notes until the team opts in to blocking (the write contract): never failed.
+    if (status === 'NOTE') return { ...row, state: 'noted', detail: 'notes, not blocking' };
+    if (status !== 'FAIL') return { ...row, state: 'not verified', detail: 'could not run' };
+    if (blocking[check]) return { ...row, state: 'failed', detail: plural(blocking[check], 'blocking finding') };
+    if (untied) return { ...row, state: 'failed', detail: 'a blocking finding could not be tied to its check' };
+    return { ...row, state: 'noted', detail: 'notes only, never blocking' };
 }
 
 /** The changed functions: the model reviewer's coverage when it kept one, else the receipt of reviews before this one. */

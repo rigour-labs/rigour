@@ -195,7 +195,7 @@ gates:
 
 The checks with gate ids `duplicate-null-filter`, `nullable-filtered-column`, `nullable-not-null-column`, `optional-always-supplied`, `write-only-property`, `dead-null-guard`, `constant-member` and `constant-argument` use the project's own TypeScript program (its `tsconfig.json` and installed `typescript`). Building it takes seconds, so they run at push and in `rigour review`, not at every stop. They only look at lines the change touched or members it declared.
 
-- If the project is TypeScript and the program cannot be built (dependencies not installed, generated config missing), the review reports `typed-checks-unavailable` and blocks. A checkout that cannot prove the change is never a pass. In CI, with `--independent`, in a backtest and in the background review (which check out a commit rather than your working copy), the program is built with Rigour's bundled TypeScript and the checkout's code (its `typescript`, `svelte-kit sync`) never runs; a tsconfig that needs a framework sync then reports `typed-checks-unavailable` with the reason, and blocks. An enforcing review must not run the pull request's code (a sync, a build, install scripts) in an earlier step; for a SvelteKit project, set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact. A compiler option the bundled TypeScript does not know (one a newer TypeScript added) is left out of the program and named in a hint; any other tsconfig error still blocks.
+- If the project is TypeScript and the program cannot be built (dependencies not installed, generated config missing), the review reports `typed-checks-unavailable` and blocks. A checkout that cannot prove the change is never a pass. In CI, with `--independent`, in a backtest and in the background review (which check out a commit rather than your working copy), the program is built with Rigour's bundled TypeScript and the checkout's code (its `typescript`, `svelte-kit sync`) never runs; a tsconfig that needs a framework sync then reports `typed-checks-unavailable` with the reason, and blocks. An enforcing review must not run the pull request's code (a sync, a build, install scripts) in an earlier step; for a SvelteKit project, set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact. A compiler option the bundled TypeScript does not know (one a newer TypeScript added) is left out of the program and named in a hint; any other tsconfig error still blocks. In CI or with `--independent`, a project that declares dependencies but has no `node_modules` (an enforcing review installs nothing from the pull request) gets the typed checks not judged: `redundancy` reads SKIP with the reason (`typed_not_judged` in `--json`), shown as not verified in readiness, never as a pass. `hallucinated-imports` then reads a lockfile (npm, pnpm, yarn) for what is installed. With `--independent` it reads the base branch's lockfile, never the pull request's: a package counts as installed when the base lockfile installs it or the pull request declares it in package.json (a change anyone reviewing it sees); one only the pull request's lockfile names, undeclared, still blocks as not in package.json. In CI without `--independent` there is no base to read, so the working tree's lockfile and tsconfig are read; npm's v1 `dependencies` section counts only in a v1 lockfile (npm ci ignores it in v2 and v3), and a pnpm lockfile with a value that spans lines is not read (nothing counts as installed). A lockfile over 50 MB is not read. A specifier in an alias form (`~/db`, `$lib/x`, `#internal`, `@/x`) is a note, not a block, when the tsconfig extends a package that is not installed and might define it as a path alias; an independent review reads that tsconfig at the base commit, and `@tsconfig/*` bases, which define no paths, leave nothing unread. Anything that could be a package name, in any case, declared, locked and installed nowhere, still blocks. In CI or with `--independent`, a `node_modules` that git tracks or that is a link is the pull request's own content and is treated as absent.
 - `wire_contracts` lists files whose types another service reads, so their members are never reported as write-only.
 - An optional member every host supplies is only a hint when values of the type are also read back from JSON as that type (`JSON.parse`, `readJson`, a response's `.json()`, through an `as`, an annotated variable, a type argument or the declared return type). Data written before the member existed lacks it, so it stays optional until that data is migrated.
 - `schema_migrations` lists folders of SQL migrations (default `supabase/migrations`; relative, absolute or `~/`; another repository is fine, read only). Rigour replays them to learn which columns are NOT NULL. Missing folders are skipped.
@@ -229,8 +229,7 @@ generated and identity columns, CHECK constraints that limit a column to a list 
 constraints and indexes an ON CONFLICT target can use. ALTER TABLE and ALTER TYPE are applied in order.
 
 It then reads the writes in the files a change touches: supabase-js `.from('t').insert(rows)` and
-`.upsert(rows, { onConflict, defaultToNull })`, where the rows are an object literal, an array of them, a `.map(…)` that
-returns them, or a `const` holding one of these; and raw SQL `INSERT INTO t (cols) VALUES …` / `ON CONFLICT (cols)` in a
+`.upsert(rows, { onConflict, defaultToNull })`, and raw SQL `INSERT INTO t (cols) VALUES …` / `ON CONFLICT (cols)` in a
 string. It reports, with the file, line, table and column:
 
 - **A required column no row sets**: NOT NULL, no default, not generated or identity. The database rejects the insert.
@@ -241,17 +240,59 @@ string. It reports, with the file, line, table and column:
 - **A literal outside a CHECK list or enum** (`status: 'archived'` where the CHECK allows `'active', 'paused'`).
 - **An ON CONFLICT target no unique constraint or unique index covers**, which Postgres rejects. A partial unique index
   (one with a WHERE) or a DEFERRABLE unique constraint does not count: Postgres can use neither as the arbiter for a
-  target without the index's predicate (supabase-js cannot write one), and the finding says which it was.
+  target without the index's predicate (supabase-js cannot write one), and the finding says which it was. A nullable
+  conflict column filled with NULL is silent by design: Postgres inserts duplicate rows rather than rejecting them.
 
-It stays silent unless it can read both sides in full:
+**What it follows.** Rows are read through the code that builds them, in the same file, a relative import or a
+tsconfig `paths` alias: object literals, where a key added only sometimes (`...(cond ? { k } : {})`, `...(cond && { k })`,
+`if (cond) row.k = …` with no `else` that sets it too) makes bulk keys uneven and a single row's required column
+possibly missing; builders, as every object they return; `.map`, `.flatMap`, `.slice`, `.concat`, `.flat()`, array
+spreads, `Array.from(…, fn)`, loops that push, and `.filter` (one that tests a key only some rows set is not followed);
+lodash `chunk`/`groupBy` with `Object.values` and local helpers that slice; and a parameter, back to every call in the
+files (not tests) that import its module (two calls deep, four in `rigour check`; each judged on its own; a guard like `if (!x.a) throw` settles
+`x.a ?`). A change to what can carry rows (an export the writes' files name, with the helpers it uses, or a call into an
+import; not a type; a default export by any name) is followed to the writes it feeds (importers and what each calls
+into, through helpers and barrels: two imports deep and 20 files in the edit hook, six and 200 in `rigour check` and a
+review), reported on the changed line naming every write; what lies past a bound (unless nothing it reaches can write), or a write reached but not judged, is a write not
+judged on the change. `.vue`, `.svelte` and `.astro` files are not read. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
+the commit (files changed since are read again; not files marked assume-unchanged or skip-worktree, nor submodules). A
+read that fails is retried after a minute (doubling on repeats, to ten; ten when git fails), and the line says how to
+judge now; with nothing reached, it only says importers were not searched. The client is traced to `createClient(url,
+key, { db: { schema } })` or `.schema('s')`; untraced, a name in one schema only is that table.
 
-- the rows' shape is unknown: a spread, a computed key, rows passed in from elsewhere, or a `const` something else uses;
-- the table is not created by the migrations, or by more than one migrations folder;
-- the table is touched by anything the replay does not model: a statement it cannot parse that names the table, an
-  ALTER TABLE action it does not know, a rename, inheritance or partitioning, a BEFORE or INSTEAD OF INSERT trigger or a
-  rule (either can fill in the row), or DDL inside a function or DO body;
-- the column is of a domain type, whose own NOT NULL and DEFAULT it does not read;
-- a key the write sets is not one of the table's columns, so the migrations here are not the schema the code runs against.
+It does not judge a write when:
+
+- the rows' shape is unknown (something it does not follow, a computed key, a value changed later), or a bound was hit:
+  past the reach above, callers through a re-export (an import exported again), `require()`, `import()` or
+  `import x = require()`, or importers not searched (no git, or git failing or out of time). The reason names the
+  bound reached: per write, `too far to follow: more than 2 calls deep`, `… more than 12 files` (40 in `rigour check`)
+  or `… more than 400 steps`; from a change, `… beyond 2 imports` or `… beyond 20 files`; in any run, `… past the 300 ms
+  allowed` (the hook's time; `rigour check` has no such limit) or `… more than 1000 files parsed in one run`. In the
+  hook it adds `run \`rigour check\``, which follows further (not past the steps or the files parsed, the same in both);
+- the table is not in one migrations folder or the client's schema; a name several schemas create with an untraced
+  client; a schema set at runtime; or an untraced client in a file that never names supabase;
+- the replay does not model what touches the table (an unparsed statement, unknown ALTER, rename, inheritance,
+  partitioning, BEFORE/INSTEAD OF INSERT trigger or rule, DDL in a function), a column is of a domain type, or a key
+  the write sets is not a column (the migrations are not the code's schema).
+
+Each is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE: `rigour check` prints `write
+contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the hook and readiness (not verified) do so
+for changed lines. With no migrations it does not apply (`no migrations found`, or `migrations could not be read`), said
+by a review or the hook only when the change touched a write. In the hook an error in the check is one line. A
+migration or source over 20 MB is not read whole. One the change did not touch (a seed the base already had) is left
+out and the rest read (`migration not read: … is over 20 MB (the others were)`); one the change touched leaves the
+check inapplicable (`migrations could not be read: …`), and a source is a write not judged. With `rigour review
+--independent` or in CI, the checkout is the change's: a migration or changed source that leads outside the repository
+(a link; one within the repository, as from a package to a shared folder, is read), is not a regular file or cannot be
+read, or one the change touched over 20 MB, is refused, and the check errors (`not read in an independent or CI review:
+…`) instead. Any check the team set to `block: true` that errors there makes the review ERROR, so a change cannot turn
+a block into a pass.
+
+A write the check abstains on (out of its reach, or a migration statement it does not model) never blocks, even with
+`block: true`, so a pull request can sometimes cause an abstain instead of a finding; the not-judged note always says
+so, with its reason. The same holds for deleting a migration, or breaking its link (a link to nothing is not listed):
+the writes it defined are then not judged, or the check does not apply, never a block, even with `block: true` in an
+independent review; the deletion is in the diff, and the note always says so.
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:

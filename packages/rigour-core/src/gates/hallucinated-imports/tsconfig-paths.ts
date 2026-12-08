@@ -8,6 +8,7 @@
  * array override earlier ones.
  */
 import fs from 'fs-extra';
+import type { RepoReader } from './repo-reader.js';
 import path from 'path';
 import { Logger } from '../../utils/logger.js';
 
@@ -73,6 +74,66 @@ async function readChain(configPath: string, visited: Set<string>): Promise<Effe
         effective.rootDirs = options.rootDirs.filter((r: unknown): r is string => typeof r === 'string').map((r: string) => path.resolve(dir, r));
     }
     return effective;
+}
+
+/**
+ * Shared bases that hold compiler options and never `paths`: the tsconfig/bases project publishes every @tsconfig/*
+ * package from one template with no `paths` or `baseUrl`. Extending one leaves no path alias unread.
+ */
+const NO_PATHS = /^@tsconfig\//;
+
+/** Reads a config by its path relative to the repository root: the working tree's, or the base commit's (repo-reader.ts). */
+export type ConfigReader = RepoReader;
+
+/**
+ * A package the root tsconfig chain extends that could not be read (node_modules absent, or not trusted): its options,
+ * path aliases among them, are unknown. Undefined when every package it extends was read, is a known base with no
+ * `paths` (NO_PATHS), or it extends none. `read` gives the chain at the base commit in an independent review: a pull
+ * request cannot add an `extends` to turn its own imports into notes.
+ */
+export function unreadPackageExtends(cwd: string, read: ConfigReader, nodeModules: boolean): string | undefined {
+    const seen = new Set<string>();
+    const walk = (rel: string, text: string): string | undefined => {
+        if (seen.has(rel)) return undefined;
+        seen.add(rel);
+        for (const extendsPath of extendsList(parseLoose(text)?.extends)) {
+            if (extendsPath.startsWith('.') || path.isAbsolute(extendsPath)) {
+                const base = path.posix.normalize(path.posix.join(path.posix.dirname(rel), extendsPath));
+                const target = [base, `${base}.json`, `${base}/tsconfig.json`].map(candidate => ({ candidate, text: read(candidate) })).find(c => c.text !== undefined);
+                const missing = target ? walk(target.candidate, target.text!) : undefined;
+                if (missing) return missing;
+                continue;
+            }
+            if (NO_PATHS.test(extendsPath)) continue;
+            const installed = nodeModules ? readInstalled(cwd, extendsPath) : undefined;
+            const missing = installed ? walk(path.posix.join('node_modules', extendsPath), installed) : extendsPath;
+            if (missing) return missing;
+        }
+        return undefined;
+    };
+    const root = read('tsconfig.json');
+    return root === undefined ? undefined : walk('tsconfig.json', root);
+}
+
+function readInstalled(cwd: string, extendsPath: string): string | undefined {
+    const base = path.join(cwd, 'node_modules', extendsPath);
+    for (const candidate of [base, `${base}.json`, path.join(base, 'tsconfig.json')]) {
+        try { if (fs.statSync(candidate).isFile()) return fs.readFileSync(candidate, 'utf8'); } catch { /* next */ }
+    }
+    return undefined;
+}
+
+function parseLoose(text: string): any | null {
+    try {
+        return JSON.parse(text);
+    } catch {
+        try {
+            const noBlockComments = text.replace(/\/\*[\s\S]*?\*\//g, '');
+            return JSON.parse(noBlockComments.replace(/(^|\s)\/\/.*$/gm, '$1').replace(/,\s*([}\]])/g, '$1'));
+        } catch {
+            return null;
+        }
+    }
 }
 
 function extendsList(value: unknown): string[] {

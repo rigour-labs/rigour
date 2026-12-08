@@ -96,6 +96,20 @@ describe('readiness: technically ready', () => {
         expect(r.coverage).toContainEqual({ category: 'team rules', item: 'followed', state: 'verified', count: 2 });
     });
 
+    it('never reads a stored verdict as verified in an enforcing run or CI: not verified, and why', () => {
+        const NOT_TRUSTED = 'model review not verified (stored verdict not trusted in enforcing run)';
+        const r = run({ reviewer: reviewer({ cached: true }), storedNotTrusted: 'in enforcing run' });
+        expect(r.technical).toEqual({ state: 'ready', reasons: [], caveats: [NOT_TRUSTED, '1 check not run'] });
+        expect(rows(r, 'team rules')).toEqual([{ category: 'team rules', item: 'team rules', state: 'not verified', detail: NOT_TRUSTED }]);
+        expect(rows(r, 'human review points')).toEqual([{ category: 'human review points', item: 'human review points', state: 'not verified', detail: NOT_TRUSTED }]);
+        expect(r.coverage.filter(row => row.state === 'verified' && ['team rules', 'lessons', 'human review points'].includes(row.category) && row.item !== 'covered by compiled checks')).toEqual([]);
+        expect(readinessLine(r)).toContain(NOT_TRUSTED);
+        expect(readinessMarkdown(r).join('\n')).toContain('team rules (model review not verified (stored verdict not trusted in enforcing run))');
+        expect(run({ storedNotTrusted: 'in CI' }).technical.caveats).toContain('model review not verified (stored verdict not trusted in CI)');
+        // A review this run asked for is its own verdict, not a stored one.
+        expect(asked({ reviewer: reviewer(), storedNotTrusted: 'in enforcing run' }).technical.caveats).not.toContain(NOT_TRUSTED);
+    });
+
     it('is unknown when this run asked for the reviewer and it left changed units unreviewed; a caveat otherwise', () => {
         const partial = reviewer({ record: record({}, { units: 4, accounted: 3, not_reviewed: ['src/a.ts :: close'], not_offered: 0 }) });
         expect(asked({ reviewer: partial }).technical).toMatchObject({ state: 'unknown', reasons: ['model review asked for, 1 changed unit not reviewed'] });
@@ -241,5 +255,18 @@ describe('readiness rendering', () => {
         expect(md).toContain('| team rules | 0 | — | — | team rules (model review not run) |');
         expect(md).toContain("…and 3 more in the JSON report (the job's report artifact)");
         expect(md).not.toContain('--json');
+    });
+});
+
+describe('the verification-integrity row', () => {
+    const integrity = (status: string, incomplete: string[]) => rows(run({ review: review({ testChanges: { changes: [], incomplete, files: [] } as never }, { 'verification-integrity': status }) }), 'checks');
+
+    it('says the test comparison was incomplete, noted when the check noted and not verified otherwise', () => {
+        expect(integrity('NOTE', ['src/a.test.ts (unsupported declaration or syntax)'])).toEqual([{ category: 'checks', item: 'verification-integrity', state: 'noted', detail: 'incomplete test comparison' }]);
+        expect(integrity('PASS', ['src/a.test.ts (unsupported declaration or syntax)'])).toEqual([{ category: 'checks', item: 'verification-integrity', state: 'not verified', detail: 'incomplete test comparison' }]);
+    });
+
+    it('is verified when the comparison was complete', () => {
+        expect(integrity('PASS', [])).toEqual([{ category: 'checks', item: 'verification-integrity', state: 'verified' }]);
     });
 });

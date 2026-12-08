@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { appendAgentEvent, computeEffectiveness, readAgentEvents, type AgentEvent } from './effectiveness.js';
 
 const review = (failures: Array<{ id: string; file: string }>): AgentEvent[] => [
@@ -37,10 +37,10 @@ describe('computeEffectiveness', () => {
 
     it('reads the log it writes and skips malformed lines', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'effectiveness-'));
+        onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
         appendAgentEvent(dir, { type: 'stop_review', blocked: true });
         fs.appendFileSync(path.join(dir, '.rigour', 'events.jsonl'), 'not json\n');
         expect(readAgentEvents(dir).map(e => e.type)).toEqual(['stop_review']);
         expect(readAgentEvents(path.join(dir, 'missing'))).toEqual([]);
-        fs.rmSync(dir, { recursive: true, force: true });
     });
 });

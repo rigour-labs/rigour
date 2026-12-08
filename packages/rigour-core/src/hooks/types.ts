@@ -19,5 +19,7 @@ export interface HookCheckerResult {
     }>;
     /** Findings the file already had before this change (at HEAD): shown, never blocking. */
     notes?: HookCheckerResult['failures'];
+    /** One-line information, never a finding: the writes the write contract saw and could not judge. */
+    info?: string[];
     duration_ms: number;
 }

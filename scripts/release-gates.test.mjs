@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -33,8 +33,9 @@ test('credential-shaped strings are found by kind; ordinary code is not', () => 
   assert.deepEqual(secretFindings('const AKIA = 1; // sk-short ghp_short'), []);
 });
 
-test('an upgrade loses or changes nothing outside what a run may rewrite', () => {
+test('an upgrade loses or changes nothing outside what a run may rewrite', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gates-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, '.rigour'));
   mkdirSync(join(dir, '.git'));
   writeFileSync(join(dir, 'rigour.yml'), 'version: 1\n');

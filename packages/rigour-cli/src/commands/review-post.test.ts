@@ -167,8 +167,13 @@ describe('reviewPostCommand', () => {
         const fs = await import('fs');
         const os = await import('os');
         const path = await import('path');
-        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'post-')), 'report.json');
-        fs.writeFileSync(file, JSON.stringify({ error: 'rigour.yml: gates.ast.complexity: Expected number' }));
-        await expect(reviewPostCommand({ report: file })).rejects.toThrow('The review did not run, so there is nothing to post: rigour.yml: gates.ast.complexity');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'post-'));
+        try {
+            const file = path.join(dir, 'report.json');
+            fs.writeFileSync(file, JSON.stringify({ error: 'rigour.yml: gates.ast.complexity: Expected number' }));
+            await expect(reviewPostCommand({ report: file })).rejects.toThrow('The review did not run, so there is nothing to post: rigour.yml: gates.ast.complexity');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

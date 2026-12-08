@@ -8,7 +8,6 @@
  */
 import path from 'path';
 import { ADAPTERS, type ReviewerName } from './adapters.js';
-import { CI_MARKERS } from '../../telemetry/telemetry.js';
 import type { Exec } from './exec.js';
 import { GIT_WITHOUT_CREDENTIALS, secretVariables } from './judge-env.js';
 import { withRunCode } from './prompt.js';
@@ -19,11 +18,7 @@ import { judgeTmpDir } from './throwaway-copy.js';
 
 export interface RunCodeContext { ci: boolean; independent: boolean; backtest: boolean }
 
-/** Whether this run is CI: the --ci flag, or a variable a CI service sets (telemetry's list: Jenkins, Azure, TeamCity…). */
-export function isCi(flag: boolean | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
-    const set = (value: string | undefined) => !!value && !/^(0|false|no)$/i.test(value.trim());
-    return !!flag || CI_MARKERS.some(name => set(env[name]));
-}
+export { isCi } from '../../utils/ci.js';
 
 /** Why this run may not run the change's code (CI, an independent review, a backtest), or undefined when it may. */
 export function codeRunRefusal(context: RunCodeContext): string | undefined {

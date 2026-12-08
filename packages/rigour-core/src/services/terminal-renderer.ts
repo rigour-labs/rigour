@@ -5,7 +5,7 @@
  */
 import chalk from 'chalk';
 import type { Report, Failure, Severity, Status } from '../types/index.js';
-import { noteLine, reportNotes } from './report-notes.js';
+import { noteLine, reportNotes, unjudgedLines } from './report-notes.js';
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -243,6 +243,9 @@ export function renderFullReport(report: Report, options: RenderOptions = {}): s
     lines.push(box(boxContent.join('\n')));
     lines.push('');
 
+    // What a check saw and could not judge: information, never a finding
+    for (const line of unjudgedLines(report)) lines.push(chalk.blue(`  \u{2139} ${line}`));
+
     // Duration
     lines.push(chalk.dim(`  Finished in ${report.stats.duration_ms}ms`));
 
@@ -264,7 +267,7 @@ export function renderMcpHeadline(report: Report): string {
     if (report.status === 'PASS') {
         const score = report.stats.score ?? 100;
         const count = notes.length ? ` (${notes.length} note${notes.length === 1 ? '' : 's'}, not blocking)` : '';
-        return `\u{2705} RIGOUR: ALL GATES PASSED${count} (Score: ${score}/100)${notesList(notes)}`;
+        return `\u{2705} RIGOUR: ALL GATES PASSED${count} (Score: ${score}/100)${notesList(notes)}${infoList(report)}`;
     }
     const blocking = report.failures.filter(f => !notes.includes(f));
     const critical = blocking.filter(f => f.severity === 'critical').length;
@@ -284,7 +287,12 @@ export function renderMcpHeadline(report: Report): string {
 
     const score = report.stats.score ?? 0;
     const noted = notes.length ? `\nAlso ${notes.length} note${notes.length === 1 ? '' : 's'}, not blocking:${notesList(notes)}` : '';
-    return `${headline}${bulletList}\n\nScore: ${score}/100 | ${total} violations${noted}`;
+    return `${headline}${bulletList}\n\nScore: ${score}/100 | ${total} violations${noted}${infoList(report)}`;
+}
+
+/** What a check could not judge, after everything that decides the run. */
+function infoList(report: Report): string {
+    return unjudgedLines(report).map(line => `\nInfo: ${line}`).join('');
 }
 
 /** Up to three findings to lead with: secrets, hallucinated imports, then the worst by severity. */

@@ -307,6 +307,7 @@ export const UNIVERSAL_CONFIG: Config = {
         coverage: false,
         review_points: false,
         goal: 'off',
+        trusted_bots: [],
         reviewer: {
             enabled: false,
             on_push: 'background',
