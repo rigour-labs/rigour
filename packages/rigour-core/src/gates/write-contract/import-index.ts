@@ -6,6 +6,7 @@
 import path from 'path';
 import { fileText } from './file-cache.js';
 import { CANDIDATE, SKIPPED } from './files.js';
+import { pathKey } from './path-key.js';
 import type { Resolver } from './resolver.js';
 
 export class ImportIndex {
@@ -13,28 +14,31 @@ export class ImportIndex {
     private readonly forward = new Map<string, string[]>();
 
     /** `edges`: each importing file (absolute) and the specifier it names; `writes`: the files that may hold a write, when known. */
-    constructor(edges: Iterable<[string, string]>, resolver: Resolver | undefined, private readonly writes?: Set<string>) {
+    private readonly writes?: Set<string>;
+
+    constructor(edges: Iterable<[string, string]>, resolver: Resolver | undefined, writes?: Set<string>) {
         for (const [file, specifier] of edges) {
             const target = resolver?.resolve(file, specifier);
             if (!target) continue;
-            push(this.reverse, target, file);
-            push(this.forward, file, target);
+            push(this.reverse, pathKey(target), pathKey(file));
+            push(this.forward, pathKey(file), pathKey(target));
         }
+        this.writes = writes && new Set([...writes].map(file => pathKey(file)));
     }
 
     /** The files that import this one. */
     importersOf(file: string): string[] {
-        return this.reverse.get(file) ?? [];
+        return this.reverse.get(pathKey(file)) ?? [];
     }
 
     /** The files this one imports, when the graph has it read; undefined otherwise. */
     calleesOf(file: string): string[] | undefined {
-        return this.forward.get(file);
+        return this.forward.get(pathKey(file));
     }
 
     /** The file may hold a write the check reads (an over-approximation: it is not parsed); never a test or build output. */
     holdsWrite(file: string): boolean {
-        return this.writes ? !skipped(file) && this.writes.has(file) : textHoldsWrite(file);
+        return this.writes ? !skipped(file) && this.writes.has(pathKey(file)) : textHoldsWrite(file);
     }
 }
 

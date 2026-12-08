@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { rigourHome } from '../../utils/user-state.js';
 import type { ImportGraph } from './git-imports.js';
+import { pathKey } from './path-key.js';
 import type { RepositoryKey } from './git-run.js';
 
 const STORE = path.join('.rigour', 'import-graph.json');
@@ -35,7 +36,7 @@ export function readKept(cwd: string, key: RepositoryKey, now = Date.now()): Kep
     const stored = local && sameState(local, key) ? local : !writable(cwd) ? readStore(fallback(key)) : undefined;
     if (!stored || !sameState(stored, key)) return {};
     if (isGraph(stored)) {
-        const absolute = (file: string) => path.resolve(cwd, file);
+        const absolute = (file: string) => pathKey(path.resolve(cwd, file));
         return { graph: { files: stored.files.map(absolute), imports: stored.imports.map(([file, specifier]) => [absolute(file), specifier]), writes: stored.writes.map(absolute) }, dirty: stored.dirty };
     }
     return isFailure(stored) && now < stored.until ? { failed: retryNote(stored, now) } : {};

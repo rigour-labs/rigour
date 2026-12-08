@@ -5,6 +5,7 @@
 import path from 'path';
 import ts from 'typescript';
 import { fileText } from './file-cache.js';
+import { pathKey } from './path-key.js';
 
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
@@ -21,7 +22,10 @@ export class Resolver {
 
     resolve(from: string, specifier: string): string | undefined {
         const memo = `${path.dirname(from)}\u0000${specifier}`;
-        if (!this.resolved.has(memo)) this.resolved.set(memo, this.find(from, specifier) ?? null);
+        if (!this.resolved.has(memo)) {
+            const found = this.find(from, specifier);
+            this.resolved.set(memo, found === undefined ? null : pathKey(found));
+        }
         return this.resolved.get(memo) ?? undefined;
     }
 

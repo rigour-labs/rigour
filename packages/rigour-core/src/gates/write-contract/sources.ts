@@ -10,6 +10,7 @@ import { fileSource, fileSpecifiers, fileText } from './file-cache.js';
 import { gitImportGraph } from './git-imports.js';
 import { CHECK_BOUNDS, EDIT_BOUNDS, type Bounds } from './bounds.js';
 import { ImportIndex, textHoldsWrite } from './import-index.js';
+import { pathKey } from './path-key.js';
 import { Resolver } from './resolver.js';
 import { LimitReached } from './shape.js';
 
@@ -50,7 +51,7 @@ export class Sources {
 
     /** The judged file, parsed from the content given (an edit may not be on disk yet). */
     home(file: string, content: string): ts.SourceFile {
-        const name = this.cwd ? path.resolve(this.cwd, file) : file;
+        const name = this.cwd ? pathKey(path.resolve(this.cwd, file)) : file;
         const source = ts.createSourceFile(name, content, ts.ScriptTarget.Latest, true);
         this.homes.set(name, source);
         return source;
@@ -84,7 +85,7 @@ export class Sources {
 
     /** A path relative to the repository, made absolute. */
     absolute(file: string): string {
-        return this.cwd ? path.resolve(this.cwd, file) : file;
+        return this.cwd ? pathKey(path.resolve(this.cwd, file)) : file;
     }
 
     /** Throws `LimitReached` once the run's time is up. */

@@ -13,6 +13,7 @@ import { fileSpecifiers, fileText } from './file-cache.js';
 import { CANDIDATE, CANDIDATE_LINE, SKIPPED, SOURCE } from './files.js';
 import { git, GIT_OUT_OF_TIME, repositoryKey, type RepositoryKey } from './git-run.js';
 import { readKept, rememberFailure, storeGraph } from './graph-store.js';
+import { pathKey } from './path-key.js';
 import { LimitReached } from './shape.js';
 
 const GLOBS = ['*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.jsx', '*.mjs', '*.cjs'];
@@ -64,13 +65,13 @@ function withinBudget<T>(read: () => T): T {
  */
 function covers(cwd: string, graph: ImportGraph, added: Set<string>, mustHave: string[]): boolean {
     const files = new Set(graph.files);
-    return mustHave.map(file => file.split(path.sep).join('/')).every(file => added.has(file) || !SOURCE.test(file) || !kept(file) || files.has(path.resolve(cwd, file)));
+    return mustHave.map(file => file.split(path.sep).join('/')).every(file => added.has(file) || !SOURCE.test(file) || !kept(file) || files.has(pathKey(path.resolve(cwd, file))));
 }
 
 /** Every file's imports from git; a read that fails is remembered for this state, and is a limit. */
 function fullRead(cwd: string, key: RepositoryKey, dirty: string[]): ImportGraph {
     const { listed, grepped, writing } = listImports(cwd, key);
-    const absolute = (out: string) => out.split('\n').filter(line => line && kept(line)).map(file => path.resolve(cwd, file));
+    const absolute = (out: string) => out.split('\n').filter(line => line && kept(line)).map(file => pathKey(path.resolve(cwd, file)));
     const imports = grepped.split('\n').map(line => importOf(cwd, line)).filter((edge): edge is [string, string] => !!edge);
     const graph = { files: absolute(listed), imports, writes: absolute(writing) };
     storeGraph(cwd, key, graph, dirty);
@@ -94,7 +95,7 @@ function listImports(cwd: string, key: RepositoryKey): { listed: string; grepped
 
 /** The kept graph with the files that differ from it now (or did when it was read) read again from disk. */
 function overlay(cwd: string, graph: ImportGraph, dirty: Set<string>): ImportGraph {
-    const again = new Set([...dirty].map(file => path.resolve(cwd, file)));
+    const again = new Set([...dirty].map(file => pathKey(path.resolve(cwd, file))));
     // A file that differs is read from disk; one deleted since is left out.
     const present = [...again].filter(file => fileText(file) !== undefined);
     const files = [...graph.files.filter(file => !again.has(file)), ...present];
@@ -119,7 +120,7 @@ function changedFiles(cwd: string, key: RepositoryKey, deadline: number): { dirt
 function importOf(cwd: string, line: string): [string, string] | undefined {
     const colon = line.indexOf(':');
     const specifier = colon > 0 && kept(line.slice(0, colon)) ? SPECIFIER.exec(line.slice(colon + 1))?.[1] : undefined;
-    return specifier ? [path.resolve(cwd, line.slice(0, colon)), specifier] : undefined;
+    return specifier ? [pathKey(path.resolve(cwd, line.slice(0, colon))), specifier] : undefined;
 }
 
 /** Files the write contract reads, as `rigour check` does: never tests, build output, migrations or packages. */
