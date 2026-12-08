@@ -78,9 +78,13 @@ export function profileFor(cwd: string, profiles: RigourProfile[] = readProfiles
  */
 export function profileMatch(cwd: string, profiles: RigourProfile[] = readProfiles()): { profile: RigourProfile; pattern: string } | undefined {
     if (profiles.length === 0) return undefined;
-    const where = real(cwd);
     const remote = resolvedRemote(originRemote(cwd), profiles);
-    const top = depth(repositoryTop(cwd) ?? where);
+    // Where the repository is: this checkout, and for a git worktree also its main checkout, so a worktree made outside
+    // the folder a profile names (a temp folder, an agent's own) is still that repository's.
+    const where = real(cwd);
+    const places = [{ where, top: depth(repositoryTop(cwd) ?? where) }];
+    const main = mainCheckout(cwd);
+    if (main && !places.some(place => place.where === main)) places.push({ where: main, top: depth(main) });
     let best: { profile: RigourProfile; pattern: string; distance: number } | undefined;
     for (const profile of profiles) {
         for (const entry of profile.match) {
@@ -91,8 +95,9 @@ export function profileMatch(cwd: string, profiles: RigourProfile[] = readProfil
                 distance = depth(remote) - depth(want.endsWith('/*') ? want.slice(0, -2) : want);
             } else {
                 const target = real(expandHome(entry));
-                if (!isInside(where, target)) continue;
-                distance = top - depth(target);
+                const inside = places.filter(place => isInside(place.where, target));
+                if (inside.length === 0) continue;
+                distance = Math.min(...inside.map(place => place.top - depth(target)));
             }
             if (!best || distance < best.distance) best = { profile, pattern: entry, distance };
         }
@@ -239,6 +244,18 @@ function depth(location: string): number {
 function repositoryTop(cwd: string): string | undefined {
     const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
     return result.status === 0 ? real(result.stdout.trim()) : undefined;
+}
+
+/**
+ * A git worktree's main checkout (the folder holding the shared git directory), or undefined for a main checkout itself,
+ * a bare repository or outside git. Bounded, and with no fsmonitor, as it runs before every command.
+ */
+function mainCheckout(cwd: string): string | undefined {
+    const result = spawnSync('git', ['-c', 'core.fsmonitor=false', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], { cwd, encoding: 'utf8', timeout: 5000 });
+    if (result.status !== 0) return undefined;
+    const [common, own] = result.stdout.trim().split('\n').map(line => real(line.trim()));
+    if (!common || common === own || path.basename(common) !== '.git') return undefined;
+    return path.dirname(common);
 }
 
 function originRemote(cwd: string): string | undefined {
