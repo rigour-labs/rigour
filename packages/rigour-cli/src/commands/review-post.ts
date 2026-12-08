@@ -112,7 +112,7 @@ export async function postReview(report: ReviewReport, target: PostTarget, maxCo
         });
         inlinePosted = ok ? inline.length : 0;
     }
-    const summary = summaryBody(report, ranked.length, inlinePosted, ranked.length - fresh.length) + revisionLinks(report, target.repo);
+    const summary = withoutMentions(summaryBody(report, ranked.length, inlinePosted, ranked.length - fresh.length) + revisionLinks(report, target.repo));
     const existing = (await api.list(`/issues/${target.pr}/comments`)).find(c => ours(c) && typeof c.body === 'string' && c.body.includes(SUMMARY_MARKER));
     const summaryUpdated = existing
         ? await api.send('PATCH', `/issues/comments/${existing.id}`, { body: summary })
@@ -120,19 +120,21 @@ export async function postReview(report: ReviewReport, target: PostTarget, maxCo
     return { inline: inlinePosted, skippedAlreadyPosted: ranked.length - fresh.length, summaryUpdated, summary };
 }
 
+/** An inline comment: the whole body notifies nobody it names (review-post-mentions.ts). */
 export function commentBody(f: ReportFinding): string {
     const anchored = f.anchor_line !== undefined && f.line !== null && f.anchor_line !== f.line ? ` (root cause at line ${f.line})` : '';
-    return [
+    return withoutMentions([
         `**${f.severity.toUpperCase()}** · ${f.gate}${anchored}`,
         '',
-        withoutMentions(f.message),
-        ...(f.suggestion ? ['', `**Fix:** ${withoutMentions(f.suggestion)}`] : []),
+        f.message,
+        ...(f.suggestion ? ['', `**Fix:** ${f.suggestion}`] : []),
         '',
         `<sub>Not a bug? \`rigour dismiss ${findingKey(f)} --reason "…"\` and commit \`.rigour/dismissed.json\`: it never comes back.</sub>`,
         FINDING_MARKER(findingKey(f)),
-    ].join('\n');
+    ].join('\n'));
 }
 
+/** The summary comment: file names, lessons and review items in it come from the pull request, so it notifies nobody either. */
 export function summaryBody(report: ReviewReport, total: number, inline: number, alreadyPosted: number): string {
     const deep = report.deep;
     const lines = [
@@ -156,7 +158,7 @@ export function summaryBody(report: ReviewReport, total: number, inline: number,
             + `${deep.router.already_reviewed ? `; ${deep.router.already_reviewed} already reviewed before the PR` : ''}.`);
     }
     if (deep?.model) lines.push(`Model: \`${deep.model}\`${typeof deep.cost_usd === 'number' ? ` · cost $${deep.cost_usd.toFixed(3)}` : ''}.`);
-    return lines.join('\n');
+    return withoutMentions(lines.join('\n'));
 }
 
 function findingsLine(total: number, inline: number, alreadyPosted: number, run: ReviewReport['check_run']): string {
