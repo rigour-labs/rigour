@@ -7,7 +7,6 @@
  */
 import fs from 'fs';
 import path from 'path';
-import yaml from 'yaml';
 
 /** Every package name the lockfiles at `cwd` name; empty when there is none, or none can be read. */
 export function lockedPackages(cwd: string): Set<string> {
@@ -54,20 +53,33 @@ function npmLock(text: string | undefined, names: Set<string>): void {
     }
 }
 
-/** `packages` and `snapshots` keys (`/a@1.0.0`, `@s/b@1.0.0(peer@2)`, v5's `/a/1.0.0`), and each importer's dependencies. */
+/** The block mappings that name packages, and where their names sit: top-level sections, and an importer's. */
+const PNPM_SECTIONS = new Set(['packages', 'snapshots']);
+const PNPM_DEPENDENCIES = new Set(['dependencies', 'devDependencies', 'optionalDependencies']);
+const KEY = /^( *)(['"]?)(.+?)\2:(?:\s|$)/;
+
+/**
+ * `packages` and `snapshots` keys (`/a@1.0.0`, `@s/b@1.0.0(peer@2)`, v5's `/a/1.0.0`), each importer's dependencies,
+ * and v5's top-level dependencies. Read line by line, by indentation, as pnpm writes it: a YAML parser takes seconds
+ * on a large lockfile (its duplicate-key check alone is quadratic), and only the keys are needed.
+ */
 function pnpmLock(text: string | undefined, names: Set<string>): void {
     if (!text) return;
-    let lock: any;
-    // uniqueKeys off: its duplicate check is quadratic in a mapping's size (a large lockfile took minutes).
-    try { lock = yaml.parse(text, { uniqueKeys: false }); } catch { return; }
-    for (const key of [...Object.keys(lock?.packages ?? {}), ...Object.keys(lock?.snapshots ?? {})]) {
-        const name = pnpmName(key);
-        if (name) names.add(name);
-    }
-    const importers = lock?.importers ?? { '.': lock };
-    for (const importer of Object.values<any>(importers)) {
-        for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
-            for (const name of Object.keys(importer?.[field] ?? {})) names.add(name);
+    let top = '';
+    let parent = '';
+    for (const line of text.split('\n')) {
+        const key = KEY.exec(line);
+        if (!key || line.trimStart().startsWith('#') || line.trimStart().startsWith('- ')) continue;
+        const [, indent, , name] = key;
+        if (indent.length === 0) { top = name; parent = ''; continue; }
+        if (top === 'importers') {
+            if (indent.length === 4) parent = name;
+            else if (indent.length === 6 && PNPM_DEPENDENCIES.has(parent)) names.add(name);
+        } else if (indent.length === 2 && PNPM_SECTIONS.has(top)) {
+            const found = pnpmName(name);
+            if (found) names.add(found);
+        } else if (indent.length === 2 && PNPM_DEPENDENCIES.has(top)) {
+            names.add(name);
         }
     }
 }
