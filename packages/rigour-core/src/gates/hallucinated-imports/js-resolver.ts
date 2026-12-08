@@ -72,7 +72,7 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
 }
 
 /** npm's rule for a new package name: lowercase letters, digits, - . _, optionally scoped; not starting with . or _ (no ~ ' ! ( ) *). */
-export function isNpmPackageName(name: string): boolean {
+function isNpmPackageName(name: string): boolean {
     return name.length <= 214 && /^(?:@[a-z0-9-][a-z0-9-._]*\/)?[a-z0-9-][a-z0-9-._]*$/.test(name);
 }
 
