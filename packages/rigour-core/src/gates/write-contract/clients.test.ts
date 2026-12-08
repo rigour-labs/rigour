@@ -69,5 +69,5 @@ describe('a repository with no migrations', () => {
         const touched = await reviewChange({ cwd: repo, config });
         expect(touched.report?.inapplicable).toEqual({ 'write-contract': 'no migrations found' });
         expect(touched.report?.unjudged).toBeUndefined();
-    });
+    }, 30_000);
 });

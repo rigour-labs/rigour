@@ -2,6 +2,8 @@
  * The edit hook on a large repository (15,000 modules, each importing the last): with the import graph kept, an edit
  * past the hop bound is decided from the graph alone, within the hook's own 300 ms. Nothing that can write: quiet. A
  * write at the far end: counted. Times are generous for CI; what matters is that the walk reads no file text.
+ *
+ * Writing 15,000 files slows every test running beside it, so it runs only when asked: RIGOUR_PERF=1.
  */
 import { execFileSync } from 'child_process';
 import fs from 'fs';
@@ -23,6 +25,7 @@ const OPTIONAL = BUILD.replace('metadata: input.meta ?? {}', '...(input.meta ? {
 const LAST = `src/m/m${MODULES - 1}.ts`;
 
 beforeAll(() => {
+    if (!process.env.RIGOUR_PERF) return;
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-performance-'));
     write('rigour.yml', yaml.stringify({ version: 1 }));
     write('supabase/migrations/20260101000000_billing.sql', "create table ledger_event (id uuid primary key, amount numeric not null, metadata jsonb not null default '{}'::jsonb);\n");
@@ -35,7 +38,7 @@ beforeAll(() => {
     git('add', '-A');
     git('commit', '-qm', 'init');
 }, 300_000);
-afterAll(() => fs.rmSync(repo, { recursive: true, force: true }));
+afterAll(() => { if (repo) fs.rmSync(repo, { recursive: true, force: true }); });
 
 /** One edit with the graph kept. An ample budget, so what it says never depends on how busy the machine is; its time is measured. */
 const timed = async () => {
@@ -44,7 +47,7 @@ const timed = async () => {
     return { result, ms: performance.now() - started };
 };
 
-describe('the edit hook on 15,000 modules', () => {
+describe.skipIf(!process.env.RIGOUR_PERF)('the edit hook on 15,000 modules', () => {
     it('is quiet past the hop bound when nothing can write, with the graph kept, in well under a second', async () => {
         const first = performance.now();
         await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
