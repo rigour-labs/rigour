@@ -326,7 +326,12 @@ jobs:
       # TypeScript projects, advisory review only: install dependencies so the typed checks can load their types,
       # with their scripts off. Without them the typed checks are reported as not judged. Remove for other
       # projects, and for an enforcing review, which installs nothing from the pull request (see below).
+      # npm runs the `git` and `node-options` a project .npmrc names while it fetches a git dependency, scripts off
+      # or not: these override them (defence in depth only, see above).
       - name: Install project dependencies
+        env:
+          npm_config_git: git
+          npm_config_node_options: --no-deprecation
         run: npm ci --ignore-scripts
 
       - name: Review the change
