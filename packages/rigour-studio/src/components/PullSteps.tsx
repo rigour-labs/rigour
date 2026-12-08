@@ -1,5 +1,6 @@
 /** One pull request's timeline, step by step, each with what was recorded or how to record it. */
 import React from 'react';
+import { TestEvidence } from './TestEvidence';
 import { plural } from './storyData';
 import { Chip, type TimelineStep } from './ui';
 import { ciWords, COST_NOTE, costWords, outcomeWords, type PullDetail, type Round } from './pullsData';
@@ -12,7 +13,9 @@ const agentsLine = (agents: string[]) => (agents.length ? `by ${agents.join(', '
 
 export function timelineSteps(d: PullDetail): TimelineStep[] {
     const s = d.steps;
-    return [briefStep(s.brief), editStep(s.edits), stopStep(s.stop), pushStep(s.push), ...reviewSteps(s.reviews), humanStep(d), mergeStep(d)];
+    return [briefStep(s.brief), editStep(s.edits), stopStep(s.stop), pushStep(s.push), ...reviewSteps(s.reviews), ...(s.testReviews ?? []).map((review, i) => ({
+        key: 'tests-' + i, title: 'Test changes', when: when(review.at), tone: 'done' as const, children: <TestEvidence review={review} />,
+    })), humanStep(d), mergeStep(d)];
 }
 
 type Steps = PullDetail['steps'];

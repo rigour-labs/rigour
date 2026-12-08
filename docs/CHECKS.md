@@ -138,6 +138,7 @@ Use `rigour review` for changes and pull requests ([CI.md](CI.md)). `rigour chec
 
 | Check | What it finds | Languages | Gate id | Default | Blocks |
 |:---|:---|:---|:---|:---|:---|
+| Verification integrity | Compares statically named Jest and Vitest declarations in changed JS/TS test files. Reports new skips, focus and removed tests with base or candidate locations. Dynamic and parameterized declarations can make the comparison incomplete; a base test missing from such a file is reported as possibly moved or renamed rather than removed. Checks definitions without executing tests. | JS/TS | `verification-integrity` | On | Note |
 | Test quality | Empty tests, tautological assertions, tests that mock everything, async tests that never await or assert. A call to an assertion helper counts as an assertion: one the test imports named `expect…`, `assert…` or `should…`, or one defined in the test file or an in-repo module it imports whose body asserts (in JS/TS and Python, including a base-class method called on `self`). | JS/TS, Python, Go, Java, Kotlin | `test-quality` | On | Note |
 | Coverage | A file below 50% line coverage (80% for complex files), read from an existing `lcov.info` or `coverage-final.json`. Silent when there is no report. | Any with a coverage report | `coverage-guard` (`DYNAMIC_COVERAGE_LOW`) | On | Note |
 

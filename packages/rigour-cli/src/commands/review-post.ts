@@ -6,7 +6,8 @@
  * first, each posted once across pushes, and one summary comment that is
  * edited in place on every push rather than re-posted.
  */
-import { readinessMarkdown, recordLines, type Readiness, type ReviewRecord } from '@rigour-labs/core';
+import { testChangeLines } from './review-test-changes.js';
+import { type TestComparison, readinessMarkdown, recordLines, type Readiness, type ReviewRecord } from '@rigour-labs/core';
 import crypto from 'crypto';
 import fs from 'fs';
 
@@ -45,6 +46,7 @@ export interface ReviewReport {
     readiness?: Readiness;
     /** Set by review-post itself, never by `rigour review`: the findings went to a check run (review-check-run.ts), not inline. */
     check_run?: { name: string; annotated: number; error?: string };
+    test_changes?: TestComparison;
 }
 
 /** The quality receipt as `rigour review --json` writes it (review-receipt.ts). */
@@ -109,7 +111,7 @@ export async function postReview(report: ReviewReport, target: PostTarget, maxCo
         });
         inlinePosted = ok ? inline.length : 0;
     }
-    const summary = summaryBody(report, ranked.length, inlinePosted, ranked.length - fresh.length);
+    const summary = summaryBody(report, ranked.length, inlinePosted, ranked.length - fresh.length) + revisionLinks(report, target.repo);
     const existing = (await api.list(`/issues/${target.pr}/comments`)).find(c => ours(c) && typeof c.body === 'string' && c.body.includes(SUMMARY_MARKER));
     const summaryUpdated = existing
         ? await api.send('PATCH', `/issues/comments/${existing.id}`, { body: summary })
@@ -138,6 +140,8 @@ export function summaryBody(report: ReviewReport, total: number, inline: number,
         '',
         total === 0 ? 'No findings on the lines this PR changes.' : findingsLine(total, inline, alreadyPosted, report.check_run),
     ];
+    const tests = testChangeLines(report.test_changes);
+    if (tests.length) lines.push('', '**Test changes (advisory)**', '', ...tests.map(line => '    ' + line));
     if (report.readiness) lines.push('', ...readinessMarkdown(report.readiness));
     if (report.context_findings?.length) lines.push('', `${report.context_findings.length} note(s) elsewhere in changed files (not blocking).`);
     if (report.receipt && report.receipt.functions > 0) lines.push('', ...receiptLines(report.receipt));
@@ -159,6 +163,23 @@ function findingsLine(total: number, inline: number, alreadyPosted: number, run:
     if (run.error) return `${total} finding(s) on changed lines. The check run did not post (${run.error}).`;
     const rest = total - run.annotated;
     return `${total} finding(s) on changed lines, annotated on the check run **${run.name}**${rest > 0 ? ` (${run.annotated} annotated; ${rest} more not annotated)` : ''}.`;
+}
+
+/** Link to immutable revisions only for a clean checkout. A deleted test has only a base location. */
+function revisionLinks(report: ReviewReport, repo: string): string {
+    const revisions = report.test_changes?.revisions;
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !revisions) return '';
+    const links: string[] = [];
+    for (const [i, change] of (report.test_changes?.changes ?? []).slice(0, 12).entries()) {
+        for (const side of ['before', 'after'] as const) {
+            const location = change[side];
+            const sha = side === 'before' ? revisions.base : revisions.head;
+            if (!location || !sha || !/^[a-f0-9]{40,64}$/.test(sha)) continue;
+            const file = location.file.split('/').map(part => encodeURIComponent(part).replace(/[()]/g, c => c === '(' ? '%28' : '%29')).join('/');
+            links.push('[' + (i + 1) + ' ' + side + '](/' + repo + '/blob/' + sha + '/' + file + '#L' + location.line + ')');
+        }
+    }
+    return links.length ? '\n\nTest evidence · ' + links.join(' · ') : '';
 }
 
 /** What was known about the changed functions before any model looked: reviewed, changed since, low risk, not covered. */

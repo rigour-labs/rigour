@@ -23,7 +23,7 @@ export const THREADS_DIR = 'rigour/threads';
 /** A ticket key in a branch name: `feat/proj-123-thing` → `PROJ-123`. */
 const TICKET = /(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9]{1,9}-\d{1,7})(?=$|[^0-9])/;
 
-export type TaskEventKind = 'edit-check' | 'stop-review' | 'push' | 'review' | 'brief' | 'goal' | 'merge' | 'outcome';
+export type TaskEventKind = 'edit-check' | 'stop-review' | 'push' | 'test-comparison' | 'review' | 'brief' | 'goal' | 'merge' | 'outcome';
 
 export interface TaskEvent {
     kind: TaskEventKind;
@@ -117,6 +117,38 @@ export function appendTaskEvent(cwd: string, event: TaskEvent): ThreadEvent | un
     } catch {
         return undefined;
     }
+}
+
+/** Read the newest event of this kind in the current branch, scanning backwards in bounded chunks. */
+export function lastBranchEvent(cwd: string, kind: TaskEventKind): ThreadEvent | undefined {
+    const branch = git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
+    const dir = branch && threadsDir(cwd);
+    if (!dir || !branch) return undefined;
+    let fd: number | undefined;
+    try {
+        fd = fs.openSync(path.join(dir, branchFile(branch)), 'r');
+        let end = fs.fstatSync(fd).size;
+        let suffix = Buffer.alloc(0);
+        while (end > 0) {
+            const start = Math.max(0, end - 16384);
+            const bytes = Buffer.alloc(end - start);
+            const count = fs.readSync(fd, bytes, 0, bytes.length, start);
+            const chunk = Buffer.concat([bytes.subarray(0, count), suffix]);
+            const first = start ? chunk.indexOf(10) : -1;
+            const lines = start && first === -1 ? [] : chunk.subarray(first + 1).toString().split('\n');
+            for (const line of lines.reverse()) {
+                if (!line.includes(kind)) continue;
+                try {
+                    const event = JSON.parse(line);
+                    if (event?.branch === branch && event.kind === kind) return event;
+                } catch { /* a partial or damaged line is not a recorded event */ }
+            }
+            suffix = start && first === -1 ? chunk : chunk.subarray(0, Math.max(first, 0));
+            end = start;
+        }
+    } catch { /* a checkout without a thread has no recorded event */ }
+    finally { if (fd !== undefined) fs.closeSync(fd); }
+    return undefined;
 }
 
 /** Every thread's events of one kind, oldest first: what the outcome loop reads across tasks (the reviews that found a lesson repeated). */
@@ -223,6 +255,7 @@ function describe(e: ThreadEvent): string {
     const who = [e.agent, e.session ? `session ${String(e.session).slice(0, 8)}` : undefined].filter(Boolean).join(', ');
     const files = Array.isArray(e.files) ? `${(e.files as unknown[]).length} file(s)` : '';
     const what = e.kind === 'edit-check' ? `${files}, ${num(e.findings)} finding(s)`
+        : e.kind === 'test-comparison' ? String(e.summary ?? 'Test changes compared')
         : e.kind === 'stop-review' ? (e.blocked ? `blocked: ${num(e.blocking)} to fix` : 'passed')
             : e.kind === 'push' ? (e.passed === false ? `blocked: ${num(e.failed)} check(s) failed` : 'passed')
                 : e.kind === 'review' ? `${String(e.outcome)}, ${num(e.blocking)} blocking, ${num(e.should_fix)} should-fix${e.pr ? ` on #${e.pr}` : ''}`

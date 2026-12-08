@@ -89,7 +89,7 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
     const source = { mode: 'since' as const, commit: base };
     const diff = diffFromGit(repo, source);
     const goalDescription = await hookGoalDescription(repo, config);
-    const review = await reviewChange({ cwd: repo, config, diff, source, typed: true, ...(goalDescription !== undefined ? { goalDescription } : {}) });
+    const review = await reviewChange({ cwd: repo, config, compareTests: false, diff, source, typed: true, ...(goalDescription !== undefined ? { goalDescription } : {}) });
     recordGoal(repo, 'push', goalDescription, review);
     // What the review reports is what must be fixed (quiet.ts `mustFix`); the stop hook uses the same set.
     const mustFix = [...review.findings, ...branchFailures(repo, base, mainRef, config)];

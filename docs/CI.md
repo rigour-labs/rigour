@@ -127,6 +127,13 @@ row under `readiness.coverage`, beside `readiness.technical`, `readiness.product
 
 Each inline comment ends with the `rigour dismiss <key>` command for that finding.
 
+### Test changes in the review
+
+The summary shows newly skipped and focused Jest or Vitest declarations. When Rigour cannot match a previously runnable test to a candidate definition, it shows the base declaration. Clean branch reports link to the recorded revisions. These are advisory observations about test definitions. The JSON field `test_changes` carries the full evidence and lists incomplete comparisons, including unsupported dynamic declarations. A missing match can mean a test was retired, rewritten or moved. When the candidate file could only be partly read, the base declaration is shown as possibly moved or renamed.
+
+The check runs without a model. Independent review reads `gates.verification_integrity.enabled` from the base. Studio shows the local policy in Setup. After a full `rigour review --base <branch>` on a clean named branch, Pull requests shows the locally recorded comparison and the revisions it covered, including when the optional model reviewer was off. The branch view shows the latest recorded comparison. A numbered pull request shows comparisons tied to its number or to a revision recorded for that branch and pull request. An independent run records which policy it used. A hosted CI run records its evidence in its own checkout and GitHub report.
+
+
 ## What it does not do
 
 - **It does not run the reviewer.** The [reviewer](./REVIEWER.md), from one judge up to a panel, runs

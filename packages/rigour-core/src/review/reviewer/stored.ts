@@ -11,6 +11,7 @@
 import fs from 'fs';
 import type { ReviewerResult } from '../reviewer.js';
 import type { ReviewerName } from './adapters.js';
+import { storedVerifier } from './redact.js';
 import { goalAnswers, lessonAnswers } from './answers.js';
 import { dismissedAs, readReviewDismissals } from './context.js';
 import { defaultExec, GH_TIMEOUT_MS, type Exec } from './exec.js';
@@ -71,7 +72,7 @@ function resultOf(cwd: string, store: VerdictStore, { state, verdict, record }: 
     return {
         outcome: open.length ? 'findings' : 'passed', items: open, unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [],
         reviewers: (verdict.inputs?.reviewers ?? []) as ReviewerName[], cached: true, record,
-        ...(verdict.goal?.length ? { goal: goalAnswers(verdict.goal, checkoutVerifier(cwd)) } : {}),
+        ...(verdict.goal?.length ? { goal: goalAnswers(verdict.goal, storedVerifier(checkoutVerifier(cwd), verdict.redacted_quotes)) } : {}),
         lessonAnswers: lessonAnswers(verdict.lessons ?? []),
         stored: verdict.inputs?.body_sha256 ? { bodySha256: verdict.inputs.body_sha256 } : {},
     };
