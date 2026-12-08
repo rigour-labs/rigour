@@ -18,7 +18,7 @@ Three more things can block, outside that rule:
 
 - **Branch checks**, before an agent stops (on a branch) and before a push: the branch no longer merges cleanly into main (`merge-conflict`), or a file still names a file the branch deleted (`stale-reference`).
 - **The repository's own tools**, before a push only: formatter, linter, type check, related tests, the type-checked lint overlay and knip. See [The push-time toolchain](#the-push-time-toolchain).
-- **A check that could not run.** If a proven check crashes, or the TypeScript program for the typed checks cannot be built, the review is `ERROR` (exit code 3), never a pass.
+- **A check that could not run.** If a proven check crashes, or the TypeScript program for the typed checks cannot be built, the review is `ERROR` (exit code 3), never a pass. The typed checks use the project's own `typescript` (and `svelte-kit sync` when its tsconfig needs it) only on a person's own machine; an independent review (`--independent`) or one in CI uses Rigour's bundled compiler and runs none of the checkout's code, and reports them as not run when the program needs that sync ([CI.md](CI.md#make-it-a-required-check)).
 
 Two settings change the picture:
 

@@ -475,6 +475,11 @@ With `--independent` the review trusts nothing the pull request wrote:
 - `.rigour/dismissed.json`, the check outcomes and `rigour.yml` are read as of the merge base, not as
   the pull request left them. A pull request cannot dismiss its own finding or switch a check off. A
   dismissal made in the pull request takes effect once it is merged.
+- The typed checks build the TypeScript program with Rigour's own bundled compiler, never the checkout's
+  `node_modules/typescript` (a fork can commit one), and never run its `svelte-kit sync`. The same holds for any
+  review in CI. A SvelteKit project whose `tsconfig.json` extends `.svelte-kit/` gets the typed checks reported as
+  not run, with the reason, never as passed: run the sync in an earlier step if you want them. On a person's own
+  machine Rigour still uses the project's compiler and its sync.
 - Not covered: dismissals of the reviewer's own items (`.rigour/dismissed-review-items.json`) are read
   from the pull request. They are off unless `review.reviewer.dismissals: true`; keep that off for an
   enforcing check.
