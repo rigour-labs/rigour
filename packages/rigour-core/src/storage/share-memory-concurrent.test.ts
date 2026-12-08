@@ -8,12 +8,11 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-race-home-'));
-const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-race-repo-'));
-fs.mkdirSync(path.join(repo, '.git'));
-fs.writeFileSync(path.join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://forge.example.com/example-org/widgets.git\n');
+// Made in beforeAll: a skipped suite's afterAll never runs, so loading this file must leave nothing behind.
+let home = '';
+let repo = '';
 const lessons = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'storage', 'lessons.js');
 const db = path.join(path.dirname(lessons), 'db.js');
 
@@ -28,6 +27,12 @@ const remember = (value: string) => new Promise<{ code: number | null; out: stri
 });
 
 describe.skipIf(!fs.existsSync(lessons))('two processes remembering the same key at once', () => {
+    beforeAll(() => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-race-home-'));
+        repo = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-race-repo-'));
+        fs.mkdirSync(path.join(repo, '.git'));
+        fs.writeFileSync(path.join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://forge.example.com/example-org/widgets.git\n');
+    });
     afterAll(() => { for (const dir of [home, repo]) fs.rmSync(dir, { recursive: true, force: true }); });
 
     it('both succeed, and leave one candidate', async () => {

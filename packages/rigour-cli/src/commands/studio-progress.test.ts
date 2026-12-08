@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import type { Story } from '@rigour-labs/core';
 import { buildProgress, precisionsAcross } from './studio-progress.js';
 import type { StudioLearning } from './studio-learning.js';
@@ -35,12 +35,12 @@ describe('buildProgress', () => {
 
     it('ranks checks by how often their findings were acted on, summed over every checkout', () => {
         const roots = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'progress-')));
+        onTestFinished(() => roots.forEach(root => fs.rmSync(root, { recursive: true, force: true })));
         roots.forEach((root, i) => {
             fs.mkdirSync(path.join(root, '.rigour'));
             fs.writeFileSync(path.join(root, '.rigour', 'check-outcomes.json'), JSON.stringify({ 'security-patterns: Key': { fixed: 2 + i, dismissed: 0 }, 'ast: Too complex': { fixed: 0, dismissed: 3 } }));
         });
         const checks = buildProgress({ now, stories: [], dismissals: [], learning, checks: precisionsAcross(roots) }).checks;
         expect(checks.map(c => [c.check, c.fixed, c.dismissed, c.muted])).toEqual([['security-patterns: Key', 5, 0, false], ['ast: Too complex', 0, 6, true]]);
-        roots.forEach(root => fs.rmSync(root, { recursive: true, force: true }));
     });
 });

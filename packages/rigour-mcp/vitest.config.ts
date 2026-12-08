@@ -5,6 +5,8 @@ export default defineConfig({
         // The sources only: vitest 4 no longer leaves dist/ out by default, and a build there holds compiled copies of the tests.
         include: ['src/**/*.test.ts'],
         setupFiles: ['./vitest.setup.ts'],
+        // Every temporary folder of the run goes into one folder of its own, removed when the run ends, even after a failure.
+        globalSetup: ['../../scripts/test/vitest-temp-root.mjs'],
         // Child processes, not worker threads: each test file gets a whole process, so nothing a file leaves open (a
         // database, a native module) is torn down under it, and a crash stays in that file.
         pool: 'forks',

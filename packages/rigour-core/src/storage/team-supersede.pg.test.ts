@@ -13,8 +13,9 @@ const URL = process.env.RIGOUR_TEST_DATABASE_URL;
 const DATABASE = `rigour_supersede_${process.pid}`;
 
 describe.skipIf(!URL)('a corrected team memory on a real PostgreSQL', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'team-supersede-home-'));
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'team-supersede-repo-'));
+    // Made in beforeAll: a skipped suite's afterAll never runs, so collecting it must leave nothing behind.
+    let home = '';
+    let repo = '';
     const saved = { ...process.env };
     const teamUrl = () => { const url = new globalThis.URL(URL!); url.pathname = `/${DATABASE}`; return url.toString(); };
     const pg = async (connectionString: string) => new (await import('pg')).Pool({ connectionString });
@@ -23,6 +24,8 @@ describe.skipIf(!URL)('a corrected team memory on a real PostgreSQL', () => {
     const memberUrl = () => { const url = new globalThis.URL(teamUrl()); url.username = MEMBER; url.password = 'synthetic-member-pass'; return url.toString(); };
 
     beforeAll(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'team-supersede-home-'));
+        repo = fs.mkdtempSync(path.join(os.tmpdir(), 'team-supersede-repo-'));
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
         await admin.query(`CREATE DATABASE ${DATABASE}`);
@@ -45,12 +48,12 @@ describe.skipIf(!URL)('a corrected team memory on a real PostgreSQL', () => {
     });
 
     afterAll(async () => {
+        for (const dir of [home, repo]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
         process.env = { ...saved };
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
         await admin.query(`DROP ROLE IF EXISTS ${MEMBER}`);
         await admin.end();
-        for (const dir of [home, repo]) fs.rmSync(dir, { recursive: true, force: true });
     });
 
     it('leaves one candidate for the key, and the replaced one superseded', async () => {

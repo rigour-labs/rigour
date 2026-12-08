@@ -91,7 +91,12 @@ describe('the Pull requests page', () => {
         const list = loadPulls(repo, undefined, now);
         expect(list.rows[0]).toMatchObject({ state: 'no-merge', ci: null, followUps: null, blockingFound: 0 });
         expect(list.mergesRecorded).toBe(false);
-        expect(loadPulls(fs.mkdtempSync(path.join(os.tmpdir(), 'no-git-')), undefined, now)).toMatchObject({ rows: [], threadsRecorded: false });
+        const noGit = fs.mkdtempSync(path.join(os.tmpdir(), 'no-git-'));
+        try {
+            expect(loadPulls(noGit, undefined, now)).toMatchObject({ rows: [], threadsRecorded: false });
+        } finally {
+            fs.rmSync(noGit, { recursive: true, force: true });
+        }
     });
 
     it('walks one pull request from the brief to the merge, with the record behind each round', () => {
