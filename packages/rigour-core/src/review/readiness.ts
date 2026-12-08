@@ -47,9 +47,16 @@ export interface ReadinessInput {
     description?: string;
     /** This run asked for the model review (`--reviewer`): without its verdict, the change is not known to be ready. */
     reviewerAsked: boolean;
+    /**
+     * Where a stored verdict is not trusted (`in enforcing run`, `in CI`): one there may have been imported from a
+     * cache a pull request can write (review-state.ts), so the model review reads not verified, never passed.
+     */
+    storedNotTrusted?: string;
 }
 
-export function readiness(input: ReadinessInput): Readiness {
+export function readiness(given: ReadinessInput): Readiness {
+    // Only a verdict this run asked for counts where stored ones are not trusted.
+    const input = given.storedNotTrusted && !given.reviewerAsked ? { ...given, reviewer: undefined } : given;
     const coverage = coverageRows(input);
     return { technical: technicalReadiness(input, coverage), product: productReadiness(input, coverage), coverage };
 }
@@ -71,7 +78,7 @@ function blockingReasons({ review, reviewer }: ReadinessInput): string[] {
     return reasons;
 }
 
-function unknownReasons({ review, reviewer, reviewerAsked }: ReadinessInput): string[] {
+function unknownReasons({ review, reviewer, reviewerAsked, storedNotTrusted }: ReadinessInput): string[] {
     const reasons: string[] = [];
     if (review.status === 'ERROR') {
         if (review.deepError) reasons.push(`deep analysis did not run (${review.deepError})`);
@@ -80,23 +87,23 @@ function unknownReasons({ review, reviewer, reviewerAsked }: ReadinessInput): st
         if (!review.deepError && !review.gateErrors.length) reasons.push('the review ended in ERROR');
     }
     if (!reviewerAsked) return reasons;
-    const missing = reviewerMissing(reviewer);
+    const missing = reviewerMissing(reviewer, storedNotTrusted);
     if (missing) reasons.push(`model review asked for, ${missing}`);
     const notReviewed = reviewer?.record?.coverage?.not_reviewed?.length ?? 0;
     if (!missing && notReviewed) reasons.push(`model review asked for, ${plural(notReviewed, 'changed unit')} not reviewed`);
     return reasons;
 }
 
-/** Why the model review gave no verdict, or undefined when it gave one. */
-export function reviewerMissing(reviewer: ReviewerResult | undefined): string | undefined {
-    if (!reviewer) return 'not run';
+/** Why the model review gave no verdict, or undefined when it gave one. `storedNotTrusted`: readiness's. */
+export function reviewerMissing(reviewer: ReviewerResult | undefined, storedNotTrusted?: string): string | undefined {
+    if (!reviewer) return storedNotTrusted ? `not verified (stored verdict not trusted ${storedNotTrusted})` : 'not run';
     if (reviewer.outcome === 'unavailable') return `unavailable (${reviewer.reason ?? 'no verdict'})`;
     if (reviewer.outcome === 'skipped') return `skipped (${reviewer.reason ?? 'not asked'})`;
     return undefined;
 }
 
-function caveatsOf({ review, reviewer, reviewerAsked }: ReadinessInput, coverage: CoverageRow[]): string[] {
-    const caveats = reviewerAsked ? [] : modelCaveats(reviewer);
+function caveatsOf({ review, reviewer, reviewerAsked, storedNotTrusted }: ReadinessInput, coverage: CoverageRow[]): string[] {
+    const caveats = reviewerAsked ? [] : modelCaveats(reviewer, storedNotTrusted);
     const statuses = Object.values(review.report?.summary ?? {});
     const partialTests = !!review.testChanges?.incomplete.length;
     if (partialTests) caveats.push('incomplete test comparison');
@@ -112,8 +119,8 @@ function caveatsOf({ review, reviewer, reviewerAsked }: ReadinessInput, coverage
 }
 
 /** A model review this run did not ask for: not run, or the stored verdict on this commit, with what it left unreviewed. */
-function modelCaveats(reviewer: ReviewerResult | undefined): string[] {
-    const missing = reviewerMissing(reviewer);
+function modelCaveats(reviewer: ReviewerResult | undefined, storedNotTrusted: string | undefined): string[] {
+    const missing = reviewerMissing(reviewer, storedNotTrusted);
     if (missing) return [`model review ${missing}`];
     const notReviewed = reviewer?.record?.coverage?.not_reviewed?.length ?? 0;
     return [

@@ -5,8 +5,8 @@
  * Evidence only. Every review point, a person's, an AI's posted under a person's
  * login, or a bot's, is a candidate; who wrote it is recorded, never the gate. A
  * candidate becomes a lesson on evidence (lessonState): an outcome (a later fix
- * to the lines it pointed at), a person accepting it, or, weak alone, the same
- * point recurring across pull requests by different authors. Counter-evidence (the
+ * to the lines it pointed at), a person accepting it, or, weak alone and never in
+ * CI, the same point recurring across pull requests by different authors. Counter-evidence (the
  * lines shipped unchanged and nothing needed fixing within a window) holds it
  * back, and a person rejecting it makes it an anti-lesson the judges are told is
  * settled. Every piece of evidence stays on the lesson. Lessons stay in the
@@ -21,6 +21,7 @@ import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
+import { isCi } from '../utils/ci.js';
 
 const STORE = path.join('.rigour', 'review-lessons.json');
 const MAX_TEXT = 220;
@@ -83,6 +84,11 @@ export interface LessonEvidence {
     author: string;
     /** A review bot's login (a GitHub App), or a person's (whose text may itself be an AI's): metadata, never a gate. */
     source?: 'person' | 'bot';
+    /**
+     * A point by a review bot the team marked trusted (`review.trusted_bots`): listed and served like a person's
+     * candidate, never hidden as a bot's; never counted toward recurrence, so a person still decides its promotion.
+     */
+    trusted?: true;
     /** Who wrote the pull request: recurrence counts only across different authors. */
     prAuthor?: string;
     /** Whether the pull request changed the lines before merging: not evidence (agents apply comments on their own), recorded. */
@@ -166,9 +172,10 @@ export function lessonState(lesson: ReviewLesson): Pick<ReviewLesson, 'state' | 
     // An outcome (a later fix on the point's lines, a revert) no longer promotes on its own: judged by a person against
     // real history, it was most often unrelated work. It is shown in Studio for a person to promote.
     if (kinds.has('counter')) return { state: 'candidate' };
-    // A lesson is never verified without a person: review bots agreeing with each other are not a team's standard.
-    if (raisedOnlyByBots(lesson)) return { state: 'candidate' };
-    if (!whyNotRecurring(lesson)) return { state: 'verified', promotedBy: 'recurrence' };
+    // A lesson is never verified without a person: review bots agreeing with each other, trusted or not, are not a team's standard.
+    if (raisedByNoPerson(lesson)) return { state: 'candidate' };
+    // In CI no person is at the keyboard: recurrence there is evidence shown for a person to promote, never a promotion.
+    if (!whyNotRecurring(lesson)) return isCi(undefined) ? { state: 'candidate' } : { state: 'verified', promotedBy: 'recurrence' };
     // A person who kept a verified lesson (its reach, its wording, a compiled check) decided; the rule does not undo it.
     if (lesson.state === 'verified' && lesson.evidence.some(e => e.kind && KEPT_BY_A_PERSON.has(e.kind))) return { state: 'verified', promotedBy: lesson.promotedBy };
     return { state: 'candidate' };
@@ -193,8 +200,17 @@ function whyNotRecurring(lesson: ReviewLesson): string | undefined {
     return prs >= ONE_REVIEWER_PRS && days >= ONE_REVIEWER_DAYS ? undefined : `one reviewer, ${prs} PRs over ${days} days; ${needs}`;
 }
 
-/** Every point on the lesson came from a review bot: it is recorded, but never verified or served until a person decides. */
+/**
+ * Every point on the lesson came from a review bot the team did not mark trusted: it is recorded, but never verified,
+ * served or listed by default until a person decides. A trusted bot's point counts as a person's here (review.trusted_bots).
+ */
 export function raisedOnlyByBots(lesson: ReviewLesson): boolean {
+    const points = lesson.evidence.filter(e => (e.kind ?? 'point') === 'point');
+    return points.length > 0 && points.every(e => e.source === 'bot' && !e.trusted);
+}
+
+/** Every point came from a review bot, trusted or not: nothing but a person's decision verifies it. */
+function raisedByNoPerson(lesson: ReviewLesson): boolean {
     const points = lesson.evidence.filter(e => (e.kind ?? 'point') === 'point');
     return points.length > 0 && points.every(e => e.source === 'bot');
 }
@@ -280,7 +296,7 @@ export function lessonsFromReview(review: ReviewBody, changedAfter: string[], at
         if (text.length < 12) return [];
         // The point's own shape first (a tool's status line is that wherever it sits); then its place.
         const own = notARequest(point, 'body');
-        const skip = own === 'review tool status' ? own : skippedByPlace(point, place, review.source) ?? own;
+        const skip = own === 'review tool status' ? own : skippedByPlace(point, place, review.trusted ? 'person' : review.source) ?? own;
         if (skip) {
             onSkip?.(skip);
             return [];
@@ -310,7 +326,11 @@ export function mergeLessons(existing: ReviewLesson[], incoming: ReviewLesson[])
             added++;
             continue;
         }
-        for (const e of lesson.evidence) if (!same.evidence.some(x => x.comment === e.comment && x.kind === e.kind)) same.evidence.push(e);
+        for (const e of lesson.evidence) {
+            const at = same.evidence.findIndex(x => x.comment === e.comment && x.kind === e.kind);
+            if (at === -1) same.evidence.push(e);
+            else same.evidence[at] = retrusted(same.evidence[at], e);
+        }
         refreshText(same, lesson);
         same.updatedAt = lesson.updatedAt;
     }
@@ -321,6 +341,13 @@ export function mergeLessons(existing: ReviewLesson[], incoming: ReviewLesson[])
         if (lesson.state === 'verified' && before !== 'verified') verified++;
     }
     return { lessons, added, verified };
+}
+
+/** A bot's point read again takes the team's trust list as it is now (review.trusted_bots): a copy, added or taken off. */
+function retrusted(known: LessonEvidence, read: LessonEvidence): LessonEvidence {
+    if (read.kind !== 'point' || read.source !== 'bot' || !!known.trusted === !!read.trusted) return known;
+    const { trusted: _old, ...rest } = known;
+    return read.trusted ? { ...rest, trusted: true } : rest;
 }
 
 /** Whether a lesson carries the review point `point` (the same comment on the same pull request). */
@@ -581,10 +608,18 @@ function mergeConcurrent(base: ReviewLesson[], ours: ReviewLesson[], theirs: Rev
             if (mine[key] === undefined) delete result[key];
             else (result as unknown as Record<string, unknown>)[key] = mine[key];
         }
-        result.evidence = [...current.evidence, ...mine.evidence.filter(e => !current.evidence.some(x => x.kind === e.kind && x.comment === e.comment))];
+        result.evidence = [...current.evidence.map(x => changedHere(x, mine.evidence, was?.evidence ?? []) ?? x), ...mine.evidence.filter(e => !current.evidence.some(x => x.kind === e.kind && x.comment === e.comment))];
         return { ...result, ...lessonState(result) };
     });
     return [...merged, ...now.values()];
+}
+
+/** This run's version of a piece of evidence it changed (it differs from what the run read), else undefined. */
+function changedHere(current: LessonEvidence, mine: LessonEvidence[], base: LessonEvidence[]): LessonEvidence | undefined {
+    const same = (e: LessonEvidence) => e.kind === current.kind && e.comment === current.comment;
+    const ours = mine.find(same);
+    const was = base.find(same);
+    return ours && was && JSON.stringify(ours) !== JSON.stringify(was) ? ours : undefined;
 }
 
 /**
@@ -653,6 +688,6 @@ export function meaningfulWords(text: string): string[] {
 }
 
 /** Who made a point and on whose pull request: recorded with it, never a filter. */
-function pointMeta(x: { source?: 'person' | 'bot'; prAuthor?: string; actedOn?: boolean; editedAfterUntil?: true; postedAt?: string }): Pick<LessonEvidence, 'source' | 'prAuthor' | 'actedOn' | 'editedAfterUntil' | 'postedAt'> {
-    return { ...(x.source ? { source: x.source } : {}), ...(x.prAuthor ? { prAuthor: x.prAuthor } : {}), ...(x.actedOn !== undefined ? { actedOn: x.actedOn } : {}), ...(x.editedAfterUntil ? { editedAfterUntil: true as const } : {}), ...(x.postedAt ? { postedAt: x.postedAt } : {}) };
+function pointMeta(x: { source?: 'person' | 'bot'; trusted?: true; prAuthor?: string; actedOn?: boolean; editedAfterUntil?: true; postedAt?: string }): Pick<LessonEvidence, 'source' | 'trusted' | 'prAuthor' | 'actedOn' | 'editedAfterUntil' | 'postedAt'> {
+    return { ...(x.source ? { source: x.source } : {}), ...(x.trusted ? { trusted: true as const } : {}), ...(x.prAuthor ? { prAuthor: x.prAuthor } : {}), ...(x.actedOn !== undefined ? { actedOn: x.actedOn } : {}), ...(x.editedAfterUntil ? { editedAfterUntil: true as const } : {}), ...(x.postedAt ? { postedAt: x.postedAt } : {}) };
 }

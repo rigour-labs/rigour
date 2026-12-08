@@ -1,5 +1,5 @@
 import { Gate, GateContext } from './base.js';
-import { Failure, Gates } from '../types/index.js';
+import { BARE_TOOL_NAME, Failure, Gates } from '../types/index.js';
 import { execa } from 'execa';
 import semver from 'semver';
 import fs from 'fs-extra';
@@ -22,6 +22,19 @@ export class EnvironmentGate extends Gate {
         for (const [tool, range] of Object.entries(toolsToCheck)) {
             // Ensure range is a string
             const semverRange = String(range);
+            // A path, or a name starting with . or -: never run (a pull request's rigour.yml could name its own script).
+            if (!BARE_TOOL_NAME.test(tool)) {
+                failures.push(this.createFailure(
+                    `Environment Alignment: gates.environment.tools key '${tool}' is not a bare command name; not run.`,
+                    [],
+                    `Name the tool as found on PATH (like node or ruff): no path separators, not starting with . or -. Fix the key in rigour.yml.`,
+                    undefined,
+                    undefined,
+                    undefined,
+                    'low'
+                ));
+                continue;
+            }
             try {
                 const { stdout } = await execa(tool, ['--version']);
                 const versionMatch = stdout.match(/(\d+\.\d+\.\d+)/);

@@ -31,6 +31,7 @@ import { buildCiReviewSummary, renderGithubSummary } from './review-summary.js';
 import { EXIT_PASS, EXIT_FAIL, EXIT_CONFIG_ERROR, EXIT_INTERNAL_ERROR } from './exit-codes.js';
 import { scoreNote } from './score-note.js';
 import { printReadiness, readinessSummary } from './review-readiness.js';
+import { storedVerdictDistrust } from './review-stored-trust.js';
 
 export interface ReviewOptions {
     json?: boolean;
@@ -111,9 +112,11 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
                 || last.summary !== event.summary || JSON.stringify(last.lines) !== JSON.stringify(event.lines)) appendTaskEvent(cwd, event);
 
         }
-        // A branch review that did not ask for the reviewer reads the verdict the push already stored for this commit, if any.
-        const stored = reviewer ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);
-        const ready = readiness({ review: result, reviewer: reviewer ?? stored, receipt, description: readPullRequest(cwd, options, process.env)?.body, reviewerAsked: !!options.reviewer });
+        // A branch review that did not ask for the reviewer reads the verdict the push already stored for this commit, if any;
+        // never in an enforcing run or CI, where it may have been imported from a cache a pull request can write.
+        const notTrusted = reviewer ? undefined : storedVerdictDistrust(options);
+        const stored = reviewer || notTrusted ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);
+        const ready = readiness({ review: result, reviewer: reviewer ?? stored, receipt, description: readPullRequest(cwd, options, process.env)?.body, reviewerAsked: !!options.reviewer, storedNotTrusted: notTrusted });
         await print({ result, ready, receipt, reviewer, checked, goal: goalReport(goal, goalDescription, result) }, options, { cwd, scope: scopeOf(options), commits: commitsOf(cwd, options.base), ms: Date.now() - started });
         if (!isDeep && !receipt && !options.ci && !options.json && !options.githubSummary) {
             hintReviewTask(cwd, diff ?? diffFromGit(cwd, source), config.gates.deep?.router);
@@ -292,6 +295,7 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         gate_errors: result.gateErrors,
         ...(result.typedError ? { typed_error: result.typedError } : {}),
         ...(result.typedNotRun ? { typed_not_run: result.typedNotRun } : {}),
+        ...(result.typedNotJudged ? { typed_not_judged: result.typedNotJudged } : {}),
         ...(result.diffTestsRefused ? { diff_tests_refused: result.diffTestsRefused } : {}),
         ...(receipt ? { receipt: receiptReport(receipt) } : {}),
         ...(reviewer ? { reviewer: reviewerJson(reviewer) } : {}),

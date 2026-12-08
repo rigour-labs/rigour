@@ -9,6 +9,11 @@
  * decides (lessons.ts lessonState): what later happened to the lines (outcomes.ts), a person's
  * decision, or the same point recurring across pull requests by different authors. The pull
  * request's author commenting on their own pull request is not a review point.
+ *
+ * Who may raise a point at all is not open, though: anyone can comment on a public repository's pull requests, so a
+ * point counts only from someone with a role on the repository (owner, member, collaborator), a GitHub App the
+ * repository installed, or a bot the team trusts; and on a merged pull request only one posted, and not edited,
+ * before it merged (reviewsCount).
  */
 import { changedSince, gitIn, withActedOn, type Git, type MergedPr, type ReviewBody, type ReviewComment } from './acted-on.js';
 import { outcomeFor, revertOf } from './outcomes.js';
@@ -45,7 +50,12 @@ export interface LearnFromReviewsOptions {
     apiUrl?: string;
     fetch?: Fetch;
     git?: Git;
+    /** The team's own review automation (review.trusted_bots): its points are evidence like a person's, never a promotion. */
+    trustedBots?: TrustedBot[];
 }
+
+/** A review bot a team trusts: its login and, ideally, a marker its comments carry (anyone using the login may post). */
+export interface TrustedBot { login: string; marker?: string }
 
 export interface LearnFromReviewsResult {
     prs: number;
@@ -53,8 +63,8 @@ export interface LearnFromReviewsResult {
     actedOn: number;
     /** Review bodies read (each point in one is a candidate). */
     reviewBodies: number;
-    /** Candidate points read this run, by who wrote them. */
-    candidates: { person: number; bot: number };
+    /** Candidate points read this run, by who wrote them; `trusted` of the bots' are from a bot the team trusts. */
+    candidates: { person: number; bot: number; trusted: number };
     /** Points that ask for nothing (review tool status, a description of the change, praise, status reports), by why: skipped, not learned. */
     skipped: Partial<Record<NotRequestReason, number>>;
     /** Lessons now promoted, by the evidence that promoted them; anti-lessons; candidates held back by counter-evidence. */
@@ -132,7 +142,7 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
     for (const l of merged.lessons) if (l.state === 'verified' && l.promotedBy) promoted[l.promotedBy]++;
     return {
         prs: prs.length, comments, actedOn: acted, reviewBodies: bodies,
-        candidates: { person: points.filter(e => e.source !== 'bot').length, bot: points.filter(e => e.source === 'bot').length },
+        candidates: { person: points.filter(e => e.source !== 'bot').length, bot: points.filter(e => e.source === 'bot').length, trusted: points.filter(e => e.source === 'bot' && e.trusted).length },
         skipped,
         promoted, rejected: merged.lessons.filter(l => l.state === 'rejected').length,
         heldBack: merged.lessons.filter(l => l.state === 'candidate' && l.evidence.some(e => e.kind === 'counter')).length,
@@ -169,14 +179,13 @@ async function mergedPrs(options: LearnFromReviewsOptions): Promise<MergedPr[]> 
             if (options.since && postedBefore(options.since, pr.merged_at)) continue;
             if (!postedBefore(options.until, pr.merged_at)) continue;
             const author = String(pr.user?.login ?? '');
-            const reviewer = (user: any) => !!user?.login && user.login !== author;
+            const counts = reviewsCount(author, pr.merged_at, options);
             const raw: any[] = await get(`${base}/pulls/${pr.number}/comments?per_page=100`);
             const reviews: any[] = await get(`${base}/pulls/${pr.number}/reviews?per_page=100`);
-            // As of --until: a merged pull request still gathers comments after it; those are not in the store as of then.
             prs.push({
                 number: pr.number, mergeSha: pr.merge_commit_sha, mergedAt: pr.merged_at,
-                comments: raw.filter(c => reviewer(c.user) && postedBefore(options.until, c.created_at)).flatMap(c => toComment(pr.number, c, author, options.until)),
-                reviews: reviews.filter(r => reviewer(r.user) && postedBefore(options.until, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map((r): ReviewBody => ({ id: String(r.id), prNumber: pr.number, commit: r.commit_id, body: String(r.body), author: String(r.user.login), source: sourceOf(r.user), prAuthor: author, ...(r.submitted_at ? { postedAt: String(r.submitted_at) } : {}) })),
+                comments: raw.filter(c => counts(c, c.created_at, c.updated_at)).flatMap(c => toComment(pr.number, c, author, options)),
+                reviews: reviews.filter(r => counts(r, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(pr.number, r, author, options)),
             });
             if (prs.length >= limit) break;
         }
@@ -202,14 +211,37 @@ async function onePr(options: LearnFromReviewsOptions, base: string, get: (url: 
     const atUntil = commits.filter(c => before(c.commit?.committer?.date)).at(-1)?.sha;
     const head = atUntil ?? pr.head?.sha;
     const author = String(pr.user?.login ?? '');
-    const reviewer = (user: any) => !!user?.login && user.login !== author;
+    const counts = reviewsCount(author, pr.merged_at, options);
     const raw = await all(`${base}/pulls/${options.pr}/comments`);
     const reviews = await all(`${base}/pulls/${options.pr}/reviews`);
     return {
         number: Number(options.pr), mergeSha: head, mergedAt: pr.merged_at ?? '',
-        comments: raw.filter(c => reviewer(c.user) && before(c.created_at)).flatMap(c => toComment(Number(options.pr), c, author, options.until)),
-        reviews: reviews.filter(r => reviewer(r.user) && before(r.submitted_at) && r.commit_id && String(r.body ?? '').trim())
-            .map((r): ReviewBody => ({ id: String(r.id), prNumber: Number(options.pr), commit: r.commit_id, body: String(r.body), author: String(r.user.login), source: sourceOf(r.user), prAuthor: author, ...(r.submitted_at ? { postedAt: String(r.submitted_at) } : {}) })),
+        comments: raw.filter(c => counts(c, c.created_at, c.updated_at)).flatMap(c => toComment(Number(options.pr), c, author, options)),
+        reviews: reviews.filter(r => counts(r, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(Number(options.pr), r, author, options)),
+    };
+}
+
+/** Roles that may review a repository's pull requests; anyone else can comment on a public repository's. */
+const REVIEWER_ROLES = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+/**
+ * Whether a review comment or review on a pull request counts as a point: not its author's own; by someone with a
+ * role on the repository, a GitHub App (only one the repository installed can post), or a bot the team trusts; posted
+ * before `until`; and on a merged pull request, posted before the merge and, for a review comment, not edited after
+ * it. A review body has no edit time in GitHub's API: one edited after the merge still counts, as posted. An open pull
+ * request (`--pr`) has no merge to cut at. An App's points are counted but never verify or serve a lesson on their own
+ * (lessons.ts raisedOnlyByBots, raisedByNoPerson).
+ */
+function reviewsCount(prAuthor: string, mergedAt: unknown, options: LearnFromReviewsOptions): (item: any, posted: unknown, edited?: unknown) => boolean {
+    const merged = typeof mergedAt === 'string' && mergedAt ? Date.parse(mergedAt) : undefined;
+    const atOrBefore = (at: unknown) => typeof at === 'string' && Date.parse(at) <= merged!;
+    return (item, posted, edited) => {
+        const login = item?.user?.login;
+        if (!login || login === prAuthor || !postedBefore(options.until, posted)) return false;
+        const role = REVIEWER_ROLES.has(String(item.author_association)) || item.user.type === 'Bot' || !!who(item.user, String(item.body ?? ''), options.trustedBots).trusted;
+        if (!role) return false;
+        if (merged === undefined) return true;
+        return typeof posted === 'string' && Date.parse(posted) < merged && (edited === undefined || atOrBefore(edited));
     };
 }
 
@@ -226,14 +258,33 @@ function postedBefore(until: string | undefined, at: unknown): boolean {
     return !until || (typeof at === 'string' && Date.parse(at) < Date.parse(until));
 }
 
+/** A review body as learning reads it: who wrote it, and whether that is a bot the team trusts. */
+function toReview(prNumber: number, r: any, prAuthor: string, options: LearnFromReviewsOptions): ReviewBody {
+    const body = String(r.body);
+    return { id: String(r.id), prNumber, commit: r.commit_id, body, author: String(r.user.login), ...who(r.user, body, options.trustedBots), prAuthor, ...(r.submitted_at ? { postedAt: String(r.submitted_at) } : {}) };
+}
+
 /** A review comment where it was written; marked when edited at or after `until`, since only its edited text is served. */
-function toComment(prNumber: number, c: any, prAuthor: string, until?: string): ReviewComment[] {
+function toComment(prNumber: number, c: any, prAuthor: string, options: LearnFromReviewsOptions): ReviewComment[] {
+    const until = options.until;
     const end = c.original_line ?? c.line;
     const commit = c.original_commit_id ?? c.commit_id;
     if (!c.path || !end || !commit || c.in_reply_to_id) return [];
     const start = c.original_start_line ?? c.start_line ?? end;
     const edited = !!until && typeof c.updated_at === 'string' && !postedBefore(until, c.updated_at);
-    return [{ id: String(c.id), prNumber, path: c.path, start: Math.min(start, end), end, commit, body: String(c.body ?? ''), author: String(c.user?.login ?? ''), source: sourceOf(c.user), prAuthor, ...(edited ? { editedAfterUntil: true as const } : {}), ...(c.created_at ? { postedAt: String(c.created_at) } : {}) }];
+    const body = String(c.body ?? '');
+    return [{ id: String(c.id), prNumber, path: c.path, start: Math.min(start, end), end, commit, body, author: String(c.user?.login ?? ''), ...who(c.user, body, options.trustedBots), prAuthor, ...(edited ? { editedAfterUntil: true as const } : {}), ...(c.created_at ? { postedAt: String(c.created_at) } : {}) }];
+}
+
+/**
+ * Who wrote a point: a person or a bot, and, for a bot, whether the team trusts it: its login is on the team's list
+ * and, when the entry names a marker, the comment carries it. Only a bot is ever trusted: a person's login needs no trust.
+ */
+function who(user: any, body: string, trusted: TrustedBot[] = []): { source: 'person' | 'bot'; trusted?: true } {
+    const source = sourceOf(user);
+    const login = String(user?.login ?? '').toLowerCase();
+    const ok = source === 'bot' && trusted.some(t => t.login.toLowerCase() === login && (!t.marker || body.includes(t.marker)));
+    return ok ? { source, trusted: true } : { source };
 }
 
 /** A GitHub App or a bot account (`type: Bot`, or a login like `name[bot]`), else a person's login, whose text may itself be an AI's. */

@@ -23,6 +23,7 @@ describe('a review lesson\'s evidence, for the Memory page', () => {
             evidence: [
                 { kind: 'point', pr: 12, comment: 'c1', author: 'reviewer-a', source: 'person', postedAt: '2026-09-01T00:00:00Z' },
                 { pr: 14, comment: 'c2', author: 'review-bot', source: 'bot' },
+                { kind: 'point', pr: 15, comment: 'c3', author: 'acme-review[bot]', source: 'bot', trusted: true },
                 { kind: 'accepted', pr: 12, comment: 'accepted-1', author: 'lead@example.com', detail: 'how we work', at: '2026-10-01T00:00:00Z' },
                 { kind: 'rejected', pr: 12, comment: 'team-1', author: '', team: { name: 'reviewer-a', receivedAt: '2026-10-02T00:00:00Z' } },
             ],
@@ -30,11 +31,12 @@ describe('a review lesson\'s evidence, for the Memory page', () => {
         expect(evidenceTrail(lesson)).toEqual([
             { kind: 'point', pr: 12, author: 'reviewer-a', source: 'person', at: '2026-09-01T00:00:00Z' },
             { kind: 'point', pr: 14, author: 'review-bot', source: 'bot' },
+            { kind: 'point', pr: 15, author: 'acme-review[bot]', source: 'bot', trusted: true },
             { kind: 'accepted', pr: 12, author: 'lead@example.com', detail: 'how we work', at: '2026-10-01T00:00:00Z' },
             { kind: 'rejected', pr: 12, author: 'reviewer-a', at: '2026-10-02T00:00:00Z', team: true },
         ]);
         const journey = buildLearning({ now, lessons: [], reviewLessons: [lesson], stories: [], events: [] }).lessons[0];
-        expect(journey.evidence).toHaveLength(4);
+        expect(journey.evidence).toHaveLength(5);
     });
 });
 
