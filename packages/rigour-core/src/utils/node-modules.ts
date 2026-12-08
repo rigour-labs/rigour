@@ -18,11 +18,14 @@ export function installedNodeModules(cwd: string, untrusted: boolean): boolean {
     if (!untrusted) return stat.isDirectory() || fs.existsSync(dir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
     try {
-        if (fs.realpathSync(dir) !== path.join(fs.realpathSync(cwd), 'node_modules')) return false;
+        // The name as the filesystem holds it: on a case-insensitive one a committed Node_Modules answers to node_modules.
+        const real = fs.realpathSync.native(dir);
+        if (path.basename(real) !== 'node_modules' || path.dirname(real) !== fs.realpathSync.native(cwd)) return false;
     } catch {
         return false;
     }
-    const tracked = spawnSync('git', ['ls-files', '-z', '--', 'node_modules'], { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
+    // Any case: git's own matching is case-sensitive even where the filesystem is not.
+    const tracked = spawnSync('git', ['ls-files', '-z', '--', ':(icase)node_modules'], { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
     // Git could not say (not a repository, a timeout): not known to be the install's, so not read.
     return tracked.status === 0 && tracked.stdout.length === 0;
 }

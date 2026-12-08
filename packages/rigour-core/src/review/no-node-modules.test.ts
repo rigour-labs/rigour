@@ -67,7 +67,7 @@ describe('an independent review of a checkout with no node_modules', () => {
         const result = await independent();
         const found = imports(result);
         expect(found).toHaveLength(1);
-        expect(found[0].details).toContain("invented-helper-pkg' — Package 'invented-helper-pkg' not in package.json dependencies or the lockfile");
+        expect(found[0].details).toContain("invented-helper-pkg' — Package 'invented-helper-pkg' not in package.json dependencies or the base branch's lockfile");
         for (const name of ['left-pad', '@acme/db', 'pg-wire', 'transitive-dep']) expect(found[0].details).not.toContain(`'${name}'`);
         expect(result.findings.some(f => f.id === 'hallucinated-imports')).toBe(true);
     }, 60_000);
@@ -146,5 +146,65 @@ describe('an independent review of a checkout with no node_modules', () => {
         const result = await independent();
         expect(result.report?.summary.redundancy).toBe('PASS');
         expect(result.typedNotJudged).toBeUndefined();
+    }, 60_000);
+});
+
+describe('what counts as installed when the pull request could steer it', () => {
+    const blocked = (result: Awaited<ReturnType<typeof reviewChange>>, name: string) => result.findings.find(f => f.id === 'hallucinated-imports' && f.details.includes(`'${name}'`));
+    const inCi = async () => {
+        git('add', '-A');
+        git('commit', '-qm', 'change');
+        const saved = process.env.GITHUB_ACTIONS;
+        process.env.GITHUB_ACTIONS = 'true';
+        try {
+            return await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, typed: true });
+        } finally {
+            if (saved === undefined) delete process.env.GITHUB_ACTIONS; else process.env.GITHUB_ACTIONS = saved;
+        }
+    };
+
+    it('reads the base branch\'s lockfile: a package only the pull request\'s lockfile names, undeclared, blocks', async () => {
+        write('package-lock.json', JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, 'node_modules/pr-only-dep': { version: '1.0.0' } } }));
+        write('src/use.ts', "import dep from 'pr-only-dep';\nexport const use = dep;\n");
+        const finding = blocked(await independent(), 'pr-only-dep');
+        expect(finding?.details).toContain("not in package.json dependencies or the base branch's lockfile");
+    }, 60_000);
+
+    it('accepts a dependency the pull request declares in package.json, a change anyone reviewing it sees', async () => {
+        write('package.json', JSON.stringify({ name: 'fixture', dependencies: { 'left-pad': '^1.3.0', '@acme/db': '^2.0.0', 'new-real-dep': '^3.0.0' }, devDependencies: { typescript: '^5.0.0' } }));
+        write('package-lock.json', JSON.stringify({ ...LOCK, packages: { ...LOCK.packages, 'node_modules/new-real-dep': { version: '3.0.0' } } }));
+        write('src/use.ts', "import dep from 'new-real-dep';\nexport const use = dep;\n");
+        expect(imports(await independent())).toEqual([]);
+    }, 60_000);
+
+    it('in CI, never counts a name in the v1 dependencies section of a v3 lockfile, which npm ci ignores', async () => {
+        write('package-lock.json', JSON.stringify({ ...LOCK, dependencies: { 'zz-invented-pkg': { version: '1.0.0' } } }));
+        write('src/use.ts', "import made from 'zz-invented-pkg';\nexport const use = made;\n");
+        expect(blocked(await inCi(), 'zz-invented-pkg')).toBeDefined();
+    }, 60_000);
+
+    it('in CI, never counts a package key hidden in a pnpm value that spans lines', async () => {
+        fs.rmSync(path.join(repo, 'package-lock.json'));
+        write('pnpm-lock.yaml', ["lockfileVersion: '9.0'", 'packages:', '  left-pad@1.3.0:', '    resolution: "{integrity: sha512-x', '  zz-invented-pkg@1.0.0:', '    end}"', ''].join('\n'));
+        write('src/use.ts', "import made from 'zz-invented-pkg';\nexport const use = made;\n");
+        expect(blocked(await inCi(), 'zz-invented-pkg')).toBeDefined();
+    }, 60_000);
+
+    it('never trusts a committed node_modules in another case on a case-insensitive filesystem', async () => {
+        write('Node_Modules/zz-invented-pkg/package.json', '{"name":"zz-invented-pkg","version":"1.0.0"}');
+        if (!fs.existsSync(path.join(repo, 'node_modules', 'zz-invented-pkg', 'package.json'))) return; // case-sensitive here: nothing to test
+        git('add', '-f', 'Node_Modules');
+        write('src/use.ts', "import made from 'zz-invented-pkg';\nexport const use = made;\n");
+        expect(blocked(await independent(), 'zz-invented-pkg')).toBeDefined();
+    }, 60_000);
+
+    it('blocks a plausible package name in any case, even when the base tsconfig extends a package not installed', async () => {
+        git('checkout', '-q', 'main');
+        write('tsconfig.json', '{"extends":"@acme/tsconfig/base.json","include":["src"]}\n');
+        git('commit', '-qam', 'shared tsconfig');
+        git('checkout', '-q', 'feature');
+        git('merge', '-q', 'main');
+        write('src/use.ts', "import made from 'Zz-Invented-Pkg';\nexport const use = made;\n");
+        expect(blocked(await independent(), 'Zz-Invented-Pkg')).toBeDefined();
     }, 60_000);
 });

@@ -7,8 +7,8 @@
  * A child's `paths` replaces its parent's; later entries of an `extends`
  * array override earlier ones.
  */
-import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
+import type { RepoReader } from './repo-reader.js';
 import path from 'path';
 import { Logger } from '../../utils/logger.js';
 
@@ -82,17 +82,8 @@ async function readChain(configPath: string, visited: Set<string>): Promise<Effe
  */
 const NO_PATHS = /^@tsconfig\//;
 
-/** Reads a config by its path relative to the repository root: the working tree's, or the base commit's. */
-export type ConfigReader = (rel: string) => string | undefined;
-
-/** The working tree's file, or the file at `ref` (git show), never the pull request's when a ref is given. */
-export function configReader(cwd: string, ref?: string): ConfigReader {
-    if (!ref) return rel => { try { return fs.readFileSync(path.join(cwd, rel), 'utf8'); } catch { return undefined; } };
-    return rel => {
-        const shown = spawnSync('git', ['show', `${ref}:${rel}`], { cwd, encoding: 'utf8', timeout: 10_000, maxBuffer: 8 * 1024 * 1024 });
-        return shown.status === 0 ? shown.stdout : undefined;
-    };
-}
+/** Reads a config by its path relative to the repository root: the working tree's, or the base commit's (repo-reader.ts). */
+export type ConfigReader = RepoReader;
 
 /**
  * A package the root tsconfig chain extends that could not be read (node_modules absent, or not trusted): its options,

@@ -30,8 +30,12 @@ import { checkJSImports, collectJSImportSpecs, type JsImportContext } from './js
 import { NuxtRoots, SvelteKitRoots } from './framework-modules.js';
 import { checkPyImports } from './python-resolver.js';
 import { discoverWorkspacePackages, loadPackageJson } from './manifest-discovery.js';
-import { lockedPackages } from './lockfile-packages.js';
-import { configReader, unreadPackageExtends } from './tsconfig-paths.js';
+import { lockedPackages, MAX_LOCKFILE_BYTES } from './lockfile-packages.js';
+import { repoReader } from './repo-reader.js';
+import { unreadPackageExtends } from './tsconfig-paths.js';
+
+/** A tsconfig bigger than this is not one. */
+const TSCONFIG_BYTES = 8 * 1024 * 1024;
 import { installedNodeModules } from '../../utils/node-modules.js';
 
 export interface HallucinatedImport {
@@ -114,10 +118,15 @@ export class HallucinatedImportsGate extends Gate {
 
         // An independent or CI review never trusts a node_modules the pull request committed or linked (utils/node-modules.ts).
         const hasNodeModules = installedNodeModules(context.cwd, !!context.untrusted);
-        const unread = hasNodeModules ? undefined : unreadPackageExtends(context.cwd, configReader(context.cwd, context.trustedRef), hasNodeModules);
+        // What the pull request could steer (a tsconfig's extends, what its lockfile "installs") is read at the base.
+        const unread = hasNodeModules ? undefined : unreadPackageExtends(context.cwd, repoReader(context.cwd, context.trustedRef, TSCONFIG_BYTES), hasNodeModules);
         const jsContext: JsImportContext = {
             cwd: context.cwd, projectFiles, rootDeps, depCacheByDir, hasNodeModules, hallucinated, tsPathCacheByDir,
-            ...(hasNodeModules ? {} : { lockedPackages: lockedPackages(context.cwd), ...(unread ? { unreadExtends: unread } : {}) }),
+            ...(hasNodeModules ? {} : {
+                lockedPackages: lockedPackages(repoReader(context.cwd, context.trustedRef, MAX_LOCKFILE_BYTES)),
+                lockfileWhere: context.trustedRef ? "the base branch's lockfile" : 'the lockfile',
+                ...(unread ? { unreadExtends: unread } : {}),
+            }),
             kitRoots: new SvelteKitRoots(context.cwd),
             nuxtRoots: new NuxtRoots(context.cwd),
             shouldIgnore: (importPath) => this.shouldIgnore(importPath),

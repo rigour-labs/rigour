@@ -27,6 +27,8 @@ export interface JsImportContext {
     hasNodeModules: boolean;
     /** Without node_modules: the packages the lockfile installs (lockfile-packages.ts), checked instead of node_modules. */
     lockedPackages?: Set<string>;
+    /** Which lockfile that was, for the message: the base branch's in an independent review. */
+    lockfileWhere?: string;
     /** Without node_modules: the package the tsconfig extends but is not here, whose path aliases could not be read. */
     unreadExtends?: string;
     hallucinated: HallucinatedImport[];
@@ -58,9 +60,9 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
             ? await checkRelativeImport(file, importPath, ctx)
             : await checkBareImport(file, importPath, depsForFile, kitRoot, ctx, typeOnly.has(spec.importPath));
         if (reason) {
-            // A bare specifier that cannot be an npm package name (`~/db`, `$lib/x`, `#internal`) may be a path alias from
-            // a tsconfig that was not here to read: a note. A plausible package name still blocks.
-            const unread = !importPath.startsWith('.') && !isNpmPackageName(ctx.extractPackageName(importPath)) && ctx.unreadExtends;
+            // A bare specifier in an alias form (`~/db`, `$lib/x`, `#internal`, `@/x`) may be a path alias from a tsconfig
+            // that was not here to read: a note. Anything that could be a package name, whatever its case, still blocks.
+            const unread = !importPath.startsWith('.') && aliasShaped(importPath) && ctx.unreadExtends;
             ctx.hallucinated.push({
                 file, line, importPath,
                 type: importPath.startsWith('.') ? 'relative' : 'package',
@@ -71,9 +73,13 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
     }
 }
 
-/** npm's rule for a new package name: lowercase letters, digits, - . _, optionally scoped; not starting with . or _ (no ~ ' ! ( ) *). */
-function isNpmPackageName(name: string): boolean {
-    return name.length <= 214 && /^(?:@[a-z0-9-][a-z0-9-._]*\/)?[a-z0-9-][a-z0-9-._]*$/.test(name);
+/**
+ * A specifier that cannot be a package: a known alias form (`~`, `$`, `#`, `@/`), or one whose first character no
+ * package name starts with (a letter, a digit, `-` or a scope's `@`). Case and length are not judged: a name npm
+ * would refuse today may still be an old package, and a blocked import is the safe side.
+ */
+function aliasShaped(specifier: string): boolean {
+    return specifier.startsWith('@/') || !/^[A-Za-z0-9@-]/.test(specifier);
 }
 
 /** Specifiers imported only for types: `import type`, `export type … from`, or anything in a .d.ts file. */
@@ -156,7 +162,7 @@ async function checkBareImport(
     if (ctx.hasNodeModules && await fs.pathExists(path.join(ctx.cwd, 'node_modules', pkgName))) return null;
     // Not installed here (an enforcing review installs nothing): what node_modules would hold, the lockfile lists.
     if (!ctx.hasNodeModules && ctx.lockedPackages?.has(pkgName)) return null;
-    return `Package '${pkgName}' not in package.json dependencies${ctx.hasNodeModules ? '' : ' or the lockfile'}`;
+    return `Package '${pkgName}' not in package.json dependencies${ctx.hasNodeModules ? '' : ` or ${ctx.lockfileWhere ?? 'the lockfile'}`}`;
 }
 
 /**

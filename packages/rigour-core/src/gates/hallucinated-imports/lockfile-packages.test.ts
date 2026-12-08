@@ -2,13 +2,15 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { lockedPackages } from './lockfile-packages.js';
+import { lockedPackages, MAX_LOCKFILE_BYTES } from './lockfile-packages.js';
+import { repoReader } from './repo-reader.js';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lockfile-packages-')); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 const write = (file: string, text: string) => fs.writeFileSync(path.join(dir, file), text);
-const names = () => [...lockedPackages(dir)].sort();
+const locked = () => lockedPackages(repoReader(dir, undefined, MAX_LOCKFILE_BYTES));
+const names = () => [...locked()].sort();
 
 describe('the packages a lockfile installs', () => {
     it('reads npm v3 packages (nested too) and v1 dependencies', () => {
@@ -16,6 +18,24 @@ describe('the packages a lockfile installs', () => {
         expect(names()).toEqual(['@s/b', 'a', 'c']);
         write('package-lock.json', JSON.stringify({ lockfileVersion: 1, dependencies: { a: { dependencies: { d: {} } }, '@s/e': {} } }));
         expect(names()).toEqual(['@s/e', 'a', 'd']);
+    });
+
+    it('never reads the v1 dependencies section of a v2 or v3 lockfile: npm ci ignores it, so a name there installs nothing', () => {
+        write('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/a': {} }, dependencies: { 'zz-invented-pkg': { version: '1.0.0' } } }));
+        expect(names()).toEqual(['a']);
+        write('package-lock.json', JSON.stringify({ lockfileVersion: 2, packages: { '': {}, 'node_modules/a': {} }, dependencies: { a: {}, 'zz-invented-pkg': {} } }));
+        expect(names()).toEqual(['a']);
+    });
+
+    it('does not read a pnpm lockfile with a value that spans lines: text inside it could read as a package', () => {
+        const head = ["lockfileVersion: '9.0'", 'packages:', '  a@1.0.0:', '    resolution: {integrity: sha512-x}'];
+        for (const value of ['    note: "first line', '    note: \'first line', '    note: {integrity: x,', '    note: [one,', '    note: |', '    note: >-']) {
+            write('pnpm-lock.yaml', [...head, value, '  zz-invented-pkg@1.0.0:', '    tail"\'}]', ''].join('\n'));
+            expect(names(), value).toEqual([]);
+        }
+        // A quote or an apostrophe inside a plain value, a closed flow value and a comment are text on one line.
+        write('pnpm-lock.yaml', [...head, "    note: it's fine # a comment with \"", "    engines: {node: '>=18'}", "  'b@2.0.0':", '    resolution: {integrity: sha512-y}', ''].join('\n'));
+        expect(names()).toEqual(['a', 'b']);
     });
 
     it('reads pnpm v5, v6 and v9 keys and the importers', () => {
@@ -58,7 +78,7 @@ describe('the packages a lockfile installs', () => {
         for (let i = 0; i < 20_000; i++) lines.push(`  pkg-${i}@1.0.0:`, '    resolution: {integrity: sha512-x}');
         write('pnpm-lock.yaml', lines.join('\n') + '\n');
         const started = Date.now();
-        expect(lockedPackages(dir).size).toBe(20_000);
+        expect(locked().size).toBe(20_000);
         expect(Date.now() - started).toBeLessThan(1000);
     });
 
@@ -66,7 +86,7 @@ describe('the packages a lockfile installs', () => {
         // Built by hand: JSON.stringify itself would recurse that deep.
         const text = '{"lockfileVersion":1,"dependencies":' + Array.from({ length: 20_000 }, (_, i) => `{"n${i}":{"dependencies":`).join('') + '{}' + '}}'.repeat(20_000) + '}';
         write('package-lock.json', text);
-        expect(() => lockedPackages(dir)).not.toThrow();
+        expect(() => locked()).not.toThrow();
     });
 
     it('does not read a lockfile over the size cap: nothing counts as installed', () => {
