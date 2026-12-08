@@ -1,5 +1,6 @@
 name: False positive
 description: Rigour reported or blocked something that is not a problem.
+labels: ["false positive"]
 body:
   - type: markdown
     attributes:
