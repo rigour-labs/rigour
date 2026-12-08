@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { recheckOpenFindings, recordFixLessons, recordReviewOutcome, runHookChecker, type Failure, type HookCheckerResult } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
+import { filesWrittenSince } from './shell-writes.js';
 
 /** Findings about the write or the file's size, not a defect in the code: never stories. */
 const NOT_CODE = new Set(['file-guard', 'agent-scope', 'hook-timeout', 'file-size']);
@@ -47,40 +48,31 @@ export async function checkRepositories(cwd: string, files: string[], options: {
     }));
 }
 
-/** The most files, and the largest file, a shell call's changes are scanned for when its writes cannot be told apart. */
-const CHANGED_FILES_MAX = 200;
-const CHANGED_FILE_MAX_BYTES = 1024 * 1024;
+/** The most files, and the largest file, checked of what a shell call wrote into another profile's repository. */
+const SHELL_FILES_MAX = 200;
+const SHELL_FILE_MAX_BYTES = 1024 * 1024;
 
 /**
- * A repository's changed and new files (absolute paths), for a shell call into a repository of another profile, whose
- * record of what the call wrote is that profile's: at most CHANGED_FILES_MAX, each under CHANGED_FILE_MAX_BYTES. Read
- * with git status, bounded, with no fsmonitor; `left` counts what was over a bound.
+ * For a shell call into a repository of another profile: the files it wrote (changed since the call started, as the hook
+ * before it recorded), at most SHELL_FILES_MAX, each under SHELL_FILE_MAX_BYTES, to be checked statelessly. Says what
+ * is checked, and when the start was not recorded, that nothing could be.
  */
-function changedFiles(repo: string): { files: string[]; left: number } {
-    const status = spawnSync('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '--untracked-files=all'], { cwd: repo, encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
-    if (status.status !== 0) return { files: [], left: 0 };
-    const entries = status.stdout.split('\0');
-    const paths: string[] = [];
-    for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        if (/^[RC]/.test(entry)) i++; // a rename or copy: the next entry is where it came from
-        if (entry.length > 3 && !entry.slice(0, 2).includes('D')) paths.push(path.join(repo, entry.slice(3)));
+export function foreignShellWrites(repo: string, call: string | undefined): string[] {
+    const written = call ? filesWrittenSince(repo, call) : undefined;
+    if (written === undefined) {
+        process.stderr.write(`[rigour] A shell call changed ${repo}, of another profile; when it started was not recorded, so what it wrote was not checked.\n`);
+        return [];
     }
-    const small = paths.filter(file => {
+    const small = written.filter(file => {
         try {
-            const stat = fs.statSync(file);
-            return stat.isFile() && stat.size <= CHANGED_FILE_MAX_BYTES;
+            return fs.statSync(file).size <= SHELL_FILE_MAX_BYTES;
         } catch {
             return false;
         }
     });
-    return { files: small.slice(0, CHANGED_FILES_MAX), left: paths.length - Math.min(small.length, CHANGED_FILES_MAX) };
-}
-
-/** For a shell call into a repository of another profile: its changed files, to be checked statelessly; says what is scanned. */
-export function foreignShellWrites(repo: string): string[] {
-    const { files, left } = changedFiles(repo);
-    process.stderr.write(`[rigour] A shell call changed ${repo}, of another profile: its ${files.length} changed file(s) are checked for credentials and protected paths only${left ? `; ${left} more (too many, or over 1 MB) are not` : ''}.\n`);
+    const files = small.slice(0, SHELL_FILES_MAX);
+    const left = written.length - files.length;
+    process.stderr.write(`[rigour] A shell call wrote ${written.length} file(s) in ${repo}, of another profile: ${files.length} checked for credentials and protected paths only${left ? `; ${left} not (too many, or over 1 MB)` : ''}.\n`);
     return files;
 }
 

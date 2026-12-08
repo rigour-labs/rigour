@@ -6,7 +6,8 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { repoStateDir } from '@rigour-labs/core';
+import { repoStateDir, rigourUserDir } from '@rigour-labs/core';
+import { hookProfileConflict } from '@rigour-labs/core/profile';
 
 /** A file's mtime and the call's start come from two clocks a few milliseconds apart: this much earlier still counts. */
 const CLOCK_SLACK_MS = 50;
@@ -17,8 +18,12 @@ export function toolCallId(payload: { tool_use_id?: unknown; session_id?: unknow
     return typeof id === 'string' && /^[\w.:-]{1,200}$/.test(id) ? id : undefined;
 }
 
+/**
+ * Where a call's start is kept: with the repository's state; for a repository of another profile than this run's, under
+ * this run's home by the call's id alone, so nothing of that repository is kept here (hooks-check-repos.ts).
+ */
 function startFile(repo: string, id: string): string {
-    return path.join(repoStateDir(repo), 'tool-calls', id);
+    return hookProfileConflict(repo) ? path.join(rigourUserDir(), 'tool-calls', id) : path.join(repoStateDir(repo), 'tool-calls', id);
 }
 
 /** Before the call: when it started. */
@@ -41,7 +46,7 @@ export function filesWrittenSince(repo: string, id: string): string[] | undefine
     } catch {
         return undefined;
     }
-    const status = spawnSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const status = spawnSync('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: repo, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 });
     if (status.status !== 0) return [];
     const written: string[] = [];
     const entries = status.stdout.split('\0');
