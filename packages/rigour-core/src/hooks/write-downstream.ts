@@ -63,6 +63,12 @@ function unjudgedInfo(judged: WriteJudgement[], changed: Set<number> | undefined
     const inapplicable = inEdit.find(entry => entry.inapplicable)?.inapplicable;
     if (inapplicable) return [`write contract: ${inapplicable}`];
     // A bound said for the edited file once: its own write and the writes beyond it stop at the same place.
-    const said = new Map(inEdit.map(({ write }) => [write.note ? `${write.file}\u0000${write.note}` : write, write]));
+    const said = new Map(inEdit.map(({ write }) => [write.note ? `${write.file}\u0000${sameStop(write.note)}` : write, write]));
     return [`write contract: ${unjudgedSummary([...said.values()])}`];
+}
+
+/** Importers not searched, for the edited file's own write or for writes beyond it, is one stop: keyed by why. */
+function sameStop(note: string): string {
+    const why = /^importers not searched: (.*)$/.exec(note)?.[1] ?? /^rows from this file may reach writes in importers that were not searched \((.*)\)$/.exec(note)?.[1];
+    return why === undefined ? note : `not searched: ${why.split(';')[0]}`;
 }

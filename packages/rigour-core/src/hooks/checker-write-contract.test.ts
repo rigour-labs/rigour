@@ -59,7 +59,7 @@ describe('the edit hook and the write contract', () => {
         write('src/save.ts', "import { createClient } from '@supabase/supabase-js';\nconst db = createClient('u', 'k');\nexport const save = (rows: object[]) => db.from('acme_jobs').insert(rows);\n");
         const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'], write_budget_ms: 60_000 });
         expect(result.status).toBe('pass');
-        expect(result.info).toEqual(['write contract: 1 write not judged: importers not searched: not a git repository']);
+        expect(result.info).toEqual(['write contract: 1 write not judged: rows from this file may reach writes in importers that were not searched (not a git repository; run `rigour check` to judge now)']);
     });
 
     it('outside a git repository, never counts a write an edit cannot reach: says once that importers were not searched', async () => {

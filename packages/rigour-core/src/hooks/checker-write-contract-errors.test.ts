@@ -32,14 +32,14 @@ afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
 describe('an error in the write contract at the edit', () => {
     it('is one line, and the other gates still block what they find', async () => {
         write('src/save.ts', `${fs.readFileSync(path.join(repo, 'src/save.ts'), 'utf8')}export const key = '${KEY}';\n`);
-        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'] });
+        const result = await runHookChecker({ cwd: repo, files: ['src/save.ts'], write_budget_ms: 60_000 });
         expect(result.status).toBe('fail');
         expect(result.failures).toEqual([expect.objectContaining({ gate: 'security-patterns' })]);
         expect(result.info).toEqual(['write contract: not judged: the check failed (flow failed)']);
     });
 
     it('in following an edit to the writes it feeds, is one line too', async () => {
-        const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'] });
+        const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
         expect(result.status).toBe('pass');
         expect(result.info).toEqual(['write contract: not judged: the check failed (flow failed)']);
     });

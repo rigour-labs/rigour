@@ -35,17 +35,37 @@ export interface ImportGraph {
 let last: { cwd: string; at: number; graph: ImportGraph } | undefined;
 
 /** The graph, within `budgetMs` for checking what is kept (the full read, when needed, may take longer). */
-export function gitImportGraph(cwd: string, budgetMs = FULL_READ_MS): ImportGraph {
+export function gitImportGraph(cwd: string, budgetMs = FULL_READ_MS, mustHave: string[] = []): ImportGraph {
     if (last?.cwd === cwd && Date.now() - last.at < FRESH_MS) return last.graph;
     const deadline = Date.now() + budgetMs;
-    const key = repositoryKey(cwd, deadline);
+    const key = withinBudget(() => repositoryKey(cwd, deadline));
     if (!key) throw new LimitReached(NOT_A_REPOSITORY, true);
     const kept = readKept(cwd, key);
     if (kept.failed) throw new LimitReached(kept.failed, true);
-    const dirty = changedFiles(cwd, key, deadline);
-    const graph = kept.graph ? overlay(cwd, kept.graph, new Set([...(kept.dirty ?? []), ...dirty])) : fullRead(cwd, key, dirty);
+    const { dirty, added } = withinBudget(() => changedFiles(cwd, key, deadline));
+    const valid = kept.graph && covers(cwd, kept.graph, added, mustHave);
+    const graph = valid ? overlay(cwd, kept.graph!, new Set([...(kept.dirty ?? []), ...dirty])) : fullRead(cwd, key, dirty);
     last = { cwd, at: Date.now(), graph };
     return graph;
+}
+
+/** The time budget running out while git finds the repository or what changed: a bound reached, not a failed search. */
+function withinBudget<T>(read: () => T): T {
+    try {
+        return read();
+    } catch (error) {
+        if (error instanceof LimitReached && !error.unsearched) throw new LimitReached();
+        throw error;
+    }
+}
+
+/**
+ * A kept graph that leaves out a file it should have (the edited file, when git tracked it at the commit) was cut short
+ * or altered: it is read again rather than trusted.
+ */
+function covers(cwd: string, graph: ImportGraph, added: Set<string>, mustHave: string[]): boolean {
+    const files = new Set(graph.files);
+    return mustHave.map(file => file.split(path.sep).join('/')).every(file => added.has(file) || !SOURCE.test(file) || !kept(file) || files.has(path.resolve(cwd, file)));
 }
 
 /** Every file's imports from git; a read that fails is remembered for this state, and is a limit. */
@@ -83,13 +103,15 @@ function overlay(cwd: string, graph: ImportGraph, dirty: Set<string>): ImportGra
 }
 
 /** Source files (relative to cwd) that differ from the index or HEAD, or that git does not track; tests and build output left out. */
-function changedFiles(cwd: string, key: RepositoryKey, deadline: number): string[] {
+function changedFiles(cwd: string, key: RepositoryKey, deadline: number): { dirty: string[]; added: Set<string> } {
     const status = git(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], deadline);
     if (status === undefined) throw new LimitReached(GIT_FAILED, true);
     // Paths are from the top level: a file under cwd starts with its prefix (no path resolving, so no short or linked names).
-    return status.split('\0').filter(entry => entry.length > 3).map(entry => entry.slice(3))
-        .filter(file => file.startsWith(key.prefix)).map(file => file.slice(key.prefix.length))
-        .filter(file => SOURCE.test(file) && kept(file));
+    const entries = status.split('\0').filter(entry => entry.length > 3).map(entry => ({ code: entry.slice(0, 2), file: entry.slice(3) }))
+        .filter(({ file }) => file.startsWith(key.prefix)).map(({ code, file }) => ({ code, file: file.slice(key.prefix.length) }))
+        .filter(({ file }) => SOURCE.test(file) && kept(file));
+    // New to git since the commit (untracked, or added): a kept graph may not have them yet.
+    return { dirty: entries.map(entry => entry.file), added: new Set(entries.filter(entry => entry.code === '??' || entry.code[0] === 'A').map(entry => entry.file)) };
 }
 
 /** `src/a.ts:from './b'`: the file and the specifier. */

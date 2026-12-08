@@ -22,7 +22,7 @@ export function carriersOf(source: ts.SourceFile): Carriers {
     for (const statement of source.statements) {
         for (const name of exportedNames(statement)) add(name, statement);
         if (ts.isExportDeclaration(statement) && !statement.moduleSpecifier && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-            for (const element of statement.exportClause.elements) add(element.name.text, locals.get((element.propertyName ?? element.name).text) ?? statement);
+            for (const element of statement.exportClause.elements) add(asImported(element.name.text), locals.get((element.propertyName ?? element.name).text) ?? statement);
         }
     }
     const imported = importedNames(source);
@@ -46,7 +46,12 @@ function exportedNames(statement: ts.Statement): string[] {
 function reExportedNames(statement: ts.ExportDeclaration): string[] {
     if (!statement.moduleSpecifier) return [];
     const clause = statement.exportClause;
-    return !clause || ts.isNamespaceExport(clause) ? [ANY] : clause.elements.map(element => element.name.text);
+    return !clause || ts.isNamespaceExport(clause) ? [ANY] : clause.elements.map(element => asImported(element.name.text));
+}
+
+/** The name an importer uses for an export: a default one (`export { f as default }`) is imported under any name. */
+function asImported(name: string): string {
+    return name === 'default' ? ANY : name;
 }
 
 /** `module.exports = …`, `module.exports.f = …` or `exports.f = …`: names an importer cannot be matched on. */
@@ -65,7 +70,7 @@ function carriesCode(statement: ts.Statement): boolean {
 }
 
 function declaredNames(statement: ts.Statement): string[] {
-    if (ts.isVariableStatement(statement)) return statement.declarationList.declarations.flatMap(d => (ts.isIdentifier(d.name) ? [d.name.text] : []));
+    if (ts.isVariableStatement(statement)) return statement.declarationList.declarations.flatMap(d => bindingNames(d.name));
     const name = (statement as ts.FunctionDeclaration | ts.ClassDeclaration | ts.EnumDeclaration).name;
     return name && ts.isIdentifier(name) ? [name.text] : [];
 }
@@ -123,4 +128,10 @@ function clauseNames(clause: ts.ImportClause): string[] {
 function requiredNames(statement: ts.VariableStatement): string[] {
     return statement.declarationList.declarations.filter(d => d.initializer && ts.isCallExpression(d.initializer) && ts.isIdentifier(d.initializer.expression) && d.initializer.expression.text === 'require')
         .flatMap(d => (ts.isIdentifier(d.name) ? [d.name.text] : ts.isObjectBindingPattern(d.name) ? d.name.elements.flatMap(e => (ts.isIdentifier(e.name) ? [e.name.text] : [])) : []));
+}
+
+/** The names a declaration binds, through `{ a, b: c }` and `[d, ...e]` patterns. */
+function bindingNames(name: ts.BindingName): string[] {
+    if (ts.isIdentifier(name)) return [name.text];
+    return (name.elements as ts.NodeArray<ts.ArrayBindingElement>).flatMap(element => (ts.isBindingElement(element) ? bindingNames(element.name) : []));
 }

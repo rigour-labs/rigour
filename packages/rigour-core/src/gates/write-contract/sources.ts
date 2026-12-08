@@ -109,7 +109,7 @@ export class Sources {
         const reverse = new Map<string, string[]>();
         if (!this.cwd || !this.resolver) return (this.reverse = reverse);
         // Reading the graph is part of the run's time: past it, a limit is reached (and the next call tries again).
-        const graph = !this.scope.repo && this.scope.grep ? gitImportGraph(this.cwd, this.remainingMs()) : undefined;
+        const graph = !this.scope.repo && this.scope.grep ? gitImportGraph(this.cwd, this.remainingMs(), this.scope.changed) : undefined;
         const resolver = graph ? new Resolver(this.cwd, new Set(graph.files)) : this.resolver;
         for (const [file, specifier] of graph?.imports ?? this.universeImports()) {
             const target = resolver.resolve(file, specifier);

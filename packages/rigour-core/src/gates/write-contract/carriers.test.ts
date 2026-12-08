@@ -20,6 +20,17 @@ describe('carriers', () => {
         expect(found.get(ANY)).toEqual([4, 1, 2, 3]);
     });
 
+    it.each([
+        ['export default function', 'export default function build(x: string) {\n  return { id: x };\n}\n'],
+        ['export default class', 'export default class Build {\n  static of(x: string) { return { id: x }; }\n}\n'],
+        ['export default x', 'function build(x: string) {\n  return { id: x };\n}\nexport default build;\n'],
+        ['export { x as default }', 'function build(x: string) {\n  return { id: x };\n}\nexport { build as default };\n'],
+        ['export { x as default } from', "export { build as default } from './build';\n"],
+        ['module.exports =', 'function build(x) {\n  return { id: x };\n}\nmodule.exports = build;\n'],
+    ])('take a default export (%s) as one any default import may use', (_, text) => {
+        expect([...carriers(text).keys()]).toEqual([ANY]);
+    });
+
     it('take code calling a module loaded with `import s = require()` as a call into an import', () => {
         expect(carriers("import s = require('./save');\ns.save([]);\n").get(CALLS)).toEqual([2]);
     });

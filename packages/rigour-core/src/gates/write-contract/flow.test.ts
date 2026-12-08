@@ -273,6 +273,34 @@ describe('the bounds of following a changed builder are never silent', () => {
         expect(unjudged).toEqual([]);
     });
 
+    const saidOnBuild = async () => {
+        const { findings, unjudged } = await check(['src/build.ts']);
+        return [...findings.filter(f => f.files?.includes('src/build.ts')).map(f => f.details), ...unjudged.filter(u => u.file === 'src/build.ts').map(u => `${u.reason}: ${u.note ?? ''}`)];
+    };
+
+    it.each([
+        ['`export { buildEvent as default }`', BUILD.replace('export function buildEvent', 'function buildEvent') + 'export { buildEvent as default };\n'],
+        ['`export default buildEvent`', BUILD.replace('export function buildEvent', 'function buildEvent') + 'export default buildEvent;\n'],
+        ['`export default function`', BUILD.replace('export function buildEvent', 'export default function buildEvent')],
+    ])('follows a default export (%s) to the importers that import it by any name', async (_, build) => {
+        fieldShape({
+            'src/build.ts': build,
+            'src/sync.ts': SYNC.replace("import { buildEvent, type LedgerInput } from './build';", "import be from './build';\nimport type { LedgerInput } from './build';").replace('inputs.map(buildEvent)', 'inputs.map(be)'),
+        });
+        expect(await saidOnBuild()).not.toEqual([]);
+    });
+
+    it.each([
+        ['a static method of an exported class', BUILD.replace('export function buildEvent(input: LedgerInput) {', 'export class Builders {\n  static buildEvent(input: LedgerInput) {').replace('  };\n}\n', '  };\n  }\n}\n'), 'Builders.buildEvent', 'Builders'],
+        ['a destructured export', BUILD.replace('export function buildEvent', 'function make') + 'export const { buildEvent } = { buildEvent: make };\n', 'buildEvent', 'buildEvent'],
+    ])('says a write it reaches but cannot judge, through %s, is not judged, with its reason', async (_, build, use, name) => {
+        fieldShape({
+            'src/build.ts': build,
+            'src/sync.ts': SYNC.replace("import { buildEvent, type LedgerInput } from './build';", `import { ${name}, type LedgerInput } from './build';`).replace('inputs.map(buildEvent)', `inputs.map(${use})`),
+        });
+        expect(await saidOnBuild()).toEqual([expect.stringMatching(/^shape: rows from this file may reach the upsert at `src\/store\.ts:3`, not judged: rows built elsewhere$/)]);
+    });
+
     it('names every write one changed line feeds in one finding', async () => {
         fieldShape({
             'src/archive.ts': store().replace('upsertChunk', 'archiveChunk'),

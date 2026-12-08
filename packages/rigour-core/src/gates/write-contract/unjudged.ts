@@ -31,6 +31,11 @@ export function boundNote(reason: UnjudgedReason, note: string | undefined): Pic
     return reason === 'limit' && note ? { note } : {};
 }
 
+/** What a reason is said as. */
+export function unjudgedLabel(reason: UnjudgedReason): string {
+    return LABELS[reason];
+}
+
 /** `1 write not judged: rows built elsewhere`. */
 export function unjudgedSummary(writes: Reasons): string {
     return `${unjudgedCount(writes)}: ${unjudgedReasons(writes)}`;

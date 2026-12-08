@@ -18,7 +18,8 @@ import type { WriteJudgement } from './index.js';
 import { attributeFed } from './downstream-report.js';
 import { LimitReached } from './shape.js';
 import type { Sources } from './sources.js';
-import { findWrites } from './writes.js';
+import { unjudgedLabel, type UnjudgedReason } from './unjudged.js';
+import { findWrites, type Write } from './writes.js';
 
 const MAX_HOPS = 2;
 /** Files with writes judged for one run's change: past it, writes further away are not looked at. */
@@ -85,12 +86,21 @@ function stopped(reach: Reach, error: LimitReached, sources: Sources): void {
         return;
     }
     for (const name of reach.carriers.keys()) reach.beyond.add(name);
-    reach.note = error.note;
+    reach.note = error.unsearched && error.note ? notSearched(error.note) : error.note;
+}
+
+/** `importers not searched: X; …` as a write the edit may reach: `rows from this file may reach writes in importers that were not searched (X; …)`. */
+function notSearched(note: string): string {
+    const why = note.replace(/^importers not searched: /, '');
+    return `rows from this file may reach writes in importers that were not searched (${why}${why.includes('rigour check') ? '' : '; run `rigour check` to judge now'})`;
 }
 
 type Add = (files: string[], hop: number, via: Set<string>) => void;
 
-/** Importers that name an export, up to the bound, with what they import; and whether a file with a write lies one import past it. */
+/**
+ * Importers that name an export, up to the bound, with what they import. Importers still left past the bound may lead
+ * to a write through files not read: that is always a write not judged, whether or not one is in sight.
+ */
 function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add): void {
     const exported = [...reach.carriers.keys()].filter(name => name !== CALLS);
     const seen = new Set([reach.file]);
@@ -102,8 +112,8 @@ function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add):
     for (let hop = 1; hop <= MAX_HOPS + 1 && frontier.size > 0; hop++) {
         for (const f of frontier.keys()) seen.add(f);
         for (const [f, via] of frontier) {
-            if (hop > MAX_HOPS) { if (hasNear([f, ...sources.importsOf(f)], changed, reach)) for (const name of via) reach.beyond.add(name); continue; }
-            add([f, ...sources.importsOf(f)], hop, via);
+            if (hop > MAX_HOPS) for (const name of via) reach.beyond.add(name);
+            else add([f, ...sources.importsOf(f)], hop, via);
         }
         frontier = nextFrontier(frontier, seen, sources);
     }
@@ -136,10 +146,6 @@ function mentions(text: string, name: string): boolean {
     return new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`).test(text);
 }
 
-function hasNear(files: string[], changed: Set<string>, reach: Reach): boolean {
-    return files.some(f => !changed.has(f) && !reach.near.has(f) && hasWrite(f));
-}
-
 function hasWrite(file: string): boolean {
     return !SKIPPED.test(file.split(path.sep).join('/')) && CANDIDATE.test(fileText(file) ?? '');
 }
@@ -159,8 +165,10 @@ function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: 
         sources.checkTime();
         for (const write of text ? findWrites(sources.relative(file), text, sources) : []) {
             const fed = reaches.find(reach => write.feeds?.has(reach.file));
-            if (fed) attributeFed(judgement, write, judgeWrite(write, databases), { file: fed.file, relative: sources.relative(fed.file), at: sources.relative(file) });
-            else if (write.unreadable === 'limit') for (const reach of reaches) limited(judgement, reach, [...(reach.near.get(file)?.via ?? [])], sources, write.note);
+            const judged = judgeWrite(write, databases);
+            if (fed) attributeFed(judgement, write, judged, { file: fed.file, relative: sources.relative(fed.file), at: sources.relative(file) });
+            // A write reached but not judged may be fed from the change, unseen: the edit gets it, with the write's own reason.
+            else if (judged.unjudged) for (const reach of reaches) limited(judgement, reach, [...(reach.near.get(file)?.via ?? [])], sources, unjudgedNote(write, judged.unjudged, sources.relative(file)), judged.unjudged);
         }
         return true;
     } catch (error) {
@@ -170,12 +178,17 @@ function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: 
 }
 
 /** A changed file whose rows may reach a write the bounds left out: a write not judged, on the lines of the carriers that lead there. */
-function limited(judgement: WriteJudgement, reach: Reach, via: string[], sources: Sources, note = reach.note): void {
+function limited(judgement: WriteJudgement, reach: Reach, via: string[], sources: Sources, note = reach.note, reason: UnjudgedReason = 'limit'): void {
     const lines = [...new Set(via.flatMap(name => reach.carriers.get(name) ?? []))].sort((a, b) => a - b);
     if (lines.length === 0) return;
     const relative = sources.relative(reach.file);
     const said = note ?? BEYOND;
     const entry = judgement.unjudged.find(e => e.file === relative && e.note === said);
     if (entry) entry.lines = [...new Set([...entry.lines, ...lines])].sort((a, b) => a - b);
-    else judgement.unjudged.push({ file: relative, line: lines[0], lines, reason: 'limit', note: said });
+    else judgement.unjudged.push({ file: relative, line: lines[0], lines, reason, note: said });
+}
+
+/** `rows from this file may reach the upsert at \`src/a.ts:4\`, not judged: rows built elsewhere`. */
+function unjudgedNote(write: Write, reason: UnjudgedReason, at: string): string {
+    return `rows from this file may reach the ${write.verb} at \`${at}:${write.line}\`, not judged: ${write.note ?? unjudgedLabel(reason)}`;
 }

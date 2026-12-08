@@ -251,8 +251,9 @@ spreads, `Array.from(…, fn)`, loops that push, and `.filter` (one that tests a
 lodash `chunk`/`groupBy` with `Object.values` and local helpers that slice; and a parameter, back to every call in the
 files (not tests) that import its module (two calls deep; each judged on its own; a guard like `if (!x.a) throw` settles
 `x.a ?`). A change to what can carry rows (an export the writes' files name, with the helpers it uses, or a call into an
-import; not a type) is followed to the writes it feeds (two imports, 20 files), reported on the changed line naming
-every write. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
+import; not a type; a default export by any name) is followed to the writes it feeds (two imports, 20 files), reported
+on the changed line naming every write; importers left past a bound, or a write reached but not judged, are a write not
+judged on the change. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
 the commit (files changed since are read again; not files marked assume-unchanged or skip-worktree, nor submodules). A
 read that fails is retried after a minute (doubling on repeats, to ten; ten when git fails), and the line says how to
 judge now; with nothing reached, it only says importers were not searched. The client is traced to `createClient(url,

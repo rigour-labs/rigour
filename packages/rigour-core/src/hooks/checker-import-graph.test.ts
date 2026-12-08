@@ -222,24 +222,51 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
 
     const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/w${String(i).padStart(2, '0')}.ts`,
         `import { client } from './client';\nimport { buildEvent } from './build';\nexport const w${i} = () => client.from('ledger_event').insert(buildEvent({ id: '${i}' }));\n`]));
-    const far = { ...CHAIN, 'src/mid.ts': "import { buildEvent } from './build';\nexport const one = buildEvent;\n", 'src/mid2.ts': "import { one } from './mid';\nexport const two = one;\n",
-        'src/sync.ts': "import { client } from './client';\nimport { two } from './mid2';\nexport const sync = () => client.from('ledger_event').insert(two({ id: 'a' }));\n" };
-    it.each<[string, () => void, number, string | undefined]>([
-        ['the time budget', () => shimGrep('sleep 1'), 300, undefined],
-        ['the time budget before git could run', () => undefined, 1, undefined],
-        ['git failing', () => shimGrep('exit 128'), 60_000, undefined],
-        ['git out of time', () => shimGrep('sleep 3'), 60_000, undefined],
-        ['a remembered failure', () => shimGrep('sleep 3'), 60_000, 'again'],
-        ['the hop bound', () => undefined, 60_000, 'far'],
-        ['the file bound', () => undefined, 60_000, 'many'],
-        ['no git repository', () => undefined, 60_000, 'no git'],
-    ])('says something when an edit to a carrier stops at %s', async (_, setup, budget, variant) => {
-        const files = variant === 'far' ? far : variant === 'many' ? { ...CHAIN, ...many } : CHAIN;
-        if (variant === 'no git') for (const [rel, body] of Object.entries({ 'rigour.yml': yaml.stringify({ version: 1 }), ...files })) write(rel, body);
+    /** The write `hops` imports from the builder, through modules with no write that import nothing else. */
+    const chain = (hops: number) => {
+        const files: Record<string, string> = { ...CHAIN };
+        delete files['src/mid.ts'];
+        for (let i = 1; i < hops; i++) {
+            files[`src/m${i}.ts`] = i === 1 ? "import { buildEvent } from './build';\nexport const step1 = buildEvent;\n" : `import { step${i - 1} } from './m${i - 1}';\nexport const step${i} = step${i - 1};\n`;
+        }
+        files['src/sync.ts'] = `import { client } from './client';\nimport { step${hops - 1} } from './m${hops - 1}';\nexport const sync = () => client.from('ledger_event').insert(step${hops - 1}({ id: 'a' }));\n`;
+        return files;
+    };
+    const BEYOND = 'write contract: 1 write not judged: rows from this file may reach writes beyond 2 imports or 20 files; run `rigour check`';
+    const NOT_SEARCHED = (why: string) => expect.stringMatching(new RegExp(`^write contract: importers not searched: ${why}`));
+    it.each<[string, () => void, number, Record<string, string> | 'no git', unknown]>([
+        ['the time budget, after the graph was read', () => shimGrep('sleep 1'), 300, CHAIN, BEYOND],
+        ['the time budget, while git finds the repository', () => undefined, 1, CHAIN, BEYOND],
+        ['the hop bound, at hop 3', () => undefined, 60_000, chain(3), BEYOND],
+        ['the hop bound, at hop 4', () => undefined, 60_000, chain(4), BEYOND],
+        ['the hop bound, at hop 5', () => undefined, 60_000, chain(5), BEYOND],
+        ['the file bound', () => undefined, 60_000, { ...CHAIN, ...many }, BEYOND],
+        ['git failing', () => shimGrep('exit 128'), 60_000, CHAIN, NOT_SEARCHED('git could not list the imports')],
+        ['git out of time', () => shimGrep('sleep 3'), 60_000, CHAIN, NOT_SEARCHED('git ran past the time allowed')],
+        ['no git repository', () => undefined, 60_000, 'no git', NOT_SEARCHED('not a git repository')],
+    ])('says why when an edit to a carrier stops at %s', async (_, setup, budget, files, said) => {
+        if (files === 'no git') for (const [rel, body] of Object.entries({ 'rigour.yml': yaml.stringify({ version: 1 }), ...CHAIN })) write(rel, body);
         else commit(files);
         setup();
         write('src/build.ts', OPTIONAL);
-        if (variant === 'again') await hook('src/build.ts', budget);
-        expect(said(await hook('src/build.ts', budget))).not.toEqual([]);
+        expect((await hook('src/build.ts', budget)).info).toEqual([said]);
+    });
+
+    it('says why at once when a failed read is remembered', async () => {
+        commit(CHAIN);
+        shimGrep('sleep 3');
+        write('src/build.ts', OPTIONAL);
+        await hook('src/build.ts');
+        expect((await hook('src/build.ts')).info).toEqual([NOT_SEARCHED('git ran past the time allowed')]);
+        expect(greps()).toBe(1);
+    });
+
+    it('distrusts a kept graph that leaves out the edited file, and reads it again', async () => {
+        commit(FIELD);
+        await hook('src/build.ts');
+        const record = stored();
+        fs.writeFileSync(path.join(repo, '.rigour', 'import-graph.json'), JSON.stringify({ ...record, files: record.files.filter((f: string) => f !== 'src/build.ts'), imports: [] }));
+        write('src/build.ts', OPTIONAL);
+        expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
     });
 });
