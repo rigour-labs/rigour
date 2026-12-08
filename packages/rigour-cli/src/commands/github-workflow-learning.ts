@@ -5,7 +5,7 @@
  * one only the default branch writes, and the team database sync never runs in a pull request's context. They share
  * one concurrency group that never cancels: two runs restoring and saving the same cache at once would lose one's work.
  */
-import { DEFAULT_BRANCH_ONLY, RIGOUR_CLI, installRigour, restoreLearning, rigourStep, saveLearning, setupSteps, teamSyncStep } from './github-workflow-steps.js';
+import { DEFAULT_BRANCH_ONLY, RIGOUR_CLI, SCHEDULED_OR_DEFAULT_BRANCH, installRigour, restoreLearning, rigourStep, saveLearning, setupSteps, teamSyncStep } from './github-workflow-steps.js';
 
 type Header = (about: string[]) => string[];
 
@@ -31,21 +31,25 @@ const PERMISSIONS = [
     '  checks: read # CI on each merge commit (outcomes)',
 ];
 
-/** `defaultBranch`: the push filter, when it is known; the job's condition holds either way. */
-function pushTrigger(defaultBranch: string | undefined): string[] {
-    return defaultBranch ? ['  push:', `    branches: [${defaultBranch}]`] : ['  push:'];
+/**
+ * A push to the default branch only, so a push to any other branch starts no run; and by hand, to learn again. The
+ * job's condition still holds for both: a default branch renamed after setup never learns on another branch.
+ * `defaultBranch` is a plain branch name (github-default-branch.ts), quoted so YAML reads it as a string.
+ */
+function learnTriggers(defaultBranch: string): string[] {
+    return ['  push:', `    branches: ['${defaultBranch}']`, '  workflow_dispatch:'];
 }
 
-export function learnWorkflow(version: string, header: Header, defaultBranch?: string): string {
+export function learnWorkflow(version: string, header: Header, defaultBranch: string): string {
     return [
         ...header([
-            'On each push to the default branch: learn from the reviews of the pull requests it merged',
+            'On each push to the default branch (or by hand): learn from the reviews of the pull requests it merged',
             '(rigour learn-reviews --pr N) and record what happened after them (rigour outcomes --pr N), then sync',
             'with the team database when one is configured. It runs the default branch\'s code, never a pull request\'s.',
         ]),
         'name: Rigour learn',
         'on:',
-        ...pushTrigger(defaultBranch),
+        ...learnTriggers(defaultBranch),
         '',
         ...PERMISSIONS,
         '',
@@ -96,7 +100,7 @@ export function outcomesWorkflow(version: string, header: Header): string {
         '',
         'jobs:',
         '  sweep:',
-        `    if: ${DEFAULT_BRANCH_ONLY}`,
+        `    if: ${SCHEDULED_OR_DEFAULT_BRANCH}`,
         '    runs-on: ubuntu-latest',
         '    timeout-minutes: 30',
         ...learnEnv(version),

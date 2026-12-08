@@ -13,14 +13,15 @@ const runText = (doc: any) => steps(doc).map(s => s.run ?? '').join('\n');
 const step = (doc: any, name: string) => steps(doc).findIndex(s => String(s.name).startsWith(name));
 const RIGOUR_DIR = '${{ runner.temp }}/rigour';
 const CLI = `"${RIGOUR_DIR}/node" "${RIGOUR_DIR}/node_modules/@rigour-labs/cli/dist/bin.js"`;
-const DEFAULT_BRANCH_IF = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
+const SCHEDULED_OR_DEFAULT_BRANCH_IF = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
+const DEFAULT_BRANCH_IF = 'github.ref_name == github.event.repository.default_branch';
 const PRE_COMMAND_ENV = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'DYLD_FRAMEWORK_PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'NODE_OPTIONS'];
 const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org';
 
 describe('githubWorkflows', () => {
-    const plain = githubWorkflows({ version: '7.1.0' });
-    const of3 = (install: 'yarn') => githubWorkflows({ version: '7.1.0', enforce: true, install });
-    const enforcing = githubWorkflows({ version: '7.1.0', enforce: true, checkRun: true, install: 'npm', defaultBranch: 'main' });
+    const plain = githubWorkflows({ version: '7.1.0', defaultBranch: 'main' });
+    const of3 = (install: 'yarn') => githubWorkflows({ version: '7.1.0', defaultBranch: 'main', enforce: true, install });
+    const enforcing = githubWorkflows({ version: '7.1.0', enforce: true, checkRun: true, install: 'npm', defaultBranch: 'trunk' });
 
     it('writes three workflows that parse as YAML, at their paths, each marked on its first line', () => {
         for (const set of [plain, enforcing]) {
@@ -43,8 +44,8 @@ describe('githubWorkflows', () => {
             const checkout = steps(doc).find(s => String(s.uses).startsWith('actions/checkout@'));
             expect(checkout.with).toMatchObject({ 'fetch-depth': 0, 'persist-credentials': false });
         }
-        expect(() => githubWorkflows({ version: 'latest' })).toThrow(/not an exact version/);
-        expect(() => githubWorkflows({ version: '7.1.0\n  evil: true' })).toThrow(/not an exact version/);
+        expect(() => githubWorkflows({ version: 'latest', defaultBranch: 'main' })).toThrow(/not an exact version/);
+        expect(() => githubWorkflows({ version: '7.1.0\n  evil: true', defaultBranch: 'main' })).toThrow(/not an exact version/);
     });
 
     it('gives each workflow only the permissions it needs, and a concurrency group', () => {
@@ -74,8 +75,7 @@ describe('githubWorkflows', () => {
 
     it('learns on a push to the default branch from the pull requests it merged, and syncs only when the team database is set', () => {
         const learn = parse(of(enforcing, 'learn'));
-        expect(learn.on).toEqual({ push: { branches: ['main'] } });
-        expect(parse(of(plain, 'learn')).on).toEqual({ push: null }); // default branch unknown: the job's if still holds
+        expect(learn.on.push).toEqual({ branches: ['trunk'] });
         expect(learn.jobs.learn.if).toBe(DEFAULT_BRANCH_IF);
         expect(steps(learn)[0].with.ref).toBeUndefined();
         expect(runText(learn)).toContain('gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls"');
@@ -90,10 +90,10 @@ describe('githubWorkflows', () => {
 
     it('shares its cache only on the default branch, where no pull request can write it, and keeps no dead artifact', () => {
         for (const w of [...plain, ...enforcing]) expect(w.content).not.toMatch(/upload-artifact/);
-        for (const kind of ['learn', 'outcomes'] as const) {
+        for (const [kind, guard] of [['learn', DEFAULT_BRANCH_IF], ['outcomes', SCHEDULED_OR_DEFAULT_BRANCH_IF]] as const) {
             const doc = parse(of(enforcing, kind));
             expect(Object.keys(doc.on)).not.toContain('pull_request');
-            expect(Object.values<any>(doc.jobs)[0].if).toBe(DEFAULT_BRANCH_IF);
+            expect(Object.values<any>(doc.jobs)[0].if).toBe(guard);
             const restore = steps(doc).find(s => String(s.uses).startsWith('actions/cache/restore@'));
             expect(restore.with['restore-keys']).toBe('rigour-learning-');
             expect(steps(doc).some(s => String(s.uses).startsWith('actions/cache/save@'))).toBe(true);
@@ -122,7 +122,7 @@ describe('githubWorkflows', () => {
                 }
             }
         }
-        const advisory = parse(of(githubWorkflows({ version: '7.1.0', install: 'npm' }), 'review'));
+        const advisory = parse(of(githubWorkflows({ version: '7.1.0', defaultBranch: 'main', install: 'npm' }), 'review'));
         expect(step(advisory, 'Install Rigour')).toBeLessThan(step(advisory, 'Install project dependencies'));
         const review = parse(of(enforcing, 'review'));
         expect(runText(review)).toContain(`${CLI} "\${args[@]}"`);
@@ -132,7 +132,7 @@ describe('githubWorkflows', () => {
 
     it('advisory, installs the project with its scripts off, each package manager its own way, unless the team opts in', () => {
         const run = (install: any, installScripts = false) => {
-            const doc = parse(of(githubWorkflows({ version: '7.1.0', install, installScripts }), 'review'));
+            const doc = parse(of(githubWorkflows({ version: '7.1.0', defaultBranch: 'main', install, installScripts }), 'review'));
             return steps(doc)[step(doc, 'Install project dependencies')];
         };
         // npm runs the `git` a project .npmrc names to fetch a git dependency, scripts off or not: the environment wins.
@@ -143,15 +143,15 @@ describe('githubWorkflows', () => {
         expect(run('yarn-berry')).toMatchObject({ run: 'corepack enable && yarn install --immutable --mode=skip-build', env: { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1', COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' } });
         expect(run('pnpm').env).toEqual({ COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' });
         expect(run('npm', true).run).toBe('npm ci');
-        const optedIn = of(githubWorkflows({ version: '7.1.0', install: 'npm', installScripts: true }), 'review').content;
+        const optedIn = of(githubWorkflows({ version: '7.1.0', defaultBranch: 'main', install: 'npm', installScripts: true }), 'review').content;
         expect(optedIn).toMatch(/^# WARNING: .*scripts/m);
         expect(of(enforcing, 'review').content).not.toMatch(/WARNING/);
-        expect(() => githubWorkflows({ version: '7.1.0', enforce: true, install: 'npm', installScripts: true })).toThrow(/--install-scripts cannot go with --enforce/);
+        expect(() => githubWorkflows({ version: '7.1.0', defaultBranch: 'main', enforce: true, install: 'npm', installScripts: true })).toThrow(/--install-scripts cannot go with --enforce/);
     });
 
     it('enforcing, installs nothing from the pull request, for every package manager', () => {
         for (const install of ['npm', 'pnpm', 'yarn', 'yarn-berry'] as const) {
-            const doc = parse(of(githubWorkflows({ version: '7.1.0', enforce: true, install }), 'review'));
+            const doc = parse(of(githubWorkflows({ version: '7.1.0', defaultBranch: 'main', enforce: true, install }), 'review'));
             expect(step(doc, 'Install project dependencies'), install).toBe(-1);
             expect(runText(doc), install).not.toMatch(/corepack|npm ci|pnpm install|yarn install/);
         }
@@ -160,7 +160,7 @@ describe('githubWorkflows', () => {
     it('advisory, an npm install never runs the git or node-options a project .npmrc names, with a real npm and a local git dependency', () => {
         const npm = spawnSync('npm', ['--version'], { encoding: 'utf8' });
         if (npm.status !== 0) return; // no npm here: the step's env is still checked above
-        const install = steps(parse(of(githubWorkflows({ version: '7.1.0', install: 'npm' }), 'review'))).find(s => String(s.name).startsWith('Install project dependencies'));
+        const install = steps(parse(of(githubWorkflows({ version: '7.1.0', defaultBranch: 'main', install: 'npm' }), 'review'))).find(s => String(s.name).startsWith('Install project dependencies'));
         const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-npm-git-'));
         try {
             const dep = path.join(tmp, 'dep');
@@ -213,7 +213,7 @@ describe('githubWorkflows', () => {
         expect(strict).toMatch(/the typed checks do not run: readiness shows them as not verified, and they\n# do not block\./);
         expect(strict).not.toContain('never a pass');
         expect(strict).toContain('RIGOUR_API_KEY reaches the review step only');
-        const advisory = head(of(githubWorkflows({ version: '7.1.0', install: 'pnpm' }), 'review'));
+        const advisory = head(of(githubWorkflows({ version: '7.1.0', defaultBranch: 'main', install: 'pnpm' }), 'review'));
         expect(advisory).toContain("Advisory: the project's dependencies install first, scripts off. An install still reads the pull request's own");
         expect(advisory).toContain('do not make this review a required check');
         // The old promise was false: a package manager's own config can run a program with scripts off.
@@ -297,11 +297,31 @@ describe('githubWorkflows', () => {
         expect(Object.keys(nightly.on)).toEqual(['schedule', 'workflow_dispatch']);
         // The guard as GitHub evaluates it, for each event: schedule passes without a repository in the payload.
         const passes = (ctx: { event_name: string; ref_name: string; event: any }) => ctx.event_name === 'schedule' || ctx.ref_name === ctx.event.repository?.default_branch;
-        expect(nightly.jobs.sweep.if).toBe(DEFAULT_BRANCH_IF);
+        expect(nightly.jobs.sweep.if).toBe(SCHEDULED_OR_DEFAULT_BRANCH_IF);
         expect(passes({ event_name: 'schedule', ref_name: 'main', event: {} })).toBe(true);
         expect(passes({ event_name: 'workflow_dispatch', ref_name: 'main', event: { repository: { default_branch: 'main' } } })).toBe(true);
         expect(passes({ event_name: 'workflow_dispatch', ref_name: 'feature', event: { repository: { default_branch: 'main' } } })).toBe(false);
         expect(passes({ event_name: 'push', ref_name: 'feature', event: { repository: { default_branch: 'main' } } })).toBe(false);
+    });
+
+    it('learns on pushes to the default branch only, and by hand, guarded to the default branch either way', () => {
+        const learn = parse(of(plain, 'learn'));
+        expect(learn.on).toEqual({ push: { branches: ['main'] }, workflow_dispatch: null });
+        expect(parse(of(enforcing, 'learn')).on.push).toEqual({ branches: ['trunk'] });
+        // No schedule triggers this workflow, so its guard has no schedule clause: every event it gets has a payload.
+        expect(learn.jobs.learn.if).toBe(DEFAULT_BRANCH_IF);
+        const passes = (ctx: { ref_name: string; event: any }) => ctx.ref_name === ctx.event.repository.default_branch;
+        const repo = { repository: { default_branch: 'main' } };
+        expect(passes({ ref_name: 'main', event: repo })).toBe(true);
+        expect(passes({ ref_name: 'feature', event: repo })).toBe(false);
+    });
+
+    it('refuses a default branch it cannot write into the filter as a plain name', () => {
+        for (const bad of ['main\n  evil: true', 'feat/*', "it's", '']) {
+            expect(() => githubWorkflows({ version: '7.1.0', defaultBranch: bad })).toThrow(/not a plain branch name/);
+        }
+        // A name YAML would read as another type stays a string.
+        expect(parse(of(githubWorkflows({ version: '7.1.0', defaultBranch: 'true' }), 'learn')).on.push.branches).toEqual(['true']);
     });
 
     it('queues the learn and nightly workflows in one group that never cancels, so neither overwrites the other\'s cache', () => {

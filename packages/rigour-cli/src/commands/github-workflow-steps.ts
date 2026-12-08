@@ -56,8 +56,10 @@ const DROP_RUNTIME_ENV = 'for v in $(compgen -e); do case "$v" in NODE_*|npm_con
  */
 const GIT_NO_PROGRAMS = 'export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null';
 
-/** Only the default branch: its cache scope is one no pull request's run can write. A schedule runs on it and has no payload. */
-export const DEFAULT_BRANCH_ONLY = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
+/** Only the default branch: its cache scope is one no pull request's run can write. For events whose payload names it. */
+export const DEFAULT_BRANCH_ONLY = 'github.ref_name == github.event.repository.default_branch';
+/** The same, for a workflow a schedule also starts: a schedule always runs on the default branch and has no payload. */
+export const SCHEDULED_OR_DEFAULT_BRANCH = `github.event_name == 'schedule' || ${DEFAULT_BRANCH_ONLY}`;
 
 /** A step that runs Rigour: its own env, then the variables above emptied and dropped before the first command of `run`. */
 export function rigourStep(name: string, env: string[], run: string[], extra: string[] = []): string[] {
