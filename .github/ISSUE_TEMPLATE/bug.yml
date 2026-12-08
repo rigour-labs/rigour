@@ -1,0 +1,47 @@
+name: Bug
+description: Rigour did something wrong, crashed, or did not do what its docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. Please leave out anything private: code, company names, tokens and database URLs.
+        A security vulnerability goes to a [private advisory](https://github.com/rigour-labs/rigour/security/advisories/new), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command or hook that ran, and what it printed. Paste the output as text.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If a page in docs/ says otherwise, link it.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest steps or repository that shows it.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: rigour doctor
+      description: The output of `rigour doctor`, run in the repository where it happened.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Rigour version
+      description: "`rigour --version`"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Agent, operating system and Node version
+      placeholder: Claude Code, macOS 15, Node 22.13
