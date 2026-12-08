@@ -148,6 +148,7 @@ async function missingTeamSettings(): Promise<string[]> {
 
 /** Said when team mode is off: which settings are missing, when some were given. */
 async function notConfigured(): Promise<string> {
+    if (appliedProfileHasHome() === false) return homelessProfileTeamNote();
     const missing = await missingTeamSettings();
     return missing.length
         ? `Team mode is not configured: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} missing (set ${missing.length === 1 ? 'it' : 'them'} in the environment, or run rigour team configure).`
@@ -155,6 +156,7 @@ async function notConfigured(): Promise<string> {
 }
 
 export async function loadTeamConfiguration(): Promise<TeamConfiguration | null> {
+    if (appliedProfileHasHome() === false) return null; // no team without the profile's own home (homelessProfileTeamNote)
     const file = await readTeamFile();
     const organizationId = nonEmpty(process.env.RIGOUR_ORGANIZATION_ID) ?? nonEmpty(file.organizationId);
     const teamId = nonEmpty(process.env.RIGOUR_TEAM_ID) ?? nonEmpty(file.teamId);
