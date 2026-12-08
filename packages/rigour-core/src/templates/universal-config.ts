@@ -210,6 +210,11 @@ export const UNIVERSAL_CONFIG: Config = {
             enabled: false,
             migrations: [],
         },
+        write_contract: {
+            enabled: true,
+            migrations: [],
+            block: false,
+        },
         deprecated_dependencies: {
             enabled: false,
         },
@@ -247,6 +252,7 @@ export const UNIVERSAL_CONFIG: Config = {
             enabled: true,
             block: false,
         },
+        verification_integrity: { enabled: true },
         migration_order: {
             enabled: false,
             dirs: ['**/supabase/migrations'],

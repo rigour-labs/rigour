@@ -1,5 +1,7 @@
 /** What /api/pulls and /api/pull send (rigour-cli studio-pulls*.ts), and the words the Pull requests page uses for it. */
 
+import type { TestReview } from './TestEvidence';
+
 type PullState = 'not-opened' | 'no-merge' | 'merged' | 'reverted';
 type CiResult = 'success' | 'failure' | 'pending' | 'none' | 'unavailable';
 
@@ -78,6 +80,7 @@ export interface PullDetail {
         stop: { at: string; count: number; blocked: number; clean: number; agents: string[] } | null;
         push: { at: string; count: number; passed: number; failed: number } | null;
         reviews: Round[];
+        testReviews?: TestReview[];
         human: { reviews: number | null; points: HumanPoint[] };
         merge: Merge | null;
     };

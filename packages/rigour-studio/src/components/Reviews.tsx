@@ -1,5 +1,6 @@
 import React from 'react';
 import { ago, plural, useStudioJson } from './storyData';
+import { TestEvidence, type TestReview } from './TestEvidence';
 import { BranchVerdict } from './Reviewer';
 import './story.css';
 
@@ -9,6 +10,7 @@ interface PrePr {
     pending: Array<{ file: string; function: string; start: number; questions: string[] }>;
     spend: { runs: number; costUsd: number; unpricedRuns: number };
     lastModel?: string;
+    testReview?: TestReview;
 }
 
 const WHO = (reviewer: string) => (reviewer === 'agent' ? 'your agent' : reviewer === 'human' ? 'you' : reviewer.replace(/^byok:/, ''));
@@ -26,6 +28,7 @@ export const BranchReview: React.FC = () => {
             <p className="st-lead" style={{ marginTop: 0 }}>What still stands between this branch and a person's review: the reviewer's verdict, then the risky functions your agent checked. The reviewer's settings are in Setup.</p>
 
             <BranchVerdict />
+            {data.testReview && <TestEvidence review={data.testReview} />}
 
             <h2 style={{ margin: '32px 0 6px', fontSize: 18, fontWeight: 600 }}>Risky functions your agent checks</h2>
             <p className="st-sub" style={{ margin: 0, lineHeight: 1.6 }}>

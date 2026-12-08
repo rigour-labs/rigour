@@ -28,17 +28,23 @@ export interface Checked {
 }
 
 export function whatWasChecked(cwd: string, options: { base?: string; config?: string }, trustedRef: string | undefined, result: ReviewResult): Checked {
-    const head = git(cwd, ['rev-parse', 'HEAD']);
     return {
         rigour_version: getCliVersion(),
         base: options.base ?? null,
-        base_sha: options.base ? tryOr(() => mergeBaseOf(cwd, options.base!), null) : head,
-        head_sha: head,
-        uncommitted: git(cwd, ['status', '--porcelain', '--untracked-files=no']) !== '',
+        ...reviewRevision(cwd, options),
         config: configSource(cwd, options, trustedRef),
         checks: { ...(result.report?.summary ?? {}) },
         preexisting: { ...result.preexistingByCheck },
         outsideChange: { ...result.outsideChangeByCheck },
+    };
+}
+
+export function reviewRevision(cwd: string, options: { base?: string }) {
+    const head = git(cwd, ['rev-parse', 'HEAD']);
+    return {
+        base_sha: options.base ? tryOr(() => mergeBaseOf(cwd, options.base!), null) : head,
+        head_sha: head,
+        uncommitted: git(cwd, ['status', '--porcelain', '--untracked-files=no']) !== '',
     };
 }
 

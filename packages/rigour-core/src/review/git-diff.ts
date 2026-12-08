@@ -10,6 +10,9 @@
  */
 import { spawnSync } from 'child_process';
 
+/** Readers of this diff expect a/ and b/; a user's diff.noprefix or diff.mnemonicPrefix would change them. */
+const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
+
 export type DiffSource = { mode: 'working' } | { mode: 'base'; base: string } | { mode: 'since'; commit: string };
 
 export class GitDiffError extends Error {}
@@ -17,12 +20,12 @@ export class GitDiffError extends Error {}
 export function diffFromGit(cwd: string, source: DiffSource = { mode: 'working' }): string {
     if (source.mode === 'base') {
         const mergeBase = git(cwd, ['merge-base', source.base, 'HEAD']).trim();
-        return git(cwd, ['diff', '--no-color', '--no-ext-diff', mergeBase]);
+        return git(cwd, ['diff', ...DIFF_FLAGS, mergeBase]);
     }
     if (source.mode === 'since') {
-        return git(cwd, ['diff', '--no-color', '--no-ext-diff', source.commit]) + untrackedFiles(cwd).map(file => newFileDiff(cwd, file)).join('');
+        return git(cwd, ['diff', ...DIFF_FLAGS, source.commit]) + untrackedFiles(cwd).map(file => newFileDiff(cwd, file)).join('');
     }
-    const tracked = hasHead(cwd) ? git(cwd, ['diff', '--no-color', '--no-ext-diff', 'HEAD']) : '';
+    const tracked = hasHead(cwd) ? git(cwd, ['diff', ...DIFF_FLAGS, 'HEAD']) : '';
     return tracked + untrackedFiles(cwd).map(file => newFileDiff(cwd, file)).join('');
 }
 
@@ -32,7 +35,7 @@ function untrackedFiles(cwd: string): string[] {
 
 /** `git diff --no-index` exits 1 when the files differ, which for a new file is always. */
 function newFileDiff(cwd: string, file: string): string {
-    const result = spawnSync('git', ['diff', '--no-color', '--no-ext-diff', '--no-index', '--', '/dev/null', file], {
+    const result = spawnSync('git', ['diff', ...DIFF_FLAGS, '--no-index', '--', '/dev/null', file], {
         cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     });
     if (result.status !== 0 && result.status !== 1) throw new GitDiffError(`git diff for new file ${file} failed: ${result.stderr.trim()}`);
