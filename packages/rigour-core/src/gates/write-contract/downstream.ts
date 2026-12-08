@@ -11,7 +11,7 @@
  * there, so a change elsewhere in the file (a type, an unrelated export) is not counted against it.
  */
 import path from 'path';
-import { beyond } from './bounds.js';
+import { beyond, type Reached } from './bounds.js';
 import { mayWrite, reachedFrom } from './callee-closure.js';
 import { ANY, CALLS, carriersOf, type Carriers } from './carriers.js';
 import { judgeWrite, type Database } from './findings.js';
@@ -27,22 +27,24 @@ const INDIRECT = /\bexport\s*\*|\brequire\s*\(|\bimport\s*\(/;
 
 /**
  * One changed file's reach: files with writes near it, each with how many imports away and the carriers that lead
- * there; the carriers that lead past the bound; and, when following stopped at a limit, what it said.
+ * there; the carriers that lead past the import bounds, by the bound; and, when following stopped at a limit, what it
+ * said (then every carrier is past it).
  */
-interface Reach { file: string; carriers: Carriers; near: Map<string, { hop: number; via: Set<string> }>; beyond: Set<string>; note?: string; remark?: string }
+interface Reach { file: string; carriers: Carriers; near: Map<string, { hop: number; via: Set<string> }>; beyond: Map<Reached, Set<string>>; note?: string; remark?: string }
 
 export function downstreamJudgement(changed: string[], sources: Sources, databases: Database[]): WriteJudgement {
     const judgement: WriteJudgement = { findings: [], unjudged: [] };
     const changedFiles = new Set(changed.map(file => sources.absolute(file)));
     const reaches = [...changedFiles].flatMap(file => reachOf(file, changedFiles, sources));
+    const ranked = rank(reaches);
     const judged = new Set<string>();
-    for (const file of rank(reaches).slice(0, sources.bounds.files)) {
+    for (const file of ranked.slice(0, sources.bounds.files)) {
         if (!judgeFile(file, reaches, sources, databases, judgement)) break;
         judged.add(file);
     }
+    const cut = new Set(ranked.slice(sources.bounds.files));
     for (const reach of reaches) {
-        const left = [...reach.near].filter(([file]) => !judged.has(file)).flatMap(([, { via }]) => [...via]);
-        limited(judgement, reach, [...reach.beyond, ...left], sources);
+        leftOut(judgement, reach, judged, cut, sources);
         if (reach.remark) (judgement.remarks ??= []).push({ file: sources.relative(reach.file), text: reach.remark, lines: [...new Set([...reach.carriers.values()].flat())].sort((a, b) => a - b) });
     }
     return judgement;
@@ -53,7 +55,7 @@ function reachOf(file: string, changed: Set<string>, sources: Sources): Reach[] 
     const source = fileSource(file);
     const carriers = source ? carriersOf(source) : new Map<string, number[]>();
     if (carriers.size === 0) return [];
-    const reach: Reach = { file, carriers, near: new Map(), beyond: new Set() };
+    const reach: Reach = { file, carriers, near: new Map(), beyond: new Map() };
     const add = (files: string[], hop: number, via: Set<string>) => {
         for (const f of files) {
             if (changed.has(f) || !sources.holdsWrite(f)) continue;
@@ -83,8 +85,27 @@ function stopped(reach: Reach, error: LimitReached, sources: Sources): void {
         reach.remark = error.note;
         return;
     }
-    for (const name of reach.carriers.keys()) reach.beyond.add(name);
-    reach.note = error.unsearched && error.note ? notSearched(error.note) : error.note;
+    pass(reach, 'hops', reach.carriers.keys());
+    reach.note = error.unsearched && error.note ? notSearched(error.note) : error.note ?? beyond(sources.bounds);
+}
+
+/** These carriers lead past this bound. */
+function pass(reach: Reach, bound: Reached, via: Iterable<string>): void {
+    const past = reach.beyond.get(bound) ?? new Set<string>();
+    for (const name of via) past.add(name);
+    reach.beyond.set(bound, past);
+}
+
+/**
+ * The carriers of one changed file that lead past a bound, each said with the bound it reached: imports away, files
+ * judged, or (a file in reach left when time ran out) both it can be. When following stopped, what it said.
+ */
+function leftOut(judgement: WriteJudgement, reach: Reach, judged: Set<string>, cut: Set<string>, sources: Sources): void {
+    for (const [bound, via] of reach.beyond) limited(judgement, reach, [...via], sources, reach.note ?? beyond(sources.bounds, bound));
+    const left = [...reach.near].filter(([file]) => !judged.has(file));
+    const vias = (files: typeof left) => files.flatMap(([, { via }]) => [...via]);
+    limited(judgement, reach, vias(left.filter(([file]) => cut.has(file))), sources, reach.note ?? beyond(sources.bounds, 'files'));
+    limited(judgement, reach, vias(left.filter(([file]) => !cut.has(file))), sources, reach.note ?? beyond(sources.bounds));
 }
 
 /** `importers not searched: X; …` as a write the edit may reach: `rows from this file may reach writes in importers that were not searched (X; …)`. */
@@ -119,13 +140,13 @@ function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add):
 /** A reached file and what it calls into: near, judged; a write deeper still leads past the bound. */
 function passOn(reach: Reach, reached: { near: string[]; deeper: boolean }, hop: number, via: Set<string>, add: Add): void {
     add(reached.near, hop, via);
-    if (reached.deeper) for (const name of via) reach.beyond.add(name);
+    if (reached.deeper) pass(reach, 'calleeDepth', via);
 }
 
 /** Importers left past the bound: their carriers lead beyond it when what they reach may write. */
 function pastBound(reach: Reach, frontier: Map<string, Set<string>>, sources: Sources): void {
     if (frontier.size === 0 || !mayWrite([...frontier.keys()], sources)) return;
-    for (const via of frontier.values()) for (const name of via) reach.beyond.add(name);
+    for (const via of frontier.values()) pass(reach, 'hops', via);
 }
 
 /** The importers of the frontier not yet seen, each led to by the carriers that led to the file it imports. */
@@ -184,14 +205,13 @@ function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: 
 }
 
 /** A changed file whose rows may reach a write the bounds left out: a write not judged, on the lines of the carriers that lead there. */
-function limited(judgement: WriteJudgement, reach: Reach, via: string[], sources: Sources, note = reach.note, reason: UnjudgedReason = 'limit'): void {
+function limited(judgement: WriteJudgement, reach: Reach, via: string[], sources: Sources, note: string, reason: UnjudgedReason = 'limit'): void {
     const lines = [...new Set(via.flatMap(name => reach.carriers.get(name) ?? []))].sort((a, b) => a - b);
     if (lines.length === 0) return;
     const relative = sources.relative(reach.file);
-    const said = note ?? beyond(sources.bounds);
-    const entry = judgement.unjudged.find(e => e.file === relative && e.note === said);
+    const entry = judgement.unjudged.find(e => e.file === relative && e.note === note);
     if (entry) entry.lines = [...new Set([...entry.lines, ...lines])].sort((a, b) => a - b);
-    else judgement.unjudged.push({ file: relative, line: lines[0], lines, reason, note: said });
+    else judgement.unjudged.push({ file: relative, line: lines[0], lines, reason, note });
 }
 
 /** `rows from this file may reach the upsert at \`src/a.ts:4\`, not judged: rows built elsewhere`. */
