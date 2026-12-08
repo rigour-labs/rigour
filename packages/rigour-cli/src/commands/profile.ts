@@ -3,7 +3,7 @@
  */
 import chalk from 'chalk';
 import path from 'path';
-import { expandHome, profileMatch, profilesPath, readProfiles, writeProfiles, type RigourProfile } from '@rigour-labs/core/profile';
+import { expandHome, profileAmbiguity, profileMatch, profilesPath, readProfiles, writeProfiles, type RigourProfile } from '@rigour-labs/core/profile';
 import { homeFor, rigourUserDir } from '@rigour-labs/core';
 
 export function profileListCommand(): void {
@@ -17,6 +17,8 @@ export function profileListCommand(): void {
 
 /** Which profile applies here, and the home Rigour uses (this process applied it at start). */
 export function profileWhichCommand(cwd: string): void {
+    const ambiguity = profileAmbiguity(cwd);
+    if (ambiguity) return void console.log(chalk.yellow(ambiguity));
     const match = profileMatch(cwd);
     console.log(match ? `${chalk.bold(match.profile.name)} (matched ${match.pattern}, the most specific pattern for ${cwd})` : chalk.dim('No profile matches here: Rigour uses its default home.'));
     console.log(chalk.dim(`  home: ${rigourUserDir()}`));

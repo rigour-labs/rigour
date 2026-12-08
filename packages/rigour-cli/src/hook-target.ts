@@ -50,3 +50,14 @@ async function readAll(input: NodeJS.ReadableStream & { isTTY?: boolean }): Prom
     for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     return Buffer.concat(chunks).toString('utf8');
 }
+
+/**
+ * Whether this command refuses to run in a checkout no profile can be chosen for: every command but the hooks (which
+ * skip their records there), `rigour profile` (which says why), help and the version, and a run whose RIGOUR_HOME you
+ * set yourself (profiles are off for it).
+ */
+export function refusesWithoutProfile(args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
+    if (env.RIGOUR_HOME && !env.RIGOUR_PROFILE) return false;
+    if (args.length === 0 || ['hooks', 'profile', 'help'].includes(args[0])) return false;
+    return !args.some(arg => ['--help', '-h', '--version', '-V'].includes(arg));
+}
