@@ -5,7 +5,7 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { recheckOpenFindings, recordFixLessons, recordReviewOutcome, runHookChecker, scanInputForCredentials, type Failure, type HookCheckerResult } from '@rigour-labs/core';
+import { recheckOpenFindings, recordFixLessons, recordReviewOutcome, runHookChecker, type Failure, type HookCheckerResult } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 
 /** Findings about the write or the file's size, not a defect in the code: never stories. */
@@ -34,33 +34,54 @@ export function groupFilesByRepo(cwd: string, files: string[]): Array<{ root: st
 export interface RepoCheck { root: string; files: string[]; result: HookCheckerResult; foreign?: string }
 
 /**
- * Checks each repository's files. A repository of another profile than the one this run applied gets only the
- * credential scan, which reads no profile's state, and none of the records (its findings, lessons, sync, baseline):
- * those would land in this profile's home. A credential found there still blocks.
+ * Checks each repository's files. A repository of another profile than the one this run applied gets only the checks
+ * that need nothing but the files (protected paths, credentials and the other security patterns), with the verdict a
+ * run under its own profile gives them, and none of the records (its findings, lessons, sync, baseline): those would
+ * land in this profile's home. A credential found there still blocks.
  */
 export async function checkRepositories(cwd: string, files: string[], options: { timeout_ms: number; agentId?: string }): Promise<RepoCheck[]> {
     return Promise.all(groupFilesByRepo(cwd, files).map(async group => {
         const foreign = hookProfileConflict(group.root);
-        if (foreign) return { ...group, foreign, result: credentialScan(group.root, group.files) };
-        return { ...group, result: await runHookChecker({ cwd: group.root, files: group.files, ...options }) };
+        const result = await runHookChecker({ cwd: group.root, files: group.files, ...options, ...(foreign ? { stateless: true } : {}) });
+        return { ...group, result, ...(foreign ? { foreign } : {}) };
     }));
 }
 
-/** The credentials written into files, as blocking findings: the one check that needs nothing but the files. */
-function credentialScan(root: string, files: string[]): HookCheckerResult {
-    const start = Date.now();
-    const failures = files.flatMap(file => {
-        let content: string;
+/** The most files, and the largest file, a shell call's changes are scanned for when its writes cannot be told apart. */
+const CHANGED_FILES_MAX = 200;
+const CHANGED_FILE_MAX_BYTES = 1024 * 1024;
+
+/**
+ * A repository's changed and new files (absolute paths), for a shell call into a repository of another profile, whose
+ * record of what the call wrote is that profile's: at most CHANGED_FILES_MAX, each under CHANGED_FILE_MAX_BYTES. Read
+ * with git status, bounded, with no fsmonitor; `left` counts what was over a bound.
+ */
+function changedFiles(repo: string): { files: string[]; left: number } {
+    const status = spawnSync('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '--untracked-files=all'], { cwd: repo, encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
+    if (status.status !== 0) return { files: [], left: 0 };
+    const entries = status.stdout.split('\0');
+    const paths: string[] = [];
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (/^[RC]/.test(entry)) i++; // a rename or copy: the next entry is where it came from
+        if (entry.length > 3 && !entry.slice(0, 2).includes('D')) paths.push(path.join(repo, entry.slice(3)));
+    }
+    const small = paths.filter(file => {
         try {
-            content = fs.readFileSync(path.join(root, file), 'utf8');
+            const stat = fs.statSync(file);
+            return stat.isFile() && stat.size <= CHANGED_FILE_MAX_BYTES;
         } catch {
-            return [];
+            return false;
         }
-        return scanInputForCredentials(content).detections
-            .filter(d => (d.decision ? d.decision === 'block' : d.severity === 'critical'))
-            .map(d => ({ gate: 'security-patterns', file, message: `${d.description} in code`, severity: 'critical', ...(d.position ? { line: content.slice(0, d.position.start).split('\n').length } : {}) }));
     });
-    return { status: failures.length ? 'fail' : 'pass', failures, duration_ms: Date.now() - start };
+    return { files: small.slice(0, CHANGED_FILES_MAX), left: paths.length - Math.min(small.length, CHANGED_FILES_MAX) };
+}
+
+/** For a shell call into a repository of another profile: its changed files, to be checked statelessly; says what is scanned. */
+export function foreignShellWrites(repo: string): string[] {
+    const { files, left } = changedFiles(repo);
+    process.stderr.write(`[rigour] A shell call changed ${repo}, of another profile: its ${files.length} changed file(s) are checked for credentials and protected paths only${left ? `; ${left} more (too many, or over 1 MB) are not` : ''}.\n`);
+    return files;
 }
 
 /** The code findings of one hook run, as review findings: what fix capture and stories need. */
