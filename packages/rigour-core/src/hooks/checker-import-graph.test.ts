@@ -43,6 +43,7 @@ const shimGrep = (script: string) => {
     // A new executable's first run can be slow (the system checks it); run it once so the hook's budget is not spent on that.
     execFileSync('git', ['--version']);
 };
+/** Tests where git runs past the 4 s full-read bound take longer than vitest's default 5 s; they get 30 s. */
 const greps = () => (fs.existsSync(path.join(shims!, 'log')) ? fs.readFileSync(path.join(shims!, 'log'), 'utf8').split('\n').filter(Boolean).length : 0);
 
 const MIGRATION = "create schema billing;\ncreate table billing.ledger_event (id uuid primary key, amount numeric not null, metadata jsonb not null default '{}'::jsonb);\n";
@@ -117,7 +118,7 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         fs.writeFileSync(path.join(repo, '.rigour', 'import-graph.json'), JSON.stringify({ ...stored(), until: Date.now() - 1 }));
         expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
         expect(greps()).toBe(2);
-    });
+    }, 30_000);
 
     it('keeps the graph through `git add`: what is staged is read again, the rest is not', async () => {
         commit(FIELD);
@@ -250,7 +251,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         setup();
         write('src/build.ts', OPTIONAL);
         expect((await hook('src/build.ts', budget)).info).toEqual([said]);
-    });
+    }, 30_000);
 
     /** `chain(hops)` with the write at its end replaced by `tail` (no write, or text the prefilter takes for one). */
     const quiet = (hops: number, tail: string) => ({ ...chain(hops), 'src/sync.ts': `import { step${hops - 1} } from './m${hops - 1}';\nexport const sync = () => step${hops - 1}({ id: 'a' });\n${tail}` });
@@ -275,7 +276,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         await hook('src/build.ts');
         expect((await hook('src/build.ts')).info).toEqual([NOT_SEARCHED('git ran past the time allowed')]);
         expect(greps()).toBe(1);
-    });
+    }, 30_000);
 
     it('distrusts a kept graph that leaves out the edited file, and reads it again', async () => {
         commit(FIELD);
