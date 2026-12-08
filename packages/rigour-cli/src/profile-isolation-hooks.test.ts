@@ -8,7 +8,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Machine } from './test/profile-machine.js';
+import { Machine, studioUrl } from './test/profile-machine.js';
 
 let m: Machine;
 let acme: string;
@@ -46,7 +46,7 @@ describe('the edit check, for a file in a repository of another profile', () => 
         const file = path.join(globex, 'src', 'orders.ts');
         fs.writeFileSync(file, 'export function saveOrder(id: string) {\n    return id;\n}\n');
         const out = m.rigour(acme, ['hooks', 'check', '--stdin'], { input: edit(acme, file, 'session-e1') });
-        expect(out).toContain('only checked for credentials');
+        expect(out).toContain('only checked for credentials and protected paths');
         expect(out).toContain('belongs to the Rigour profile "globex"');
         expect(holding(homes.acme, 'globex')).toEqual([]);
         expect(holding(homes.acme, globex)).toEqual([]);
@@ -56,6 +56,39 @@ describe('the edit check, for a file in a repository of another profile', () => 
         fs.writeFileSync(file, `export const token = "ghp_${'a1B2c3D4e5'.repeat(3)}a1B2c3";\n`);
         const blocked = m.run(acme, ['hooks', 'check', '--stdin', '--block'], { input: edit(acme, file, 'session-e2') }).status;
         expect(blocked).toBe(2);
+    }, 60_000);
+
+    it('gives a credential the verdict it gets under its own profile, whatever surrounds it', () => {
+        const file = path.join(globex, 'src', 'orders.ts');
+        // A token that reads as real: context around it lowers the prompt scanner's confidence, never the edit check's verdict.
+        const token = 'ghp_Zq8Lm2Vx9Rt4Kp7Wn3Yb6Hc1Jd5Fg0Se8Ua2';
+        const variants = {
+            envContext: `const fallback = process.env.GITHUB_TOKEN ?? "${token}";\n`,
+            exampleComment: `// example config\nexport const token = "${token}";\n`,
+            postgresUrl: 'export const url = "postgresql://admin:s3cr3tPassw0rd@db.internal:5432/orders";\n',
+            clean: 'export function saveOrder(id: string) {\n    return id;\n}\n',
+        };
+        for (const [name, content] of Object.entries(variants)) {
+            fs.writeFileSync(file, content);
+            const own = m.run(globex, ['hooks', 'check', '--stdin', '--block'], { input: edit(globex, file, `own-${name}`) });
+            const cross = m.run(acme, ['hooks', 'check', '--stdin', '--block'], { input: edit(acme, file, `cross-${name}`) });
+            expect(cross.status, name).toBe(own.status);
+            if (name === 'envContext' || name === 'exampleComment') expect(cross.status, name).toBe(2);
+            if (name === 'clean') expect(cross.status, name).toBe(0);
+        }
+        expect(holding(homes.acme, 'globex')).toEqual([]);
+    }, 120_000);
+
+    it("checks what a shell call changed in another profile's repository for credentials, and records nothing about it", () => {
+        // A personal install's machine hook runs for the agent's project, acme's checkout; the shell call ran in globex's.
+        m.script(acme, `(await import(${JSON.stringify(studioUrl('personal.js'))})).enableHere(process.cwd());`);
+        fs.writeFileSync(path.join(globex, 'src', 'orders.ts'), `export const token = "ghp_${'a1B2c3D4e5'.repeat(3)}a1B2c3";\n`);
+        const shell = JSON.stringify({ cwd: globex, session_id: 'session-s1', tool_use_id: 'call-s1', hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node write.js' } });
+        const run = m.run(acme, ['hooks', 'check', '--stdin', '--block', '--if-enabled'], { input: shell, env: { CLAUDE_PROJECT_DIR: acme } });
+        expect(run.stderr).toContain('its 1 changed file(s) are checked for credentials and protected paths only');
+        expect(run.status).toBe(2);
+        expect(holding(homes.acme, 'globex')).toEqual([]);
+        expect(fs.existsSync(stateOf(homes.acme, globex))).toBe(false);
     }, 60_000);
 
     it("checks and records an edit in the session's own repository in its own profile's home, wherever the hook started", () => {
@@ -80,6 +113,21 @@ describe("a push from one profile's session to another profile's repository", ()
         expect(fs.existsSync(stateOf(homes.globex, globex))).toBe(true);
         expect(fs.existsSync(stateOf(homes.acme, globex))).toBe(false);
     }, 120_000);
+});
+
+describe('the push gate run in the other profile\'s repository', () => {
+    it('finds a push target named relative to the agent\'s shell, wherever the hook process started', () => {
+        const push = JSON.stringify({ cwd: acme, session_id: 'p2', tool_use_id: 'call-78', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'cd ../../globex/api && git push origin main' } });
+        m.rigour(m.root, ['hooks', 'push'], { input: push });
+        expect(fs.existsSync(stateOf(homes.globex, globex))).toBe(true);
+    }, 120_000);
+
+    it('is stopped, and the push refused saying so, when it runs past its time', () => {
+        const push = JSON.stringify({ cwd: acme, session_id: 'p3', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `git -C ${globex} push origin main` } });
+        const run = m.run(acme, ['hooks', 'push'], { input: push, env: { RIGOUR_PUSH_GATE_TIMEOUT_MS: '1' } });
+        expect(run.status).toBe(2);
+        expect(run.stderr).toContain('took longer than');
+    }, 60_000);
 });
 
 describe("a git worktree of a profile's repository, made outside the folder the profile names", () => {
