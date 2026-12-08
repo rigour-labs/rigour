@@ -52,7 +52,7 @@ export function loadProgram(root: string, options: LoadOptions): { program: Type
     const tolerateUnknown = !options.projectCode;
     let parsed = parseConfig(ts, tsconfig, tolerateUnknown);
     const needsSync = 'error' in parsed && /\.svelte-kit\//.test(parsed.error);
-    if (needsSync && !options.projectCode) return { notRun: "the tsconfig extends .svelte-kit, which `svelte-kit sync` writes, and an independent or CI review never runs the project's code (run the sync in an earlier step)" };
+    if (needsSync && !options.projectCode) return { notRun: "the tsconfig extends .svelte-kit, which `svelte-kit sync` writes, and an independent or CI review never runs the project's code. Never run the sync, or any of the pull request's code, before an enforcing review: set gates.redundancy.enabled: false in the base branch's rigour.yml, or run svelte-kit sync in a separate job with no secrets and pass .svelte-kit/ to the enforcing job as an artifact." };
     if (needsSync && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig, tolerateUnknown);
     if ('error' in parsed) return { error: `tsconfig.json cannot be loaded: ${parsed.error}` };
     const program = ts.createProgram({ rootNames: parsed.config.fileNames, options: { ...parsed.config.options, noEmit: true } });

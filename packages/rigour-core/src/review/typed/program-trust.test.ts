@@ -79,6 +79,7 @@ describe('the typed checks on a checkout whose code must not run', () => {
             expect(ran(SYNC_MARKER)).toBe(false);
             expect(ran(TS_MARKER)).toBe(false);
             expect(result.typedNotRun).toContain('never runs the project\'s code');
+            expect(result.typedNotRun).toMatch(/gates\.redundancy\.enabled: false in the base branch's rigour\.yml, or run svelte-kit sync in a separate job with no secrets/);
             expect(result.gateErrors).toContain('typed-checks-unavailable');
             expect(result.status).toBe('ERROR');
             expect(result.report?.summary.redundancy).toBeUndefined();

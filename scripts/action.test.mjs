@@ -79,13 +79,17 @@ const lines = file => existsSync(file) ? readFileSync(file, 'utf8').trim().split
 test('enforcing, the CLI is installed and run from the runner temp, never from the checkout', { skip }, () => {
   const dirs = sandbox();
   try {
+    // What an earlier step could leave in the prefix: npm reads <prefix>/.npmrc whatever --userconfig says.
+    mkdirSync(join(dirs.temp, 'rigour'), { recursive: true });
+    writeFileSync(join(dirs.temp, 'rigour/.npmrc'), '@rigour-labs:registry=https://registry.example.invalid/\n');
     assert.equal(runAction(dirs, { enforce: 'true', version: '7.2.1' }).failed, undefined);
+    assert.equal(existsSync(join(dirs.temp, 'rigour/.npmrc')), false, 'a pre-placed prefix .npmrc survived');
     for (const mark of ['npx', 'checkout-rigour', 'node-options', 'bash-env']) assert.equal(existsSync(join(dirs.marks, mark)), false, `${mark} ran`);
     const prefix = join(dirs.temp, 'rigour');
     const [install, audit] = lines(join(dirs.marks, 'npm'));
-    assert.deepEqual(install.args, ['install', '--prefix', prefix, '--userconfig', '/dev/null', '--registry=https://registry.npmjs.org', '--ignore-scripts', '--no-audit', '--no-fund', '@rigour-labs/cli@7.2.1']);
+    assert.deepEqual(install.args, ['install', '--prefix', prefix, '--userconfig', '/dev/null', '--registry=https://registry.npmjs.org', '--@rigour-labs:registry=https://registry.npmjs.org', '--ignore-scripts', '--no-audit', '--no-fund', '@rigour-labs/cli@7.2.1']);
     assert.equal(install.cwd, dirs.temp); // not the checkout, whose .npmrc npm would read
-    assert.deepEqual(audit.args, ['audit', 'signatures', '--prefix', prefix, '--userconfig', '/dev/null', '--registry=https://registry.npmjs.org']);
+    assert.deepEqual(audit.args, ['audit', 'signatures', '--prefix', prefix, '--userconfig', '/dev/null', '--registry=https://registry.npmjs.org', '--@rigour-labs:registry=https://registry.npmjs.org']);
     const runs = lines(join(dirs.marks, 'prefix-cli'));
     assert.deepEqual(runs.map(r => r.argv[0]), ['review', 'review-post']);
     assert.ok(runs[0].argv.includes('--independent'));

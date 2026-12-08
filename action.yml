@@ -56,7 +56,10 @@ runs:
       run: |
         # A version or a dist-tag; never a path, URL or alias the registry would not resolve.
         [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9.+-]*$ ]] || { echo "version must be a version or a dist-tag, got: $VERSION"; exit 1; }
-        npm_args=(--prefix "$RIGOUR_PREFIX" --userconfig /dev/null --registry=https://registry.npmjs.org)
+        # npm reads <prefix>/.npmrc whatever --userconfig says, and a scoped registry there beats --registry: an earlier
+        # step must not leave one (or anything else) in the prefix, and the scope's registry is named too.
+        npm_args=(--prefix "$RIGOUR_PREFIX" --userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org)
+        rm -rf "$RIGOUR_PREFIX"
         mkdir -p "$RIGOUR_PREFIX"
         npm install "${npm_args[@]}" --ignore-scripts --no-audit --no-fund "@rigour-labs/cli@$VERSION"
         npm audit signatures "${npm_args[@]}"
