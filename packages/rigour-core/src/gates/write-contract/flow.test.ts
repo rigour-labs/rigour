@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readiness } from '../../review/readiness.js';
 import { reviewChange } from '../../review/review.js';
 import { GateRunner } from '../runner.js';
 import { ConfigSchema } from '../../types/index.js';
@@ -195,7 +196,7 @@ describe('a change to the builder or the caller of a write it does not touch', (
         expect(findings).toHaveLength(1);
         expect(findings[0]).toMatchObject({ files: ['src/build.ts'], line: 7 });
         expect(findings[0].details).toContain("don't all set `metadata`");
-        expect(findings[0].details).toContain('(the upsert is at `src/store.ts:3`)');
+        expect(findings[0].details).toContain('(the upsert at `src/store.ts:3`)');
     });
 
     it('is reported in a changed caller, on the lines the rows pass through', async () => {
@@ -216,5 +217,59 @@ describe('a change to the builder or the caller of a write it does not touch', (
         const config = ConfigSchema.parse({ version: 1, gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
         const review = await reviewChange({ cwd: repo, config });
         expect(review.advisory.map(f => [f.id, f.files, f.line])).toEqual([['write-contract', ['src/build.ts'], 7]]);
+    });
+});
+
+/** The field shape committed, then only the builder changed (to the optional key) in the working tree. */
+const builderChanged = (overrides: Record<string, string> = {}) => {
+    const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    fieldShape({ 'src/build.ts': BUILD.replace('...(input.meta ? { metadata: input.meta } : {}),', 'metadata: input.meta ?? {},'), ...overrides });
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-qm', 'ledger');
+    write('src/build.ts', BUILD);
+};
+const reviewed = async () => {
+    const config = ConfigSchema.parse({ version: 1, gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false }, hallucinated_imports: { enabled: false } } });
+    const review = await reviewChange({ cwd: repo, config });
+    return { review, rows: readiness({ review, reviewerAsked: false }).coverage.filter(row => row.item === 'write-contract') };
+};
+const LEVEL = (from: string, name: string, body: string) => `import { ${from} } from './${name}';\nexport const ${body};\n`;
+
+describe('the bounds of following a changed builder are never silent', () => {
+    it('says so when the write is more imports away than it follows', async () => {
+        builderChanged({
+            'src/l1.ts': `import { buildEvent, type LedgerInput } from './build';\nexport const rowsOf = (xs: LedgerInput[]) => xs.map(buildEvent);\n`,
+            'src/l2.ts': LEVEL('rowsOf', 'l1', 'prepared = (xs: never[]) => rowsOf(xs)'),
+            'src/l3.ts': `import { prepared } from './l2';\nimport { upsertChunk } from './store';\nexport const run = (xs: never[]) => upsertChunk(prepared(xs));\n`,
+            'src/sync.ts': 'export const unused = 1;\n',
+        });
+        const { review, rows } = await reviewed();
+        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: expect.stringContaining('beyond 2 imports or 20 files') })]);
+        expect(rows).toEqual([expect.objectContaining({ state: 'not verified', detail: expect.stringContaining('run `rigour check`') })]);
+    });
+
+    it('says so when more files with writes are near than it judges, and ranks files with writes so decoys without them never take a slot', async () => {
+        const decoys = (withWrite: boolean) => Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/a${String(i).padStart(2, '0')}.ts`,
+            `import { buildEvent } from './build';\nimport { client } from './client';\nexport const d${i} = buildEvent;\n${withWrite ? `export const w${i} = () => client.from('ledger_event').insert({ id: '${i}', account_id: 'a', amount: 1 });\n` : ''}`]));
+        builderChanged(decoys(true));
+        const { review, rows } = await reviewed();
+        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit' })]);
+        expect(rows.map(row => row.state)).toContain('not verified');
+        fs.rmSync(repo, { recursive: true, force: true });
+        fs.mkdirSync(repo);
+        builderChanged(decoys(false));
+        expect((await reviewed()).review.advisory.map(f => [f.files, f.line])).toEqual([[['src/build.ts'], 7]]);
+    });
+
+    it('names every write one changed line feeds in one finding', async () => {
+        fieldShape({
+            'src/archive.ts': store().replace('upsertChunk', 'archiveChunk'),
+            'src/sync.ts': SYNC.replace("import { upsertChunk } from './store';", "import { upsertChunk } from './store';\nimport { archiveChunk } from './archive';")
+                .replace('for (const group of chunk(rows, 500)) await upsertChunk(group);', 'for (const group of chunk(rows, 500)) await upsertChunk(group);\n  for (const part of chunk(inputs.map(buildEvent), 500)) await archiveChunk(part);'),
+        });
+        const { findings } = await check(['src/build.ts']);
+        expect(findings).toHaveLength(1);
+        expect(findings[0].details).toContain('(the upsert at `src/archive.ts:3`, the upsert at `src/store.ts:3`)');
     });
 });

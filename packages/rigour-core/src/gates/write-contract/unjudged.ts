@@ -11,6 +11,8 @@ export interface UnjudgedWrite {
     /** Lines the write and the rows it follows are written on, as a finding's are. */
     lines: number[];
     reason: UnjudgedReason;
+    /** What to say instead of the reason's label (a bound the change's own reach went past). */
+    note?: string;
 }
 
 const LABELS: Record<UnjudgedReason, string> = {
@@ -22,7 +24,7 @@ const LABELS: Record<UnjudgedReason, string> = {
     type: 'a column of a domain type',
 };
 
-type Reasons = Pick<UnjudgedWrite, 'reason'>[];
+type Reasons = Pick<UnjudgedWrite, 'reason' | 'note'>[];
 
 /** `1 write not judged: rows built elsewhere`. */
 export function unjudgedSummary(writes: Reasons): string {
@@ -36,9 +38,12 @@ export function unjudgedCount(writes: Reasons): string {
 
 /** Why: one reason, or a count per reason when there are several. */
 export function unjudgedReasons(writes: Reasons): string {
-    const counts = new Map<UnjudgedReason, number>();
-    for (const write of writes) counts.set(write.reason, (counts.get(write.reason) ?? 0) + 1);
-    return [...counts].map(([reason, count]) => (counts.size === 1 ? LABELS[reason] : `${count} ${LABELS[reason]}`)).join(', ');
+    const counts = new Map<string, number>();
+    for (const write of writes) {
+        const label = write.note ?? LABELS[write.reason];
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return [...counts].map(([label, count]) => (counts.size === 1 ? label : `${count} ${label}`)).join(', ');
 }
 
 /** By check, only the writes on a line the change touched (any of the lines they are written on); undefined when none are left. */

@@ -68,4 +68,58 @@ describe('the edit hook and the write contract', () => {
         fs.rmSync(path.join(repo, 'supabase'), { recursive: true });
         expect((await runHookChecker({ cwd: repo, files: ['src/save.ts'] })).info).toEqual(['write contract: no migrations found']);
     });
+
+    describe('beyond the edited file', () => {
+        const FIELD: Record<string, string> = {
+            'supabase/migrations/20260101000000_billing.sql': "create schema billing;\ncreate table billing.ledger_event (id uuid primary key, amount numeric not null, metadata jsonb not null default '{}'::jsonb);\n",
+            'src/client.ts': "import { createClient } from '@supabase/supabase-js';\nexport const client = createClient('https://example.supabase.co', 'anon', { db: { schema: 'billing' } });\n",
+            'src/build.ts': 'export function buildEvent(input: { id: string; meta?: object }) {\n  return { id: input.id, amount: 1, metadata: input.meta ?? {} };\n}\n',
+            'src/store.ts': "import { client } from './client';\nexport async function upsertChunk(rows: object[]) {\n  await client.from('ledger_event').upsert(rows, { onConflict: 'id' });\n}\n",
+            'src/sync.ts': "import { buildEvent } from './build';\nimport { upsertChunk } from './store';\nexport const sync = (xs: { id: string; meta?: object }[]) => upsertChunk(xs.map(buildEvent));\n",
+        };
+        const committed = () => {
+            const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+            write('rigour.yml', yaml.stringify({ version: 1 }));
+            for (const [rel, body] of Object.entries(FIELD)) write(rel, body);
+            git('init', '-q', '-b', 'main');
+            git('add', '-A');
+            git('commit', '-qm', 'ledger');
+        };
+
+        it('reports an edit to the builder at the line it changed, naming the write it feeds', async () => {
+            committed();
+            write('src/build.ts', FIELD['src/build.ts'].replace('metadata: input.meta ?? {}', '...(input.meta ? { metadata: input.meta } : {})'));
+            const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'] });
+            expect(result.status).toBe('pass');
+            expect(result.notes).toEqual([expect.objectContaining({ gate: 'write-contract', file: 'src/build.ts', line: 2, message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
+        });
+
+        it.skipIf(process.platform === 'win32')('keeps following within its time, git included, and says the edit was not judged past it', async () => {
+            committed();
+            write('src/build.ts', FIELD['src/build.ts'].replace('metadata: input.meta ?? {}', '...(input.meta ? { metadata: input.meta } : {})'));
+            const shims = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-git-shim-'));
+            const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+            fs.writeFileSync(path.join(shims, 'git'), `#!/bin/sh\nif [ "$1" = grep ]; then exec sleep 3; fi\nexec "${real}" "$@"\n`, { mode: 0o755 });
+            const PATH = process.env.PATH;
+            process.env.PATH = `${shims}${path.delimiter}${PATH}`;
+            try {
+                const started = Date.now();
+                const result = await runHookChecker({ cwd: repo, files: ['src/build.ts'] });
+                expect(Date.now() - started).toBeLessThan(1500);
+                expect(result.notes).toBeUndefined();
+                expect(result.info).toEqual([expect.stringContaining('beyond 2 imports or 20 files')]);
+            } finally {
+                process.env.PATH = PATH;
+                fs.rmSync(shims, { recursive: true, force: true });
+            }
+        });
+
+        it('judges an edit to the write through the callers that fill it', async () => {
+            committed();
+            write('src/build.ts', FIELD['src/build.ts'].replace('metadata: input.meta ?? {}', '...(input.meta ? { metadata: input.meta } : {})'));
+            write('src/store.ts', FIELD['src/store.ts'].replace("{ onConflict: 'id' }", "{ onConflict: 'id', count: 'exact' }"));
+            const result = await runHookChecker({ cwd: repo, files: ['src/store.ts'] });
+            expect(result.notes).toEqual([expect.objectContaining({ file: path.join('src', 'store.ts'), line: 3, message: expect.stringContaining("don't all set `metadata`") })]);
+        });
+    });
 });

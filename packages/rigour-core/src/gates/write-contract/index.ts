@@ -29,7 +29,16 @@ export interface WriteContractConfig {
     block?: boolean;
 }
 
-export interface WriteFinding { file: string; line: number; lines: number[]; message: string; hint: string }
+export interface WriteFinding {
+    file: string;
+    line: number;
+    lines: number[];
+    message: string;
+    hint: string;
+    /** A finding about writes the change feeds elsewhere: its message before they are named, and each one it reaches. */
+    base?: string;
+    writes?: string[];
+}
 
 /**
  * Writes judged: what the database will reject, and the writes that could not be judged. With no migrations at all
@@ -95,10 +104,21 @@ export class WriteContractGate extends Gate {
 export function lazyDatabases(cwd: string, globs: string[], ignore: string[]): () => Promise<Database[]> {
     let loaded: Promise<Database[]> | undefined;
     return () => {
-        // Migrations that cannot be read leave nothing to judge against: the check stays silent rather than fail the run.
-        loaded ??= loadDatabases(cwd, globs, ignore).catch(() => []);
+        loaded ??= loadDatabases(cwd, globs, ignore).catch(unreadableMigrations);
         return loaded;
     };
+}
+
+/** File errors reading migrations (I/O, not code) a run cannot fix. */
+const UNREADABLE = new Set(['ENOENT', 'EACCES', 'EPERM', 'EISDIR', 'ENOTDIR', 'ELOOP', 'EMFILE', 'ENFILE', 'EIO']);
+
+/**
+ * Migrations that cannot be read leave nothing to judge against: the check stays silent rather than fail the run.
+ * Anything else is a fault in the check and surfaces.
+ */
+function unreadableMigrations(error: unknown): Database[] {
+    if (UNREADABLE.has((error as NodeJS.ErrnoException | undefined)?.code ?? '')) return [];
+    throw error;
 }
 
 /** What the database will reject among one file's writes, and which of them could not be judged. */

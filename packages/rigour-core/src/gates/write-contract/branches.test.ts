@@ -89,3 +89,31 @@ export const other = (xs: In[]) => supabase.from('acme_ledger').upsert(${rows}.f
         expect(await check()).toEqual({ details: [], unjudged: ['type'] });
     });
 });
+
+describe('a builder narrowed by a guard', () => {
+    const guarded = (guard: string) => file(`function build(i: { id: string; a?: string; b?: string }) {
+  ${guard}
+  return { id: i.id, amount: 1, ...(i.a ? { account_id: i.a } : {}) };
+}
+export const one = (i: { id: string; a?: string }) => supabase.from('acme_ledger').insert(build(i));
+export const many = (xs: { id: string; a?: string }[]) => supabase.from('acme_ledger').upsert(xs.map(build));
+`);
+
+    it.each([
+        ['a guard that throws', "if (!i.a) throw new Error('account required');"],
+        ['a guard that returns early in a block', "if (!i.a) {\n    throw new Error('account required');\n  }"],
+    ])('reads the key as always set after %s', async (_, guard) => {
+        write('src/save.ts', guarded(guard));
+        expect(await check()).toEqual({ details: [], unjudged: [] });
+    });
+
+    it('does not judge the row after a guard it cannot read, and never reports it', async () => {
+        write('src/save.ts', guarded("if (!i.a || i.b) throw new Error('account required');"));
+        expect(await check()).toEqual({ details: [], unjudged: ['shape', 'shape'] });
+    });
+
+    it('still flags the key with no guard', async () => {
+        write('src/save.ts', guarded(''));
+        expect((await check()).details.sort()).toEqual([expect.stringContaining("don't all set `account_id`"), expect.stringContaining('can leave out column `account_id`')]);
+    });
+});

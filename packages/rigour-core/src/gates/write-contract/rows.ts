@@ -7,6 +7,7 @@
 import ts from 'typescript';
 import { LimitReached, type Shape } from './shape.js';
 import { isAssigned, isReadOnly, usesOf, type Binding } from './scope.js';
+import { narrowed } from './guards.js';
 
 /** `undefined`: the key is named (supabase-js makes it a column) but its value is not sent. */
 export type Value = { kind: 'string' | 'number'; text: string } | { kind: 'other' } | { kind: 'undefined' };
@@ -81,6 +82,7 @@ function assignments(uses: ts.Identifier[], traced: ts.Identifier): Map<string, 
 function onlyBranches(statement: ts.Statement, block: ts.Node): boolean {
     for (let node: ts.Node = statement.parent; node !== block; node = node.parent) {
         if (!node || !(ts.isBlock(node) || ts.isIfStatement(node) || ts.isSwitchStatement(node) || ts.isCaseBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node))) return false;
+        if (ts.isIfStatement(node) && narrowed(node.expression) === 'unknown') return false;
     }
     return true;
 }
@@ -97,10 +99,18 @@ function followingStatements(declaration: ts.VariableDeclaration): readonly ts.S
 function alwaysRuns(statement: ts.Statement, sets: Set<ts.Statement>): boolean {
     if (sets.has(statement)) return true;
     if (ts.isBlock(statement)) return statement.statements.some(inner => alwaysRuns(inner, sets));
-    if (ts.isIfStatement(statement)) return !!statement.elseStatement && alwaysRuns(statement.thenStatement, sets) && alwaysRuns(statement.elseStatement, sets);
+    if (ts.isIfStatement(statement)) return ifAlwaysRuns(statement, sets);
     if (!ts.isSwitchStatement(statement)) return false;
     const clauses = statement.caseBlock.clauses;
     return clauses.some(ts.isDefaultClause) && clauses.every(clause => clause.statements.length === 0 || clause.statements.some(inner => alwaysRuns(inner, sets)));
+}
+
+/** Both branches assign it, or a guard earlier has settled which branch runs and that one does. */
+function ifAlwaysRuns(statement: ts.IfStatement, sets: Set<ts.Statement>): boolean {
+    const settled = narrowed(statement.expression);
+    const branch = settled === true ? statement.thenStatement : settled === false ? statement.elseStatement : undefined;
+    if (settled === true || settled === false) return !!branch && alwaysRuns(branch, sets);
+    return !!statement.elseStatement && alwaysRuns(statement.thenStatement, sets) && alwaysRuns(statement.elseStatement, sets);
 }
 
 function distinct(rows: Row[]): Row[] {
@@ -118,12 +128,27 @@ function propertyPart(property: ts.ObjectLiteralElementLike): Row[] | undefined 
 function spreadVariants(expression: ts.Expression, context: RowContext): Row[] | undefined {
     const node = unwrapExpression(expression);
     if (ts.isObjectLiteralExpression(node)) return rowVariants(node, context);
-    const branches = ts.isConditionalExpression(node) ? [node.whenTrue, node.whenFalse]
-        : ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? [node.right, undefined] : undefined;
-    if (branches) return eitherBranch(branches, node, context);
+    const branching = branchesOf(node);
+    if (branching) return settledBranch(branching, node, context);
     if (isNothing(node)) return [new Map()];
     const shape = context.resolve(node);
     return shape && shape.depth === 0 ? shape.alternatives.flat() : undefined;
+}
+
+/** `c ? a : b` or `c && a`: the condition, and what each outcome spreads (undefined: nothing). */
+function branchesOf(node: ts.Expression): { condition: ts.Expression; branches: [ts.Expression, ts.Expression | undefined] } | undefined {
+    if (ts.isConditionalExpression(node)) return { condition: node.condition, branches: [node.whenTrue, node.whenFalse] };
+    const and = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+    return and ? { condition: node.left, branches: [node.right, undefined] } : undefined;
+}
+
+/** The branch an earlier guard settles, or either one; a guard this cannot read makes the row unknown. */
+function settledBranch(branching: NonNullable<ReturnType<typeof branchesOf>>, node: ts.Node, context: RowContext): Row[] | undefined {
+    const settled = narrowed(branching.condition);
+    if (settled === 'unknown') return undefined;
+    if (settled === undefined) return eitherBranch(branching.branches, node, context);
+    const branch = branching.branches[settled ? 0 : 1];
+    return branch ? spreadVariants(branch, context) : [new Map()];
 }
 
 /** A spread of one branch or the other (undefined: nothing): the keys only some branches set are optional. */

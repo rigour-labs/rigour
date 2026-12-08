@@ -13,9 +13,15 @@ interface Entry {
     source?: ts.SourceFile;
 }
 
-/** Enough for a few large repositories; the oldest file is dropped past it. */
-const MAX_FILES = 20000;
-const files = new Map<string, Entry | null>();
+/**
+ * Least recently used first, bounded by entries and by an estimate of the memory they hold (text as UTF-16, and a
+ * syntax tree at about ten times its text), so a long-lived process (MCP, Studio) stays within a few hundred MB.
+ */
+const MAX_ENTRIES = 5000;
+const MAX_BYTES = 256 * 1024 * 1024;
+const TREE_FACTOR = 10;
+const files = new Map<string, Entry>();
+let bytes = 0;
 const IMPORT = /\b(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g;
 
 /** The file's text, or undefined when it cannot be read. */
@@ -34,8 +40,10 @@ export function fileSpecifiers(file: string): string[] {
 /** The file parsed. */
 export function fileSource(file: string): ts.SourceFile | undefined {
     const found = entry(file);
-    if (!found) return undefined;
-    found.source ??= ts.createSourceFile(file, found.text, ts.ScriptTarget.Latest, true);
+    if (!found || found.source) return found?.source;
+    found.source = ts.createSourceFile(file, found.text, ts.ScriptTarget.Latest, true);
+    bytes += weight(found) - textWeight(found);
+    evict();
     return found.source;
 }
 
@@ -43,13 +51,35 @@ function entry(file: string): Entry | undefined {
     const stat = statOf(file);
     const key = stat ? `${stat.size}\u0000${stat.mtimeMs}` : undefined;
     const cached = files.get(file);
-    if (cached !== undefined && (cached?.key ?? undefined) === key) return cached ?? undefined;
-    const text = key ? readText(file) : undefined;
-    const fresh = text === undefined || !key ? null : { key, text };
-    files.delete(file);
+    if (cached) forget(file, cached);
+    if (!key) return undefined;
+    const text = cached?.key === key ? cached.text : readText(file);
+    if (text === undefined) return undefined;
+    const fresh: Entry = cached?.key === key ? cached : { key, text };
     files.set(file, fresh);
-    if (files.size > MAX_FILES) files.delete(files.keys().next().value!);
-    return fresh ?? undefined;
+    bytes += weight(fresh);
+    evict();
+    return fresh;
+}
+
+function forget(file: string, cached: Entry): void {
+    files.delete(file);
+    bytes -= weight(cached);
+}
+
+function evict(): void {
+    while (files.size > MAX_ENTRIES || (bytes > MAX_BYTES && files.size > 1)) {
+        const [oldest, cached] = files.entries().next().value!;
+        forget(oldest, cached);
+    }
+}
+
+function textWeight(cached: Entry): number {
+    return cached.text.length * 2;
+}
+
+function weight(cached: Entry): number {
+    return textWeight(cached) * (cached.source ? TREE_FACTOR : 1);
 }
 
 function statOf(file: string): fs.Stats | undefined {

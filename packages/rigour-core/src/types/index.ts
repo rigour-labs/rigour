@@ -613,7 +613,7 @@ export const ReportSchema = z.object({
     /** Why a check reported SKIP: it could not check (for example, no main branch to compare with). */
     skips: z.record(z.string()).optional(),
     /** By check, what it saw and could not judge (the write contract's writes), and why: information, never a finding. */
-    unjudged: z.record(z.array(z.object({ file: z.string(), line: z.number(), lines: z.array(z.number()), reason: z.enum(UNJUDGED_REASONS) }))).optional(),
+    unjudged: z.record(z.array(z.object({ file: z.string(), line: z.number(), lines: z.array(z.number()), reason: z.enum(UNJUDGED_REASONS), note: z.string().optional() }))).optional(),
     /** By check, why it did not apply to this run (the write contract with no migrations): neither verified nor a finding. */
     inapplicable: z.record(z.string()).optional(),
     failures: z.array(FailureSchema),

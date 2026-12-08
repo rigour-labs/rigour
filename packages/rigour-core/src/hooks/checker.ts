@@ -20,7 +20,8 @@ import { scanInputForCredentials } from './input-validator.js';
 import { evaluateWriteScope, loadAgentScopesFromDisk } from '../firewall/scope-enforcement.js';
 import { lazyDatabases, NO_MIGRATIONS, writeContractFindings, type WriteJudgement } from '../gates/write-contract/index.js';
 import type { Database } from '../gates/write-contract/findings.js';
-import { Sources } from '../gates/write-contract/sources.js';
+import type { Sources } from '../gates/write-contract/sources.js';
+import { editDownstream, editSources } from './write-downstream.js';
 import { unjudgedSummary } from '../gates/write-contract/unjudged.js';
 import { changedLines } from './changed-lines.js';
 
@@ -194,13 +195,18 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
             }
 
             const judged: WriteJudgement[] = [];
-            const scope = { changed: [resolved.relPath] };
-            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources: new Sources(cwd, scope), judged });
+            const sources = editSources(cwd, resolved.relPath);
+            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources, judged });
+            // Writes elsewhere this edit feeds: notes at the edit, whether or not the team blocks on the write contract.
+            const fed = config.gates.write_contract?.enabled !== false ? await editDownstream(resolved.relPath, resolved.content, sources, databases) : undefined;
+            if (fed) judged.push(fed);
+            notes.push(...(fed?.findings ?? []).map(f => ({ gate: 'write-contract', file: f.file, message: f.message, severity: 'high', line: f.line })));
             const before = committedContent(cwd, resolved.relPath);
             info.push(...writeInfo(judged, before === undefined ? undefined : changedLines(before, resolved.content)));
             const split = before === undefined
                 ? { blocks: fileFailures, notes: [] }
-                : splitIntroduced(fileFailures, await checkContent(before, resolved.relPath, cwd, config, { databases, sources: new Sources(cwd, scope) }), resolved.content, before, config);
+                // Its own sources: the edit's run may have spent the time budget, and the committed file is judged afresh.
+                : splitIntroduced(fileFailures, await checkContent(before, resolved.relPath, cwd, config, { databases, sources: editSources(cwd, resolved.relPath) }), resolved.content, before, config);
             // A file's length is a team's preference, and a write contract finding a warning until the team opts in:
             // each blocks only with its gate's `block`, else it is a note.
             const blocks = (f: FailureEntry) => (f.gate === 'file-size' ? !!config.gates.file_size?.block : f.gate === 'write-contract' ? !!config.gates.write_contract?.block : true);

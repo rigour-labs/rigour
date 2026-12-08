@@ -7,6 +7,7 @@
 import path from 'path';
 import ts from 'typescript';
 import { fileSource, fileSpecifiers, fileText } from './file-cache.js';
+import { gitImportGraph } from './git-imports.js';
 import { Resolver } from './resolver.js';
 import { LimitReached } from './shape.js';
 
@@ -15,8 +16,15 @@ const RUN_BUDGET = 1000;
 export interface SourcesScope {
     /** The files the run judges (relative to cwd). */
     changed?: string[];
-    /** Every source file in the repository (relative), when listed: where importers are looked for. Else the changed files and their imports. */
+    /** Every source file in the repository (relative), when listed: where importers are looked for. */
     repo?: string[];
+    /**
+     * Without a list, read the import graph from git (the edit hook: one file at a time, no index of the repository to
+     * build). Else the changed files and their imports are all there is.
+     */
+    grep?: boolean;
+    /** How long (ms) following may take, reading the git graph included; past it, a limit is reached. */
+    budgetMs?: number;
 }
 
 export class Sources {
@@ -24,6 +32,7 @@ export class Sources {
     private readonly parsed = new Set<string>();
     private readonly resolver?: Resolver;
     private reverse?: Map<string, string[]>;
+    private deadline?: number;
 
     constructor(private readonly cwd?: string, private readonly scope: SourcesScope = {}) {
         if (cwd) this.resolver = new Resolver(cwd, scope.repo && new Set(scope.repo.map(file => path.resolve(cwd, file))));
@@ -45,19 +54,8 @@ export class Sources {
 
     /** The files that import this module and mention `name`, parsed: where a call to it can be. */
     importers(module: ts.SourceFile, name: string): ts.SourceFile[] {
-        const importers = this.reverseImports().get(module.fileName) ?? [];
+        const importers = this.importersOf(module.fileName);
         return importers.filter(file => name === '' || (fileText(file) ?? '').includes(name)).map(file => this.parse(file)).filter((s): s is ts.SourceFile => !!s);
-    }
-
-    /** Files that import any of these (absolute), up to `hops` imports away, excluding them. */
-    dependents(files: string[], hops: number): string[] {
-        const seen = new Set(files);
-        let frontier = files;
-        for (let hop = 0; hop < hops; hop++) {
-            frontier = frontier.flatMap(file => this.reverseImports().get(file) ?? []).filter(file => !seen.has(file));
-            for (const file of frontier) seen.add(file);
-        }
-        return [...seen].filter(file => !files.includes(file));
     }
 
     /** The files this one imports (relative, or a tsconfig alias), as absolute paths. */
@@ -65,14 +63,33 @@ export class Sources {
         return this.resolver ? fileSpecifiers(file).map(specifier => this.resolver!.resolve(file, specifier)).filter((f): f is string => !!f) : [];
     }
 
+    /** An absolute path as the repository names it (relative, with forward slashes). */
+    relative(file: string): string {
+        return this.cwd ? path.relative(this.cwd, file).split(path.sep).join('/') : file;
+    }
+
     /** A path relative to the repository, made absolute. */
     absolute(file: string): string {
         return this.cwd ? path.resolve(this.cwd, file) : file;
     }
 
+    /** Throws `LimitReached` once the run's time is up. */
+    checkTime(): void {
+        if (this.scope.budgetMs === undefined) return;
+        this.deadline ??= Date.now() + this.scope.budgetMs;
+        if (Date.now() > this.deadline) throw new LimitReached();
+    }
+
+    /** The files that import this module (absolute). */
+    importersOf(target: string): string[] {
+        this.checkTime();
+        return this.reverseImports().get(target) ?? [];
+    }
+
     private parse(file: string): ts.SourceFile | undefined {
         const home = this.homes.get(file);
         if (home) return home;
+        this.checkTime();
         if (!this.parsed.has(file)) {
             if (this.parsed.size >= RUN_BUDGET) throw new LimitReached();
             this.parsed.add(file);
@@ -80,21 +97,30 @@ export class Sources {
         return fileSource(file);
     }
 
-    /** Module → the files that import it, over the repository's files (or the changed files and their imports). */
+    /** Module → the files that import it: over the repository's files, its git graph, or the changed files and their imports. */
     private reverseImports(): Map<string, string[]> {
         if (this.reverse) return this.reverse;
-        this.reverse = new Map();
-        if (!this.cwd || !this.resolver) return this.reverse;
-        for (const file of this.universe()) {
-            for (const specifier of fileSpecifiers(file)) {
-                const target = this.resolver.resolve(file, specifier);
-                if (!target) continue;
-                const importers = this.reverse.get(target);
-                if (importers) importers.push(file);
-                else this.reverse.set(target, [file]);
-            }
+        const reverse = new Map<string, string[]>();
+        if (!this.cwd || !this.resolver) return (this.reverse = reverse);
+        // Reading the graph is part of the run's time: past it, a limit is reached (and the next call tries again).
+        const graph = !this.scope.repo && this.scope.grep ? gitImportGraph(this.cwd, this.remainingMs()) : undefined;
+        const resolver = graph ? new Resolver(this.cwd, new Set(graph.files)) : this.resolver;
+        const imports = graph ? graph.imports : this.universe().flatMap(file => fileSpecifiers(file).map((specifier): [string, string] => [file, specifier]));
+        for (const [file, specifier] of imports) {
+            const target = resolver.resolve(file, specifier);
+            if (!target) continue;
+            const importers = reverse.get(target);
+            if (importers) importers.push(file);
+            else reverse.set(target, [file]);
         }
-        return this.reverse;
+        return (this.reverse = reverse);
+    }
+
+    /** What is left of the run's time (ms), or undefined when it has no limit. */
+    private remainingMs(): number | undefined {
+        if (this.scope.budgetMs === undefined) return undefined;
+        this.checkTime();
+        return Math.max(0, this.deadline! - Date.now());
     }
 
     private universe(): string[] {
