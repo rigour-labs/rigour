@@ -35,11 +35,16 @@ export interface Redundancy {
     hints: string[];
     /** A TypeScript project whose program cannot be built: the checks could not run, which is never a pass (review.ts turns it into a gate error). */
     error?: string;
-    /** Building the program needs the project's own code, which this run may not execute: not run, and said (review.ts). */
+    /** Building the program needs the project's own code, which this run may not execute: not run, a gate error like `error` (review.ts). */
     notRun?: string;
 }
 
 export const TYPED_CHECKS = 'typed-checks-unavailable';
+
+/** Why the typed checks gate is an error: the program could not be loaded, or building it needs code this run may not execute. */
+export function typedChecksReason(result: { typedError?: string; typedNotRun?: string }): string | undefined {
+    return result.typedError ?? result.typedNotRun;
+}
 
 /** The typed checks on a change: nothing when it touches no TypeScript or the project has no tsconfig. */
 export function typedChecks(cwd: string, changedLines: Record<string, Set<number>>, config: Config, options: LoadOptions): Redundancy {
@@ -48,7 +53,11 @@ export function typedChecks(cwd: string, changedLines: Record<string, Set<number
     if ('skip' in loaded) return { failures: [], hints: [] };
     if ('notRun' in loaded) return { failures: [], hints: [], notRun: loaded.notRun };
     if ('error' in loaded) return { failures: [], hints: [], error: `${loaded.error} (install the dependencies, and run the framework's sync if it has one)` };
-    return redundancyFailures(loaded.program, changedLines, config);
+    const result = redundancyFailures(loaded.program, changedLines, config);
+    const ignored = loaded.program.ignoredOptions;
+    if (!ignored.length) return result;
+    const note = `The typed checks left out compiler option${ignored.length === 1 ? '' : 's'} ${ignored.join(', ')}: Rigour's bundled TypeScript ${loaded.program.ts.version} does not know ${ignored.length === 1 ? 'it' : 'them'}, and an independent or CI review never loads the project's own compiler.`;
+    return { ...result, hints: [note, ...result.hints] };
 }
 
 const RANGE = new Set(['gt', 'gte', 'lt', 'lte', 'eq', 'in', 'like', 'ilike']);

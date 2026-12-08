@@ -14,8 +14,8 @@ const step = (doc: any, name: string) => steps(doc).findIndex(s => String(s.name
 const RIGOUR_DIR = '${{ runner.temp }}/rigour';
 const CLI = `"${RIGOUR_DIR}/node" "${RIGOUR_DIR}/node_modules/@rigour-labs/cli/dist/bin.js"`;
 const DEFAULT_BRANCH_IF = "github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch";
-const PRE_COMMAND_ENV = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'NODE_OPTIONS'];
-const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org';
+const PRE_COMMAND_ENV = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'DYLD_FRAMEWORK_PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'NODE_OPTIONS'];
+const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org';
 
 describe('githubWorkflows', () => {
     const plain = githubWorkflows({ version: '7.1.0' });
@@ -39,7 +39,7 @@ describe('githubWorkflows', () => {
             expect(Object.keys(doc.on)).not.toContain('pull_request_target');
             expect(w.content).not.toMatch(/pull_request_target:|npx|@latest/);
             expect(Object.values<any>(doc.jobs)[0].env.RIGOUR_VERSION).toBe('7.1.0');
-            expect(runText(doc)).toContain(`npm install --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} --no-fund --no-audit "@rigour-labs/cli@\${RIGOUR_VERSION}"`);
+            expect(runText(doc)).toContain(`npm install --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} --ignore-scripts --no-audit --no-fund "@rigour-labs/cli@\${RIGOUR_VERSION}"`);
             const checkout = steps(doc).find(s => String(s.uses).startsWith('actions/checkout@'));
             expect(checkout.with).toMatchObject({ 'fetch-depth': 0, 'persist-credentials': false });
         }
@@ -111,7 +111,9 @@ describe('githubWorkflows', () => {
                 const doc = parse(w);
                 const install = steps(doc)[step(doc, 'Install Rigour')];
                 expect(install['working-directory']).toBe('${{ runner.temp }}');
-                expect(install.run).toContain(`cp "$(command -v node)" "${RIGOUR_DIR}/node"`);
+                expect(install.run).toContain(`ln -s "$(node -p process.execPath)" "${RIGOUR_DIR}/node"`);
+                // Whatever an earlier step left in the prefix (a .npmrc there beats --userconfig) is gone first.
+                expect(install.run.indexOf(`rm -rf "${RIGOUR_DIR}"`)).toBeLessThan(install.run.indexOf('npm install'));
                 for (const s of steps(doc).slice(step(doc, 'Install Rigour') + 1)) {
                     // No bare `rigour` or `node` a pull request could put first on PATH.
                     expect(String(s.run ?? '')).not.toMatch(/(^\s*|\$\(|[;|&]\s*)(rigour|node) /m);

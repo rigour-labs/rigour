@@ -4,6 +4,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CI_MARKERS } from '../../telemetry/telemetry.js';
 import { ConfigSchema } from '../../types/index.js';
 import { reviewChange } from '../review.js';
 
@@ -22,12 +23,11 @@ const realTypescript = createRequire(import.meta.url).resolve('typescript');
 const TS_MARKER = 'typescript-loaded';
 const SYNC_MARKER = 'svelte-kit-ran';
 const ran = (marker: string) => fs.existsSync(path.join(repo, marker));
-const saved = { CI: process.env.CI, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS };
+const saved = Object.fromEntries(CI_MARKERS.map(name => [name, process.env[name]]));
 
 beforeEach(() => {
     // Not CI unless a test says so, whichever runner runs these tests.
-    delete process.env.CI;
-    delete process.env.GITHUB_ACTIONS;
+    for (const name of CI_MARKERS) delete process.env[name];
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'typed-trust-'));
     git('init', '-q', '-b', 'main');
     git('config', 'user.email', 't@example.com');
@@ -72,23 +72,47 @@ describe('the typed checks on a checkout whose code must not run', () => {
         expect(result.report?.summary.redundancy).toBe('PASS');
     }, 60_000);
 
-    it('never runs the checkout\'s svelte-kit: the typed checks are not run, and say why, never a pass or a crash', async () => {
+    it('never runs the checkout\'s svelte-kit: the typed checks are a gate error that says why, never a pass', async () => {
         sveltekit();
         for (const run of [() => review('main'), () => { process.env.GITHUB_ACTIONS = 'true'; return review(); }]) {
             const result = await run();
             expect(ran(SYNC_MARKER)).toBe(false);
             expect(ran(TS_MARKER)).toBe(false);
-            expect(result.report?.summary.redundancy).toBe('SKIP');
             expect(result.typedNotRun).toContain('never runs the project\'s code');
-            expect(result.gateErrors).not.toContain('typed-checks-unavailable');
+            expect(result.typedNotRun).toMatch(/gates\.redundancy\.enabled: false in the base branch's rigour\.yml, or run svelte-kit sync in a separate job with no secrets/);
+            expect(result.gateErrors).toContain('typed-checks-unavailable');
+            expect(result.status).toBe('ERROR');
+            expect(result.report?.summary.redundancy).toBeUndefined();
         }
     }, 60_000);
 
-    it('on a person\'s own machine, still uses the project\'s compiler and its svelte-kit sync', async () => {
+    it('on a person\'s own machine, still uses the project\'s compiler', async () => {
         await review();
         expect(ran(TS_MARKER)).toBe(true);
+    }, 60_000);
+
+    // Windows: the planted bin is a sh script, which Windows cannot execute, and Node refuses to spawn a .cmd shim without a shell.
+    it.skipIf(process.platform === 'win32')('on a person\'s own machine, still runs its svelte-kit sync (not on Windows: a sh bin cannot run there)', async () => {
         sveltekit();
         await review();
         expect(ran(SYNC_MARKER)).toBe(true);
+    }, 60_000);
+
+    it('with the bundled compiler, leaves out an option it does not know and says so; other config errors still block', async () => {
+        const tsconfig = (extra: string) => {
+            write('tsconfig.json', `{"compilerOptions":{"strict":true,"skipLibCheck":true,${extra}},"include":["src"]}\n`);
+            git('commit', '-qam', 'tsconfig');
+        };
+        tsconfig('"madeUpFutureOption":true');
+        const result = await review('main');
+        expect(result.gateErrors).toEqual([]);
+        expect(result.report?.summary.redundancy).toBe('PASS');
+        expect(result.hints.join('\n')).toMatch(/left out compiler option madeUpFutureOption: Rigour's bundled TypeScript \d/);
+        // On a person's own machine the project's compiler judges its own tsconfig, as before: an unknown option is an error.
+        expect((await review()).gateErrors).toContain('typed-checks-unavailable');
+        tsconfig('"madeUpFutureOption":true,"target":"es1999"');
+        const invalid = await review('main');
+        expect(invalid.gateErrors).toContain('typed-checks-unavailable');
+        expect(invalid.typedError).toMatch(/--target/);
     }, 60_000);
 });

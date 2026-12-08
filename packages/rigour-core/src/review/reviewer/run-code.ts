@@ -20,12 +20,17 @@ export interface RunCodeContext { ci: boolean; independent: boolean; backtest: b
 
 export { isCi } from '../../utils/ci.js';
 
+/** Why this run may not run the change's code (CI, an independent review, a backtest), or undefined when it may. */
+export function codeRunRefusal(context: RunCodeContext): string | undefined {
+    return context.ci ? 'this is CI (a CI variable such as CI or GITHUB_ACTIONS, or --ci)'
+        : context.independent ? 'an independent review runs none of the change\'s code'
+            : context.backtest ? 'a backtest replays reviews read-only' : undefined;
+}
+
 /** Whether any judge may run code on this run, and the line that says why not when the team turned it on. */
 export function runCodeAllowed(setting: 'off' | 'on', context: RunCodeContext, size: () => string | undefined = () => undefined): { on: boolean; refused?: string } {
     if (setting !== 'on') return { on: false };
-    const why = context.ci ? 'this is CI (a CI variable such as CI or GITHUB_ACTIONS, or --ci)'
-        : context.independent ? 'an independent review runs none of the change\'s code'
-            : context.backtest ? 'a backtest replays reviews read-only' : undefined;
+    const why = codeRunRefusal(context);
     if (why) return { on: false, refused: `run_code refused: ${why}; every judge stays read-only` };
     // Last, and only when everything else allows it: the base must turn it on, and the copies must fit (copy-size.ts).
     const tooBig = size();

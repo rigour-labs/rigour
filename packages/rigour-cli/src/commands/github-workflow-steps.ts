@@ -26,18 +26,22 @@ const CACHE_SAVE = 'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 
 const CACHE_PATHS = ['.rigour/review-lessons.json', '.rigour/outcomes.json'];
 
 const RIGOUR_DIR = '${{ runner.temp }}/rigour';
-/** The node Rigour was installed with, copied beside it before the project's dependencies install. */
+/** The node Rigour was installed with, linked beside it (by its real path) before the project's dependencies install. */
 export const RIGOUR_NODE = `"${RIGOUR_DIR}/node"`;
 /** The pinned CLI, run by that node: what every step calls instead of `rigour`. */
 export const RIGOUR_CLI = `${RIGOUR_NODE} "${RIGOUR_DIR}/node_modules/@rigour-labs/cli/dist/bin.js"`;
-/** npm flags that keep every .npmrc and npm_config_registry out of Rigour's own install. */
-const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org';
+/**
+ * npm flags that keep every .npmrc and npm_config_registry out of Rigour's own install. npm reads <prefix>/.npmrc
+ * whatever --userconfig says, and a scoped registry there beats --registry: the prefix is emptied first and the
+ * scope's registry is named too.
+ */
+const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org';
 
 /**
  * Variables that act before a step's first command (bash sources BASH_ENV; the loader reads LD_* and DYLD_*), set
  * empty in the step's own `env:`, which the runner applies over $GITHUB_ENV. NODE_OPTIONS is the runner's own example.
  */
-const BEFORE_FIRST_COMMAND = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'NODE_OPTIONS'];
+const BEFORE_FIRST_COMMAND = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'DYLD_FRAMEWORK_PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'NODE_OPTIONS'];
 /**
  * Then, with bash builtins only, every variable of the families that change what node, npm, git or TLS run or trust:
  * NODE_* (NODE_OPTIONS, NODE_PATH; NODE_EXTRA_CA_CERTS and NODE_TLS_REJECT_UNAUTHORIZED would let a proxy read the API
@@ -85,10 +89,11 @@ export function setupSteps(): string[] {
 
 export function installRigour(): string[] {
     return rigourStep('Install Rigour # first, outside the checkout: nothing the pull request installs can replace it', [], [
+        `          rm -rf "${RIGOUR_DIR}"`,
         `          mkdir -p "${RIGOUR_DIR}"`,
-        `          npm install --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} --no-fund --no-audit "@rigour-labs/cli@\${RIGOUR_VERSION}"`,
+        `          npm install --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} --ignore-scripts --no-audit --no-fund "@rigour-labs/cli@\${RIGOUR_VERSION}"`,
         `          npm audit signatures --prefix "${RIGOUR_DIR}" ${NPM_PUBLIC} # fails on a package whose registry signature does not verify`,
-        `          cp "$(command -v node)" "${RIGOUR_DIR}/node"`,
+        `          ln -s "$(node -p process.execPath)" "${RIGOUR_DIR}/node" # its real path: a copy of a node linked to libnode would not start`,
         `          ${RIGOUR_CLI} --version`,
     ], ['        working-directory: ${{ runner.temp }}']);
 }

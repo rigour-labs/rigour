@@ -19,7 +19,7 @@ import { isGeneratedFile, withoutGenerated } from './generated-files.js';
 import { findingKey, isProven, quietSplit, shownSeverity } from './quiet.js';
 import { checkId, rememberReported } from './check-outcomes.js';
 import { diffFromGit, type DiffSource } from './git-diff.js';
-import { diffTestFailures, withDiffTestCertainty } from './diff-test-findings.js';
+import { diffTestFailures, diffTestsRefusal, withDiffTestCertainty } from './diff-test-findings.js';
 import { migrationOrderFailures } from './migration-order.js';
 import { compiledChecksOn } from '../review-learning/compiled-lessons.js';
 import { settledChecks, type CoveredLesson } from './settled-checks.js';
@@ -61,6 +61,11 @@ export interface ReviewInput {
     trustedRef?: string;
     /** Run the typed checks (review/typed): the project's TypeScript program takes seconds, so at push, in `rigour review` and in a backtest, not at every stop. */
     typed?: boolean;
+    /**
+     * false: the checkout is not the person's own working copy (a replayed or detached worktree), so the typed checks
+     * never load its `typescript` nor run its `svelte-kit`. A trustedRef or CI implies false whatever is passed.
+     */
+    projectCode?: boolean;
     /** The pull request's description, when the goal check is on (switches.ts): the change is checked against the goal it declares. */
     goalDescription?: string;
 }
@@ -100,8 +105,10 @@ export interface ReviewResult {
     hints: string[];
     /** Why the typed checks could not run on a TypeScript project (`gateErrors` then names `typed-checks-unavailable`). */
     typedError?: string;
-    /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute. */
+    /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute (`gateErrors` then names `typed-checks-unavailable`). */
     typedNotRun?: string;
+    /** Why --diff-tests did not run: this run may not run the change's code (CI, an independent review). */
+    diffTestsRefused?: string;
     /** The goal the description declared, when the goal check ran on one with something to check. */
     goal?: Goal;
     /** The lessons the team's compiled checks covered on this change: a model reviewer is told so instead of the lesson. */
@@ -144,7 +151,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep);
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
-    if (input.diffTests && deep) report.failures.push(...withDiffTestCertainty(await diffTestFailures(input.cwd, input.source, deep), !!goal?.invariants.length));
+    // The change's own test runner never runs in CI or an independent review, as run_code does not (reviewer/run-code.ts).
+    const diffTestsRefused = input.diffTests && deep ? diffTestsRefusal({ ci: isCi(undefined), independent: !!input.trustedRef }) : undefined;
+    if (diffTestsRefused) report.summary['diff-tests'] = 'SKIP';
+    else if (input.diffTests && deep) report.failures.push(...withDiffTestCertainty(await diffTestFailures(input.cwd, input.source, deep), !!goal?.invariants.length));
     // The review's own checks, each recorded in the summary beside the gates, so a report says everything that ran.
     const owner = new Map<Failure, string>();
     const reviewCheck = (id: string, key: keyof Config['gates'], failures: Failure[]) => {
@@ -171,10 +181,11 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // A file this change took over the size limit: a note, or a block with gates.file_size.block (file-size.ts).
     report.failures.push(...fileSizeFailures(input.cwd, changedLines, baseCommit(input.cwd, input.source ?? (input.diff ? undefined : { mode: 'working' })), input.config));
     // An independent review or one in CI never runs the checkout's own typescript or svelte-kit (typed/program.ts).
-    const projectCode = !input.trustedRef && !isCi(undefined);
+    const projectCode = input.projectCode !== false && !input.trustedRef && !isCi(undefined);
     const typed: Redundancy = input.typed ? typedChecks(input.cwd, changedLines, input.config, { projectCode }) : { failures: [], hints: [] };
-    if (typed.error) report.summary[TYPED_CHECKS] = 'ERROR'; // a check that could not run is a crashed gate, never a pass
-    else if (typed.notRun) report.summary.redundancy = 'SKIP'; // not judged, and shown as not run: never a pass
+    // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
+    // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
+    if (typed.error || typed.notRun) report.summary[TYPED_CHECKS] = 'ERROR';
     else if (input.typed) reviewCheck('redundancy', 'redundancy', typed.failures);
     const split = splitByChangedLines(report.failures, changedLines, deep ? changedFunctionSpans(input.cwd, changedLines) : {}, removedByFile(diff));
     const outside = new Set(split.outsideFindings);
@@ -238,6 +249,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         ...(deepError ? { deepError } : {}),
         ...(typed.error ? { typedError: typed.error } : {}),
         ...(typed.notRun ? { typedNotRun: typed.notRun } : {}),
+        ...(diffTestsRefused ? { diffTestsRefused } : {}),
         ...(checkedGoal ? { goal: checkedGoal } : {}),
     };
 }

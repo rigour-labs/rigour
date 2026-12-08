@@ -164,13 +164,16 @@ step is chosen from the default branch's lockfile, not your working tree's.
 
 **What judges the pull request is installed before the pull request can run anything.** Each workflow installs the
 pinned CLI first, into the runner's temp directory, outside the checkout, from `https://registry.npmjs.org` with every
-`.npmrc` ignored (`--userconfig /dev/null`), then runs `npm audit signatures` on that install, which fails the job if a
-package's registry signature does not verify. It keeps a copy of the `node` it was installed with, and every later
-step runs that `node` on that install by absolute path. A binary a pull request puts first on `PATH` replaces neither.
+`.npmrc` ignored (`--userconfig /dev/null`, the `@rigour-labs` scope's registry named too, and the directory emptied
+first, since npm reads a `.npmrc` there whatever `--userconfig` says) and its install scripts off, then runs
+`npm audit signatures` on that install, which fails the job if a
+package's registry signature does not verify. It links the `node` it was installed with, by its real path, and every
+later step runs that `node` on that install by absolute path. A binary a pull request puts first on `PATH` replaces neither.
 `RIGOUR_API_KEY` is given to the review step only.
 
 Every step that runs Rigour also sets `BASH_ENV`, `ENV`, `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`,
-`DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH` and `NODE_OPTIONS` empty in its own `env:` (the runner applies a step's
+`DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, `DYLD_FALLBACK_LIBRARY_PATH` and `NODE_OPTIONS`
+empty in its own `env:` (the runner applies a step's
 `env:` over `$GITHUB_ENV`), and its first line unsets, with bash builtins, every `NODE_*`, `npm_config_*`, `GIT_*`,
 `LD_*`, `DYLD_*` and `SSL_CERT_*` variable. An earlier step could otherwise have written one of them to `$GITHUB_ENV`
 to load its own code into node or bash, point git at a program, or trust its own certificate (`NODE_EXTRA_CA_CERTS`)
@@ -293,14 +296,17 @@ jobs:
           LD_LIBRARY_PATH: ''
           DYLD_INSERT_LIBRARIES: ''
           DYLD_LIBRARY_PATH: ''
+          DYLD_FRAMEWORK_PATH: ''
+          DYLD_FALLBACK_LIBRARY_PATH: ''
           NODE_OPTIONS: ''
         run: |
           for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
           export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$RUNNER_TEMP/rigour-no-config" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
+          rm -rf "${{ runner.temp }}/rigour"
           mkdir -p "${{ runner.temp }}/rigour"
-          npm install --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --no-fund --no-audit "@rigour-labs/cli@${RIGOUR_VERSION}"
-          npm audit signatures --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org
-          cp "$(command -v node)" "${{ runner.temp }}/rigour/node"
+          npm install --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund "@rigour-labs/cli@${RIGOUR_VERSION}"
+          npm audit signatures --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org
+          ln -s "$(node -p process.execPath)" "${{ runner.temp }}/rigour/node"
 
       # TypeScript projects: install dependencies so the typed checks can load tsconfig.json, with their scripts
       # off (a pull request's postinstall must not run here). Without them those checks cannot run and the
@@ -317,6 +323,8 @@ jobs:
           LD_LIBRARY_PATH: ''
           DYLD_INSERT_LIBRARIES: ''
           DYLD_LIBRARY_PATH: ''
+          DYLD_FRAMEWORK_PATH: ''
+          DYLD_FALLBACK_LIBRARY_PATH: ''
           NODE_OPTIONS: ''
           RIGOUR_API_KEY: ${{ secrets.RIGOUR_API_KEY }}
           BASE_REF: ${{ github.base_ref }}
@@ -338,7 +346,7 @@ jobs:
             const r = require(process.argv[1]);
             if (!r.status) { console.error(JSON.stringify(r)); process.exit(1); }
             console.log("Verdict: " + r.status);
-            if (r.gate_errors?.length) console.log("Could not run: " + r.gate_errors.join(", ") + (r.typed_error ? " (" + r.typed_error + ")" : ""));
+            if (r.gate_errors?.length) console.log("Could not run: " + r.gate_errors.join(", ") + ((r.typed_error || r.typed_not_run) ? " (" + (r.typed_error || r.typed_not_run) + ")" : ""));
             if (r.deep?.error) console.log("Model review did not run: " + r.deep.error);
           ' "$RUNNER_TEMP/rigour-review.json"
 
@@ -351,6 +359,8 @@ jobs:
           LD_LIBRARY_PATH: ''
           DYLD_INSERT_LIBRARIES: ''
           DYLD_LIBRARY_PATH: ''
+          DYLD_FRAMEWORK_PATH: ''
+          DYLD_FALLBACK_LIBRARY_PATH: ''
           NODE_OPTIONS: ''
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -433,14 +443,18 @@ the file covers the throwaway clone without a schema change.
 The repository root also contains a composite action (`action.yml`) that runs the same two commands.
 If you use it, reference a release tag, which has the form `vX.Y.Z`
 (`uses: rigour-labs/rigour@vX.Y.Z`), never `@main`, and set its `version` input to the same version:
-the input defaults to `latest`. With `enforce: true` the version is required and must be exact (`X.Y.Z`; anything else
-fails the job and says so), and the action installs it the way the workflows above do: into the runner's temp
-directory, from the public registry with every `.npmrc` ignored, its signatures verified, run by absolute path with
-its own `node`. Put it before any step that runs the pull request's code. When not enforcing, the action runs
-`node_modules/.bin/rigour` if the repository installs Rigour itself, and otherwise fetches the CLI with `npx`. It does not install your
-project's dependencies; add that step before it for a TypeScript project. Its inputs are listed in
-`action.yml`; `post-as: check-run` posts a check run ([below](#results-as-a-check-run)) and needs `checks: write` in
-the calling workflow.
+the input defaults to `latest`, which is resolved from the registry when not enforcing. With `enforce: true` the
+version is required and must be exact (`X.Y.Z`; a dist-tag such as `latest`, a path or a URL fails the job and says
+so), and the action installs it the way the workflows above do: from registry.npmjs.org into the runner's temp
+directory (ignoring the checkout's `.npmrc` and `node_modules`, every user `.npmrc`, and anything an earlier step left
+in that directory, with install scripts off), checks it with `npm audit signatures`, and runs it from there by
+absolute path with the `node` it was installed with. Every step that runs Rigour clears the loader and runtime
+variables and the git configuration described [above](#set-up-with-rigour-setup---github). When not enforcing, the
+action runs `node_modules/.bin/rigour` if the repository installs Rigour itself, and otherwise fetches the CLI with
+`npx`. It does not install your project's dependencies. When not enforcing, add that step before it for a TypeScript
+project. When enforcing, read "No pull request code before the review" under
+[Make it a required check](#make-it-a-required-check). Its inputs are listed in `action.yml`; `post-as: check-run`
+posts a check run ([below](#results-as-a-check-run)) and needs `checks: write` in the calling workflow.
 
 ### Results as a check run
 
@@ -477,9 +491,9 @@ With `--independent` the review trusts nothing the pull request wrote:
   dismissal made in the pull request takes effect once it is merged.
 - The typed checks build the TypeScript program with Rigour's own bundled compiler, never the checkout's
   `node_modules/typescript` (a fork can commit one), and never run its `svelte-kit sync`. The same holds for any
-  review in CI. A SvelteKit project whose `tsconfig.json` extends `.svelte-kit/` gets the typed checks reported as
-  not run, with the reason, never as passed: run the sync in an earlier step if you want them. On a person's own
-  machine Rigour still uses the project's compiler and its sync.
+  review in CI. A SvelteKit project whose `tsconfig.json` extends `.svelte-kit/` gets `typed-checks-unavailable`
+  with the reason, which blocks, never a pass: see "No pull request code before the review" below for the ways out.
+  On a person's own machine Rigour still uses the project's compiler and its sync.
 - Not covered: dismissals of the reviewer's own items (`.rigour/dismissed-review-items.json`) are read
   from the pull request. They are off unless `review.reviewer.dismissals: true`; keep that off for an
   enforcing check.
@@ -488,6 +502,15 @@ With `--independent` the review trusts nothing the pull request wrote:
 install and call Rigour by its absolute path, not `rigour` or `npx rigour`: the pull request's own lockfile, its
 install scripts and its `PATH` should not choose the binary that judges it. Keep `--ignore-scripts` on the project's
 install.
+
+**No pull request code before the review.** An enforcing job must not run any of the pull request's
+code in a step before Rigour: code run earlier in the job can change what later steps run (through
+`GITHUB_ENV`, `GITHUB_PATH`, `NODE_PATH`, `npm_config_*`, or files in the runner's temp directory). If
+the review needs the dependencies installed, install them without their scripts
+(`npm ci --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts`), and never run a
+framework's sync (`svelte-kit sync`) or a build before it. A SvelteKit project, whose tsconfig extends
+the generated `.svelte-kit/tsconfig.json`, then reports `typed-checks-unavailable` and blocks. Two safe
+ways out: set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
 
 **3. Fail after posting.** Add this as the last step, so the pull request shows why it failed:
 
@@ -501,6 +524,8 @@ install.
           LD_LIBRARY_PATH: ''
           DYLD_INSERT_LIBRARIES: ''
           DYLD_LIBRARY_PATH: ''
+          DYLD_FRAMEWORK_PATH: ''
+          DYLD_FALLBACK_LIBRARY_PATH: ''
           NODE_OPTIONS: ''
         run: |
           for v in $(compgen -e); do case "$v" in NODE_*|npm_config_*|NPM_CONFIG_*|GIT_*|LD_*|DYLD_*|SSL_CERT_*) unset -v "$v" ;; esac; done
@@ -606,11 +631,14 @@ when the report has no verdict (the review did not start), when it is not in Git
 `actions/checkout`.
 
 **The verdict is `ERROR`.** The summary comment gives the verdict, not the reason. The "Review the
-change" step's log prints it, from the report's `gate_errors`, `typed_error` and `deep.error` fields:
+change" step's log prints it, from the report's `gate_errors`, `typed_error`, `typed_not_run` and `deep.error` fields:
 
 - *Could not run: typed-checks-unavailable.* The project has a `tsconfig.json` Rigour could not load,
-  usually because dependencies are not installed. Install them before the review step, and run the
-  framework's sync step if it has one.
+  usually because dependencies are not installed. Install them before the review step (in an enforcing
+  job, with `--ignore-scripts`). In CI or with `--independent`, Rigour builds the program with its own
+  bundled TypeScript and never runs the checkout's code: a `tsconfig.json` that extends a generated one
+  (`.svelte-kit/tsconfig.json`) cannot be loaded, so the check cannot run (`typed_not_run` says so) and
+  blocks. Never run the sync before an enforcing review; instead set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
 - *Model review did not run.* A wrong key, provider, model name or base URL, or the provider failed.
   The message is the provider's error.
 
