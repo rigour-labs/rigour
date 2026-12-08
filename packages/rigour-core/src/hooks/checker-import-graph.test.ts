@@ -71,7 +71,7 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         shimGrep('sleep 1');
         write('src/build.ts', OPTIONAL);
         const first = await hook('src/build.ts', 300);
-        expect(first.info).toEqual([expect.stringContaining('beyond 2 imports or 20 files')]);
+        expect(first.info).toEqual(['write contract: 1 write not judged: too far to follow: past the 300 ms allowed; run `rigour check`']);
         expect(stored().files).toContain('src/build.ts');
         const later = await hook('src/build.ts');
         expect(later.notes).toEqual([expect.objectContaining({ file: 'src/build.ts', line: 2, message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
@@ -218,7 +218,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         commit(CHAIN);
         shimGrep('sleep 1');
         write('src/build.ts', OPTIONAL);
-        expect((await hook('src/build.ts', 300)).info).toEqual([expect.stringContaining('1 write not judged: rows from this file may reach writes beyond')]);
+        expect((await hook('src/build.ts', 300)).info).toEqual(['write contract: 1 write not judged: too far to follow: past the 300 ms allowed; run `rigour check`']);
     });
 
     const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/w${String(i).padStart(2, '0')}.ts`,
@@ -234,12 +234,12 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         return files;
     };
     const BEYOND = (past: string) => `write contract: 1 write not judged: rows from this file may reach writes beyond ${past}; run \`rigour check\``;
-    /** Out of time, which bound it would have reached is not known: both are said. */
-    const UNTOLD = BEYOND('2 imports or 20 files');
+    /** Out of time: the time allowed, which `rigour check` does not have. */
+    const OUT_OF_TIME = (ms: number) => `write contract: 1 write not judged: too far to follow: past the ${ms} ms allowed; run \`rigour check\``;
     const NOT_SEARCHED = (why: string) => expect.stringMatching(new RegExp(`^write contract: importers not searched: ${why}`));
     it.each<[string, () => void, number, Record<string, string> | 'no git', unknown]>([
-        ['the time budget, after the graph was read', () => shimGrep('sleep 1'), 300, CHAIN, UNTOLD],
-        ['the time budget, while git finds the repository', () => undefined, 1, CHAIN, UNTOLD],
+        ['the time budget, after the graph was read', () => shimGrep('sleep 1'), 300, CHAIN, OUT_OF_TIME(300)],
+        ['the time budget, while git finds the repository', () => undefined, 1, CHAIN, OUT_OF_TIME(1)],
         ['the hop bound, at hop 3', () => undefined, 60_000, chain(3), BEYOND('2 imports')],
         ['the hop bound, at hop 4', () => undefined, 60_000, chain(4), BEYOND('2 imports')],
         ['the hop bound, at hop 5', () => undefined, 60_000, chain(5), BEYOND('2 imports')],

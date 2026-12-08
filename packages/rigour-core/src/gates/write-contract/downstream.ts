@@ -38,13 +38,15 @@ export function downstreamJudgement(changed: string[], sources: Sources, databas
     const reaches = [...changedFiles].flatMap(file => reachOf(file, changedFiles, sources));
     const ranked = rank(reaches);
     const judged = new Set<string>();
+    let stop: LimitReached | undefined;
     for (const file of ranked.slice(0, sources.bounds.files)) {
-        if (!judgeFile(file, reaches, sources, databases, judgement)) break;
+        stop = judgeFile(file, reaches, sources, databases, judgement);
+        if (stop) break;
         judged.add(file);
     }
     const cut = new Set(ranked.slice(sources.bounds.files));
     for (const reach of reaches) {
-        leftOut(judgement, reach, judged, cut, sources);
+        leftOut(judgement, reach, { judged, cut, stop }, sources);
         if (reach.remark) (judgement.remarks ??= []).push({ file: sources.relative(reach.file), text: reach.remark, lines: [...new Set([...reach.carriers.values()].flat())].sort((a, b) => a - b) });
     }
     return judgement;
@@ -96,16 +98,19 @@ function pass(reach: Reach, bound: Reached, via: Iterable<string>): void {
     reach.beyond.set(bound, past);
 }
 
+/** The files judged, those past the files bound, and what stopped judging the rest (the run's time). */
+interface Judged { judged: Set<string>; cut: Set<string>; stop: LimitReached | undefined }
+
 /**
  * The carriers of one changed file that lead past a bound, each said with the bound it reached: imports away, files
- * judged, or (a file in reach left when time ran out) both it can be. When following stopped, what it said.
+ * judged, or what stopped judging the files in reach. When following stopped, what it said.
  */
-function leftOut(judgement: WriteJudgement, reach: Reach, judged: Set<string>, cut: Set<string>, sources: Sources): void {
+function leftOut(judgement: WriteJudgement, reach: Reach, run: Judged, sources: Sources): void {
     for (const [bound, via] of reach.beyond) limited(judgement, reach, [...via], sources, reach.note ?? beyond(sources.bounds, bound));
-    const left = [...reach.near].filter(([file]) => !judged.has(file));
+    const left = [...reach.near].filter(([file]) => !run.judged.has(file));
     const vias = (files: typeof left) => files.flatMap(([, { via }]) => [...via]);
-    limited(judgement, reach, vias(left.filter(([file]) => cut.has(file))), sources, reach.note ?? beyond(sources.bounds, 'files'));
-    limited(judgement, reach, vias(left.filter(([file]) => !cut.has(file))), sources, reach.note ?? beyond(sources.bounds));
+    limited(judgement, reach, vias(left.filter(([file]) => run.cut.has(file))), sources, reach.note ?? beyond(sources.bounds, 'files'));
+    limited(judgement, reach, vias(left.filter(([file]) => !run.cut.has(file))), sources, reach.note ?? run.stop?.note ?? beyond(sources.bounds));
 }
 
 /** `importers not searched: X; …` as a write the edit may reach: `rows from this file may reach writes in importers that were not searched (X; …)`. */
@@ -185,8 +190,8 @@ function rank(reaches: Reach[]): string[] {
     return [...distance].filter(([file]) => !changed.has(file)).sort(([a, x], [b, y]) => x - y || a.localeCompare(b)).map(([file]) => file);
 }
 
-/** Judges one file's writes for the changed files they are fed from; false when time ran out first. */
-function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: Database[], judgement: WriteJudgement): boolean {
+/** Judges one file's writes for the changed files they are fed from; the limit when one stopped it first (time). */
+function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: Database[], judgement: WriteJudgement): LimitReached | undefined {
     const text = fileText(file);
     try {
         sources.checkTime();
@@ -197,9 +202,9 @@ function judgeFile(file: string, reaches: Reach[], sources: Sources, databases: 
             // A write reached but not judged may be fed from the change, unseen: the edit gets it, with the write's own reason.
             else if (judged.unjudged) for (const reach of reaches) limited(judgement, reach, [...(reach.near.get(file)?.via ?? [])], sources, unjudgedNote(write, judged.unjudged, sources.relative(file)), judged.unjudged);
         }
-        return true;
+        return undefined;
     } catch (error) {
-        if (error instanceof LimitReached) return false;
+        if (error instanceof LimitReached) return error;
         throw error;
     }
 }

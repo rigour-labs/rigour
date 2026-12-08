@@ -13,6 +13,7 @@ import { ImportIndex, textHoldsWrite } from './import-index.js';
 import { pathKey } from './path-key.js';
 import { Resolver } from './resolver.js';
 import { LimitReached } from './shape.js';
+import { unjudgedLabel } from './unjudged.js';
 
 const RUN_BUDGET = 1000;
 const UNRESOLVED = 'importers not searched: no import in the repository could be resolved';
@@ -89,11 +90,15 @@ export class Sources {
         return this.cwd ? pathKey(path.resolve(this.cwd, file)) : file;
     }
 
-    /** Throws `LimitReached` once the run's time is up. */
+    /** Throws `LimitReached` once the run's time is up, naming the time allowed (`rigour check` has no such limit). */
     checkTime(): void {
         if (this.scope.budgetMs === undefined) return;
         this.deadline ??= Date.now() + this.scope.budgetMs;
-        if (Date.now() > this.deadline) throw new LimitReached();
+        if (Date.now() > this.deadline) throw this.outOfTime();
+    }
+
+    private outOfTime(): LimitReached {
+        return new LimitReached(`${unjudgedLabel('limit')}: past the ${this.scope.budgetMs} ms allowed${this.bounds.hint}`);
     }
 
     /** The files that import this module (absolute). */
@@ -119,7 +124,8 @@ export class Sources {
         if (home) return home;
         this.checkTime();
         if (!this.parsed.has(file)) {
-            if (this.parsed.size >= RUN_BUDGET) throw new LimitReached();
+            // The same in every run, so no hint.
+            if (this.parsed.size >= RUN_BUDGET) throw new LimitReached(`${unjudgedLabel('limit')}: more than ${RUN_BUDGET} files parsed in one run`);
             this.parsed.add(file);
         }
         return fileSource(file);
@@ -130,9 +136,19 @@ export class Sources {
         if (this.graph) return this.graph;
         if (!this.cwd || !this.resolver) return (this.graph = new ImportIndex([], undefined));
         // Reading the graph is part of the run's time: past it, a limit is reached (and the next call tries again).
-        const graph = !this.scope.repo && this.scope.grep ? gitImportGraph(this.cwd, this.remainingMs(), this.scope.changed) : undefined;
+        const graph = !this.scope.repo && this.scope.grep ? this.gitGraph(this.cwd) : undefined;
         const resolver = graph ? new Resolver(this.cwd, new Set(graph.files)) : this.resolver;
         return (this.graph = new ImportIndex(graph?.imports ?? this.universeImports(), resolver, graph && new Set(graph.writes)));
+    }
+
+    /** The git import graph within what is left of the run's time; out of it (no other reason given), the time allowed is said. */
+    private gitGraph(cwd: string): ReturnType<typeof gitImportGraph> {
+        try {
+            return gitImportGraph(cwd, this.remainingMs(), this.scope.changed);
+        } catch (error) {
+            if (error instanceof LimitReached && !error.note && !error.unsearched) throw this.outOfTime();
+            throw error;
+        }
     }
 
     /** What is left of the run's time (ms), or undefined when it has no limit. */

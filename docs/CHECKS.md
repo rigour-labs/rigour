@@ -266,8 +266,9 @@ It does not judge a write when:
   past the reach above, callers through a re-export (an import exported again), `require()`, `import()` or
   `import x = require()`, or importers not searched (no git, or git failing or out of time). The reason names the
   bound reached: per write, `too far to follow: more than 2 calls deep`, `… more than 12 files` (40 in `rigour check`)
-  or `… more than 400 steps`; from a change, `… beyond 2 imports` or `… beyond 20 files`. In the hook it adds `run
-  \`rigour check\``, which follows further (not past the steps, the same in both);
+  or `… more than 400 steps`; from a change, `… beyond 2 imports` or `… beyond 20 files`; in any run, `… past the 300 ms
+  allowed` (the hook's time; `rigour check` has no such limit) or `… more than 1000 files parsed in one run`. In the
+  hook it adds `run \`rigour check\``, which follows further (not past the steps or the files parsed, the same in both);
 - the table is not in one migrations folder or the client's schema; a name several schemas create with an untraced
   client; a schema set at runtime; or an untraced client in a file that never names supabase;
 - the replay does not model what touches the table (an unparsed statement, unknown ALTER, rename, inheritance,
