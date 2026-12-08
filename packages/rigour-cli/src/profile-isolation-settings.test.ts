@@ -25,8 +25,14 @@ function team(cwd: string, env: Record<string, string> = {}): { org: string; tea
     `, env);
 }
 
-/** A profile's database URL command: logs which repository asked (the folder Rigour ran it in), then prints the organization's URL. */
-const urlCommand = (org: string) => `pwd -P >> '${log(org)}'; echo postgresql://dev@127.0.0.1:9/${org}`;
+/**
+ * A profile's database URL command: logs which repository asked (the folder Rigour ran it in), then prints the
+ * organization's URL. Written in Node, so the same command runs under sh and under cmd.exe (Windows runs it there).
+ */
+const urlCommand = (org: string) => {
+    const script = `const fs = require('fs'); fs.appendFileSync('${log(org).split(path.sep).join('/')}', fs.realpathSync.native(process.cwd()) + String.fromCharCode(10)); console.log('postgresql://dev@127.0.0.1:9/${org}')`;
+    return `"${process.execPath}" -e "${script}"`;
+};
 
 beforeEach(() => {
     m = new Machine();
