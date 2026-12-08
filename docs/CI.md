@@ -186,16 +186,29 @@ a directory an earlier step put first on `PATH` through `$GITHUB_PATH` (it decid
 that already ran in the job could change the install itself. That is why nothing the pull request controls runs
 before Rigour, and why the composite action must come before any step that runs the pull request's code.
 
-A TypeScript project with a lockfile gets its install step after that, **with its scripts off**: `npm ci
---ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, `yarn install --frozen-lockfile
---ignore-scripts` with `YARN_IGNORE_PATH=1` (Yarn 1), or `yarn install --immutable --mode=skip-build` with
-`YARN_ENABLE_SCRIPTS=false` and `YARN_IGNORE_PATH=1` (Yarn 2 and later). `YARN_IGNORE_PATH=1` makes Yarn ignore the
-release the repository names (`yarn-path` in `.yarnrc`, `yarnPath` in `.yarnrc.yml`), which is the repository's own
-code and would run even with scripts off. Corepack runs with `COREPACK_ENABLE_UNSAFE_CUSTOM_URLS=0`, so a
-`packageManager` field pointing at a URL is refused. A pull request's `postinstall` would otherwise run in the job that
-judges it, before the review: it could put a fake `rigour` on the path that prints PASS, and on a pull request from the
-same repository it would run with the job's token. Yarn 2 and later still load the plugins `.yarnrc.yml` lists, which are
-the repository's code: protect `.yarnrc.yml` and `.yarn/` with `CODEOWNERS` like the workflows.
+**An enforcing review (`--enforce`) installs nothing from the pull request.** Any install reads the pull request's
+own package manager configuration (`.npmrc`, `.yarnrc.yml`, `.yarn/`, `pnpm-workspace.yaml`, `.pnpmfile.cjs`), and
+some of its settings run a program even with scripts off: a `.npmrc` `git=` setting and one git dependency in the
+lockfile make `npm ci --ignore-scripts` run the pull request's script, which could rewrite the installed Rigour to print
+PASS. So the enforcing job has no install step. Without `node_modules` the review reads the lockfile for what is
+installed (an import of a package the lockfile installs is not reported missing; one declared and locked nowhere still
+blocks), and the typed checks, which read types from `node_modules`, are not judged: `redundancy` reads SKIP with the
+reason (`typed_not_judged` in `--json`), shown as not verified, never as a pass. If something needs the dependencies,
+install them in a separate job with no secrets. `CODEOWNERS` on those files gates what merges, not what a pull
+request's own run reads.
+
+An advisory review (no `--enforce`) of a TypeScript project with a lockfile still gets an install step after Rigour's,
+**with its scripts off**: `npm ci --ignore-scripts` with `npm_config_git=git`, `pnpm install --frozen-lockfile
+--ignore-scripts --ignore-pnpmfile`, `yarn install --frozen-lockfile --ignore-scripts` with `YARN_IGNORE_PATH=1`
+(Yarn 1), or `yarn install --immutable --mode=skip-build` with `YARN_ENABLE_SCRIPTS=false` and `YARN_IGNORE_PATH=1`
+(Yarn 2 and later). `npm_config_git=git` overrides a project `.npmrc` `git=` (the environment wins over it; pnpm and
+Yarn 1 run `git` from `PATH` and read no such setting). `YARN_IGNORE_PATH=1` makes Yarn ignore the release the
+repository names (`yarn-path` in `.yarnrc`, `yarnPath` in `.yarnrc.yml`). Corepack runs with
+`COREPACK_ENABLE_UNSAFE_CUSTOM_URLS=0`, so a `packageManager` field pointing at a URL is refused. These are defence in
+depth for the settings we know of, not a boundary: Yarn 2 and later still load the plugins `.yarnrc.yml` lists, and a
+package manager has other settings that name programs. That is why the advisory review is never a required check.
+`rigour setup --github` refuses a Yarn 2+ `yarn.lock` whose `package.json` names no `"packageManager": "yarn@…"`
+(corepack would run Yarn 1, which cannot read it), and warns when a pnpm project names no pnpm.
 
 > **Warning: `--install-scripts`.** A project whose typed checks need what an install script generates (a Prisma
 > client, for instance) can turn scripts back on. The pull request's own scripts then run in the review job, before
@@ -204,7 +217,7 @@ the repository's code: protect `.yarnrc.yml` and `.yarn/` with `CODEOWNERS` like
 
 | File | Runs on | Permissions | What it does |
 | --- | --- | --- | --- |
-| `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off, `--independent` and the enforce step with `--enforce`, then `review-post`. |
+| `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
 | `rigour-learn.yml` | each push to the default branch | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
 | `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
@@ -308,9 +321,9 @@ jobs:
           npm audit signatures --prefix "${{ runner.temp }}/rigour" --userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org
           ln -s "$(node -p process.execPath)" "${{ runner.temp }}/rigour/node"
 
-      # TypeScript projects: install dependencies so the typed checks can load tsconfig.json, with their scripts
-      # off (a pull request's postinstall must not run here). Without them those checks cannot run and the
-      # verdict is ERROR. Remove for other projects.
+      # TypeScript projects, advisory review only: install dependencies so the typed checks can load their types,
+      # with their scripts off. Without them the typed checks are reported as not judged. Remove for other
+      # projects, and for an enforcing review, which installs nothing from the pull request (see below).
       - name: Install project dependencies
         run: npm ci --ignore-scripts
 
@@ -491,25 +504,28 @@ With `--independent` the review trusts nothing the pull request wrote:
   dismissal made in the pull request takes effect once it is merged.
 - The typed checks build the TypeScript program with Rigour's own bundled compiler, never the checkout's
   `node_modules/typescript` (a fork can commit one), and never run its `svelte-kit sync`. The same holds for any
-  review in CI. A SvelteKit project whose `tsconfig.json` extends `.svelte-kit/` gets `typed-checks-unavailable`
-  with the reason, which blocks, never a pass: see "No pull request code before the review" below for the ways out.
-  On a person's own machine Rigour still uses the project's compiler and its sync.
+  review in CI. An enforcing review installs no dependencies, so for a project that declares any the typed checks
+  are not judged (`typed_not_judged`, shown as not verified, never a pass). Where the dependencies are present, a
+  SvelteKit project whose `tsconfig.json` extends `.svelte-kit/` gets `typed-checks-unavailable` with the reason,
+  which blocks: see "No pull request code before the review" below for the ways out. On a person's own machine
+  Rigour still uses the project's compiler and its sync.
 - Not covered: dismissals of the reviewer's own items (`.rigour/dismissed-review-items.json`) are read
   from the pull request. They are off unless `review.reviewer.dismissals: true`; keep that off for an
   enforcing check.
 
 **2. Use the pinned install, first, by absolute path.** Keep the "Install Rigour" step before the project's
 install and call Rigour by its absolute path, not `rigour` or `npx rigour`: the pull request's own lockfile, its
-install scripts and its `PATH` should not choose the binary that judges it. Keep `--ignore-scripts` on the project's
-install.
+install scripts and its `PATH` should not choose the binary that judges it. Remove the project's install step: an
+enforcing job installs nothing from the pull request.
 
 **No pull request code before the review.** An enforcing job must not run any of the pull request's
 code in a step before Rigour: code run earlier in the job can change what later steps run (through
-`GITHUB_ENV`, `GITHUB_PATH`, `NODE_PATH`, `npm_config_*`, or files in the runner's temp directory). If
-the review needs the dependencies installed, install them without their scripts
-(`npm ci --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts`), and never run a
-framework's sync (`svelte-kit sync`) or a build before it. A SvelteKit project, whose tsconfig extends
-the generated `.svelte-kit/tsconfig.json`, then reports `typed-checks-unavailable` and blocks. Two safe
+`GITHUB_ENV`, `GITHUB_PATH`, `NODE_PATH`, `npm_config_*`, or files in the runner's temp directory). That
+includes installing its dependencies, even with `--ignore-scripts`: an install reads the pull request's own
+package manager config, which can run a program (a `.npmrc` `git=`, a yarn plugin). Install them, if anything
+needs them, in a separate job with no secrets, and never run a framework's sync (`svelte-kit sync`) or a build
+before the review. Where the dependencies are present anyway (a runner that keeps them), a SvelteKit project,
+whose tsconfig extends the generated `.svelte-kit/tsconfig.json`, reports `typed-checks-unavailable` and blocks. Two safe
 ways out: set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
 
 **3. Fail after posting.** Add this as the last step, so the pull request shows why it failed:
@@ -634,8 +650,9 @@ when the report has no verdict (the review did not start), when it is not in Git
 change" step's log prints it, from the report's `gate_errors`, `typed_error`, `typed_not_run` and `deep.error` fields:
 
 - *Could not run: typed-checks-unavailable.* The project has a `tsconfig.json` Rigour could not load,
-  usually because dependencies are not installed. Install them before the review step (in an enforcing
-  job, with `--ignore-scripts`). In CI or with `--independent`, Rigour builds the program with its own
+  usually because dependencies are not installed. Install them before the review step in an advisory job
+  (an enforcing job installs nothing: there, for a project that declares dependencies, the typed checks are
+  reported as not judged, `typed_not_judged`, instead). In CI or with `--independent`, Rigour builds the program with its own
   bundled TypeScript and never runs the checkout's code: a `tsconfig.json` that extends a generated one
   (`.svelte-kit/tsconfig.json`) cannot be loaded, so the check cannot run (`typed_not_run` says so) and
   blocks. Never run the sync before an enforcing review; instead set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.

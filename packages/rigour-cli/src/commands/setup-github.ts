@@ -7,7 +7,9 @@
  * `gh pr create`, then removes the worktree. The install step is chosen from what that branch holds (its lockfile),
  * not from the working tree.
  *
- * The project's install runs with its scripts off unless --install-scripts (github-workflows.ts says why).
+ * An enforcing review installs nothing from the pull request; an advisory one installs the project with its scripts
+ * off unless --install-scripts (github-workflows.ts says why). Corepack runs the package manager package.json names:
+ * a Yarn 2+ lockfile without one cannot be installed (setup refuses and says why), and a pnpm one gets a warning.
  */
 import chalk from 'chalk';
 import { spawnSync } from 'child_process';
@@ -48,11 +50,39 @@ function packageManager(root: string): PackageManager | undefined {
     return /^__metadata:/m.test(fs.readFileSync(yarnLock, 'utf8')) ? 'yarn-berry' : 'yarn';
 }
 
+/** package.json's `packageManager`, which corepack runs (`pnpm@9.1.0`, `yarn@4.2.2`), if any. */
+function declaredManager(root: string): string {
+    try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+        return typeof pkg?.packageManager === 'string' ? pkg.packageManager : '';
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * The install step's package manager, checked against what corepack will run: a Yarn 2+ lockfile needs
+ * `packageManager: yarn@2+` (else corepack runs Yarn 1, which cannot read it), and a pnpm one should name its pnpm.
+ * An enforcing review installs nothing, so there is nothing to check.
+ */
+function installFor(root: string, enforce: boolean | undefined): PackageManager | undefined {
+    const manager = packageManager(root);
+    if (!manager || enforce) return manager;
+    const declared = declaredManager(root);
+    if (manager === 'yarn-berry' && !/^yarn@([2-9]|\d{2,})\./.test(declared)) {
+        throw new Error(`yarn.lock is Yarn 2 or later, but package.json names no "packageManager": "yarn@2…" or later${declared ? ` (it says ${declared})` : ''}: corepack would run Yarn 1, which cannot read it, so the install step would fail. Add "packageManager": "yarn@<the version you use>" to package.json, or use --enforce, whose review installs nothing`);
+    }
+    if (manager === 'pnpm' && !declared.startsWith('pnpm@')) {
+        console.error(chalk.yellow('• pnpm-lock.yaml, but package.json names no "packageManager": "pnpm@…": corepack picks its own pnpm for the install step, which may not read this lockfile. Add one to pin it.'));
+    }
+    return manager;
+}
+
 /** The workflows for the project at `root` (the working tree, or --open-pr's checkout of the default branch). */
 function workflowsFor(root: string, options: SetupGithubOptions, defaultBranch: string | undefined): GeneratedWorkflow[] {
     return githubWorkflows({
         version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun,
-        install: packageManager(root), installScripts: options.installScripts, defaultBranch,
+        install: installFor(root, options.enforce), installScripts: options.installScripts, defaultBranch,
     });
 }
 
@@ -76,7 +106,8 @@ export async function setupGithubCommand(cwd: string, options: SetupGithubOption
     try {
         workflows = workflowsFor(cwd, options, base);
     } catch (error) {
-        console.error(chalk.red(`${error instanceof Error ? error.message : String(error)}. Name one with --rigour-version.`));
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(chalk.red(`${message}.${/exact version/.test(message) ? ' Name one with --rigour-version.' : ''}`));
         return 2;
     }
     warn(cwd, options);

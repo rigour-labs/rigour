@@ -6,10 +6,15 @@
  * Each workflow: the CLI pinned to one exact version, installed before anything the pull request controls runs and
  * called by absolute path (github-workflow-steps.ts), the fewest permissions it needs, a concurrency group, and fork
  * safety: a plain `pull_request` trigger (never `pull_request_target`), so a fork's pull request gets no secrets and a
- * read-only token. The project's dependencies install with their lifecycle scripts off and the package manager's
- * own release fixed (yarn's yarnPath ignored, corepack's custom URLs refused): a pull request's postinstall or its
- * own `yarn` would otherwise run in the job that judges it, before the review and with its token. A project that
- * needs scripts opts in (`installScripts`), and the generated file says what that costs.
+ * read-only token.
+ *
+ * An enforcing review installs nothing from the pull request: any install reads the pull request's own package
+ * manager configuration (.npmrc, .yarnrc.yml, pnpm-workspace.yaml), and its knobs run programs (npm's `git`, yarn's
+ * plugins, …) even with scripts off, in the job that judges it. Without node_modules the review reads the lockfile
+ * and says what it could not judge (core's hallucinated-imports and typed checks). An advisory review still
+ * installs, with lifecycle scripts off and the knobs we know of fixed (yarn's yarnPath ignored, corepack's custom
+ * URLs refused, npm's `git` named), as defence in depth only; a project that needs scripts opts in
+ * (`installScripts`), and the generated file says what that costs.
  */
 import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
 import { RIGOUR_CLI, RIGOUR_NODE, installRigour, rigourStep, setupSteps } from './github-workflow-steps.js';
@@ -52,7 +57,8 @@ const COREPACK = { COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' };
 
 /** Each package manager's frozen install, with its scripts off (`safe`) and on; `env` turns off what flags cannot. */
 const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Record<string, string> }> = {
-    npm: { safe: 'npm ci --ignore-scripts', scripts: 'npm ci' },
+    // npm runs the `git` a project .npmrc names to fetch a git dependency, scripts off or not; the environment wins over it.
+    npm: { safe: 'npm ci --ignore-scripts', scripts: 'npm ci', env: { npm_config_git: 'git' } },
     pnpm: { safe: 'corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile', scripts: 'corepack enable && pnpm install --frozen-lockfile', env: COREPACK },
     // Classic: never the repository's own yarn release (.yarnrc yarn-path), which would run even with --ignore-scripts.
     yarn: { safe: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', scripts: 'corepack enable && yarn install --frozen-lockfile', env: { ...COREPACK, YARN_IGNORE_PATH: '1' } },
@@ -62,6 +68,7 @@ const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Re
 
 export function githubWorkflows(options: WorkflowOptions): GeneratedWorkflow[] {
     if (!EXACT_VERSION.test(options.version)) throw new Error(`"${options.version}" is not an exact version (X.Y.Z): pin the release you tested, never latest`);
+    if (options.enforce && options.installScripts) throw new Error('--install-scripts cannot go with --enforce: an enforcing review installs nothing from the pull request, so it can be a required check');
     const branch = options.defaultBranch && BRANCH_NAME.test(options.defaultBranch) ? options.defaultBranch : undefined;
     return [
         { kind: 'review', path: WORKFLOW_PATHS.review, content: reviewWorkflow(options) },
@@ -84,9 +91,16 @@ function reviewAbout(o: WorkflowOptions): string[] {
         'Reviews each pull request and posts what it finds. A fork\'s pull request gets no secrets and a read-only token:',
         'the deterministic checks still run and the job summary still says why. Never switch to pull_request_target.',
         'RIGOUR_API_KEY reaches the review step only.',
-        ...(o.install && !o.installScripts ? ["The project's dependencies install with their scripts off: a pull request's install script never runs here."] : []),
-        ...(o.install === 'yarn-berry' ? ['Yarn still loads the plugins .yarnrc.yml lists: protect .yarnrc.yml and .yarn/ like this workflow.'] : []),
-        ...(o.enforce ? ['Enforcing: protect .github/workflows/ with CODEOWNERS (docs/CI.md, "Require it on the branch").'] : []),
+        ...(o.enforce
+            ? ['Enforcing: nothing from the pull request is installed or run before Rigour. Without node_modules the review',
+                'reads the lockfile, and what it could not judge (the typed checks) it reports as not verified, never a pass.',
+                'Protect .github/workflows/ with CODEOWNERS (docs/CI.md, "Require it on the branch").']
+            : []),
+        ...(!o.enforce && o.install
+            ? ["Advisory: the project's dependencies install first, scripts off. An install still reads the pull request's own",
+                'package manager config (.npmrc, .yarnrc.yml, .yarn/, pnpm-workspace.yaml, .pnpmfile.cjs), which can name programs',
+                'it runs: do not make this review a required check. CODEOWNERS on those files gates merges, not this run.']
+            : []),
     ];
 }
 
@@ -122,7 +136,8 @@ function reviewWorkflow(o: WorkflowOptions): string {
         '    steps:',
         ...setupSteps(),
         ...installRigour(),
-        ...(o.install ? projectInstall(o.install, !!o.installScripts) : []),
+        // Enforcing, nothing the pull request controls is installed (see the header): no project install at all.
+        ...(o.install && !o.enforce ? projectInstall(o.install, !!o.installScripts) : []),
         ...reviewStep(!!o.enforce),
         ...postStep(o),
         ...(o.enforce ? enforceStep() : []),

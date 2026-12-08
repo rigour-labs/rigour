@@ -104,13 +104,45 @@ describe('rigour setup --github', () => {
 
     it('installs with scripts off by default; --install-scripts turns them on and says what that costs', async () => {
         fs.writeFileSync(path.join(cwd, 'tsconfig.json'), '{}\n');
+        fs.writeFileSync(path.join(cwd, 'package.json'), '{"packageManager":"yarn@4.2.2"}\n');
         fs.writeFileSync(path.join(cwd, 'yarn.lock'), '__metadata:\n  version: 8\n');
-        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', enforce: true })).toBe(0);
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' })).toBe(0);
         const file = path.join(cwd, '.github/workflows/rigour-review.yml');
         expect(fs.readFileSync(file, 'utf8')).toContain('yarn install --immutable --mode=skip-build');
-        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', enforce: true, installScripts: true, force: true })).toBe(0);
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', installScripts: true, force: true })).toBe(0);
         expect(fs.readFileSync(file, 'utf8')).toMatch(/^# WARNING: the project's install scripts run/m);
         expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(/install scripts run/);
+    });
+
+    it('enforcing, writes no install step, and refuses --install-scripts, saying why', async () => {
+        fs.writeFileSync(path.join(cwd, 'tsconfig.json'), '{}\n');
+        fs.writeFileSync(path.join(cwd, 'package-lock.json'), '{}\n');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', enforce: true })).toBe(0);
+        const file = path.join(cwd, '.github/workflows/rigour-review.yml');
+        expect(fs.readFileSync(file, 'utf8')).not.toContain('npm ci');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', enforce: true, installScripts: true, force: true })).toBe(2);
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(/--install-scripts cannot go with --enforce/);
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).not.toMatch(/--rigour-version/);
+    });
+
+    it('refuses a Yarn 2+ lockfile without packageManager (corepack would run Yarn 1), and warns for pnpm', async () => {
+        fs.writeFileSync(path.join(cwd, 'tsconfig.json'), '{}\n');
+        fs.writeFileSync(path.join(cwd, 'package.json'), '{"name":"app"}\n');
+        fs.writeFileSync(path.join(cwd, 'yarn.lock'), '__metadata:\n  version: 8\n');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' })).toBe(2);
+        expect(fs.existsSync(path.join(cwd, '.github'))).toBe(false);
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(/yarn.lock is Yarn 2 or later, but package.json names no "packageManager".*corepack would run Yarn 1/);
+        fs.writeFileSync(path.join(cwd, 'package.json'), '{"packageManager":"yarn@1.22.22"}\n');
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' })).toBe(2);
+        // Enforcing installs nothing, so the lockfile needs no package manager to read it.
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', enforce: true })).toBe(0);
+        fs.rmSync(path.join(cwd, 'yarn.lock'));
+        fs.rmSync(path.join(cwd, '.github'), { recursive: true });
+        fs.writeFileSync(path.join(cwd, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+        vi.mocked(console.error).mockClear();
+        expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0' })).toBe(0);
+        expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(/pnpm-lock.yaml, but package.json names no "packageManager": "pnpm@…"/);
+        expect(fs.readFileSync(path.join(cwd, '.github/workflows/rigour-review.yml'), 'utf8')).toContain('pnpm install --frozen-lockfile --ignore-scripts');
     });
 
     it('--open-pr says why it failed and removes the branch it made when the push is refused', async () => {

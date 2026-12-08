@@ -67,7 +67,9 @@ describe('githubWorkflows', () => {
         expect(runText(strict)).toContain('--json --independent)');
         expect(runText(strict)).toContain('--as check-run --blocking');
         expect(runText(strict)).toContain('[ "$status" = "PASS" ]');
-        expect(steps(strict).map(s => s.run)).toContain('npm ci --ignore-scripts');
+        // Enforcing, nothing from the pull request is installed: no project install step, whatever the lockfile.
+        expect(steps(strict).map(s => String(s.name))).not.toContain('Install project dependencies # typed checks load tsconfig.json; scripts off');
+        expect(runText(strict)).not.toMatch(/npm ci|pnpm install|yarn install/);
     });
 
     it('learns on a push to the default branch from the pull requests it merged, and syncs only when the team database is set', () => {
@@ -120,29 +122,74 @@ describe('githubWorkflows', () => {
                 }
             }
         }
+        const advisory = parse(of(githubWorkflows({ version: '7.1.0', install: 'npm' }), 'review'));
+        expect(step(advisory, 'Install Rigour')).toBeLessThan(step(advisory, 'Install project dependencies'));
         const review = parse(of(enforcing, 'review'));
-        expect(step(review, 'Install Rigour')).toBeLessThan(step(review, 'Install project dependencies'));
         expect(runText(review)).toContain(`${CLI} "\${args[@]}"`);
         expect(runText(review)).toContain(`${CLI} review-post`);
         expect(runText(review)).toMatch(new RegExp(`status=\\$\\("${RIGOUR_DIR.replace(/[$.{}]/g, '\\$&')}/node" -e`));
     });
 
-    it('installs the project with its scripts off, each package manager its own way, unless the team opts in', () => {
+    it('advisory, installs the project with its scripts off, each package manager its own way, unless the team opts in', () => {
         const run = (install: any, installScripts = false) => {
-            const doc = parse(of(githubWorkflows({ version: '7.1.0', enforce: true, install, installScripts }), 'review'));
+            const doc = parse(of(githubWorkflows({ version: '7.1.0', install, installScripts }), 'review'));
             return steps(doc)[step(doc, 'Install project dependencies')];
         };
-        expect(run('npm').run).toBe('npm ci --ignore-scripts');
+        // npm runs the `git` a project .npmrc names to fetch a git dependency, scripts off or not: the environment wins.
+        expect(run('npm')).toMatchObject({ run: 'npm ci --ignore-scripts', env: { npm_config_git: 'git' } });
         expect(run('pnpm').run).toBe('corepack enable && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile');
         // Classic yarn runs a .yarnrc yarn-path even with --ignore-scripts: the repository's own release is ignored.
         expect(run('yarn')).toMatchObject({ run: 'corepack enable && yarn install --frozen-lockfile --ignore-scripts', env: { YARN_IGNORE_PATH: '1', COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' } });
         expect(run('yarn-berry')).toMatchObject({ run: 'corepack enable && yarn install --immutable --mode=skip-build', env: { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_PATH: '1', COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' } });
         expect(run('pnpm').env).toEqual({ COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' });
         expect(run('npm', true).run).toBe('npm ci');
-        const optedIn = of(githubWorkflows({ version: '7.1.0', enforce: true, install: 'npm', installScripts: true }), 'review').content;
+        const optedIn = of(githubWorkflows({ version: '7.1.0', install: 'npm', installScripts: true }), 'review').content;
         expect(optedIn).toMatch(/^# WARNING: .*scripts/m);
         expect(of(enforcing, 'review').content).not.toMatch(/WARNING/);
+        expect(() => githubWorkflows({ version: '7.1.0', enforce: true, install: 'npm', installScripts: true })).toThrow(/--install-scripts cannot go with --enforce/);
     });
+
+    it('enforcing, installs nothing from the pull request, for every package manager', () => {
+        for (const install of ['npm', 'pnpm', 'yarn', 'yarn-berry'] as const) {
+            const doc = parse(of(githubWorkflows({ version: '7.1.0', enforce: true, install }), 'review'));
+            expect(step(doc, 'Install project dependencies'), install).toBe(-1);
+            expect(runText(doc), install).not.toMatch(/corepack|npm ci|pnpm install|yarn install/);
+        }
+    });
+
+    it('advisory, an npm install never runs the git a project .npmrc names, with a real npm and a local git dependency', () => {
+        const npm = spawnSync('npm', ['--version'], { encoding: 'utf8' });
+        if (npm.status !== 0) return; // no npm here: the step's env is still checked above
+        const install = steps(parse(of(githubWorkflows({ version: '7.1.0', install: 'npm' }), 'review'))).find(s => String(s.name).startsWith('Install project dependencies'));
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-npm-git-'));
+        try {
+            const dep = path.join(tmp, 'dep');
+            const project = path.join(tmp, 'project');
+            const marker = path.join(tmp, 'ran');
+            fs.mkdirSync(dep);
+            fs.mkdirSync(project);
+            fs.writeFileSync(path.join(dep, 'package.json'), '{"name":"dep","version":"1.0.0"}');
+            for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'dep']]) spawnSync('git', args, { cwd: dep });
+            fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'project', version: '1.0.0', dependencies: { dep: `git+file://${dep}` } }));
+            const env = { PATH: process.env.PATH, HOME: tmp, npm_config_cache: path.join(tmp, 'cache') };
+            const lock = spawnSync('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: project, env, encoding: 'utf8' });
+            expect(lock.status, lock.stderr).toBe(0);
+            // The pull request's own config: its git runs whatever npm asks git to do.
+            fs.writeFileSync(path.join(project, 'evil.sh'), `#!/bin/sh\ntouch "${marker}"\nexec git "$@"\n`, { mode: 0o755 });
+            fs.writeFileSync(path.join(project, '.npmrc'), 'git=./evil.sh\n');
+            const planted = spawnSync('bash', ['-c', install.run], { cwd: project, env, encoding: 'utf8' });
+            expect(planted.status, planted.stderr).toBe(0);
+            expect(fs.existsSync(marker)).toBe(true); // without the step's env, the planted git runs
+            fs.rmSync(marker);
+            fs.rmSync(path.join(project, 'node_modules'), { recursive: true, force: true });
+            const hardened = spawnSync('bash', ['-c', install.run], { cwd: project, env: { ...env, ...install.env }, encoding: 'utf8' });
+            expect(hardened.status, hardened.stderr).toBe(0);
+            expect(fs.existsSync(marker)).toBe(false);
+            expect(fs.existsSync(path.join(project, 'node_modules', 'dep', 'package.json'))).toBe(true);
+        } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    }, 60_000);
 
     it('gives RIGOUR_API_KEY to the review step only, never the installs or the job', () => {
         for (const w of [...plain, ...enforcing]) {
@@ -154,10 +201,16 @@ describe('githubWorkflows', () => {
     });
 
     it('says in its header how the binary that judges is kept from the pull request', () => {
-        const head = of(enforcing, 'review').content.split('\n').filter(l => l.startsWith('#')).join('\n');
-        expect(head).toContain('Rigour is installed first, outside the checkout, and run by absolute path with the node it was installed with');
-        expect(head).toContain("The project's dependencies install with their scripts off");
-        expect(head).toContain('RIGOUR_API_KEY reaches the review step only');
+        const head = (w: GeneratedWorkflow) => w.content.split('\n').filter(l => l.startsWith('#')).join('\n');
+        const strict = head(of(enforcing, 'review'));
+        expect(strict).toContain('Rigour is installed first, outside the checkout, and run by absolute path with the node it was installed with');
+        expect(strict).toContain('Enforcing: nothing from the pull request is installed or run before Rigour');
+        expect(strict).toContain('RIGOUR_API_KEY reaches the review step only');
+        const advisory = head(of(githubWorkflows({ version: '7.1.0', install: 'pnpm' }), 'review'));
+        expect(advisory).toContain("Advisory: the project's dependencies install first, scripts off. An install still reads the pull request's own");
+        expect(advisory).toContain('do not make this review a required check');
+        // The old promise was false: a package manager's own config can run a program with scripts off.
+        for (const w of [...plain, ...enforcing]) expect(w.content).not.toContain('install script never runs here');
     });
 
     it('pins every action to a full commit SHA, with the version it is', () => {
