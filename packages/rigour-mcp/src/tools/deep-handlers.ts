@@ -74,11 +74,11 @@ export async function handleCheckDeep(
             const db = await openDatabase();
             if (db) {
                 const repoName = path.basename(cwd);
-                const scanId = await insertScan(db, repoName, report, {
+                const scanId = await insertScan(db, cwd, repoName, report, {
                     deepTier: args.pro ? 'deep' : (execution.isLocal ? 'lite' : 'cloud'),
                     deepModel: report.stats.deep?.model,
                 });
-                await insertFindings(db, scanId, report.failures);
+                if (scanId) await insertFindings(db, cwd, scanId, report.failures);
                 await db.close();
             }
         } catch {

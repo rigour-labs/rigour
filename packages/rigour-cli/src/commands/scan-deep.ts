@@ -39,11 +39,11 @@ export async function persistDeepResults(cwd: string, report: Report, isDeep: bo
         const db = await openDatabase();
         if (!db) return;
         const repoName = path.basename(cwd);
-        const scanId = await insertScan(db, repoName, report, {
+        const scanId = await insertScan(db, cwd, repoName, report, {
             deepTier: (report as any).stats.deep?.tier || localTier(options),
             deepModel: (report as any).stats.deep?.model,
         });
-        await insertFindings(db, scanId, report.failures);
+        if (scanId) await insertFindings(db, cwd, scanId, report.failures);
         await db.close();
     } catch { /* silent */ }
 }

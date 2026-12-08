@@ -16,6 +16,7 @@ import path from 'path';
 import { telemetryCheckId } from '../telemetry/check-ids.js';
 import { countUsage } from '../telemetry/telemetry.js';
 import { readStateFile } from './trusted-state.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 const OUTCOMES_FILE = path.join('.rigour', 'check-outcomes.json');
 const REPORTED_FILE = path.join('.rigour', 'reported-findings.json');
@@ -59,6 +60,7 @@ export function readOutcomes(cwd: string, ref?: string): Record<string, CheckOut
 }
 
 export function recordOutcome(cwd: string, check: string, kind: keyof CheckOutcome): void {
+    if (!assertOwnRepository(cwd)) return;
     const outcomes = readOutcomes(cwd);
     const current = outcomes[check] ?? { fixed: 0, dismissed: 0 };
     outcomes[check] = { ...current, [kind]: current[kind] + 1 };

@@ -4,12 +4,15 @@
 import { randomUUID } from 'crypto';
 import type { RigourDB } from './db.js';
 import type { Failure } from '../types/index.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 /**
  * Insert findings from a scan report into SQLite.
  * Uses a transaction for atomicity on bulk inserts.
  */
-export async function insertFindings(store: RigourDB, scanId: string, failures: Failure[]): Promise<void> {
+/** A scan's findings, for the repository at `cwd`; nothing kept when it is not this run's profile's (assertOwnRepository). */
+export async function insertFindings(store: RigourDB, cwd: string, scanId: string, failures: Failure[]): Promise<void> {
+    if (!assertOwnRepository(cwd)) return;
     await store.transaction(async (tx) => {
         for (const f of failures) {
             await tx.run(
