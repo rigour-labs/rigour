@@ -68,5 +68,6 @@ describe('the write contract on this repository', () => {
         // 61 writes seen, 46 judged in full when the flow was added: most of what it sees, it judges.
         expect(unjudged).toBeLessThan(judged.length / 2);
         expect(findings).toEqual([]);
-    }, 60_000);
+        // Parses every source file in the monorepo three times; slower CI runners pass 5 s.
+    }, 30_000);
 });

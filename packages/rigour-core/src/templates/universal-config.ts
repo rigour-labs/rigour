@@ -252,6 +252,7 @@ export const UNIVERSAL_CONFIG: Config = {
             enabled: true,
             block: false,
         },
+        verification_integrity: { enabled: true },
         migration_order: {
             enabled: false,
             dirs: ['**/supabase/migrations'],
@@ -327,6 +328,8 @@ export const UNIVERSAL_CONFIG: Config = {
             tiers: { cheap: {} },
             judge_env: {},
             reasoning: {},
+            run_code: 'off',
+            run_code_max_mb: 2048,
         },
     },
     ignore: [],

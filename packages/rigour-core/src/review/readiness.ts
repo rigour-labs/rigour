@@ -96,7 +96,9 @@ export function reviewerMissing(reviewer: ReviewerResult | undefined): string | 
 function caveatsOf({ review, reviewer, reviewerAsked }: ReadinessInput, coverage: CoverageRow[]): string[] {
     const caveats = reviewerAsked ? [] : modelCaveats(reviewer);
     const statuses = Object.values(review.report?.summary ?? {});
-    const skipped = statuses.filter(status => status === 'SKIP').length;
+    const partialTests = !!review.testChanges?.incomplete.length;
+    if (partialTests) caveats.push('incomplete test comparison');
+    const skipped = statuses.filter(status => status === 'SKIP').length - Number(partialTests && review.report?.summary['verification-integrity'] === 'SKIP');
     if (skipped) caveats.push(`${plural(skipped, 'check')} not run`);
     // An ERROR status already says which checks could not run; a heuristic check that crashed leaves PASS and says it here.
     const crashed = statuses.filter(status => status === 'ERROR').length;
