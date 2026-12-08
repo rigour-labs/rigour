@@ -49,7 +49,7 @@ import { createSkillsCommand } from './commands/skills.js';
 import { checkForUpdates } from './utils/version.js';
 import { getCliVersion } from './utils/cli-version.js';
 import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
-import { ownPathsOrExit } from './commands/own-paths.js';
+import { ownFileListOrExit, ownPathsOrExit } from './commands/own-paths.js';
 import { configureHelp } from './cli-help.js';
 import chalk from 'chalk';
 
@@ -328,7 +328,7 @@ Examples:
 Tip: Use in CI to gate only lines you changed — faster than full rigour check on large repos.
     `)
     .action(async (options: any) => {
-        await reviewCommand(process.cwd(), options);
+        await reviewCommand(process.cwd(), { ...options, files: ownFileListOrExit(process.cwd(), options.files) });
     });
 
 program
@@ -597,7 +597,7 @@ program
     .option('--files <list>', 'The files the task will touch, comma separated (default: the branch\'s changes and files the goal names)')
     .option('--json', 'Output the briefing in JSON format')
     .action(async (goal: string | undefined, options: any) => {
-        process.exit(await briefCommand(process.cwd(), goal, options));
+        process.exit(await briefCommand(process.cwd(), goal, { ...options, files: ownFileListOrExit(process.cwd(), options.files) }));
     });
 
 program
