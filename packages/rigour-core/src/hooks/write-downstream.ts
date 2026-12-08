@@ -63,7 +63,7 @@ function unjudgedInfo(judged: WriteJudgement[], changed: Set<number> | undefined
     const inapplicable = inEdit.find(entry => entry.inapplicable)?.inapplicable;
     if (inapplicable) return [`write contract: ${inapplicable}`];
     // A bound said for the edited file once: its own write and the writes beyond it stop at the same place.
-    const said = new Map(inEdit.map(({ write }) => [write.note ? `${write.file}\u0000${sameStop(write.note)}` : write, write]));
+    const said = new Map(inEdit.map(({ write }) => [write.note ? `${write.file.replace(/\\/g, '/')}\u0000${sameStop(write.note)}` : write, write]));
     return [`write contract: ${unjudgedSummary([...said.values()])}`];
 }
 

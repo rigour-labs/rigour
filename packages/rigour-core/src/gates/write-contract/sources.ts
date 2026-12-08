@@ -15,6 +15,7 @@ import { Resolver } from './resolver.js';
 import { LimitReached } from './shape.js';
 
 const RUN_BUDGET = 1000;
+const UNRESOLVED = 'importers not searched: no import in the repository could be resolved';
 /** A way to reach a module that names none of its exports. */
 const INDIRECT = /\bexport\s*\*|\brequire\s*\(|\bimport\s*\(/;
 
@@ -98,7 +99,9 @@ export class Sources {
     /** The files that import this module (absolute). */
     importersOf(target: string): string[] {
         this.checkTime();
-        return this.index().importersOf(target);
+        const index = this.index();
+        if (index.unresolved) throw new LimitReached(UNRESOLVED, true);
+        return index.importersOf(target);
     }
 
     /** The files this one imports, from the run's graph (or read from the file when the graph does not have it). */

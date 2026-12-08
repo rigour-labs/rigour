@@ -15,9 +15,13 @@ export class Resolver {
     private readonly aliases: Alias[];
     private readonly resolved = new Map<string, string | null>();
 
-    /** @param known the repository's source files (absolute), when listed: a lookup instead of the file system. */
-    constructor(private readonly cwd: string, private readonly known?: Set<string>) {
+    private readonly known?: Set<string>;
+
+    /** @param known the repository's source files (absolute, in any form), when listed: a lookup instead of the file system. */
+    constructor(private readonly cwd: string, known?: Set<string>) {
         this.aliases = aliasesOf(cwd);
+        // Keyed one way: Node's paths, git's and TypeScript's differ in separators on Windows.
+        this.known = known && new Set([...known].map(file => pathKey(file)));
     }
 
     resolve(from: string, specifier: string): string | undefined {
@@ -46,7 +50,7 @@ export class Resolver {
     private exists(file: string): boolean {
         const relative = path.relative(this.cwd, file);
         if (relative.startsWith('..') || path.isAbsolute(relative) || /(^|[\\/])node_modules[\\/]/.test(relative)) return false;
-        return this.known ? this.known.has(file) : fileText(file) !== undefined;
+        return this.known ? this.known.has(pathKey(file)) : fileText(file) !== undefined;
     }
 }
 

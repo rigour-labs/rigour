@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { rigourHome } from '../../utils/user-state.js';
 import { readKept, rememberFailure, storeGraph } from './graph-store.js';
+import { pathKey } from './path-key.js';
 
 let repo: string;
 const key = { top: '/repo', prefix: '', state: 'abc\u0000' };
@@ -20,8 +21,9 @@ afterEach(() => {
 
 describe('the kept import graph', () => {
     it('is read back for the same state only', () => {
-        storeGraph(repo, key, { files: [path.join(repo, 'a.ts')], imports: [[path.join(repo, 'a.ts'), './b']], writes: [path.join(repo, 'a.ts')] }, ['a.ts']);
-        expect(readKept(repo, key)).toEqual({ graph: { files: [path.join(repo, 'a.ts')], imports: [[path.join(repo, 'a.ts'), './b']], writes: [path.join(repo, 'a.ts')] }, dirty: ['a.ts'] });
+        const a = pathKey(path.join(repo, 'a.ts'));
+        storeGraph(repo, key, { files: [a], imports: [[a, './b']], writes: [a] }, ['a.ts']);
+        expect(readKept(repo, key)).toEqual({ graph: { files: [a], imports: [[a, './b']], writes: [a] }, dirty: ['a.ts'] });
         expect(readKept(repo, { ...key, state: 'def\u0000' })).toEqual({});
     });
 
