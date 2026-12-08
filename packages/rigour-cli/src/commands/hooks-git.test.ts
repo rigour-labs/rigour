@@ -74,7 +74,7 @@ describe('the git pre-push hook', () => {
         try {
             const refused = await gitPushGateCommand(`refs/heads/main ${git('rev-parse', 'HEAD')} refs/heads/main ${zero}\n`, repo, gate);
             expect(refused.exitCode).toBe(1);
-            expect(refused.message).toContain('belongs to the Rigour profile "(none)", but this hook runs under "acme"');
+            expect(refused.message).toContain('belongs to the Rigour profile "(none)", but Rigour runs under "acme" here');
             expect(runs).toBe(0);
         } finally {
             if (saved === undefined) delete process.env.RIGOUR_PROFILE; else process.env.RIGOUR_PROFILE = saved;

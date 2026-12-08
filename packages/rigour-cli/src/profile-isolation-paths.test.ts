@@ -54,17 +54,36 @@ describe("a path in another profile's repository, named to rigour check or scan"
         expect(holding(homes.acme, 'ghp_')).toEqual([]);
         expect(holding(path.join(acme, '.rigour'), 'secret.ts')).toEqual([]);
     }, 120_000);
+
+    it('is refused in --files of rigour review and rigour brief too, and through a symlink in this repository', () => {
+        const foreignFile = path.join(globex, 'src', 'secret.ts');
+        fs.symlinkSync(foreignFile, path.join(acme, 'src', 'link.ts'));
+        for (const args of [['review', '--files', foreignFile], ['brief', 'make orders safe', '--files', foreignFile], ['check', 'src/link.ts'], ['review', '--files', 'src/link.ts']]) {
+            const run = m.run(acme, args);
+            expect(run.stderr, args.join(' ')).toContain('belongs to the Rigour profile "globex", but Rigour runs under "acme" here');
+            expect(run.status, args.join(' ')).toBe(1);
+        }
+        expect(holding(homes.acme, 'secret.ts')).toEqual([]);
+        expect(holding(path.join(acme, '.rigour'), 'secret.ts')).toEqual([]);
+    }, 120_000);
 });
 
 describe("a path in another profile's repository, named to an MCP tool", () => {
     it('is refused as an error naming the profile mismatch, and nothing about it is kept', async () => {
         const foreignFile = path.join(globex, 'src', 'secret.ts');
-        const [check, hooksCheck, review] = await mcpCalls(m, acme, [
+        fs.symlinkSync(foreignFile, path.join(acme, 'src', 'link.ts'));
+        const texts = await mcpCalls(m, acme, [
             ['rigour_check', { files: [foreignFile] }],
             ['rigour_hooks_check', { files: ['src/orders.ts', foreignFile] }],
             ['rigour_review', { files: [foreignFile] }],
+            ['rigour_check', { files: ['src/link.ts'] }],
+            ['rigour_index', { output: path.join(globex, '.rigour', 'patterns.json') }],
+            ['rigour_checkpoint', { progressPct: 50, summary: 'half way', filesChanged: [foreignFile] }],
         ]);
-        for (const text of [check, hooksCheck, review]) {
+        expect(texts[3]).toContain('ERROR: src/link.ts');
+        expect(texts[4]).toContain('ERROR: ');
+        expect(fs.existsSync(path.join(globex, '.rigour'))).toBe(false);
+        for (const text of [texts[0], texts[1], texts[2], texts[5]]) {
             expect(text).toContain(`ERROR: ${foreignFile}`);
             expect(text).toContain('belongs to the Rigour profile "globex", but this server started as "acme"');
         }
@@ -106,8 +125,14 @@ describe('a checkout two profiles claim equally', () => {
             expect(hook.stderr).toContain('only checked for credentials and protected paths');
             for (const home of [homes.acme, homes.globex, m.home]) expect(holding(home, `s-${order}`)).toEqual([]);
 
-            // Named by RIGOUR_PROFILE, it is that profile's.
+            // Named by RIGOUR_PROFILE, as your choice, a run there uses that profile's home; still nothing is kept about it.
             expect(m.rigour(tree, ['profile', 'which'], { env: { RIGOUR_PROFILE: 'acme' } })).toContain(`home: ${path.join(homes.acme, '.rigour')}`);
+            const chosen = m.run(tree, ['hooks', 'check', '--stdin', '--block'], { input: edit.replace(`s-${order}`, `c-${order}`), env: { RIGOUR_PROFILE: 'acme' } });
+            expect(chosen.status).toBe(2);
+            for (const home of [homes.acme, homes.globex, m.home]) expect(holding(home, `c-${order}`)).toEqual([]);
+            // A profile a Rigour process applied, inherited by this one, is not a choice: neither applies.
+            const inherited = { RIGOUR_PROFILE: 'acme', RIGOUR_PROFILE_SET: 'RIGOUR_HOME', RIGOUR_HOME: homes.acme };
+            expect(m.rigour(tree, ['profile', 'which'], { env: inherited })).toContain('applies none of them');
         }, 120_000);
     }
 });

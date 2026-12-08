@@ -66,27 +66,47 @@ describe('the edit check, for a file in a repository of another profile', () => 
             envContext: `const fallback = process.env.GITHUB_TOKEN ?? "${token}";\n`,
             exampleComment: `// example config\nexport const token = "${token}";\n`,
             postgresUrl: 'export const url = "postgresql://admin:s3cr3tPassw0rd@db.internal:5432/orders";\n',
+            agentMemory: 'Connect with postgresql://admin:s3cr3tPassw0rd@db.internal:5432/orders\n',
             clean: 'export function saveOrder(id: string) {\n    return id;\n}\n',
         };
         for (const [name, content] of Object.entries(variants)) {
-            fs.writeFileSync(file, content);
+            const target = name === 'agentMemory' ? path.join(globex, 'CLAUDE.md') : file; // an agent's memory file
+            fs.writeFileSync(target, content);
+            const edit = (cwd: string, _f: string, session: string) => JSON.stringify({ cwd, session_id: session, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: target } });
             const own = m.run(globex, ['hooks', 'check', '--stdin', '--block'], { input: edit(globex, file, `own-${name}`) });
             const cross = m.run(acme, ['hooks', 'check', '--stdin', '--block'], { input: edit(acme, file, `cross-${name}`) });
             expect(cross.status, name).toBe(own.status);
             if (name === 'envContext' || name === 'exampleComment') expect(cross.status, name).toBe(2);
             if (name === 'clean') expect(cross.status, name).toBe(0);
+            if (name === 'agentMemory') expect(cross.status, name).toBe(2);
         }
         expect(holding(homes.acme, 'globex')).toEqual([]);
     }, 120_000);
 
-    it("checks what a shell call changed in another profile's repository for credentials, and records nothing about it", () => {
-        // A personal install's machine hook runs for the agent's project, acme's checkout; the shell call ran in globex's.
+    it("checks what a shell call wrote into another profile's repository, only that, and records nothing about it", () => {
+        // A personal install's machine hooks run for the agent's project, acme's checkout; the shell call runs in globex's.
         m.script(acme, `(await import(${JSON.stringify(studioUrl('personal.js'))})).enableHere(process.cwd());`);
-        fs.writeFileSync(path.join(globex, 'src', 'orders.ts'), `export const token = "ghp_${'a1B2c3D4e5'.repeat(3)}a1B2c3";\n`);
-        const shell = JSON.stringify({ cwd: globex, session_id: 'session-s1', tool_use_id: 'call-s1', hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node write.js' } });
-        const run = m.run(acme, ['hooks', 'check', '--stdin', '--block', '--if-enabled'], { input: shell, env: { CLAUDE_PROJECT_DIR: acme } });
-        expect(run.stderr).toContain('its 1 changed file(s) are checked for credentials and protected paths only');
-        expect(run.status).toBe(2);
+        const token = 'ghp_Zq8Lm2Vx9Rt4Kp7Wn3Yb6Hc1Jd5Fg0Se8Ua2';
+        const older = path.join(globex, 'src', 'older.ts'); // changed before the call: not the call's to answer for
+        fs.writeFileSync(older, `export const token = "${token}";\n`);
+        fs.utimesSync(older, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+        const env = { CLAUDE_PROJECT_DIR: acme };
+        const call = (id: string, event: string) => JSON.stringify({ cwd: globex, session_id: 'session-s1', tool_use_id: id, hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'node write.js' } });
+        // The hook before the call records when it started; the call writes nothing.
+        m.run(acme, ['hooks', 'push', '--if-enabled'], { input: call('call-s1', 'PreToolUse'), env });
+        const quiet = m.run(acme, ['hooks', 'check', '--stdin', '--block', '--if-enabled'], { input: call('call-s1', 'PostToolUse'), env });
+        expect(quiet.stderr).toContain('A shell call wrote 0 file(s)');
+        expect(quiet.status).toBe(0);
+        // The next call writes a token: that file is checked, and blocks.
+        m.run(acme, ['hooks', 'push', '--if-enabled'], { input: call('call-s2', 'PreToolUse'), env });
+        fs.writeFileSync(path.join(globex, 'src', 'orders.ts'), `export const token = "${token}";\n`);
+        const blocked = m.run(acme, ['hooks', 'check', '--stdin', '--block', '--if-enabled'], { input: call('call-s2', 'PostToolUse'), env });
+        expect(blocked.stderr).toContain('A shell call wrote 1 file(s)');
+        expect(blocked.stderr).not.toContain('older.ts');
+        expect(blocked.status).toBe(2);
+        // With no record of when a call started, nothing is checked, and the line says so.
+        const unknown = m.run(acme, ['hooks', 'check', '--stdin', '--block', '--if-enabled'], { input: call('call-s9', 'PostToolUse'), env });
+        expect(unknown.stderr).toContain('when it started was not recorded');
         expect(holding(homes.acme, 'globex')).toEqual([]);
         expect(fs.existsSync(stateOf(homes.acme, globex))).toBe(false);
     }, 60_000);

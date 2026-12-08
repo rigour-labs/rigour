@@ -114,7 +114,7 @@ describe('two checkouts of one repository in two profiles', () => {
         const env = { CLAUDE_PROJECT_DIR: clientA };
         const editHook = m.rigour(clientB, ['hooks', 'brief-file', '--if-enabled'], { input: edit(clientB, 'e1'), env });
         expect(editHook).not.toContain('Jane D.');
-        expect(editHook).toContain('belongs to the Rigour profile \\"globex\\", but this hook runs under \\"acme\\"');
+        expect(editHook).toContain('belongs to the Rigour profile \\"globex\\", but Rigour runs under \\"acme\\" here');
         expect(m.rigour(clientA, ['hooks', 'brief-file', '--if-enabled'], { input: edit(clientA, 'e2'), env })).toContain(APPROVED);
     }, 60_000);
 });
