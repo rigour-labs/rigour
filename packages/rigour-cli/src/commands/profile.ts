@@ -18,9 +18,12 @@ export function profileListCommand(): void {
 /** Which profile applies here, and the home Rigour uses (this process applied it at start). */
 export function profileWhichCommand(cwd: string): void {
     const ambiguity = profileAmbiguity(cwd);
-    if (ambiguity) return void console.log(chalk.yellow(ambiguity));
-    const match = profileMatch(cwd);
-    console.log(match ? `${chalk.bold(match.profile.name)} (matched ${match.pattern}, the most specific pattern for ${cwd})` : chalk.dim('No profile matches here: Rigour uses its default home.'));
+    const chosen = ambiguity ? process.env.RIGOUR_PROFILE : undefined; // applied by your RIGOUR_PROFILE at start (bin.ts)
+    const match = ambiguity ? undefined : profileMatch(cwd);
+    if (ambiguity) console.log(chalk.yellow(ambiguity));
+    if (chosen) console.log(`${chalk.bold(chosen)} (chosen by your RIGOUR_PROFILE: its home is used, and nothing about this checkout is kept)`);
+    else if (match) console.log(`${chalk.bold(match.profile.name)} (matched ${match.pattern}, the most specific pattern for ${cwd})`);
+    else if (!ambiguity) console.log(chalk.dim('No profile matches here: Rigour uses its default home.'));
     console.log(chalk.dim(`  home: ${rigourUserDir()}`));
 }
 

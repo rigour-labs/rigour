@@ -90,7 +90,12 @@ export function profileAmbiguity(cwd: string, profiles: RigourProfile[] = readPr
 type Source = 'its folder' | "its main checkout's folder" | 'its remote';
 interface Candidate { profile: RigourProfile; pattern: string; distance: number; source: Source }
 
-function decide(cwd: string, profiles: RigourProfile[]): { match?: { profile: RigourProfile; pattern: string }; ambiguity?: string } {
+/**
+ * `honourChoice`: a tie may be settled by RIGOUR_PROFILE, as a person's choice: only when no profile set it (no
+ * RIGOUR_PROFILE_SET; one a Rigour process applied, and a child inherited, is never a choice), and only for which profile
+ * a run applies. Whether this run may act for, or keep anything about, a checkout never takes a choice: a tie is a conflict.
+ */
+function decide(cwd: string, profiles: RigourProfile[], honourChoice = process.env[APPLIED_ENV] === undefined): { match?: { profile: RigourProfile; pattern: string }; ambiguity?: string } {
     const found = candidates(cwd, profiles);
     if (found.length === 0) return {};
     const closest = Math.min(...found.map(c => c.distance));
@@ -99,10 +104,10 @@ function decide(cwd: string, profiles: RigourProfile[]): { match?: { profile: Ri
     const rival = tied.find(c => c.profile.name !== first.profile.name && c.source !== first.source);
     const pick = (c: Candidate) => ({ match: { profile: c.profile, pattern: c.pattern } });
     if (!rival) return pick(first);
-    const chosen = tied.find(c => c.profile.name === process.env.RIGOUR_PROFILE);
+    const chosen = honourChoice ? tied.find(c => c.profile.name === process.env.RIGOUR_PROFILE) : undefined;
     if (chosen) return pick(chosen);
     const named = [...new Map(tied.map(c => [c.profile.name, c])).values()].map(c => `"${c.profile.name}" (${c.source}: ${c.pattern})`);
-    return { ambiguity: `${cwd} matches the Rigour profiles ${named.join(' and ')} equally, so Rigour applies none of them. Move the checkout, make one profile's match more specific, or set RIGOUR_PROFILE to the profile it belongs to.` };
+    return { ambiguity: `${cwd} matches the Rigour profiles ${named.join(' and ')} equally, so Rigour applies none of them. Move the checkout, make one profile's match more specific, or set RIGOUR_PROFILE to the profile whose home a run there uses; even then Rigour keeps nothing about it.` };
 }
 
 /**
@@ -210,7 +215,7 @@ export function pinnedHomeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
 
 /** Why this process must not act for `cwd` (it belongs to another profile than the one applied at start), or null. */
 export function profileMismatch(cwd: string, profiles?: RigourProfile[]): string | null {
-    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles());
+    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles(), false);
     if (ambiguity) return `Refusing so one profile's memory and team never reach another: ${ambiguity}`;
     const belongs = match?.profile.name;
     const running = process.env.RIGOUR_PROFILE;
@@ -234,7 +239,7 @@ export function homelessProfileTeamNote(): string {
  */
 export function hookProfileConflict(cwd: string, profiles?: RigourProfile[]): string | null {
     if (process.env.RIGOUR_HOME && !process.env.RIGOUR_PROFILE) return null;
-    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles());
+    const { match, ambiguity } = decide(cwd, profiles ?? readProfiles(), false);
     if (ambiguity) return `Rigour skipped this: ${ambiguity}`;
     const belongs = match?.profile.name;
     const running = process.env.RIGOUR_PROFILE;
