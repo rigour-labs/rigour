@@ -6,8 +6,8 @@
 import ts from 'typescript';
 import { LimitReached, type Flow } from './shape.js';
 
-export const RE_EXPORTED = 'callers through a re-export not followed';
-export const REQUIRED = 'callers through require() or import() not followed';
+const RE_EXPORTED = 'callers through a re-export not followed';
+const REQUIRED = 'callers through require() or import() not followed';
 
 /** Throws `LimitReached` when this importer re-exports `exported` from the module, or loads the module at runtime. */
 export function refuseIndirect(source: ts.SourceFile, module: ts.SourceFile, exported: string, flow: Flow): void {

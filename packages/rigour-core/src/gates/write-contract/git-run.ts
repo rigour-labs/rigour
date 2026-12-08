@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { LimitReached } from './shape.js';
 
-export const GIT_OUT_OF_TIME = 'importers not searched: git ran past the time allowed';
+const GIT_OUT_OF_TIME = 'importers not searched: git ran past the time allowed';
 
 export interface RepositoryKey { top: string; state: string }
 
