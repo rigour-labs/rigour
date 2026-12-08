@@ -7,6 +7,7 @@
  * edited in place on every push rather than re-posted.
  */
 import { testChangeLines } from './review-test-changes.js';
+import { withoutMentions } from './review-post-mentions.js';
 import { type TestComparison, readinessMarkdown, recordLines, type Readiness, type ReviewRecord } from '@rigour-labs/core';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -124,8 +125,8 @@ export function commentBody(f: ReportFinding): string {
     return [
         `**${f.severity.toUpperCase()}** · ${f.gate}${anchored}`,
         '',
-        f.message,
-        ...(f.suggestion ? ['', `**Fix:** ${f.suggestion}`] : []),
+        withoutMentions(f.message),
+        ...(f.suggestion ? ['', `**Fix:** ${withoutMentions(f.suggestion)}`] : []),
         '',
         `<sub>Not a bug? \`rigour dismiss ${findingKey(f)} --reason "…"\` and commit \`.rigour/dismissed.json\`: it never comes back.</sub>`,
         FINDING_MARKER(findingKey(f)),
