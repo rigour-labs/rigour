@@ -1,12 +1,12 @@
 {
     "name": "@rigour-labs/cli",
     "version": "1.0.0",
-    "description": "Code review that happens while your agent writes: deterministic checks on the lines it changed, quiet unless it can prove a defect, and learning from your team's fixes and dismissals. Works with Claude Code, Cursor, Codex, Cline and Windsurf.",
+    "description": "Rigour briefs your coding agent before it edits, using your team's own review history.",
     "engines": {
         "node": ">=22.13"
     },
     "license": "MIT",
-    "homepage": "https://rigour.run",
+    "homepage": "https://github.com/rigour-labs/rigour#readme",
     "keywords": [
         "ai",
         "llm",
@@ -20,14 +20,17 @@
         "vibe-coding",
         "claude",
         "cursor",
-        "copilot",
         "cline",
         "windsurf",
         "mcp",
         "code-review",
         "ci-cd",
         "fix-packets",
-        "agent-governance"
+        "agent-governance",
+        "claude-code",
+        "coding-agent",
+        "agent-memory",
+        "github-action"
     ],
     "type": "module",
     "bin": {

@@ -1,12 +1,12 @@
 {
     "name": "@rigour-labs/core",
     "version": "1.0.0",
-    "description": "Rigour's review engine: deterministic gates on changed lines, rules and lessons learned from your team's fixes, and per-check precision from what you fix versus dismiss, across TypeScript, JavaScript, Python, Go, Ruby and C#.",
+    "description": "Rigour briefs your coding agent before it edits, using your team's own review history.",
     "engines": {
         "node": ">=22.13"
     },
     "license": "MIT",
-    "homepage": "https://rigour.run",
+    "homepage": "https://github.com/rigour-labs/rigour#readme",
     "keywords": [
         "ai",
         "llm",
@@ -17,15 +17,18 @@
         "drift-detection",
         "code-review",
         "linter",
-        "machine-learning",
-        "bayesian-learning",
         "fix-packets",
         "agent-governance",
         "vibe-coding",
         "security",
         "typescript",
         "python",
-        "golang"
+        "golang",
+        "claude-code",
+        "coding-agent",
+        "agent-memory",
+        "github-action",
+        "mcp"
     ],
     "type": "module",
     "files": [
@@ -48,8 +51,8 @@
             "import": "./dist/pattern-index/index.js"
         },
         "./profile": {
-          "types": "./dist/utils/profile.d.ts",
-          "import": "./dist/utils/profile.js"
+            "types": "./dist/utils/profile.d.ts",
+            "import": "./dist/utils/profile.js"
         }
     },
     "repository": {
