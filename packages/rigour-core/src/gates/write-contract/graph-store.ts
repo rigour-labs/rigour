@@ -16,7 +16,7 @@ import type { RepositoryKey } from './git-run.js';
 
 const STORE = path.join('.rigour', 'import-graph.json');
 const MAX_BYTES = 32 * 1024 * 1024;
-const VERSION = 3;
+const VERSION = 4;
 const FIRST_RETRY_MS = 60 * 1000;
 const LAST_RETRY_MS = 10 * 60 * 1000;
 const FALLBACK_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
@@ -24,7 +24,7 @@ const TOO_LARGE = 'importers not searched: the import graph is too large to keep
 const NOT_KEPT = 'importers not searched: the import graph could not be kept';
 
 interface Identity { version: number; top: string; state: string }
-interface StoredGraph extends Identity { files: string[]; imports: [string, string][]; dirty: string[] }
+interface StoredGraph extends Identity { files: string[]; imports: [string, string][]; writes: string[]; dirty: string[] }
 interface StoredFailure extends Identity { failed: string; transient: boolean; repeats: number; until: number }
 
 /** What is kept for exactly this state, read once: the graph and the files that differed from it, or a failure not yet due a retry. */
@@ -36,7 +36,7 @@ export function readKept(cwd: string, key: RepositoryKey, now = Date.now()): Kep
     if (!stored || !sameState(stored, key)) return {};
     if (isGraph(stored)) {
         const absolute = (file: string) => path.resolve(cwd, file);
-        return { graph: { files: stored.files.map(absolute), imports: stored.imports.map(([file, specifier]) => [absolute(file), specifier]) }, dirty: stored.dirty };
+        return { graph: { files: stored.files.map(absolute), imports: stored.imports.map(([file, specifier]) => [absolute(file), specifier]), writes: stored.writes.map(absolute) }, dirty: stored.dirty };
     }
     return isFailure(stored) && now < stored.until ? { failed: retryNote(stored, now) } : {};
 }
@@ -44,7 +44,7 @@ export function readKept(cwd: string, key: RepositoryKey, now = Date.now()): Kep
 /** Keeps the graph for this state; when it cannot be kept, remembers that instead. */
 export function storeGraph(cwd: string, key: RepositoryKey, graph: ImportGraph, dirty: string[]): void {
     const relative = (file: string) => path.relative(cwd, file).split(path.sep).join('/');
-    const stored: StoredGraph = { ...identity(key), files: graph.files.map(relative), imports: graph.imports.map(([file, specifier]) => [relative(file), specifier]), dirty };
+    const stored: StoredGraph = { ...identity(key), files: graph.files.map(relative), imports: graph.imports.map(([file, specifier]) => [relative(file), specifier]), writes: graph.writes.map(relative), dirty };
     const text = JSON.stringify(stored);
     if (Buffer.byteLength(text) > MAX_BYTES) rememberFailure(cwd, key, TOO_LARGE, false);
     else if (writeStore(path.join(cwd, STORE), text)) fs.rmSync(fallback(key), { force: true });
@@ -122,7 +122,7 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 
 function isGraph(stored: Identity): stored is StoredGraph {
     const graph = stored as Partial<StoredGraph>;
-    return strings(graph.files) && strings(graph.dirty) && Array.isArray(graph.imports) && graph.imports.every(edge => strings(edge) && edge.length === 2);
+    return strings(graph.files) && strings(graph.dirty) && strings(graph.writes) && Array.isArray(graph.imports) && graph.imports.every(edge => strings(edge) && edge.length === 2);
 }
 
 function isFailure(stored: Identity): stored is StoredFailure {

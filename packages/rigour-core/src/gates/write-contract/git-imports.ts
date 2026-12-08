@@ -10,16 +10,17 @@
  */
 import path from 'path';
 import { fileSpecifiers, fileText } from './file-cache.js';
-import { SKIPPED, SOURCE } from './files.js';
+import { CANDIDATE, CANDIDATE_LINE, SKIPPED, SOURCE } from './files.js';
 import { git, GIT_OUT_OF_TIME, repositoryKey, type RepositoryKey } from './git-run.js';
 import { readKept, rememberFailure, storeGraph } from './graph-store.js';
 import { LimitReached } from './shape.js';
 
 const GLOBS = ['*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.jsx', '*.mjs', '*.cjs'];
-const IMPORT = String.raw`(from[[:space:]]*|(import|require)[[:space:]]*\(?[[:space:]]*)['"][^'"]+['"]`;
-const SPECIFIER = /['"]([^'"]+)['"]$/;
-/** A graph read moments ago is still the repository's: several files in one hook call share it. */
-const FRESH_MS = 2000;
+/** A quote around a specifier (a template literal counts when it has no substitution), and what may be inside one. */
+const QUOTE = "['\"`]";
+const INSIDE = "[^'\"`$]";
+const IMPORT = String.raw`(from[[:space:]]*|(import|require)[[:space:]]*\(?[[:space:]]*)` + `${QUOTE}${INSIDE}+${QUOTE}`;
+const SPECIFIER = /['"`]([^'"`$]+)['"`]$/;
 /** How long the full read may take: the first edit on a large repository pays it once, and later edits read it from disk. */
 const FULL_READ_MS = 2000;
 const NOT_A_REPOSITORY = 'importers not searched: not a git repository';
@@ -30,13 +31,12 @@ export interface ImportGraph {
     files: string[];
     /** Each import: the importing file (absolute) and the specifier it names. */
     imports: [string, string][];
+    /** The files that may hold a write (absolute): those the write prefilter matches, so following never reads text. */
+    writes: string[];
 }
-
-let last: { cwd: string; at: number; graph: ImportGraph } | undefined;
 
 /** The graph, within `budgetMs` for checking what is kept (the full read, when needed, may take longer). */
 export function gitImportGraph(cwd: string, budgetMs = FULL_READ_MS, mustHave: string[] = []): ImportGraph {
-    if (last?.cwd === cwd && Date.now() - last.at < FRESH_MS) return last.graph;
     const deadline = Date.now() + budgetMs;
     const key = withinBudget(() => repositoryKey(cwd, deadline));
     if (!key) throw new LimitReached(NOT_A_REPOSITORY, true);
@@ -45,7 +45,6 @@ export function gitImportGraph(cwd: string, budgetMs = FULL_READ_MS, mustHave: s
     const { dirty, added } = withinBudget(() => changedFiles(cwd, key, deadline));
     const valid = kept.graph && covers(cwd, kept.graph, added, mustHave);
     const graph = valid ? overlay(cwd, kept.graph!, new Set([...(kept.dirty ?? []), ...dirty])) : fullRead(cwd, key, dirty);
-    last = { cwd, at: Date.now(), graph };
     return graph;
 }
 
@@ -70,21 +69,22 @@ function covers(cwd: string, graph: ImportGraph, added: Set<string>, mustHave: s
 
 /** Every file's imports from git; a read that fails is remembered for this state, and is a limit. */
 function fullRead(cwd: string, key: RepositoryKey, dirty: string[]): ImportGraph {
-    const { listed, grepped } = listImports(cwd, key);
-    const files = listed.split('\n').filter(line => line && kept(line)).map(file => path.resolve(cwd, file));
+    const { listed, grepped, writing } = listImports(cwd, key);
+    const absolute = (out: string) => out.split('\n').filter(line => line && kept(line)).map(file => path.resolve(cwd, file));
     const imports = grepped.split('\n').map(line => importOf(cwd, line)).filter((edge): edge is [string, string] => !!edge);
-    const graph = { files, imports };
+    const graph = { files: absolute(listed), imports, writes: absolute(writing) };
     storeGraph(cwd, key, graph, dirty);
     return graph;
 }
 
-function listImports(cwd: string, key: RepositoryKey): { listed: string; grepped: string } {
+function listImports(cwd: string, key: RepositoryKey): { listed: string; grepped: string; writing: string } {
     const deadline = Date.now() + FULL_READ_MS;
     try {
         const listed = git(cwd, ['ls-files', '-co', '--exclude-standard', '--', ...GLOBS], deadline);
         const grepped = git(cwd, ['grep', '-o', '-I', '--untracked', '-E', '-e', IMPORT, '--', ...GLOBS], deadline, [1]);
-        if (listed === undefined || grepped === undefined) throw new LimitReached(GIT_FAILED);
-        return { listed, grepped };
+        const writing = git(cwd, ['grep', '-l', '-i', '-I', '--untracked', '-E', '-e', CANDIDATE_LINE, '--', ...GLOBS], deadline, [1]);
+        if (listed === undefined || grepped === undefined || writing === undefined) throw new LimitReached(GIT_FAILED);
+        return { listed, grepped, writing };
     } catch (error) {
         if (!(error instanceof LimitReached)) throw error;
         const reason = error.note ?? GIT_FAILED;
@@ -99,7 +99,8 @@ function overlay(cwd: string, graph: ImportGraph, dirty: Set<string>): ImportGra
     const present = [...again].filter(file => fileText(file) !== undefined);
     const files = [...graph.files.filter(file => !again.has(file)), ...present];
     const imports = [...graph.imports.filter(([file]) => !again.has(file)), ...present.flatMap(file => fileSpecifiers(file).map((s): [string, string] => [file, s]))];
-    return { files, imports };
+    const writes = [...graph.writes.filter(file => !again.has(file)), ...present.filter(file => CANDIDATE.test(fileText(file) ?? ''))];
+    return { files, imports, writes };
 }
 
 /** Source files (relative to cwd) that differ from the index or HEAD, or that git does not track; tests and build output left out. */

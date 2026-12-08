@@ -10,10 +10,10 @@
  * there, so a change elsewhere in the file (a type, an unrelated export) is not counted against it.
  */
 import path from 'path';
+import { mayWrite, reachedFrom } from './callee-closure.js';
 import { ANY, CALLS, carriersOf, type Carriers } from './carriers.js';
 import { judgeWrite, type Database } from './findings.js';
 import { fileSource, fileText } from './file-cache.js';
-import { CANDIDATE, SKIPPED } from './files.js';
 import type { WriteJudgement } from './index.js';
 import { attributeFed } from './downstream-report.js';
 import { LimitReached } from './shape.js';
@@ -58,14 +58,14 @@ function reachOf(file: string, changed: Set<string>, sources: Sources): Reach[] 
     const reach: Reach = { file, carriers, near: new Map(), beyond: new Set() };
     const add = (files: string[], hop: number, via: Set<string>) => {
         for (const f of files) {
-            if (changed.has(f) || !hasWrite(f)) continue;
+            if (changed.has(f) || !sources.holdsWrite(f)) continue;
             const entry = reach.near.get(f) ?? { hop, via: new Set<string>() };
             for (const name of via) entry.via.add(name);
             reach.near.set(f, { hop: Math.min(hop, entry.hop), via: entry.via });
         }
     };
     try {
-        if (carriers.has(CALLS)) add(sources.importsOf(file), 1, new Set([CALLS]));
+        if (carriers.has(CALLS)) passOn(reach, reachedFrom(file, sources), 1, new Set([CALLS]), add);
         follow(reach, changed, sources, add);
     } catch (error) {
         if (!(error instanceof LimitReached)) throw error;
@@ -80,7 +80,7 @@ function reachOf(file: string, changed: Set<string>, sources: Sources): Reach[] 
  * that importers were not searched is said once. A stop is never silent.
  */
 function stopped(reach: Reach, error: LimitReached, sources: Sources): void {
-    const nothingReached = reach.near.size === 0 && !hasWrite(reach.file) && !sources.importsOf(reach.file).some(hasWrite);
+    const nothingReached = reach.near.size === 0 && !sources.holdsWrite(reach.file) && !sources.importsOf(reach.file).some(f => sources.holdsWrite(f));
     if (error.unsearched && error.note && nothingReached) {
         reach.remark = error.note;
         return;
@@ -112,37 +112,22 @@ function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add):
     }
     for (let hop = 1; hop <= MAX_HOPS && frontier.size > 0; hop++) {
         for (const f of frontier.keys()) seen.add(f);
-        for (const [f, via] of frontier) add([f, ...sources.importsOf(f)], hop, via);
+        for (const [f, via] of frontier) passOn(reach, reachedFrom(f, sources), hop, via, add);
         frontier = nextFrontier(frontier, seen, sources);
     }
     pastBound(reach, frontier, sources);
+}
+
+/** A reached file and what it calls into: near, judged; a write deeper still leads past the bound. */
+function passOn(reach: Reach, reached: { near: string[]; deeper: boolean }, hop: number, via: Set<string>, add: Add): void {
+    add(reached.near, hop, via);
+    if (reached.deeper) for (const name of via) reach.beyond.add(name);
 }
 
 /** Importers left past the bound: their carriers lead beyond it when what they reach may write. */
 function pastBound(reach: Reach, frontier: Map<string, Set<string>>, sources: Sources): void {
     if (frontier.size === 0 || !mayWrite([...frontier.keys()], sources)) return;
     for (const via of frontier.values()) for (const name of via) reach.beyond.add(name);
-}
-
-/** Files walked past the bound before it is taken as reaching a write (the walk reads text only, never parses). */
-const MAX_CLOSURE = 5000;
-
-/**
- * Whether rows passed on by these importers can reach a write: any of them, their importers (to the end), or what any of
- * those import, has text a write could be in (the same prefilter the check reads files by, so it over-approximates).
- * Proving none takes the whole walk; past its bound, or out of time (a limit thrown), it is taken as a write.
- */
-function mayWrite(start: string[], sources: Sources): boolean {
-    const seen = new Set(start);
-    const queue = [...start];
-    for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
-        if (seen.size > MAX_CLOSURE) return true;
-        if ([file, ...sources.importsOf(file)].some(hasWrite)) return true;
-        for (const importer of sources.importersOf(file)) {
-            if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
-        }
-    }
-    return false;
 }
 
 /** The importers of the frontier not yet seen, each led to by the carriers that led to the file it imports. */
@@ -172,9 +157,6 @@ function mentions(text: string, name: string): boolean {
     return new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`).test(text);
 }
 
-function hasWrite(file: string): boolean {
-    return !SKIPPED.test(file.split(path.sep).join('/')) && CANDIDATE.test(fileText(file) ?? '');
-}
 
 /** Every file in reach, once: nearest first, then by path, so the same change always judges the same files. */
 function rank(reaches: Reach[]): string[] {

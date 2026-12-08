@@ -20,19 +20,20 @@ afterEach(() => {
 
 describe('the kept import graph', () => {
     it('is read back for the same state only', () => {
-        storeGraph(repo, key, { files: [path.join(repo, 'a.ts')], imports: [[path.join(repo, 'a.ts'), './b']] }, ['a.ts']);
-        expect(readKept(repo, key)).toEqual({ graph: { files: [path.join(repo, 'a.ts')], imports: [[path.join(repo, 'a.ts'), './b']] }, dirty: ['a.ts'] });
+        storeGraph(repo, key, { files: [path.join(repo, 'a.ts')], imports: [[path.join(repo, 'a.ts'), './b']], writes: [path.join(repo, 'a.ts')] }, ['a.ts']);
+        expect(readKept(repo, key)).toEqual({ graph: { files: [path.join(repo, 'a.ts')], imports: [[path.join(repo, 'a.ts'), './b']], writes: [path.join(repo, 'a.ts')] }, dirty: ['a.ts'] });
         expect(readKept(repo, { ...key, state: 'def\u0000' })).toEqual({});
     });
 
     it.each([
-        ['a file name that is not a string', { files: [1], imports: [], dirty: [] }],
-        ['an import that is not a pair of strings', { files: ['a.ts'], imports: [['a.ts']], dirty: [] }],
-        ['no list of changed files', { files: ['a.ts'], imports: [] }],
+        ['a file name that is not a string', { files: [1], imports: [], writes: [], dirty: [] }],
+        ['a write that is not a file name', { files: [], imports: [], writes: [2], dirty: [] }],
+        ['an import that is not a pair of strings', { files: ['a.ts'], imports: [['a.ts']], writes: [], dirty: [] }],
+        ['no list of changed files', { files: ['a.ts'], imports: [], writes: [] }],
         ['not JSON', undefined],
     ])('is as good as none with %s', (_, body) => {
         fs.mkdirSync(path.dirname(file()), { recursive: true });
-        fs.writeFileSync(file(), body === undefined ? '{"version":' : JSON.stringify({ version: 3, top: key.top, state: key.state, ...body }));
+        fs.writeFileSync(file(), body === undefined ? '{"version":' : JSON.stringify({ version: 4, top: key.top, state: key.state, ...body }));
         expect(readKept(repo, key)).toEqual({});
     });
 });
@@ -64,7 +65,7 @@ describe('a read that failed', () => {
         expect(readKept(repo, key).failed).toContain('could not be kept');
         fs.chmodSync(path.join(repo, '.rigour'), 0o755);
         expect(readKept(repo, key)).toEqual({});
-        storeGraph(repo, key, { files: [], imports: [] }, []);
+        storeGraph(repo, key, { files: [], imports: [], writes: [] }, []);
         expect(fs.readdirSync(fallbacks()).length).toBe(0);
     });
 

@@ -22,7 +22,8 @@ const MAX_BYTES = 256 * 1024 * 1024;
 const TREE_FACTOR = 10;
 const files = new Map<string, Entry>();
 let bytes = 0;
-const IMPORT = /\b(?:from\s*|(?:import|require)\s*\(?\s*)['"]([^'"\n]+)['"]/g;
+/** An import, re-export, `require()` or `import()` specifier; a template literal counts when it has no substitution. */
+const IMPORT = /\b(?:from\s*|(?:import|require)\s*\(?\s*)['"`]([^'"`$\n]+)['"`]/g;
 
 /** The file's text, or undefined when it cannot be read. */
 export function fileText(file: string): string | undefined {

@@ -8,6 +8,7 @@ import path from 'path';
 import ts from 'typescript';
 import { fileSource, fileSpecifiers, fileText } from './file-cache.js';
 import { gitImportGraph } from './git-imports.js';
+import { ImportIndex, textHoldsWrite } from './import-index.js';
 import { Resolver } from './resolver.js';
 import { LimitReached } from './shape.js';
 
@@ -33,7 +34,7 @@ export class Sources {
     private readonly homes = new Map<string, ts.SourceFile>();
     private readonly parsed = new Set<string>();
     private readonly resolver?: Resolver;
-    private reverse?: Map<string, string[]>;
+    private graph?: ImportIndex;
     private deadline?: number;
 
     constructor(private readonly cwd?: string, private readonly scope: SourcesScope = {}) {
@@ -89,7 +90,17 @@ export class Sources {
     /** The files that import this module (absolute). */
     importersOf(target: string): string[] {
         this.checkTime();
-        return this.reverseImports().get(target) ?? [];
+        return this.index().importersOf(target);
+    }
+
+    /** The files this one imports, from the run's graph (or read from the file when the graph does not have it). */
+    calleesOf(file: string): string[] {
+        return this.index().calleesOf(file) ?? this.importsOf(file);
+    }
+
+    /** The file may hold a write: from the graph's list when it has one, else from its text (never reading the graph for it). */
+    holdsWrite(file: string): boolean {
+        return this.graph ? this.graph.holdsWrite(file) : textHoldsWrite(file);
     }
 
     private parse(file: string): ts.SourceFile | undefined {
@@ -103,22 +114,14 @@ export class Sources {
         return fileSource(file);
     }
 
-    /** Module → the files that import it: over the repository's files, its git graph, or the changed files and their imports. */
-    private reverseImports(): Map<string, string[]> {
-        if (this.reverse) return this.reverse;
-        const reverse = new Map<string, string[]>();
-        if (!this.cwd || !this.resolver) return (this.reverse = reverse);
+    /** The import graph, both ways: over the repository's files, its git graph, or the changed files and their imports. */
+    private index(): ImportIndex {
+        if (this.graph) return this.graph;
+        if (!this.cwd || !this.resolver) return (this.graph = new ImportIndex([], undefined));
         // Reading the graph is part of the run's time: past it, a limit is reached (and the next call tries again).
         const graph = !this.scope.repo && this.scope.grep ? gitImportGraph(this.cwd, this.remainingMs(), this.scope.changed) : undefined;
         const resolver = graph ? new Resolver(this.cwd, new Set(graph.files)) : this.resolver;
-        for (const [file, specifier] of graph?.imports ?? this.universeImports()) {
-            const target = resolver.resolve(file, specifier);
-            if (!target) continue;
-            const importers = reverse.get(target);
-            if (importers) importers.push(file);
-            else reverse.set(target, [file]);
-        }
-        return (this.reverse = reverse);
+        return (this.graph = new ImportIndex(graph?.imports ?? this.universeImports(), resolver, graph && new Set(graph.writes)));
     }
 
     /** What is left of the run's time (ms), or undefined when it has no limit. */

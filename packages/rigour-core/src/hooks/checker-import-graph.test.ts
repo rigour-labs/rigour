@@ -34,11 +34,11 @@ const hook = async (file: string, budget = 60_000, cwd = repo) => {
     return runHookChecker({ cwd, files: [file], write_budget_ms: budget });
 };
 const stored = () => JSON.parse(fs.readFileSync(path.join(repo, '.rigour', 'import-graph.json'), 'utf8'));
-/** Puts a `git` first on PATH that runs `script` (sh) for `git grep`, and the real git otherwise; `$LOG` records each grep. */
+/** Puts a `git` first on PATH that runs `script` (sh) for the `git grep` of imports, and the real git otherwise; the log records each. */
 const shimGrep = (script: string) => {
     shims = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-git-shim-'));
     const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    fs.writeFileSync(path.join(shims, 'git'), `#!/bin/sh\nif [ "$1" = grep ]; then echo grep >> "${shims}/log"; ${script}; fi\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(shims, 'git'), `#!/bin/sh\nif [ "$1" = grep ] && [ "$2" = -o ]; then echo grep >> "${shims}/log"; ${script}; fi\nexec "${real}" "$@"\n`, { mode: 0o755 });
     process.env.PATH = `${shims}${path.delimiter}${PATH}`;
     // A new executable's first run can be slow (the system checks it); run it once so the hook's budget is not spent on that.
     execFileSync('git', ['--version']);
@@ -284,5 +284,35 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         fs.writeFileSync(path.join(repo, '.rigour', 'import-graph.json'), JSON.stringify({ ...record, files: record.files.filter((f: string) => f !== 'src/build.ts'), imports: [] }));
         write('src/build.ts', OPTIONAL);
         expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
+    });
+});
+
+describe.skipIf(process.platform === 'win32')('a write in what a reached file calls, at the edit', () => {
+    const PERSIST = "import { client } from './client';\nexport const persist = (rows: object[]) => client.from('ledger_event').insert(rows);\n";
+    const SYNC = (from: string) => `import { buildEvent } from './build';\nimport { save } from '${from}';\nexport const sync = (xs: { id: string; meta?: object }[]) => save(xs.map(buildEvent));\n`;
+    const base = { 'supabase/migrations/20260101000000_billing.sql': MIGRATION, 'src/client.ts': CLIENT, 'src/build.ts': FIELD['src/build.ts'] };
+    const said = (result: { info?: string[]; notes?: { message: string }[] }) => [...(result.info ?? []), ...(result.notes ?? []).map(note => note.message)];
+    const DB = { 'src/db/client.ts': CLIENT, 'src/db/persist.ts': PERSIST, 'src/db/index.ts': "export { persist as save } from './persist';\n", 'src/sync.ts': SYNC('./db') };
+
+    it.each<[string, Record<string, string>]>([
+        ['a helper that calls it', { 'src/persist.ts': PERSIST, 'src/helper.ts': "import { persist } from './persist';\nexport const save = (rows: object[]) => persist(rows);\n", 'src/sync.ts': SYNC('./helper') }],
+        ['a barrel that re-exports it', DB],
+        ['a helper that loads it with require()', { 'src/persist.ts': PERSIST, 'src/helper.js': "const { persist } = require('./persist');\nexports.save = (rows) => persist(rows);\n", 'src/sync.ts': SYNC('./helper') }],
+    ])('is said on an edit to the builder, through %s', async (_, files) => {
+        commit({ ...base, ...files });
+        write('src/build.ts', OPTIONAL);
+        expect(said(await hook('src/build.ts'))).not.toEqual([]);
+    });
+
+    it('is said on an edit to the write itself, its callers behind a barrel', async () => {
+        commit({ ...base, ...DB });
+        write('src/db/persist.ts', PERSIST.replace('insert(rows)', "insert(rows, { count: 'exact' })"));
+        expect(said(await hook('src/db/persist.ts'))).toEqual([expect.stringContaining('callers through a re-export not followed')]);
+    });
+
+    it('follows a dynamic import written as a template literal with no substitution', async () => {
+        commit({ ...base, 'src/persist.ts': PERSIST, 'src/sync.ts': "import { buildEvent } from './build';\nexport const sync = async (xs: { id: string; meta?: object }[]) => (await import(`./persist`)).persist(xs.map(buildEvent));\n" });
+        write('src/persist.ts', PERSIST.replace('insert(rows)', "insert(rows, { count: 'exact' })"));
+        expect(said(await hook('src/persist.ts'))).toEqual([expect.stringContaining('callers through require() or import() not followed')]);
     });
 });
