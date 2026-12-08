@@ -2,7 +2,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import yaml from 'yaml';
-import { GateRunner, ConfigSchema, normalizeScopePatterns, noteLine, reportNotes, type Report, deepAnalysisError, Failure, recordScore, getScoreTrend, resolveDeepOptions, loadSettings, generateTemporalDriftReport, getProvenanceTrends, getQualityTrend, IncrementalCache, renderFullReport, type RenderOptions } from '@rigour-labs/core';
+import { GateRunner, ConfigSchema, normalizeScopePatterns, noteLine, reportNotes, unjudgedLines, type Report, deepAnalysisError, Failure, recordScore, getScoreTrend, resolveDeepOptions, loadSettings, generateTemporalDriftReport, getProvenanceTrends, getQualityTrend, IncrementalCache, renderFullReport, type RenderOptions } from '@rigour-labs/core';
 import type { DeepOptions } from '@rigour-labs/core';
 import { input, select, Separator } from '@inquirer/prompts';
 import { randomUUID } from 'crypto';
@@ -520,6 +520,7 @@ function renderDeepOutput(
 /** `--ci`: each note on its own line, after the verdict it does not change. */
 function printCiNotes(report: Report): void {
     for (const note of reportNotes(report)) console.log(`  - [NOTE] [${note.id}] ${noteLine(note)}`);
+    for (const line of unjudgedLines(report)) console.log(`  - [INFO] ${line}`);
 }
 
 function renderStandardOutput(report: any, _config: any) {

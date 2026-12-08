@@ -188,6 +188,8 @@ export class GateRunner {
         const notes = new Set<Failure>();
         const summary: Record<string, Status> = {};
         const skips: Record<string, string> = {};
+        const unjudged: NonNullable<Report['unjudged']> = {};
+        const inapplicable: Record<string, string> = {};
 
         const ignore = this.config.ignore;
 
@@ -210,7 +212,7 @@ export class GateRunner {
             try {
                 onProgress?.(`  [${gateIndex}/${totalGates}] Running ${gate.id}...`);
                 let skipped: string | undefined;
-                const gateFailures = await gate.run({ cwd, record, ignore, patterns, fileCache, skip: reason => { skipped = reason; } });
+                const gateFailures = await gate.run({ cwd, record, ignore, patterns, fileCache, skip: reason => { skipped = reason; }, unjudged: writes => { unjudged[gate.id] = writes; }, inapplicable: reason => { inapplicable[gate.id] = reason; } });
                 if (gateFailures.length > 0) {
                     for (const f of gateFailures) GATE_OF.set(f, gate.id);
                     if (gate.advisory) for (const f of gateFailures) notes.add(f);
@@ -358,6 +360,8 @@ export class GateRunner {
             status,
             summary,
             ...(Object.keys(skips).length ? { skips } : {}),
+            ...(Object.keys(unjudged).length ? { unjudged } : {}),
+            ...(Object.keys(inapplicable).length ? { inapplicable } : {}),
             failures,
             stats: {
                 duration_ms: Date.now() - start,
