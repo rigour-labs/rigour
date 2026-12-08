@@ -12,7 +12,8 @@ import path from 'path';
 import { Gate, type GateContext } from '../base.js';
 import type { Failure } from '../../types/index.js';
 import { FileScanner } from '../../utils/scanner.js';
-import { loadDatabases } from './databases.js';
+import { refuseUnconfined, Refused, unread } from './confined.js';
+import { loadDatabases, MigrationNotRead, type Reading } from './databases.js';
 import { downstreamJudgement } from './downstream.js';
 import { judgeWrite, type Database } from './findings.js';
 import { CANDIDATE, SKIPPED, SOURCE } from './files.js';
@@ -60,8 +61,11 @@ export interface WriteJudgement {
 const NO_MIGRATIONS = 'no migrations found';
 const MIGRATIONS_UNREADABLE = 'migrations could not be read';
 
-/** The databases to judge against, read on first call; `inapplicable` says why there are none, once read. */
-export interface Databases { (): Promise<Database[]>; inapplicable?: string }
+/**
+ * The databases to judge against, read on first call; `inapplicable` says why there are none, once read, and `skipped`
+ * the migrations left out (past the size cap, untouched by the change).
+ */
+export interface Databases { (): Promise<Database[]>; inapplicable?: string; skipped?: { file: string; reason: string }[] }
 const SKIP = ['**/node_modules/**', '**/dist/**', '**/build/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/*.d.ts', '**/migrations/**', '**/seeds/**'];
 
 export class WriteContractGate extends Gate {
@@ -76,17 +80,21 @@ export class WriteContractGate extends Gate {
     async run(context: GateContext): Promise<Failure[]> {
         if (this.config.enabled === false) return [];
         const files = await this.sourceFiles(context, context.patterns);
-        const databases = lazyDatabases(context.cwd, this.config.migrations ?? [], context.ignore ?? []);
+        // An untrusted review refuses a changed source it may not read: the gate errors rather than judge less.
+        refuseUnconfined(context.cwd, files, !!context.untrusted, !!context.patterns);
+        const reading: Reading = { untrusted: !!context.untrusted, touched: new Set(context.patterns ?? []), ...(context.trustedRef ? { base: context.trustedRef } : {}) };
+        const databases = lazyDatabases(context.cwd, this.config.migrations ?? [], context.ignore ?? [], reading);
         // A change's writes can be fed from files it did not touch: the repository's files, listed once, give the imports.
         const scoped = !!context.patterns && files.length > 0 && (await databases()).length > 0;
         const sources = new Sources(context.cwd, { changed: files, repo: scoped ? await this.sourceFiles(context, undefined) : files });
-        const judged: WriteJudgement[] = [];
+        const judged: WriteJudgement[] = [notRead(context.cwd, files)];
         for (const file of files) {
             // Read through the process-wide cache the flow shares: a file is read again only when it changes.
             const content = fileText(path.join(context.cwd, file));
             if (content !== undefined) judged.push(await writeContractFindings(file, content, databases, sources));
         }
         if (scoped) judged.push(downstreamJudgement(files, sources, await databases()));
+        judged.push(skippedMigrations(databases));
         this.report(judged, context);
         return judged.flatMap(result => result.findings.map(finding => this.failure(finding)));
     }
@@ -119,13 +127,35 @@ export class WriteContractGate extends Gate {
     }
 }
 
-/** The databases the migrations build, read once and only when a file has a write to judge. */
-export function lazyDatabases(cwd: string, globs: string[], ignore: string[]): Databases {
+/** Changed sources past the size cap, not read: each a write not judged, said on its first line. */
+function notRead(cwd: string, files: string[]): WriteJudgement {
+    const unjudged = files.flatMap((file): UnjudgedWrite[] => {
+        const found = unread(cwd, file, false);
+        return found ? [{ file, line: 1, lines: [1], reason: 'limit', note: `not read: ${found.reason}` }] : [];
+    });
+    return { findings: [], unjudged };
+}
+
+/** Migrations left out (past the cap, untouched by the change): said on the migration, as a limit. */
+function skippedMigrations(databases: Databases): WriteJudgement {
+    const unjudged = (databases.skipped ?? []).map((skip): UnjudgedWrite => ({ file: skip.file, line: 1, lines: [1], reason: 'limit', note: `migration not read: ${skip.reason} (the others were)` }));
+    return { findings: [], unjudged };
+}
+
+/**
+ * The databases the migrations build, read once and only when a file has a write to judge. Migrations it cannot read
+ * leave the check inapplicable, saying so; in an untrusted review they fail the check instead.
+ */
+export function lazyDatabases(cwd: string, globs: string[], ignore: string[], reading: Reading = {}): Databases {
     let loaded: Promise<Database[]> | undefined;
     const databases: Databases = () => {
-        loaded ??= loadDatabases(cwd, globs, ignore).catch(error => {
-            const none = unreadableMigrations(error);
-            databases.inapplicable = MIGRATIONS_UNREADABLE;
+        loaded ??= loadDatabases(cwd, globs, ignore, reading).then(read => {
+            if (read.skipped.length) databases.skipped = read.skipped;
+            return read.databases;
+        }).catch(error => {
+            if (error instanceof Refused || reading.untrusted) throw error;
+            const none = error instanceof MigrationNotRead ? [] : unreadableMigrations(error);
+            databases.inapplicable = error instanceof MigrationNotRead ? `${MIGRATIONS_UNREADABLE}: ${error.message}` : MIGRATIONS_UNREADABLE;
             return none;
         });
         return loaded;

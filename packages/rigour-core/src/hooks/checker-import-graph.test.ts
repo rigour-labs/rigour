@@ -71,7 +71,7 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         shimGrep('sleep 1');
         write('src/build.ts', OPTIONAL);
         const first = await hook('src/build.ts', 300);
-        expect(first.info).toEqual([expect.stringContaining('beyond 2 imports or 20 files')]);
+        expect(first.info).toEqual(['write contract: 1 write not judged: too far to follow: past the 300 ms allowed; run `rigour check`']);
         expect(stored().files).toContain('src/build.ts');
         const later = await hook('src/build.ts');
         expect(later.notes).toEqual([expect.objectContaining({ file: 'src/build.ts', line: 2, message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
@@ -187,7 +187,7 @@ describe.skipIf(process.platform === 'win32')('what an edit to a widely imported
     it('is not judged past the bound when the edit changes an export the writes use', async () => {
         commit({ 'supabase/migrations/20260101000000_billing.sql': MIGRATION, 'src/client.ts': CLIENT, 'src/util.ts': UTIL, ...WIDE });
         write('src/util.ts', UTIL.replace('s.trim()', 's.trim().toLowerCase()'));
-        expect((await hook('src/util.ts')).info).toEqual([expect.stringContaining('beyond 2 imports or 20 files')]);
+        expect((await hook('src/util.ts')).info).toEqual(['write contract: 1 write not judged: rows from this file may reach writes beyond 20 files; run `rigour check`']);
     });
 
     it('says nothing when the edit changes only a type, or the file exports nothing that runs', async () => {
@@ -218,7 +218,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         commit(CHAIN);
         shimGrep('sleep 1');
         write('src/build.ts', OPTIONAL);
-        expect((await hook('src/build.ts', 300)).info).toEqual([expect.stringContaining('1 write not judged: rows from this file may reach writes beyond')]);
+        expect((await hook('src/build.ts', 300)).info).toEqual(['write contract: 1 write not judged: too far to follow: past the 300 ms allowed; run `rigour check`']);
     });
 
     const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/w${String(i).padStart(2, '0')}.ts`,
@@ -233,15 +233,17 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         files['src/sync.ts'] = `import { client } from './client';\nimport { step${hops - 1} } from './m${hops - 1}';\nexport const sync = () => client.from('ledger_event').insert(step${hops - 1}({ id: 'a' }));\n`;
         return files;
     };
-    const BEYOND = 'write contract: 1 write not judged: rows from this file may reach writes beyond 2 imports or 20 files; run `rigour check`';
+    const BEYOND = (past: string) => `write contract: 1 write not judged: rows from this file may reach writes beyond ${past}; run \`rigour check\``;
+    /** Out of time: the time allowed, which `rigour check` does not have. */
+    const OUT_OF_TIME = (ms: number) => `write contract: 1 write not judged: too far to follow: past the ${ms} ms allowed; run \`rigour check\``;
     const NOT_SEARCHED = (why: string) => expect.stringMatching(new RegExp(`^write contract: importers not searched: ${why}`));
     it.each<[string, () => void, number, Record<string, string> | 'no git', unknown]>([
-        ['the time budget, after the graph was read', () => shimGrep('sleep 1'), 300, CHAIN, BEYOND],
-        ['the time budget, while git finds the repository', () => undefined, 1, CHAIN, BEYOND],
-        ['the hop bound, at hop 3', () => undefined, 60_000, chain(3), BEYOND],
-        ['the hop bound, at hop 4', () => undefined, 60_000, chain(4), BEYOND],
-        ['the hop bound, at hop 5', () => undefined, 60_000, chain(5), BEYOND],
-        ['the file bound', () => undefined, 60_000, { ...CHAIN, ...many }, BEYOND],
+        ['the time budget, after the graph was read', () => shimGrep('sleep 1'), 300, CHAIN, OUT_OF_TIME(300)],
+        ['the time budget, while git finds the repository', () => undefined, 1, CHAIN, OUT_OF_TIME(1)],
+        ['the hop bound, at hop 3', () => undefined, 60_000, chain(3), BEYOND('2 imports')],
+        ['the hop bound, at hop 4', () => undefined, 60_000, chain(4), BEYOND('2 imports')],
+        ['the hop bound, at hop 5', () => undefined, 60_000, chain(5), BEYOND('2 imports')],
+        ['the file bound', () => undefined, 60_000, { ...CHAIN, ...many }, BEYOND('20 files')],
         ['git failing', () => shimGrep('exit 128'), 60_000, CHAIN, NOT_SEARCHED('git could not list the imports')],
         ['git out of time', () => shimGrep('sleep 6'), 60_000, CHAIN, NOT_SEARCHED('git ran past the time allowed')],
         ['no git repository', () => undefined, 60_000, 'no git', NOT_SEARCHED('not a git repository')],
@@ -266,7 +268,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
     it('still counts past the bound when text beyond looks like a write it would not judge (over-approximating is fine)', async () => {
         commit(quiet(4, "export const sql = 'INSERT INTO audit_log VALUES (1)';\n"));
         write('src/build.ts', OPTIONAL);
-        expect((await hook('src/build.ts')).info).toEqual([BEYOND]);
+        expect((await hook('src/build.ts')).info).toEqual([BEYOND('2 imports')]);
     });
 
     it('says why at once when a failed read is remembered', async () => {

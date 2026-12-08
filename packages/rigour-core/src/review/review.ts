@@ -150,8 +150,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // The team's compiled checks run before the deep review, so it is told what they found and which lessons they covered.
     const compiled = compiledChecksOn(input.cwd, changedLines, input.config);
     const deep = input.deep ? { ...input.deep, focusLines: changedLinesByFile(changedLines), removedLines: removedByFile(diff), diff, settled: settledChecks(compiled.failures), covered: compiled.covered } : undefined;
+    // An independent or CI review: the checkout is the change's own, not trusted (GateContext.untrusted).
+    const untrusted = !!input.trustedRef || isCi(undefined);
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
-    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted: !!input.trustedRef || isCi(undefined) });
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
     const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
@@ -231,7 +233,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     }
     rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
     const gateErrors = crashedGates(report);
-    const provenCrashed = gateErrors.some(id => isProven({ id } as Failure));
+    // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
+    const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));
     return {
         status: deepError || provenCrashed ? 'ERROR' : quiet.speaking.length > 0 ? 'FAIL' : 'PASS',
         ...(testChanges ? { testChanges } : {}),
@@ -322,6 +325,12 @@ function controlFiles(diff: string): string[] {
         for (const file of [match[1], match[2]]) if (isControlFile(file)) files.add(file);
     }
     return [...files].sort();
+}
+
+/** The team set this gate's `block: true` (`write-contract` is `gates.write_contract`). */
+function blocks(config: Config, id: string): boolean {
+    const gate: unknown = (config.gates as Record<string, unknown>)[id.replace(/-/g, '_')];
+    return typeof gate === 'object' && gate !== null && (gate as { block?: unknown }).block === true;
 }
 
 function crashedGates(report: Report): string[] {

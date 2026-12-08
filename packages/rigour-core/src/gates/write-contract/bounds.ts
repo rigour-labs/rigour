@@ -27,7 +27,14 @@ export interface Bounds {
 export const EDIT_BOUNDS: Bounds = { hops: 2, files: 20, calleeDepth: 2, flowFiles: 12, flowHops: 2, flowSteps: 400, hint: '; run `rigour check`' };
 export const CHECK_BOUNDS: Bounds = { hops: 6, files: 200, calleeDepth: 6, flowFiles: 40, flowHops: 4, flowSteps: 400, hint: '' };
 
-/** `rows from this file may reach writes beyond 2 imports or 20 files; run \`rigour check\``. */
-export function beyond(bounds: Bounds): string {
-    return `rows from this file may reach writes beyond ${bounds.hops} imports or ${bounds.files} files${bounds.hint}`;
+/** A bound following a change reaches: importers, imports deep into what they call, files judged. */
+export type Reached = 'hops' | 'calleeDepth' | 'files';
+
+/**
+ * `rows from this file may reach writes beyond 2 imports; run \`rigour check\``: the bound that was reached; when
+ * following stopped and did not say why, both it can be.
+ */
+export function beyond(bounds: Bounds, reached?: Reached): string {
+    const past = reached === 'files' ? `${bounds.files} files` : reached ? `${bounds[reached]} imports` : `${bounds.hops} imports or ${bounds.files} files`;
+    return `rows from this file may reach writes beyond ${past}${bounds.hint}`;
 }

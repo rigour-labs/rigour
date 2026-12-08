@@ -252,7 +252,7 @@ describe('the bounds of following a changed builder are never silent', () => {
         builderChanged(chain(5));
         fs.writeFileSync(path.join(repo, 'rigour.yml'), 'version: 1\n');
         const hook = await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
-        expect(hook.info).toEqual(['write contract: 1 write not judged: rows from this file may reach writes beyond 2 imports or 20 files; run `rigour check`']);
+        expect(hook.info).toEqual(['write contract: 1 write not judged: rows from this file may reach writes beyond 2 imports; run `rigour check`']);
         const { review } = await reviewed();
         expect(review.advisory.map(f => [f.files, f.line, f.details])).toEqual([[['src/build.ts'], 7, expect.stringContaining('(the upsert at `src/store.ts:3`)')]]);
         expect(review.report?.unjudged).toBeUndefined();
@@ -261,8 +261,8 @@ describe('the bounds of following a changed builder are never silent', () => {
     it('says so when the write is more imports away than a review follows, naming the bound', async () => {
         builderChanged(chain(8));
         const { review, rows } = await reviewed();
-        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: 'rows from this file may reach writes beyond 6 imports or 200 files' })]);
-        expect(rows).toEqual([expect.objectContaining({ state: 'not verified', detail: expect.stringContaining('beyond 6 imports or 200 files') })]);
+        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: 'rows from this file may reach writes beyond 6 imports' })]);
+        expect(rows).toEqual([expect.objectContaining({ state: 'not verified', detail: expect.stringContaining('beyond 6 imports') })]);
     }, 30_000);
 
     it('says so when more files with writes are near than it judges, and ranks files with writes so decoys without them never take a slot', async () => {
@@ -270,7 +270,7 @@ describe('the bounds of following a changed builder are never silent', () => {
             `import { buildEvent } from './build';\nimport { client } from './client';\nexport const d${i} = buildEvent;\n${withWrite ? `export const w${i} = () => client.from('ledger_event').insert({ id: '${i}', account_id: 'a', amount: 1 });\n` : ''}`]));
         builderChanged(decoys(true));
         const { review, rows } = await reviewed();
-        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: expect.stringContaining('200 files') })]);
+        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: 'rows from this file may reach writes beyond 200 files' })]);
         expect(rows.map(row => row.state)).toContain('not verified');
         fs.rmSync(repo, { recursive: true, force: true });
         fs.mkdirSync(repo);

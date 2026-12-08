@@ -64,7 +64,7 @@ describe.skipIf(!process.env.RIGOUR_PERF)('the edit hook on 15,000 modules', () 
         git('add', '-A');
         await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
         const { result, ms } = await timed();
-        expect(result.info).toEqual([expect.stringContaining('beyond 2 imports or 20 files')]);
+        expect(result.info).toEqual([expect.stringContaining('beyond 2 imports; run')]);
         process.stdout.write(`hook, 15k modules, kept graph, write at the far end: ${Math.round(ms)} ms\n`);
     }, 120_000);
 });

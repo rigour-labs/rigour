@@ -49,7 +49,10 @@ export function gitImportGraph(cwd: string, budgetMs = FULL_READ_MS, mustHave: s
     return graph;
 }
 
-/** The time budget running out while git finds the repository or what changed: a bound reached, not a failed search. */
+/**
+ * The time budget running out while git finds the repository or what changed: a bound reached, not a failed search, so
+ * not said as one (the run names its time allowed, sources.ts).
+ */
 function withinBudget<T>(read: () => T): T {
     try {
         return read();

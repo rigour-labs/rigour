@@ -5,6 +5,7 @@
  */
 import fs from 'fs';
 import ts from 'typescript';
+import { MAX_READ_MB } from './confined.js';
 
 interface Entry {
     key: string;
@@ -25,7 +26,7 @@ let bytes = 0;
 /** An import, re-export, `require()` or `import()` specifier; a template literal counts when it has no substitution. */
 const IMPORT = /\b(?:from\s*|(?:import|require)\s*\(?\s*)['"`]([^'"`$\n]+)['"`]/g;
 
-/** The file's text, or undefined when it cannot be read. */
+/** The file's text, or undefined when it cannot be read or is past the size cap (confined.ts). */
 export function fileText(file: string): string | undefined {
     return entry(file)?.text;
 }
@@ -86,7 +87,7 @@ function weight(cached: Entry): number {
 function statOf(file: string): fs.Stats | undefined {
     try {
         const stat = fs.statSync(file);
-        return stat.isFile() ? stat : undefined;
+        return stat.isFile() && stat.size <= MAX_READ_MB * 1024 * 1024 ? stat : undefined;
     } catch {
         return undefined;
     }

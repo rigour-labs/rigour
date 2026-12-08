@@ -29,11 +29,11 @@ describe('replaying a large migration history', () => {
         const dir = path.join(repo, 'supabase/migrations');
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, '1_sites.sql'), 'create table acme_sites (id uuid primary key);');
-        const [first] = await loadDatabases(repo, [], []);
-        const [again] = await loadDatabases(repo, [], []);
+        const { databases: [first] } = await loadDatabases(repo, [], []);
+        const { databases: [again] } = await loadDatabases(repo, [], []);
         expect(again).toBe(first);
         fs.writeFileSync(path.join(dir, '1_sites.sql'), 'create table acme_sites (id uuid primary key, slug text not null);');
-        const [changed] = await loadDatabases(repo, [], []);
+        const { databases: [changed] } = await loadDatabases(repo, [], []);
         expect(changed).not.toBe(first);
         expect(changed.contracts.tables.get('acme_sites')!.columns.has('slug')).toBe(true);
     });

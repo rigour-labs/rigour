@@ -5,12 +5,13 @@
  * sites passing different arrays, give two alternatives, judged one at a time. Depth 0 is one row (each alternative
  * a variant of it), 1 an array of rows, 2 an array of arrays (chunks or groups), and `record` a groupBy result.
  *
- * The flow is bounded: steps, files and call-site hops. Past a bound it throws `LimitReached`, and the write it was
- * following is counted as not judged, never guessed.
+ * The flow is bounded: steps, files and call-site hops. Past a bound it throws `LimitReached` naming that bound, and the
+ * write it was following is counted as not judged, never guessed.
  */
 import ts from 'typescript';
 import type { Row } from './rows.js';
 import type { Sources } from './sources.js';
+import { unjudgedLabel } from './unjudged.js';
 
 export interface Shape {
     alternatives: Row[][];
@@ -44,6 +45,8 @@ export class LimitReached extends Error {
 }
 
 const MAX_ALTERNATIVES = 32;
+/** What a write past one of the flow's own bounds is said as, before the bound it reached. */
+const TOO_FAR = unjudgedLabel('limit');
 
 export function newFlow(sources: Sources, home: ts.SourceFile): Flow {
     return { state: { sources, lines: new Map(), origins: new Map(), steps: 0, files: new Set([home.fileName]) }, env: new Map(), hops: 0 };
@@ -52,10 +55,12 @@ export function newFlow(sources: Sources, home: ts.SourceFile): Flow {
 /** One step of the flow at this node: counted against the bounds, and its lines kept. */
 export function step(flow: Flow, node: ts.Node): void {
     const state = flow.state;
-    if (++state.steps > state.sources.bounds.flowSteps) throw new LimitReached();
+    const bounds = state.sources.bounds;
+    // The steps are the same in every run, so past them `rigour check` would stop too: no hint.
+    if (++state.steps > bounds.flowSteps) throw new LimitReached(`${TOO_FAR}: more than ${bounds.flowSteps} steps`);
     const source = node.getSourceFile();
     state.files.add(source.fileName);
-    if (state.files.size > state.sources.bounds.flowFiles) throw new LimitReached();
+    if (state.files.size > bounds.flowFiles) throw new LimitReached(`${TOO_FAR}: more than ${bounds.flowFiles} files${bounds.hint}`);
     const lines = state.lines.get(source.fileName) ?? new Set<number>();
     state.lines.set(source.fileName, lines);
     const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -76,7 +81,8 @@ export function optional(flow: Flow, keys: string[], node: ts.Node): void {
 
 /** One more call-site hop (a parameter followed to the arguments passed to it). */
 export function hop(flow: Flow): Flow {
-    if (flow.hops >= flow.state.sources.bounds.flowHops) throw new LimitReached();
+    const bounds = flow.state.sources.bounds;
+    if (flow.hops >= bounds.flowHops) throw new LimitReached(`${TOO_FAR}: more than ${bounds.flowHops} calls deep${bounds.hint}`);
     return { ...flow, hops: flow.hops + 1 };
 }
 

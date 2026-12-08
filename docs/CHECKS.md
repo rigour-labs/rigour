@@ -264,7 +264,11 @@ It does not judge a write when:
 
 - the rows' shape is unknown (something it does not follow, a computed key, a value changed later), or a bound was hit:
   past the reach above, callers through a re-export (an import exported again), `require()`, `import()` or
-  `import x = require()`, or importers not searched (no git, or git failing or out of time);
+  `import x = require()`, or importers not searched (no git, or git failing or out of time). The reason names the
+  bound reached: per write, `too far to follow: more than 2 calls deep`, `… more than 12 files` (40 in `rigour check`)
+  or `… more than 400 steps`; from a change, `… beyond 2 imports` or `… beyond 20 files`; in any run, `… past the 300 ms
+  allowed` (the hook's time; `rigour check` has no such limit) or `… more than 1000 files parsed in one run`. In the
+  hook it adds `run \`rigour check\``, which follows further (not past the steps or the files parsed, the same in both);
 - the table is not in one migrations folder or the client's schema; a name several schemas create with an untraced
   client; a schema set at runtime; or an untraced client in a file that never names supabase;
 - the replay does not model what touches the table (an unparsed statement, unknown ALTER, rename, inheritance,
@@ -274,11 +278,21 @@ It does not judge a write when:
 Each is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE: `rigour check` prints `write
 contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the hook and readiness (not verified) do so
 for changed lines. With no migrations it does not apply (`no migrations found`, or `migrations could not be read`), said
-by a review or the hook only when the change touched a write. In the hook an error in the check is one line.
+by a review or the hook only when the change touched a write. In the hook an error in the check is one line. A
+migration or source over 20 MB is not read whole. One the change did not touch (a seed the base already had) is left
+out and the rest read (`migration not read: … is over 20 MB (the others were)`); one the change touched leaves the
+check inapplicable (`migrations could not be read: …`), and a source is a write not judged. With `rigour review
+--independent` or in CI, the checkout is the change's: a migration or changed source that leads outside the repository
+(a link; one within the repository, as from a package to a shared folder, is read), is not a regular file or cannot be
+read, or one the change touched over 20 MB, is refused, and the check errors (`not read in an independent or CI review:
+…`) instead. Any check the team set to `block: true` that errors there makes the review ERROR, so a change cannot turn
+a block into a pass.
 
 A write the check abstains on (out of its reach, or a migration statement it does not model) never blocks, even with
 `block: true`, so a pull request can sometimes cause an abstain instead of a finding; the not-judged note always says
-so, with its reason.
+so, with its reason. The same holds for deleting a migration, or breaking its link (a link to nothing is not listed):
+the writes it defined are then not judged, or the check does not apply, never a block, even with `block: true` in an
+independent review; the deletion is in the diff, and the note always says so.
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:
