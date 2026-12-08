@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterAll, vi } from 'vitest';
+import { removeQuietly } from '../../scripts/test/vitest-temp-root.mjs';
 
 // Always a throwaway home, never the developer's or CI's own (a real RIGOUR_HOME would steer every test), and no
 // reviewer choice from the shell: the environment layer of the reviewer settings is set by a test that means it.
@@ -18,7 +19,7 @@ process.env.RIGOUR_AGENT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-ag
 process.env.RIGOUR_CLAUDE_CLI = path.join(process.env.RIGOUR_AGENT_HOME, 'no-claude-cli');
 // Both homes belong to this test file alone, and go when it ends, whatever its tests did to the environment.
 const homes = [process.env.RIGOUR_HOME, process.env.RIGOUR_AGENT_HOME] as string[];
-afterAll(() => { for (const home of homes) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterAll(() => { for (const home of homes) removeQuietly(home); });
 // git run by a test, or by the code under test, never starts its own garbage collection or maintenance: a git still
 // writing pack files after a test races the test's cleanup of its temporary repository (ENOTEMPTY on .git/objects/pack).
 process.env.GIT_CONFIG_COUNT = '2';
