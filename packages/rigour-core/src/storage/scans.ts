@@ -4,6 +4,7 @@
 import { randomUUID } from 'crypto';
 import type { RigourDB } from './db.js';
 import type { Report } from '../types/index.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 export interface ScanRecord {
     id: string;
@@ -22,12 +23,18 @@ export interface ScanRecord {
 /**
  * Insert a scan record from a Rigour report.
  */
+/**
+ * A scan of the repository at `cwd`, kept as `repo`; its id, or undefined when `cwd` is not this run's profile's
+ * repository and nothing is kept (assertOwnRepository).
+ */
 export async function insertScan(
     store: RigourDB,
+    cwd: string,
     repo: string,
     report: Report,
     meta?: { commitHash?: string; filesScanned?: number; deepTier?: string; deepModel?: string }
-): Promise<string> {
+): Promise<string | undefined> {
+    if (!assertOwnRepository(cwd)) return undefined;
     const id = randomUUID();
     await store.run(
         `INSERT INTO scans (id, repo, commit_hash, timestamp, ai_health_score, code_quality_score, overall_score, files_scanned, duration_ms, deep_tier, deep_model)

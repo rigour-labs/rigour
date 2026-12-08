@@ -21,6 +21,7 @@ import path from 'path';
 import type { Failure } from '../types/index.js';
 import { checkId, isMuted, readOutcomes, recordOutcome, reportedCheck } from './check-outcomes.js';
 import { readStateFile } from './trusted-state.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 const PROVEN_GATES = new Set(['compiled-lesson', 'semantic-bugs', 'hallucinated-imports', 'security-patterns', 'deep-analysis', 'diff-tests', 'unused-export', 'orphan-file', 'offset-paging', 'unbounded-window', 'duplicate-function', 'partial-fix', 'partial-wiring', 'migration-order',
     'duplicate-null-filter', 'nullable-filtered-column', 'optional-always-supplied', 'write-only-property', 'typed-checks-unavailable',
@@ -100,7 +101,7 @@ export function dismissedKeys(cwd: string, ref?: string): Set<string> {
 
 /** Record "not a bug" for a finding key; idempotent. */
 export function dismissFinding(cwd: string, key: string, reason: string, at = new Date().toISOString()): boolean {
-    if (!/^[0-9a-f]{16}$/.test(key)) return false;
+    if (!/^[0-9a-f]{16}$/.test(key) || !assertOwnRepository(cwd)) return false;
     const file = path.join(cwd, DISMISSED_FILE);
     let entries: Array<{ key: string; reason: string; at: string; check?: string }> = [];
     try {

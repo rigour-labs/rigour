@@ -9,6 +9,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { assertOwnRepository } from '../utils/profile.js';
 
 /** Where a problem was caught: while the agent wrote, when it asked to review, when it tried to finish, at the PR. */
 export type CatchStage = 'edit' | 'review' | 'stop' | 'pr';
@@ -36,6 +37,7 @@ const MAX_DIFF_LINES = 40;
 const MAX_LINE_CHARS = 200;
 
 export function appendStory(cwd: string, story: Omit<Story, 'id'>): void {
+    if (!assertOwnRepository(cwd)) return;
     const entry: Story = { id: crypto.createHash('sha256').update(`${story.at}\0${story.file}\0${story.rule}`).digest('hex').slice(0, 16), ...story };
     const file = path.join(cwd, STORIES_FILE);
     try {

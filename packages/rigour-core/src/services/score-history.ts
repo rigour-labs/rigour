@@ -11,6 +11,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { assertOwnRepository } from '../utils/profile.js';
 
 export interface ScoreEntry {
     timestamp: string;
@@ -56,6 +57,7 @@ export function recordScore(cwd: string, report: {
     };
     failures: { length: number } | any[];
 }): void {
+    if (!assertOwnRepository(cwd)) return;
     try {
         const rigourDir = path.join(cwd, '.rigour');
         if (!fs.existsSync(rigourDir)) {
