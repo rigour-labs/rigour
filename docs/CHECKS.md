@@ -289,7 +289,9 @@ a block into a pass.
 
 A write the check abstains on (out of its reach, or a migration statement it does not model) never blocks, even with
 `block: true`, so a pull request can sometimes cause an abstain instead of a finding; the not-judged note always says
-so, with its reason.
+so, with its reason. The same holds for deleting a migration, or breaking its link (a link to nothing is not listed):
+the writes it defined are then not judged, or the check does not apply, never a block, even with `block: true` in an
+independent review; the deletion is in the diff, and the note always says so.
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:
