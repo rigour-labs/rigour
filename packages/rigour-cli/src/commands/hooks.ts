@@ -32,7 +32,7 @@ import {
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
 import { rigourUserDir } from '@rigour-labs/core';
-import { checkRepositories, recordEditCatches } from './hooks-check-repos.js';
+import { checkRepositories, foreignShellWrites, recordEditCatches } from './hooks-check-repos.js';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { describePushGate, installGitPushHook } from './hooks-git.js';
 import { isRigourScript, mergeHooksInto, recordCreated } from './install-record.js';
@@ -934,8 +934,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
                 const repo = repositoryOf(typeof payload.cwd === 'string' ? payload.cwd : cwd);
                 const call = toolCallId(payload);
                 const foreign = repo ? hookProfileConflict(repo) : null; // what the call wrote is recorded in that profile's home
-                if (foreign) process.stderr.write(`[rigour] The files this shell call wrote were not checked. ${foreign}\n`);
-                shellWrites = repo && call && !foreign ? filesWrittenSince(repo, call) ?? [] : [];
+                shellWrites = repo && foreign ? foreignShellWrites(repo) : repo && call ? filesWrittenSince(repo, call) ?? [] : [];
             }
         } catch (parseErr: any) {
             // Not valid JSON — log for debugging (stderr only, stdout must stay clean)
@@ -963,7 +962,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
 
     const agentId = options.agent || process.env.RIGOUR_AGENT_ID;
     const runs = await checkRepositories(cwd, files, { timeout_ms: Number.isFinite(timeout) ? timeout : 5000, ...(agentId ? { agentId } : {}) });
-    for (const run of runs) if (run.foreign) process.stderr.write(`[rigour] ${run.files.join(', ')}: only checked for credentials. ${run.foreign}\n`);
+    for (const run of runs) if (run.foreign) process.stderr.write(`[rigour] ${run.files.join(', ')}: only checked for credentials and protected paths. ${run.foreign}\n`);
     const result = mergeHookResults(runs.map(r => r.result));
     // A team's first week: the findings are said, and the edit goes through (report-only.ts).
     const blocking = !!options.block && !(await Promise.all(runs.map(async run => reportOnly(run.root, await loadHookConfig(run.root).catch(() => undefined))))).some(Boolean);

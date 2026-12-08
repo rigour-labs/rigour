@@ -32,6 +32,12 @@ export interface CheckerOptions {
     block_on_failure?: boolean;
     /** Bound writer identity — required when agent scopes are registered */
     agentId?: string;
+    /**
+     * Only the checks that need nothing but the files (protected paths, and the security patterns: credentials and
+     * command injection), with the same verdict as a full run; nothing else read or kept. For a repository of another
+     * profile than the one applied, whose state is not this run's (the edit hook, hooks-check-repos.ts).
+     */
+    stateless?: boolean;
 }
 
 const JS_TS_PATTERN = /\.(ts|tsx|js|jsx|mts|mjs)$/;
@@ -186,8 +192,14 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 }
             }
 
-            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, databases);
             const before = committedContent(cwd, resolved.relPath);
+            if (options.stateless) {
+                const split = splitIntroduced(statelessChecks(resolved.content, resolved.relPath, config, true), before === undefined ? [] : statelessChecks(before, resolved.relPath, config, false), resolved.content, before ?? '', config);
+                failures.push(...split.blocks);
+                notes.push(...split.notes);
+                continue;
+            }
+            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, databases);
             const split = before === undefined
                 ? { blocks: fileFailures, notes: [] }
                 : splitIntroduced(fileFailures, await checkContent(before, resolved.relPath, cwd, config, databases), resolved.content, before, config);
@@ -352,6 +364,14 @@ function checkUnhandledFetch(
             line: i + 1,
         });
     }
+}
+
+/** The protected-path and security-pattern checks, as a full run makes them (`write`: of the edit, else of the file before it). */
+function statelessChecks(content: string, relPath: string, config: Config, write: boolean): FailureEntry[] {
+    const failures: FailureEntry[] = [];
+    if (write) checkProtectedPaths(relPath, config, failures);
+    checkSecurityPatterns(content.split('\n'), relPath, failures);
+    return failures;
 }
 
 /**
