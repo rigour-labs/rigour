@@ -68,7 +68,7 @@ beforeEach(() => {
         const { shareMemoryLesson, transitionLesson } = await import(${JSON.stringify(coreUrl)});
         await transitionLesson(await shareMemoryLesson(process.cwd(), 'order_ids', 'ACME-LOCAL-LESSON: order ids are tenant scoped'), 'validated', { visibility: 'personal' });
     `);
-});
+}, 60_000); // Two repositories, profiles and a store load: slower CI runners pass vitest's 10 s hook default.
 afterEach(() => m.remove());
 
 describe('two checkouts of one repository in two profiles', () => {
