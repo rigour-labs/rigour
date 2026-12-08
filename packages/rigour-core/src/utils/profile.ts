@@ -244,7 +244,7 @@ export function hookProfileConflict(cwd: string, profiles?: RigourProfile[]): st
     const belongs = match?.profile.name;
     const running = process.env.RIGOUR_PROFILE;
     if (belongs === running) return null;
-    return `Rigour skipped this: ${cwd} belongs to the Rigour profile "${belongs ?? '(none)'}", but this hook runs under "${running ?? '(none)'}". Run the agent from that repository so its own profile applies.`;
+    return `Rigour skipped this: ${cwd} belongs to the Rigour profile "${belongs ?? '(none)'}", but Rigour runs under "${running ?? '(none)'}" here. Run Rigour, or the agent, from that repository so its own profile applies.`;
 }
 
 const own = new Map<string, boolean>();
@@ -279,7 +279,7 @@ export function foreignPaths(base: string, paths: string[], reasonFor: (root: st
     const reasons = new Map<string, string | null>();
     const foreign: Array<{ path: string; reason: string }> = [];
     for (const requested of paths) {
-        const dir = existingFolder(path.resolve(base, requested));
+        const dir = existingFolder(realFile(path.resolve(base, requested))); // a link into another repository is that repository's
         if (!roots.has(dir)) roots.set(dir, repositoryTop(dir) ?? dir);
         const root = roots.get(dir)!;
         if (!reasons.has(root)) reasons.set(root, reasonFor(root));
@@ -287,6 +287,15 @@ export function foreignPaths(base: string, paths: string[], reasonFor: (root: st
         if (reason) foreign.push({ path: requested, reason });
     }
     return foreign;
+}
+
+/** The file a path names, through any symlink; the path itself when it does not exist (yet). */
+function realFile(target: string): string {
+    try {
+        return fs.realpathSync.native(target);
+    } catch {
+        return real(target);
+    }
 }
 
 /** The path if it is a folder, else its nearest existing folder. */
