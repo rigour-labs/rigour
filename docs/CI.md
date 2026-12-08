@@ -291,10 +291,13 @@ checkout.
 
 **No pull request code before the review.** An enforcing job must not run any of the pull request's
 code in a step before Rigour: code run earlier in the job can change what later steps run (through
-`GITHUB_ENV`, `GITHUB_PATH`, `NODE_PATH`, `npm_config_*`, or files in the runner's temp directory). If
-the review needs the dependencies installed, install them without their scripts
-(`npm ci --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts`), and never run a
-framework's sync (`svelte-kit sync`) or a build before it. A SvelteKit project, whose tsconfig extends
+`GITHUB_ENV`, `GITHUB_PATH`, `NODE_PATH`, `npm_config_*`, or files in the runner's temp directory). That
+includes installing its dependencies: `--ignore-scripts` is not enough, because the pull request controls
+the package manager's own settings (a committed `.npmrc` can name a `git` program, for example, which
+`npm ci --ignore-scripts` runs). So an enforcing job installs nothing from the checkout and never runs a
+framework's sync (`svelte-kit sync`) or a build before the review. If you want installed type
+declarations, install in a separate job with no secrets and pass `node_modules/` to the enforcing job as
+an artifact: under `--independent` Rigour only reads it and never runs code from it. A SvelteKit project, whose tsconfig extends
 the generated `.svelte-kit/tsconfig.json`, then reports `typed-checks-unavailable` and blocks. Two safe
 ways out: set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
 
@@ -407,7 +410,8 @@ change" step's log prints it, from the report's `gate_errors`, `typed_error`, `t
 
 - *Could not run: typed-checks-unavailable.* The project has a `tsconfig.json` Rigour could not load,
   usually because dependencies are not installed. Install them before the review step (in an enforcing
-  job, with `--ignore-scripts`). In CI or with `--independent`, Rigour builds the program with its own
+  job, never in that job: install in a separate job with no secrets and pass `node_modules/` as an
+  artifact, see "No pull request code before the review"). In CI or with `--independent`, Rigour builds the program with its own
   bundled TypeScript and never runs the checkout's code: a `tsconfig.json` that extends a generated one
   (`.svelte-kit/tsconfig.json`) cannot be loaded, so the check cannot run (`typed_not_run` says so) and
   blocks. Never run the sync before an enforcing review; instead set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
