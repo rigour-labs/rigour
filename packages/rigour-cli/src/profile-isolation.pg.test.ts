@@ -56,7 +56,7 @@ describe.skipIf(!URL)("two organizations' team databases on one machine, on a re
         plain = m.repo('work/plain');
         const profile = (org: string, team: string, actor: string) => ({
             name: org, match: [`github.com/${org}/*`], home: m.at('homes', org),
-            team: { organization: org, team, actor, repositories: [`github.com/${org}/*`], databaseUrlCommand: `echo '${urlOf(org)}'` },
+            team: { organization: org, team, actor, repositories: [`github.com/${org}/*`], databaseUrlCommand: `echo ${urlOf(org)}` }, // no quotes: cmd.exe (Windows) would print them
         });
         m.profiles([profile('acme', 'web', 'dev-a'), profile('globex', 'core', 'dev-g')]);
     });

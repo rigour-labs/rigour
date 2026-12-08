@@ -19,13 +19,13 @@ let globex: string;
 let plain: string;
 const homes = { acme: '', globex: '' };
 
-/** Every file under `dir` whose bytes hold `text`, relative to the machine's root. */
+/** Every file under `dir` whose bytes hold `text`, relative to the machine's root, `/`-separated on every OS. */
 function holding(dir: string, text: string): string[] {
     if (!fs.existsSync(dir)) return [];
     return (fs.readdirSync(dir, { recursive: true }) as string[])
         .map(f => path.join(dir, f))
         .filter(f => fs.statSync(f).isFile() && fs.readFileSync(f).includes(text))
-        .map(f => path.relative(m.root, f));
+        .map(f => path.relative(m.root, f).split(path.sep).join('/'));
 }
 
 /** What Studio's learning and governance pages, and the MCP dashboard, would show for `cwd`. */
