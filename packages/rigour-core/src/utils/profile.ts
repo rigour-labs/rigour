@@ -142,6 +142,16 @@ function takeBackAppliedProfile(): void {
 }
 
 /**
+ * Whether the profile this process applied gave it a home of its own; undefined when no profile applied. A profile
+ * without one shares the default home, whose team settings (team.json) are not the profile's (team-store.ts).
+ */
+export function appliedProfileHasHome(): boolean | undefined {
+    if (!process.env.RIGOUR_PROFILE) return undefined;
+    const recorded = process.env[APPLIED_ENV];
+    return recorded === undefined ? !!process.env.RIGOUR_HOME : recorded.split(',').includes('RIGOUR_HOME');
+}
+
+/**
  * The profile this process applied at start (RIGOUR_PROFILE), or undefined when none did. A profile named there but
  * gone from the list is still a profile, with nothing of its own: never read as "no profile".
  */
@@ -169,6 +179,13 @@ export function profileMismatch(cwd: string, profiles?: RigourProfile[]): string
     if (belongs === running) return null;
     return `This repository belongs to the Rigour profile "${belongs ?? '(none)'}", but this server started as "${running ?? '(none)'}". `
         + 'Refusing so one profile\'s memory and team never reach another: start Rigour from this repository (or with RIGOUR_CWD set to it).';
+}
+
+/** Why `rigour team configure` refuses under a profile without a home of its own: its team.json would be the default home's. */
+export function homelessProfileTeamNote(): string {
+    const name = process.env.RIGOUR_PROFILE;
+    return `This repository's Rigour profile "${name}" has no home of its own, so a team saved here would apply to every repository on the default home. `
+        + `Give the profile its own home (rigour profile add ${name} --home <dir>, with its other settings), or its team (--organization, --team, --actor, --database-url-command).`;
 }
 
 function isRemotePattern(entry: string): boolean {

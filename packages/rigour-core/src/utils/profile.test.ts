@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyProfile, hostPath, profileFor, profileMatch, profileMismatch, type RigourProfile } from './profile.js';
+import { applyProfile, appliedProfileHasHome, hostPath, profileFor, profileMatch, profileMismatch, type RigourProfile } from './profile.js';
 
 let root: string;
 const saved = { ...process.env };
@@ -71,9 +71,13 @@ describe('profiles', () => {
         delete process.env.RIGOUR_PROFILE;
         process.env.RIGOUR_REVIEW_LESSONS = path.join(root, 'mine.json'); // yours: no profile sets it
         applyProfile(acme, profiles);
+        expect(appliedProfileHasHome()).toBe(true);
         expect(applyProfile(mine, profiles)).toBeUndefined();
         for (const name of ['RIGOUR_PROFILE', 'RIGOUR_PROFILE_SET', 'RIGOUR_HOME', 'RIGOUR_ORGANIZATION_ID', 'RIGOUR_GITHUB_ACCOUNT']) expect(process.env[name], name).toBeUndefined();
         expect(process.env.RIGOUR_REVIEW_LESSONS).toBe(path.join(root, 'mine.json'));
+        expect(appliedProfileHasHome()).toBeUndefined();
+        applyProfile(repo('bare/x'), profiles);
+        expect(appliedProfileHasHome()).toBe(false);
     });
 
     it('refuses to act for a repository of another profile than the one the process started with', () => {
