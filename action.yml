@@ -25,16 +25,44 @@ inputs:
     required: false
     default: '2'
   enforce:
-    description: "true: fail this job when the review FAILs or ERRORs, so it can be a required check. The review then trusts nothing the PR wrote: every risky function is reviewed regardless of what agents recorded, dismissals and rigour.yml are read from the base branch, and the CLI is the named version, never the PR's own install. Default false: post the review and pass."
+    description: "true: fail this job when the review FAILs or ERRORs, so it can be a required check. The review then trusts nothing the PR wrote: every risky function is reviewed regardless of what agents recorded, dismissals and rigour.yml are read from the base branch, and the CLI is the named version, installed from registry.npmjs.org into the runner's temp directory (never from the checkout, its node_modules or its .npmrc) with its registry signatures verified. Default false: post the review and pass."
     required: false
     default: 'false'
   version:
-    description: "@rigour-labs/cli version to fetch with npx, used only when the repository does not install Rigour itself (a devDependency is preferred: it goes through the repo's own lockfile and dependency review)."
+    description: "@rigour-labs/cli version: an exact version such as 7.2.1 (recommended, and the same as the action's tag) or a dist-tag such as latest, resolved from the registry. Enforcing, it is always the CLI that runs. Otherwise it is fetched with npx only when the repository does not install Rigour itself (a devDependency is preferred: it goes through the repo's own lockfile and dependency review)."
     required: false
     default: latest
 runs:
   using: composite
   steps:
+    # Enforcing, the checkout is the change being judged: its node_modules, its .npmrc and anything an earlier step
+    # exported from it must not choose or load the CLI. It is installed from the public registry into the runner's temp
+    # directory, its signatures checked, and run from there. The loader variables are cleared on every Rigour step.
+    - name: Install Rigour outside the checkout
+      if: ${{ inputs.enforce == 'true' }}
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        VERSION: ${{ inputs.version }}
+        RIGOUR_PREFIX: ${{ runner.temp }}/rigour
+        NODE_OPTIONS: ''
+        LD_PRELOAD: ''
+        BASH_ENV: ''
+        ENV: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        DYLD_FRAMEWORK_PATH: ''
+        DYLD_FALLBACK_LIBRARY_PATH: ''
+      run: |
+        # A version or a dist-tag; never a path, URL or alias the registry would not resolve.
+        [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9.+-]*$ ]] || { echo "version must be a version or a dist-tag, got: $VERSION"; exit 1; }
+        # npm reads <prefix>/.npmrc whatever --userconfig says, and a scoped registry there beats --registry: an earlier
+        # step must not leave one (or anything else) in the prefix, and the scope's registry is named too.
+        npm_args=(--prefix "$RIGOUR_PREFIX" --userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org)
+        rm -rf "$RIGOUR_PREFIX"
+        mkdir -p "$RIGOUR_PREFIX"
+        npm install "${npm_args[@]}" --ignore-scripts --no-audit --no-fund "@rigour-labs/cli@$VERSION"
+        npm audit signatures "${npm_args[@]}"
     - name: Review the change
       shell: bash
       env:
@@ -45,6 +73,15 @@ runs:
         BASE_URL: ${{ inputs.base-url }}
         CLI: '@rigour-labs/cli@${{ inputs.version }}'
         ENFORCE: ${{ inputs.enforce }}
+        RIGOUR_BIN: ${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js
+        NODE_OPTIONS: ''
+        LD_PRELOAD: ''
+        BASH_ENV: ''
+        ENV: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        DYLD_FRAMEWORK_PATH: ''
+        DYLD_FALLBACK_LIBRARY_PATH: ''
       run: |
         args=(review --base "origin/${BASE_REF}" --json)
         [ "$ENFORCE" = "true" ] && args+=(--independent)
@@ -53,9 +90,13 @@ runs:
           [ -n "$MODEL" ] && args+=(--model-name "$MODEL")
           [ -n "$BASE_URL" ] && args+=(--api-base-url "$BASE_URL")
         fi
-        # Prefer the repository's own pinned install; fall back to npx only when Rigour is not a dependency.
-        # Enforcing, the PR's own lockfile must not choose the binary that judges it: always the named version.
-        if [ "$ENFORCE" != "true" ] && [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
+        # Enforcing: the CLI installed outside the checkout (the step above); npx would prefer the checkout's own
+        # node_modules and .npmrc. Otherwise the repository's own pinned install, else npx.
+        if [ "$ENFORCE" = "true" ]; then run=(node "$RIGOUR_BIN")
+        elif [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour)
+        else run=(npx --yes "$CLI"); fi
+        # The checkout could hold a link by this name: write a new file, never through it.
+        rm -f rigour-review.json
         # FAIL (exit 1) still produces a report to post; only a missing report is an error.
         "${run[@]}" "${args[@]}" > rigour-review.json || true
         test -s rigour-review.json
@@ -66,15 +107,35 @@ runs:
         CLI: '@rigour-labs/cli@${{ inputs.version }}'
         MAX_COMMENTS: ${{ inputs.max-comments }}
         ENFORCE: ${{ inputs.enforce }}
+        RIGOUR_BIN: ${{ runner.temp }}/rigour/node_modules/@rigour-labs/cli/dist/bin.js
+        NODE_OPTIONS: ''
+        LD_PRELOAD: ''
+        BASH_ENV: ''
+        ENV: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        DYLD_FRAMEWORK_PATH: ''
+        DYLD_FALLBACK_LIBRARY_PATH: ''
       run: |
-        if [ "$ENFORCE" != "true" ] && [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour); else run=(npx --yes "$CLI"); fi
+        if [ "$ENFORCE" = "true" ]; then run=(node "$RIGOUR_BIN")
+        elif [ -x node_modules/.bin/rigour ]; then run=(node_modules/.bin/rigour)
+        else run=(npx --yes "$CLI"); fi
         "${run[@]}" review-post --report rigour-review.json --max-comments "$MAX_COMMENTS"
     - name: Enforce the verdict
       if: ${{ inputs.enforce == 'true' }}
       shell: bash
+      env:
+        NODE_OPTIONS: ''
+        LD_PRELOAD: ''
+        BASH_ENV: ''
+        ENV: ''
+        DYLD_INSERT_LIBRARIES: ''
+        DYLD_LIBRARY_PATH: ''
+        DYLD_FRAMEWORK_PATH: ''
+        DYLD_FALLBACK_LIBRARY_PATH: ''
       run: |
         # After posting, so the PR shows why: FAIL (findings on changed lines) and ERROR (a check
         # that could not run) both block; only PASS lets a protected branch merge.
-        status=$(node -e "process.stdout.write(String(require('./rigour-review.json').status || 'ERROR'))")
+        status=$(node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('rigour-review.json', 'utf8')).status || 'ERROR'))")
         echo "Rigour review: $status"
         [ "$status" = "PASS" ]
