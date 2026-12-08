@@ -127,14 +127,17 @@ describe('a RIGOUR_HOME you set yourself', () => {
 });
 
 describe('a profile without a home of its own', () => {
-    it('shares the default home, so isolating its memory and lessons needs --home; its team is still its own', () => {
+    it('shares the default home, so isolating its memory and lessons needs --home; it has no team mode, and says why', () => {
+        // A profile written before teams needed a home (profile add refuses one now).
         m.profiles([
             { name: 'acme', match: ['github.com/acme/*'], team: { organization: 'acme', team: 'web', actor: 'dev-a', databaseUrlCommand: urlCommand('acme') } },
             { name: 'globex', match: ['github.com/globex/*'] },
         ]);
         for (const repo of [acme, globex, plain]) expect(m.rigour(repo, ['profile', 'which'])).toContain(`home: ${path.join(m.home, '.rigour')}`);
-        expect(team(acme)?.org).toBe('acme');
+        expect(team(acme)).toBeNull();
         expect(team(globex)).toBeNull();
+        expect(m.rigour(acme, ['team', 'sync'])).toContain('has no home of its own, so it has no team mode');
+        expect(fetched('acme')).toEqual([]); // its credentials were never fetched
     });
 
     it("never takes the team the default home has configured", () => {
