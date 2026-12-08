@@ -71,5 +71,5 @@ describe('the verdict fingerprint with the judge switches unset', () => {
         expect(withRunCode.inputsKey).not.toBe(withoutRunCode.inputsKey);
         expect(withRunCode.inputsKey).not.toBe(PINNED.single.inputsKey);
         expect(withRunCode.inputsKey).not.toBe(withInstructions.inputsKey);
-    });
+    }, 20_000); // three reviews on two real repositories: about 4s alone, longer while every package's suite runs at once
 });

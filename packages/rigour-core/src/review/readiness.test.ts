@@ -257,3 +257,16 @@ describe('readiness rendering', () => {
         expect(md).not.toContain('--json');
     });
 });
+
+describe('the verification-integrity row', () => {
+    const integrity = (status: string, incomplete: string[]) => rows(run({ review: review({ testChanges: { changes: [], incomplete, files: [] } as never }, { 'verification-integrity': status }) }), 'checks');
+
+    it('says the test comparison was incomplete, noted when the check noted and not verified otherwise', () => {
+        expect(integrity('NOTE', ['src/a.test.ts (unsupported declaration or syntax)'])).toEqual([{ category: 'checks', item: 'verification-integrity', state: 'noted', detail: 'incomplete test comparison' }]);
+        expect(integrity('PASS', ['src/a.test.ts (unsupported declaration or syntax)'])).toEqual([{ category: 'checks', item: 'verification-integrity', state: 'not verified', detail: 'incomplete test comparison' }]);
+    });
+
+    it('is verified when the comparison was complete', () => {
+        expect(integrity('PASS', [])).toEqual([{ category: 'checks', item: 'verification-integrity', state: 'verified' }]);
+    });
+});

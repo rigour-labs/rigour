@@ -38,6 +38,7 @@ import { fileSizeFailures } from './file-size.js';
 import { isCi } from './reviewer/run-code.js';
 import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
+import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
 import { compareTestDefinitions, testChangeTitle, type TestComparison } from './verification-integrity.js';
 
@@ -152,6 +153,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
     const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted: !!input.trustedRef || isCi(undefined) });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
+    // What a check could not judge counts against the change only where the change touched it.
+    const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
+    report.unjudged = inChange.unjudged;
+    report.inapplicable = inChange.inapplicable;
     const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
     // The change's own test runner never runs in CI or an independent review, as run_code does not (reviewer/run-code.ts).
     const diffTestsRefused = input.diffTests && deep ? diffTestsRefusal({ ci: isCi(undefined), independent: !!input.trustedRef }) : undefined;

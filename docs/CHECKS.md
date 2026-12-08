@@ -229,8 +229,7 @@ generated and identity columns, CHECK constraints that limit a column to a list 
 constraints and indexes an ON CONFLICT target can use. ALTER TABLE and ALTER TYPE are applied in order.
 
 It then reads the writes in the files a change touches: supabase-js `.from('t').insert(rows)` and
-`.upsert(rows, { onConflict, defaultToNull })`, where the rows are an object literal, an array of them, a `.map(…)` that
-returns them, or a `const` holding one of these; and raw SQL `INSERT INTO t (cols) VALUES …` / `ON CONFLICT (cols)` in a
+`.upsert(rows, { onConflict, defaultToNull })`, and raw SQL `INSERT INTO t (cols) VALUES …` / `ON CONFLICT (cols)` in a
 string. It reports, with the file, line, table and column:
 
 - **A required column no row sets**: NOT NULL, no default, not generated or identity. The database rejects the insert.
@@ -241,17 +240,41 @@ string. It reports, with the file, line, table and column:
 - **A literal outside a CHECK list or enum** (`status: 'archived'` where the CHECK allows `'active', 'paused'`).
 - **An ON CONFLICT target no unique constraint or unique index covers**, which Postgres rejects. A partial unique index
   (one with a WHERE) or a DEFERRABLE unique constraint does not count: Postgres can use neither as the arbiter for a
-  target without the index's predicate (supabase-js cannot write one), and the finding says which it was.
+  target without the index's predicate (supabase-js cannot write one), and the finding says which it was. A nullable
+  conflict column filled with NULL is silent by design: Postgres inserts duplicate rows rather than rejecting them.
 
-It stays silent unless it can read both sides in full:
+**What it follows.** Rows are read through the code that builds them, in the same file, a relative import or a
+tsconfig `paths` alias: object literals, where a key added only sometimes (`...(cond ? { k } : {})`, `...(cond && { k })`,
+`if (cond) row.k = …` with no `else` that sets it too) makes bulk keys uneven and a single row's required column
+possibly missing; builders, as every object they return; `.map`, `.flatMap`, `.slice`, `.concat`, `.flat()`, array
+spreads, `Array.from(…, fn)`, loops that push, and `.filter` (one that tests a key only some rows set is not followed);
+lodash `chunk`/`groupBy` with `Object.values` and local helpers that slice; and a parameter, back to every call in the
+files (not tests) that import its module (two calls deep, four in `rigour check`; each judged on its own; a guard like `if (!x.a) throw` settles
+`x.a ?`). A change to what can carry rows (an export the writes' files name, with the helpers it uses, or a call into an
+import; not a type; a default export by any name) is followed to the writes it feeds (importers and what each calls
+into, through helpers and barrels: two imports deep and 20 files in the edit hook, six and 200 in `rigour check` and a
+review), reported on the changed line naming every write; what lies past a bound (unless nothing it reaches can write), or a write reached but not judged, is a write not
+judged on the change. `.vue`, `.svelte` and `.astro` files are not read. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
+the commit (files changed since are read again; not files marked assume-unchanged or skip-worktree, nor submodules). A
+read that fails is retried after a minute (doubling on repeats, to ten; ten when git fails), and the line says how to
+judge now; with nothing reached, it only says importers were not searched. The client is traced to `createClient(url,
+key, { db: { schema } })` or `.schema('s')`; untraced, a name in one schema only is that table.
 
-- the rows' shape is unknown: a spread, a computed key, rows passed in from elsewhere, or a `const` something else uses;
-- the table is not created by the migrations, or by more than one migrations folder;
-- the table is touched by anything the replay does not model: a statement it cannot parse that names the table, an
-  ALTER TABLE action it does not know, a rename, inheritance or partitioning, a BEFORE or INSTEAD OF INSERT trigger or a
-  rule (either can fill in the row), or DDL inside a function or DO body;
-- the column is of a domain type, whose own NOT NULL and DEFAULT it does not read;
-- a key the write sets is not one of the table's columns, so the migrations here are not the schema the code runs against.
+It does not judge a write when:
+
+- the rows' shape is unknown (something it does not follow, a computed key, a value changed later), or a bound was hit:
+  past the reach above, callers through a re-export (an import exported again), `require()`, `import()` or
+  `import x = require()`, or importers not searched (no git, or git failing or out of time);
+- the table is not in one migrations folder or the client's schema; a name several schemas create with an untraced
+  client; a schema set at runtime; or an untraced client in a file that never names supabase;
+- the replay does not model what touches the table (an unparsed statement, unknown ALTER, rename, inheritance,
+  partitioning, BEFORE/INSTEAD OF INSERT trigger or rule, DDL in a function), a column is of a domain type, or a key
+  the write sets is not a column (the migrations are not the code's schema).
+
+Each is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE: `rigour check` prints `write
+contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the hook and readiness (not verified) do so
+for changed lines. With no migrations it does not apply (`no migrations found`, or `migrations could not be read`), said
+by a review or the hook only when the change touched a write. In the hook an error in the check is one line.
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:

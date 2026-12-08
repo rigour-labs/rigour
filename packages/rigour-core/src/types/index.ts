@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UNJUDGED_REASONS } from '../gates/write-contract/unjudged.js';
 
 /** A model name handed to an agent CLI as an argument: one that starts with "-" would be read as a flag. */
 const ModelName = z.string().regex(/^[\w.:/@][\w.:/@-]*$/, 'a model name (letters, digits and . : / @ -), not starting with -');
@@ -641,6 +642,10 @@ export const ReportSchema = z.object({
     summary: z.record(StatusSchema),
     /** Why a check reported SKIP: it could not check (for example, no main branch to compare with). */
     skips: z.record(z.string()).optional(),
+    /** By check, what it saw and could not judge (the write contract's writes), and why: information, never a finding. */
+    unjudged: z.record(z.array(z.object({ file: z.string(), line: z.number(), lines: z.array(z.number()), reason: z.enum(UNJUDGED_REASONS), note: z.string().optional() }))).optional(),
+    /** By check, why it did not apply to this run (the write contract with no migrations): neither verified nor a finding. */
+    inapplicable: z.record(z.string()).optional(),
     failures: z.array(FailureSchema),
     stats: z.object({
         duration_ms: z.number(),

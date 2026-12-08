@@ -46,13 +46,12 @@ DELETE FROM rigour.meta WHERE key = 'candidate_review_version';
 `;
 
 describe.skipIf(!URL || !fs.existsSync(dist))('an sme deciding on teammates\' candidates, on a real PostgreSQL', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sme-candidates-'));
+    // Named here, made in beforeAll: a skipped suite's afterAll never runs, so collecting it must leave nothing behind.
+    const root = path.join(os.tmpdir(), `sme-candidates-${process.pid}`);
     const teamUrl = () => { const url = new globalThis.URL(URL!); url.pathname = `/${DATABASE}`; return url.toString(); };
     const pg = async (connectionString: string) => new (await import('pg')).Pool({ connectionString });
     const person = (name: string, actor: string, role: 'member' | 'sme') => {
         const repo = path.join(root, `${name}-repo`);
-        fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
-        fs.writeFileSync(path.join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://forge.example.com/example-org/widgets.git\n');
         const login = `rigour_sme_${name}_${process.pid}`;
         const url = () => { const u = new globalThis.URL(teamUrl()); u.username = login; u.password = PASSWORD; return u.toString(); };
         return { repo, home: path.join(root, `${name}-home`), actor, role, login, url };
@@ -101,6 +100,10 @@ console.log(JSON.stringify(await (${body})()));`;
     };
 
     beforeAll(async () => {
+        for (const who of [author, sme, member]) {
+            fs.mkdirSync(path.join(who.repo, '.git'), { recursive: true });
+            fs.writeFileSync(path.join(who.repo, '.git', 'config'), '[remote "origin"]\n\turl = https://forge.example.com/example-org/widgets.git\n');
+        }
         const server = await pg(URL!);
         await server.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
         await server.query(`CREATE DATABASE ${DATABASE}`);
@@ -122,11 +125,11 @@ console.log(JSON.stringify(await (${body})()));`;
     });
 
     afterAll(async () => {
+        fs.rmSync(root, { recursive: true, force: true });
         const server = await pg(URL!);
         await server.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
         for (const who of [author, sme, member]) await server.query(`DROP ROLE IF EXISTS ${who.login}`);
         await server.end();
-        fs.rmSync(root, { recursive: true, force: true });
     });
 
     it("shows every member's candidates to an sme, a member only their own, and nobody else a personal lesson", async () => {

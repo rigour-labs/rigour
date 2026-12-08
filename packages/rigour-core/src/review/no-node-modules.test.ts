@@ -208,3 +208,15 @@ describe('what counts as installed when the pull request could steer it', () => 
         expect(blocked(await independent(), 'Zz-Invented-Pkg')).toBeDefined();
     }, 60_000);
 });
+
+describe('files the repository ignores, in an independent review', () => {
+    it('still resolve as imports: an ignored file exists, whatever the base reads', async () => {
+        const ignoring = ConfigSchema.parse({ version: 1, ignore: ['src/gen/**'], gates: { unused_exports: { enabled: false }, orphan_files: { enabled: false } } });
+        write('src/gen/client.ts', 'export const client = 1;\n');
+        write('src/use.ts', "import { client } from './gen/client';\nexport const use = client;\n");
+        git('add', '-A');
+        git('commit', '-qm', 'change');
+        const result = await reviewChange({ cwd: repo, config: ignoring, source: { mode: 'base', base: 'main' }, typed: true, trustedRef: 'main' });
+        expect([...result.findings, ...result.advisory].filter(f => f.id === 'hallucinated-imports')).toEqual([]);
+    }, 60_000);
+});

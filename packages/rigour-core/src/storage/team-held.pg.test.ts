@@ -12,8 +12,9 @@ const URL = process.env.RIGOUR_TEST_DATABASE_URL;
 const DATABASE = `rigour_held_${process.pid}`;
 
 describe.skipIf(!URL)('team memories from a repository the team does not list yet, on a real PostgreSQL', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'team-held-home-'));
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'team-held-repo-'));
+    // Made in beforeAll: a skipped suite's afterAll never runs, so collecting it must leave nothing behind.
+    let home = '';
+    let repo = '';
     const saved = { ...process.env };
     const teamUrl = () => { const url = new globalThis.URL(URL!); url.pathname = `/${DATABASE}`; return url.toString(); };
     const pg = async (connectionString: string) => new (await import('pg')).Pool({ connectionString });
@@ -23,6 +24,8 @@ describe.skipIf(!URL)('team memories from a repository the team does not list ye
     };
 
     beforeAll(async () => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), 'team-held-home-'));
+        repo = fs.mkdtempSync(path.join(os.tmpdir(), 'team-held-repo-'));
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
         await admin.query(`CREATE DATABASE ${DATABASE}`);
@@ -41,11 +44,11 @@ describe.skipIf(!URL)('team memories from a repository the team does not list ye
     });
 
     afterAll(async () => {
+        for (const dir of [home, repo]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
         process.env = { ...saved };
         const admin = await pg(URL!);
         await admin.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
         await admin.end();
-        for (const dir of [home, repo]) fs.rmSync(dir, { recursive: true, force: true });
     });
 
     it('holds them, says so, and sends them with the first sync after the repository is added', async () => {

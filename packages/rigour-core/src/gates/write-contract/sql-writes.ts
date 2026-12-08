@@ -3,7 +3,8 @@
  * `INSERT INTO t (a, b) SELECT …`, with an optional `ON CONFLICT (cols)`.
  * Only a statement with a column list is read (without one, columns are
  * positional). A template substitution in the table or column list makes
- * the statement unknown; one in a value is just a value this cannot see.
+ * the statement unknown (seen, not judged); one in a value is just a value
+ * this cannot see.
  */
 import ts from 'typescript';
 import { NAME, identifier, parenthesized, relationName, splitStatements, splitTopLevel } from '../unindexed-reads/sql.js';
@@ -17,8 +18,8 @@ export function sqlWrites(source: ts.SourceFile, node: ts.Node): Write[] {
     const text = sqlText(node);
     if (text === undefined || !/^\s*insert\s+into\s/i.test(text)) return [];
     const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-    return splitStatements(text).map(statement => parseInsert(statement)).filter(write => write !== undefined)
-        .map(write => ({ ...write, line, lines: spanLines(node, source) }));
+    return splitStatements(text).filter(statement => /^insert\s+into\s/i.test(statement))
+        .map(statement => ({ ...(parseInsert(statement) ?? unread(statement)), line, lines: spanLines(node, source) }));
 }
 
 /** A string's text, a template's with each substitution as a placeholder; undefined for any other node. */
@@ -40,7 +41,13 @@ function parseInsert(statement: string): ParsedInsert | undefined {
     const rows = rowsAfter(rest, columns as string[]);
     if (!rows) return undefined;
     const conflict = conflictTarget(rest);
-    return { table: relationName(head[1]), verb: /\bon conflict\b/i.test(blank(rest)) ? 'upsert' : 'insert', rows, bulk: false, defaultToNull: undefined, ...conflict };
+    return { table: relationName(head[1]), match: 'exact', verb: /\bon conflict\b/i.test(blank(rest)) ? 'upsert' : 'insert', batches: [rows], bulk: false, defaultToNull: undefined, ...conflict };
+}
+
+/** An insert this cannot read: seen, and counted as not judged. */
+function unread(statement: string): ParsedInsert {
+    const head = new RegExp(String.raw`^insert into (${NAME})`, 'i').exec(statement);
+    return { table: head ? relationName(head[1]) : '', match: 'exact', verb: 'insert', bulk: false, defaultToNull: undefined, unreadable: 'shape' };
 }
 
 /** `VALUES (…), (…)` read row by row; `SELECT …` as one row of unknown values. */

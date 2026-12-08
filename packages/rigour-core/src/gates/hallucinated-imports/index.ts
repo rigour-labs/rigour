@@ -81,7 +81,7 @@ export class HallucinatedImportsGate extends Gate {
         // Imports can target component files that are not scanned themselves.
         const resolutionPatterns = ['**/*.{ts,js,tsx,jsx,mjs,cjs,py,go,rb,cs,rs,java,kt,svelte,vue,astro}'];
         const scanPatterns = context.patterns || defaultPatterns;
-        const ignore = [...(context.ignore || []), '**/node_modules/**', '**/dist/**', '**/build/**',
+        const builtInIgnore = ['**/node_modules/**', '**/dist/**', '**/build/**',
             '**/examples/**', '**/studio-dist/**', '**/.next/**', '**/coverage/**',
             '**/*.test.*', '**/*.spec.*', '**/__tests__/**',
             '**/.venv/**', '**/venv/**', '**/vendor/**', '**/bin/Debug/**', '**/bin/Release/**', '**/obj/**',
@@ -89,7 +89,7 @@ export class HallucinatedImportsGate extends Gate {
         const files = await FileScanner.findFiles({
             cwd: context.cwd,
             patterns: scanPatterns,
-            ignore,
+            ignore: [...(context.ignore || []), ...builtInIgnore],
         });
         const analyzableFiles = files.filter(file => !this.shouldSkipFile(file));
 
@@ -97,7 +97,8 @@ export class HallucinatedImportsGate extends Gate {
 
         // Resolve against the whole project, not the scanned set: a scoped
         // review scans changed files only, and imports may target components.
-        const resolutionFiles = await FileScanner.findFiles({ cwd: context.cwd, patterns: resolutionPatterns, ignore });
+        // The repository's own ignore list is left out here: it means "don't scan", and an ignored file still exists.
+        const resolutionFiles = await FileScanner.findFiles({ cwd: context.cwd, patterns: resolutionPatterns, ignore: builtInIgnore });
         const projectFiles = new Set(resolutionFiles.map(f => f.replace(/\\/g, '/')));
         const allProjectFiles = projectFiles;
         const packageJson = await loadPackageJson(context.cwd);

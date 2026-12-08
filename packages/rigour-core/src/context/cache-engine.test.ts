@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterAll, beforeEach, vi } from 'vitest';
 import path from 'path';
 import os from 'os';
 import fs from 'fs-extra';
@@ -28,6 +28,10 @@ describe('Context cache engine', () => {
 
     beforeEach(async () => {
         await fs.ensureDir(testCwd);
+    });
+
+    afterAll(async () => {
+        await fs.remove(testCwd);
     });
 
     it('should calculate consistent SHA-256 hashes', () => {
