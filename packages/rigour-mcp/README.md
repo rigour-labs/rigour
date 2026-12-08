@@ -2,6 +2,22 @@
 
 [![npm version](https://img.shields.io/npm/v/@rigour-labs/mcp?color=4f46e5)](https://www.npmjs.com/package/@rigour-labs/mcp)
 
+**Rigour briefs your coding agent before it edits, using your team's own review history.**
+
+- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, each with its source. [Briefing](https://github.com/rigour-labs/rigour/blob/main/docs/BRIEF.md)
+- **After the merge:** a later fix on the same lines, or a revert, is brought to a person as evidence. The person decides what becomes a lesson; nothing is promoted on its own. [Outcomes](https://github.com/rigour-labs/rigour/blob/main/docs/OUTCOMES.md)
+- **In your own database:** team lessons are shared through a PostgreSQL database you run. It holds lessons and decisions, not your code. [Team database](https://github.com/rigour-labs/rigour/blob/main/docs/TEAM_DATABASE.md)
+
+```bash
+npx @rigour-labs/cli review --base origin/main
+```
+
+**New in 7.3:** review every pull request in GitHub Actions on your own runners. `rigour setup --github --open-pr` writes the workflows and opens a pull request with them. [Pull requests and CI](https://github.com/rigour-labs/rigour/blob/main/docs/CI.md)
+
+Works with Claude Code, Cursor and Codex. MIT licensed.
+
+## This package
+
 Rigour's MCP server. It gives a coding agent tools to review its own change before it says it is done, to
 check for an existing helper before writing a new one, and to recall what the repository and the team have
 learned. It runs on your machine over stdio and works with Claude Code, Cursor and other MCP clients.

@@ -3,9 +3,26 @@
 [![npm version](https://img.shields.io/npm/v/@rigour-labs/cli?color=4f46e5&label=cli)](https://www.npmjs.com/package/@rigour-labs/cli)
 [![License: MIT](https://img.shields.io/badge/license-MIT-facc15.svg)](https://opensource.org/licenses/MIT)
 
-**Code review that happens while your coding agent writes.** Rigour checks the work after every edit, before
-the agent says it is done and before every push, and blocks only on what it can show is wrong in the change
-itself. Works with Claude Code, Cursor, Codex, Cline and Windsurf. Free, open source, and runs on your machine.
+**Rigour briefs your coding agent before it edits, using your team's own review history.**
+
+- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, each with its source. [Briefing](https://github.com/rigour-labs/rigour/blob/main/docs/BRIEF.md)
+- **After the merge:** a later fix on the same lines, or a revert, is brought to a person as evidence. The person decides what becomes a lesson; nothing is promoted on its own. [Outcomes](https://github.com/rigour-labs/rigour/blob/main/docs/OUTCOMES.md)
+- **In your own database:** team lessons are shared through a PostgreSQL database you run. It holds lessons and decisions, not your code. [Team database](https://github.com/rigour-labs/rigour/blob/main/docs/TEAM_DATABASE.md)
+
+```bash
+npx @rigour-labs/cli review --base origin/main
+```
+
+**New in 7.3:** review every pull request in GitHub Actions on your own runners. `rigour setup --github --open-pr` writes the workflows and opens a pull request with them. [Pull requests and CI](https://github.com/rigour-labs/rigour/blob/main/docs/CI.md)
+
+Works with Claude Code, Cursor and Codex. MIT licensed.
+
+## What it does while your agent works
+
+Rigour also checks the work after every edit, before the agent says it is done and before every push, and blocks
+only on what it can show is wrong in the change itself. Hooks are written for Claude Code, Cursor, Cline and Windsurf
+([which moments each gets](https://github.com/rigour-labs/rigour/blob/main/docs/AGENTS.md)); git's own pre-push hook
+covers Codex and every other tool. The checks run on your machine without a model key.
 
 ## Try it, changing nothing
 

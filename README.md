@@ -1,10 +1,28 @@
 # Rigour
 
-**Rigour helps engineering teams catch mistakes before code review and put past review decisions to work on the next change.**
+**Rigour briefs your coding agent before it edits, using your team's own review history.**
+
+<img src="docs/assets/demo.svg" alt="A terminal recording: rigour learn-reviews reads a reviewer's comment on pull request 12 as a candidate, a person promotes it to a lesson, rigour brief shows it for src/jobs/retry.js with its source, the agent edits the file, and rigour review --base origin/main reports nothing to fix." width="100%">
+
+- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, each with its source (`AGENTS.md`, `learned in PR #12`). [Briefing](docs/BRIEF.md)
+- **After the merge:** a later fix on the same lines, or a revert, is brought to a person as evidence. The person decides what becomes a lesson; nothing is promoted on its own. [Outcomes](docs/OUTCOMES.md)
+- **In your own database:** team lessons are shared through a PostgreSQL database you run. It holds lessons and decisions, not your code. [Team database](docs/TEAM_DATABASE.md)
+
+```bash
+npx @rigour-labs/cli review --base origin/main
+```
+
+**New in 7.3:** review every pull request in GitHub Actions on your own runners. `rigour setup --github --open-pr` writes the workflows and opens a pull request with them. [Pull requests and CI](docs/CI.md)
+
+Works with Claude Code, Cursor and Codex: Claude Code is briefed automatically before each file's first edit; Cursor, Codex and other MCP clients get the same briefing from the `rigour_brief` tool. MIT licensed.
+
+<sub>The recording is the real CLI on a made-up repository. Its one review comment is served by a local stand-in for GitHub's API; every command and every line of output is Rigour's own.</sub>
+
+## The story behind it
 
 Say a reviewer catches a retry job that can pick up yesterday’s work again. The fix lands. A month later, someone asks a different coding agent to edit the same job. The reason for that fix is still buried in the old pull request.
 
-With Rigour, a maintainer can save the decision: “Only retry jobs between the start and end of this run.” The next agent working on that file can see the rule, why it exists, and the review it came from. Before anyone pushes, Rigour can also run the repository’s checks on the change. [Follow the retry example from review to the next edit](docs/TEAM_WALKTHROUGH.md).
+With Rigour, the reviewer's comment becomes a candidate lesson, and a maintainer decides to keep it: “Only retry jobs between the start and end of this run.” The next agent to edit that file is told the lesson and the review it came from before it writes. Before anyone pushes, Rigour can also run the repository’s checks on the change. [Follow the retry example from review to the next edit](docs/TEAM_WALKTHROUGH.md).
 
 ## Try it on a branch you’re reviewing
 
