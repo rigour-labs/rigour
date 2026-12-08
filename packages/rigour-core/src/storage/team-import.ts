@@ -4,6 +4,7 @@ import { decryptLocalPayload, encryptLocalPayload } from './local-encryption.js'
 import { lessonRowToRecord } from './lesson-record.js';
 import { getRepositoryId, type LessonRecord } from './lessons.js';
 import { loadTeamConfiguration, type TeamConfiguration } from './team-store.js';
+import { assertOwnRepository } from '../utils/profile.js';
 
 export interface LocalLessonImportResult {
     dryRun: boolean;
@@ -117,6 +118,9 @@ export async function queueLocalLessonsForTeam(
     if (repositoryPaths.length === 0) throw new Error('At least one repository path is required.');
     const config = await loadTeamConfiguration();
     if (!config) throw new Error('Configure PostgreSQL team mode before importing local lessons.');
+    // Only this run's profile's repositories: another profile's lessons are never queued for this team.
+    const foreign = repositoryPaths.filter(repository => !assertOwnRepository(repository));
+    if (foreign.length) throw new Error(`Not this run's profile's repositories, so their lessons are not queued for its team: ${foreign.join(', ')}. Run rigour team import-local from each of them (rigour profile which there says which profile applies).`);
     const repositoryIds = [...new Set(await Promise.all(repositoryPaths.map(getRepositoryId)))];
     const db = await openDatabase(options.databasePath);
     if (!db) throw new Error('SQLite local cache is unavailable.');
