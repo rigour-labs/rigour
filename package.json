@@ -1,7 +1,16 @@
 {
   "name": "rigour-labs-monorepo",
   "license": "MIT",
-  "homepage": "https://rigour.run",
+  "description": "Rigour briefs your coding agent before it edits, using your team's own review history.",
+  "keywords": [
+    "claude-code",
+    "coding-agent",
+    "agent-memory",
+    "code-review",
+    "github-action",
+    "mcp"
+  ],
+  "homepage": "https://github.com/rigour-labs/rigour#readme",
   "private": true,
   "repository": {
     "type": "git",
