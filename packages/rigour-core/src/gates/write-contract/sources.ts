@@ -8,6 +8,7 @@ import path from 'path';
 import ts from 'typescript';
 import { fileSource, fileSpecifiers, fileText } from './file-cache.js';
 import { gitImportGraph } from './git-imports.js';
+import { CHECK_BOUNDS, EDIT_BOUNDS, type Bounds } from './bounds.js';
 import { ImportIndex, textHoldsWrite } from './import-index.js';
 import { Resolver } from './resolver.js';
 import { LimitReached } from './shape.js';
@@ -28,6 +29,8 @@ export interface SourcesScope {
     grep?: boolean;
     /** How long (ms) following may take, reading the git graph included; past it, a limit is reached. */
     budgetMs?: number;
+    /** How far to follow; by default the edit hook's (with `grep`) or `rigour check`'s. */
+    bounds?: Bounds;
 }
 
 export class Sources {
@@ -37,7 +40,11 @@ export class Sources {
     private graph?: ImportIndex;
     private deadline?: number;
 
+    /** How far this run follows rows. */
+    readonly bounds: Bounds;
+
     constructor(private readonly cwd?: string, private readonly scope: SourcesScope = {}) {
+        this.bounds = scope.bounds ?? (scope.grep ? EDIT_BOUNDS : CHECK_BOUNDS);
         if (cwd) this.resolver = new Resolver(cwd, scope.repo && new Set(scope.repo.map(file => path.resolve(cwd, file))));
     }
 

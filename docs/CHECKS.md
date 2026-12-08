@@ -249,11 +249,11 @@ tsconfig `paths` alias: object literals, where a key added only sometimes (`...(
 possibly missing; builders, as every object they return; `.map`, `.flatMap`, `.slice`, `.concat`, `.flat()`, array
 spreads, `Array.from(…, fn)`, loops that push, and `.filter` (one that tests a key only some rows set is not followed);
 lodash `chunk`/`groupBy` with `Object.values` and local helpers that slice; and a parameter, back to every call in the
-files (not tests) that import its module (two calls deep; each judged on its own; a guard like `if (!x.a) throw` settles
+files (not tests) that import its module (two calls deep, four in `rigour check`; each judged on its own; a guard like `if (!x.a) throw` settles
 `x.a ?`). A change to what can carry rows (an export the writes' files name, with the helpers it uses, or a call into an
-import; not a type; a default export by any name) is followed to the writes it feeds (two imports, and what each file
-reached calls into two imports deep, through helpers and barrels; 20 files), reported on the changed line naming every
-write; what lies past a bound (unless nothing it reaches can write), or a write reached but not judged, is a write not
+import; not a type; a default export by any name) is followed to the writes it feeds (importers and what each calls
+into, through helpers and barrels: two imports deep and 20 files in the edit hook, six and 200 in `rigour check` and a
+review), reported on the changed line naming every write; what lies past a bound (unless nothing it reaches can write), or a write reached but not judged, is a write not
 judged on the change. `.vue`, `.svelte` and `.astro` files are not read. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
 the commit (files changed since are read again; not files marked assume-unchanged or skip-worktree, nor submodules). A
 read that fails is retried after a minute (doubling on repeats, to ten; ten when git fails), and the line says how to

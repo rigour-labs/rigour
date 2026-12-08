@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { EDIT_BOUNDS } from './bounds.js';
 import { downstreamJudgement } from './downstream.js';
 import { LimitReached } from './shape.js';
 import { Sources } from './sources.js';
@@ -19,11 +20,11 @@ const chain = (hops: number) => {
     return ['src/build.ts', ...Array.from({ length: hops }, (_, i) => `src/m${i + 1}.ts`)];
 };
 
-/** Sources whose import graph runs out of time after `calls` lookups of importers. */
+/** Sources with the edit hook's bounds whose import graph runs out of time after `calls` lookups of importers. */
 class OutOfTime extends Sources {
     private calls = 0;
     constructor(cwd: string, repoFiles: string[], private readonly allowed: number) {
-        super(cwd, { changed: ['src/build.ts'], repo: repoFiles });
+        super(cwd, { changed: ['src/build.ts'], repo: repoFiles, bounds: EDIT_BOUNDS });
     }
     override importersOf(target: string): string[] {
         if (++this.calls > this.allowed) throw new LimitReached();

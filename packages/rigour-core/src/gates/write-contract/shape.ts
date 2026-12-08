@@ -43,9 +43,6 @@ export class LimitReached extends Error {
     }
 }
 
-const MAX_STEPS = 400;
-const MAX_FILES = 12;
-const MAX_HOPS = 2;
 const MAX_ALTERNATIVES = 32;
 
 export function newFlow(sources: Sources, home: ts.SourceFile): Flow {
@@ -55,10 +52,10 @@ export function newFlow(sources: Sources, home: ts.SourceFile): Flow {
 /** One step of the flow at this node: counted against the bounds, and its lines kept. */
 export function step(flow: Flow, node: ts.Node): void {
     const state = flow.state;
-    if (++state.steps > MAX_STEPS) throw new LimitReached();
+    if (++state.steps > state.sources.bounds.flowSteps) throw new LimitReached();
     const source = node.getSourceFile();
     state.files.add(source.fileName);
-    if (state.files.size > MAX_FILES) throw new LimitReached();
+    if (state.files.size > state.sources.bounds.flowFiles) throw new LimitReached();
     const lines = state.lines.get(source.fileName) ?? new Set<number>();
     state.lines.set(source.fileName, lines);
     const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -79,7 +76,7 @@ export function optional(flow: Flow, keys: string[], node: ts.Node): void {
 
 /** One more call-site hop (a parameter followed to the arguments passed to it). */
 export function hop(flow: Flow): Flow {
-    if (flow.hops >= MAX_HOPS) throw new LimitReached();
+    if (flow.hops >= flow.state.sources.bounds.flowHops) throw new LimitReached();
     return { ...flow, hops: flow.hops + 1 };
 }
 

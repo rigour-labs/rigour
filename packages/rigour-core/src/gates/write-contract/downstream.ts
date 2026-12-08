@@ -1,8 +1,9 @@
 /**
  * Writes a change feeds without touching them: a change to a builder or a caller, where the write itself is in a
  * file the change left alone. The writes in the files near the changed ones in the import graph (the files that
- * import them, two imports away, and what those import) are judged, and each one whose rows the flow read from a
- * changed file is reported there: at the line that made the key optional when there is one, naming where the write is.
+ * import them, as many imports away as the run follows (bounds.ts), and what those import) are judged, and each one
+ * whose rows the flow read from a changed file is reported there: at the line that made the key optional when there is
+ * one, naming where the write is.
  *
  * Only what can carry rows is followed (carriers.ts): an export, through the importers that name it, and the code that
  * calls what the file imports. The reach is bounded (imports away, files judged, time). A bound that leaves out a file
@@ -10,6 +11,7 @@
  * there, so a change elsewhere in the file (a type, an unrelated export) is not counted against it.
  */
 import path from 'path';
+import { beyond } from './bounds.js';
 import { mayWrite, reachedFrom } from './callee-closure.js';
 import { ANY, CALLS, carriersOf, type Carriers } from './carriers.js';
 import { judgeWrite, type Database } from './findings.js';
@@ -21,10 +23,6 @@ import type { Sources } from './sources.js';
 import { unjudgedLabel, type UnjudgedReason } from './unjudged.js';
 import { findWrites, type Write } from './writes.js';
 
-const MAX_HOPS = 2;
-/** Files with writes judged for one run's change: past it, writes further away are not looked at. */
-const MAX_FILES = 20;
-const BEYOND = `rows from this file may reach writes beyond ${MAX_HOPS} imports or ${MAX_FILES} files; run \`rigour check\``;
 const INDIRECT = /\bexport\s*\*|\brequire\s*\(|\bimport\s*\(/;
 
 /**
@@ -38,7 +36,7 @@ export function downstreamJudgement(changed: string[], sources: Sources, databas
     const changedFiles = new Set(changed.map(file => sources.absolute(file)));
     const reaches = [...changedFiles].flatMap(file => reachOf(file, changedFiles, sources));
     const judged = new Set<string>();
-    for (const file of rank(reaches).slice(0, MAX_FILES)) {
+    for (const file of rank(reaches).slice(0, sources.bounds.files)) {
         if (!judgeFile(file, reaches, sources, databases, judgement)) break;
         judged.add(file);
     }
@@ -110,7 +108,7 @@ function follow(reach: Reach, changed: Set<string>, sources: Sources, add: Add):
         const via = named(importer, exported);
         if (via.size > 0) frontier.set(importer, via);
     }
-    for (let hop = 1; hop <= MAX_HOPS && frontier.size > 0; hop++) {
+    for (let hop = 1; hop <= sources.bounds.hops && frontier.size > 0; hop++) {
         for (const f of frontier.keys()) seen.add(f);
         for (const [f, via] of frontier) passOn(reach, reachedFrom(f, sources), hop, via, add);
         frontier = nextFrontier(frontier, seen, sources);
@@ -190,7 +188,7 @@ function limited(judgement: WriteJudgement, reach: Reach, via: string[], sources
     const lines = [...new Set(via.flatMap(name => reach.carriers.get(name) ?? []))].sort((a, b) => a - b);
     if (lines.length === 0) return;
     const relative = sources.relative(reach.file);
-    const said = note ?? BEYOND;
+    const said = note ?? beyond(sources.bounds);
     const entry = judgement.unjudged.find(e => e.file === relative && e.note === said);
     if (entry) entry.lines = [...new Set([...entry.lines, ...lines])].sort((a, b) => a - b);
     else judgement.unjudged.push({ file: relative, line: lines[0], lines, reason, note: said });

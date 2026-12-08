@@ -5,6 +5,7 @@ import { execFileSync } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readiness } from '../../review/readiness.js';
 import { reviewChange } from '../../review/review.js';
+import { runHookChecker } from '../../hooks/checker.js';
 import { GateRunner } from '../runner.js';
 import { ConfigSchema } from '../../types/index.js';
 
@@ -238,24 +239,38 @@ const LEVEL = (from: string, name: string, body: string) => `import { ${from} } 
 
 // Each runs a whole review (two, for the last), on a busy machine well past vitest's default 5 s; their time is not what they test.
 describe('the bounds of following a changed builder are never silent', () => {
-    it('says so when the write is more imports away than it follows', async () => {
-        builderChanged({
-            'src/l1.ts': `import { buildEvent, type LedgerInput } from './build';\nexport const rowsOf = (xs: LedgerInput[]) => xs.map(buildEvent);\n`,
-            'src/l2.ts': LEVEL('rowsOf', 'l1', 'prepared = (xs: never[]) => rowsOf(xs)'),
-            'src/l3.ts': `import { prepared } from './l2';\nimport { upsertChunk } from './store';\nexport const run = (xs: never[]) => upsertChunk(prepared(xs));\n`,
-            'src/sync.ts': 'export const unused = 1;\n',
-        });
+    /** `hops` modules from the builder to the write, each passing the rows on (`pN = (xs) => p(N-1)(xs)`). */
+    const chain = (hops: number) => {
+        const files: Record<string, string> = { 'src/sync.ts': 'export const unused = 1;\n' };
+        files['src/l1.ts'] = "import { buildEvent, type LedgerInput } from './build';\nexport const p1 = (xs: LedgerInput[]) => xs.map(buildEvent);\n";
+        for (let i = 2; i < hops; i++) files[`src/l${i}.ts`] = LEVEL(`p${i - 1}`, `l${i - 1}`, `p${i} = (xs: never[]) => p${i - 1}(xs)`);
+        files[`src/l${hops}.ts`] = `import { p${hops - 1} } from './l${hops - 1}';\nimport { upsertChunk } from './store';\nexport const run = (xs: never[]) => upsertChunk(p${hops - 1}(xs));\n`;
+        return files;
+    };
+
+    it('judges, in a review, a write five imports away that the edit hook leaves past its bound', async () => {
+        builderChanged(chain(5));
+        fs.writeFileSync(path.join(repo, 'rigour.yml'), 'version: 1\n');
+        const hook = await runHookChecker({ cwd: repo, files: ['src/build.ts'], write_budget_ms: 60_000 });
+        expect(hook.info).toEqual(['write contract: 1 write not judged: rows from this file may reach writes beyond 2 imports or 20 files; run `rigour check`']);
+        const { review } = await reviewed();
+        expect(review.advisory.map(f => [f.files, f.line, f.details])).toEqual([[['src/build.ts'], 7, expect.stringContaining('(the upsert at `src/store.ts:3`)')]]);
+        expect(review.report?.unjudged).toBeUndefined();
+    }, 30_000);
+
+    it('says so when the write is more imports away than a review follows, naming the bound', async () => {
+        builderChanged(chain(8));
         const { review, rows } = await reviewed();
-        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: expect.stringContaining('beyond 2 imports or 20 files') })]);
-        expect(rows).toEqual([expect.objectContaining({ state: 'not verified', detail: expect.stringContaining('run `rigour check`') })]);
+        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: 'rows from this file may reach writes beyond 6 imports or 200 files' })]);
+        expect(rows).toEqual([expect.objectContaining({ state: 'not verified', detail: expect.stringContaining('beyond 6 imports or 200 files') })]);
     }, 30_000);
 
     it('says so when more files with writes are near than it judges, and ranks files with writes so decoys without them never take a slot', async () => {
-        const decoys = (withWrite: boolean) => Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/a${String(i).padStart(2, '0')}.ts`,
+        const decoys = (withWrite: boolean) => Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`src/a${String(i).padStart(3, '0')}.ts`,
             `import { buildEvent } from './build';\nimport { client } from './client';\nexport const d${i} = buildEvent;\n${withWrite ? `export const w${i} = () => client.from('ledger_event').insert({ id: '${i}', account_id: 'a', amount: 1 });\n` : ''}`]));
         builderChanged(decoys(true));
         const { review, rows } = await reviewed();
-        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit' })]);
+        expect(review.report?.unjudged?.['write-contract']).toEqual([expect.objectContaining({ file: 'src/build.ts', reason: 'limit', note: expect.stringContaining('200 files') })]);
         expect(rows.map(row => row.state)).toContain('not verified');
         fs.rmSync(repo, { recursive: true, force: true });
         fs.mkdirSync(repo);

@@ -1,13 +1,11 @@
 /**
  * What a file reached by following can pass rows on to, from the import graph alone (no parsing): the files it calls
- * into, and theirs. Two imports deep they are judged (the flow follows calls that far, through helpers and barrels);
- * deeper, a file that may hold a write is a write not judged. Past the hop bound, whether rows can reach a write at
+ * into, and theirs. To the run's callee depth (bounds.ts) they are judged, through helpers and barrels; deeper, a file
+ * that may hold a write is a write not judged. Past the hop bound, whether rows can reach a write at
  * all is the whole closure: every importer, to the end, and everything each of them calls into.
  */
 import type { Sources } from './sources.js';
 
-/** Imports deep from a reached file whose writes are judged. */
-const CALLEE_DEPTH = 2;
 /** Files walked between looks at the clock. */
 const CLOCK_EVERY = 256;
 
@@ -16,7 +14,7 @@ export function reachedFrom(file: string, sources: Sources): { near: string[]; d
     const seen = new Set([file]);
     const near = [file];
     let frontier = [file];
-    for (let depth = 1; depth <= CALLEE_DEPTH && frontier.length > 0; depth++) {
+    for (let depth = 1; depth <= sources.bounds.calleeDepth && frontier.length > 0; depth++) {
         frontier = unseen(frontier.flatMap(f => sources.calleesOf(f)), seen);
         near.push(...frontier);
     }
