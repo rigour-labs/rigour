@@ -16,6 +16,8 @@ export interface GateContext {
     unjudged?: (writes: UnjudgedWrite[]) => void;
     /** A gate with nothing to judge against (the write contract with no migrations): it did not apply, which is not a pass. */
     inapplicable?: (reason: string) => void;
+    /** An independent review: the checkout is the change's, not trusted, so a gate reads only inside it and fails closed. */
+    untrusted?: boolean;
 }
 
 export abstract class Gate {

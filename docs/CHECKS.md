@@ -277,7 +277,12 @@ It does not judge a write when:
 Each is reported with its reason, never as a finding or a change to PASS, FAIL or NOTE: `rigour check` prints `write
 contract: 1 write not judged: rows built elsewhere` (`--json`: `unjudged`); the hook and readiness (not verified) do so
 for changed lines. With no migrations it does not apply (`no migrations found`, or `migrations could not be read`), said
-by a review or the hook only when the change touched a write. In the hook an error in the check is one line.
+by a review or the hook only when the change touched a write. In the hook an error in the check is one line. A
+migration or source over 20 MB is not read (`migrations could not be read: … is over 20 MB`; a source is a write not
+judged). With `rigour review --independent`, the checkout is the change's: a migration or changed source that leads
+outside the repository (a link), is not a regular file, cannot be read or is over 20 MB is refused, and the check
+errors (`not read in an independent review: …`) instead. Any check the team set to `block: true` that errors in an
+independent review makes the review ERROR, so a change cannot turn a block into a pass.
 
 Its findings are `likely`: a note in review, never deciding the verdict, and a warning the agent sees after the edit.
 They block only when the team opts in:

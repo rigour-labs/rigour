@@ -7,6 +7,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import { migrationGroups } from '../unindexed-reads/migrations.js';
 import { replayMigrations } from '../unindexed-reads/schema.js';
+import { Refused, unreadableReason } from './confined.js';
 import { replayContracts } from './contracts.js';
 import type { Database } from './findings.js';
 
@@ -14,8 +15,16 @@ import type { Database } from './findings.js';
 const MAX_SETS = 32;
 const replayed = new Map<string, Database>();
 
-export async function loadDatabases(cwd: string, globs: string[], ignore: string[]): Promise<Database[]> {
+/** A migration a run does not read (past the size cap): the check does not apply, and says which. */
+export class MigrationNotRead extends Error {}
+
+/** `untrusted`: an independent review, which refuses a migration outside the repository (confined.ts). */
+export async function loadDatabases(cwd: string, globs: string[], ignore: string[], untrusted = false): Promise<Database[]> {
     const groups = await migrationGroups(cwd, globs, ignore);
+    for (const file of groups.flat()) {
+        const reason = unreadableReason(cwd, file, untrusted);
+        if (reason) throw untrusted ? new Refused(reason) : new MigrationNotRead(reason);
+    }
     return Promise.all(groups.map(group => databaseOf(group.map(file => path.join(cwd, file)))));
 }
 

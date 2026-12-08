@@ -180,8 +180,11 @@ export class GateRunner {
         this.gates.push(gate);
     }
 
-    /** `record: false` leaves no trace (no local memory, no adaptive history): a comparison run, not a review. */
-    async run(cwd: string, patterns?: string[], deepOptions?: DeepOptions & { onProgress?: (msg: string) => void }, runOptions: { record?: boolean } = {}): Promise<Report> {
+    /**
+     * `record: false` leaves no trace (no local memory, no adaptive history): a comparison run, not a review.
+     * `untrusted`: an independent review (GateContext).
+     */
+    async run(cwd: string, patterns?: string[], deepOptions?: DeepOptions & { onProgress?: (msg: string) => void }, runOptions: { record?: boolean; untrusted?: boolean } = {}): Promise<Report> {
         const start = Date.now();
         const failures: Failure[] = [];
         /** Findings of an advisory gate: listed, never deciding the run's status. */
@@ -212,7 +215,7 @@ export class GateRunner {
             try {
                 onProgress?.(`  [${gateIndex}/${totalGates}] Running ${gate.id}...`);
                 let skipped: string | undefined;
-                const gateFailures = await gate.run({ cwd, record, ignore, patterns, fileCache, skip: reason => { skipped = reason; }, unjudged: writes => { unjudged[gate.id] = writes; }, inapplicable: reason => { inapplicable[gate.id] = reason; } });
+                const gateFailures = await gate.run({ cwd, record, ignore, patterns, fileCache, skip: reason => { skipped = reason; }, unjudged: writes => { unjudged[gate.id] = writes; }, inapplicable: reason => { inapplicable[gate.id] = reason; }, untrusted: runOptions.untrusted });
                 if (gateFailures.length > 0) {
                     for (const f of gateFailures) GATE_OF.set(f, gate.id);
                     if (gate.advisory) for (const f of gateFailures) notes.add(f);
