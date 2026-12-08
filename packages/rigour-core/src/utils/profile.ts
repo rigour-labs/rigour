@@ -17,6 +17,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { sshHostName } from './ssh-host.js';
+export { assertOwnRepository, droppedWrites } from './own-repository.js';
 
 export interface RigourProfile {
     name: string;
@@ -224,11 +225,14 @@ export function profileMismatch(cwd: string, profiles?: RigourProfile[]): string
         + 'Refusing so one profile\'s memory and team never reach another: start Rigour from this repository (or with RIGOUR_CWD set to it).';
 }
 
-/** Why `rigour team configure` refuses under a profile without a home of its own: its team.json would be the default home's. */
+/**
+ * Why there is no team mode under a profile without a home of its own: its outbox, pulled lessons and team.json would be
+ * the default home's, shared with every repository there. A team needs the profile's own home.
+ */
 export function homelessProfileTeamNote(): string {
     const name = process.env.RIGOUR_PROFILE;
-    return `This repository's Rigour profile "${name}" has no home of its own, so a team saved here would apply to every repository on the default home. `
-        + `Give the profile its own home (rigour profile add ${name} --home <dir>, with its other settings), or its team (--organization, --team, --actor, --database-url-command).`;
+    return `This repository's Rigour profile "${name}" has no home of its own, so it has no team mode: its queue, pulled lessons and team settings would be the default home's, shared with every repository there. `
+        + `Give it its own home: rigour profile add ${name} --home <dir>, with its other settings.`;
 }
 
 /**
@@ -245,29 +249,6 @@ export function hookProfileConflict(cwd: string, profiles?: RigourProfile[]): st
     const running = process.env.RIGOUR_PROFILE;
     if (belongs === running) return null;
     return `Rigour skipped this: ${cwd} belongs to the Rigour profile "${belongs ?? '(none)'}", but Rigour runs under "${running ?? '(none)'}" here. Run Rigour, or the agent, from that repository so its own profile applies.`;
-}
-
-const own = new Map<string, boolean>();
-let dropped = 0;
-
-/**
- * The guard at every place Rigour keeps something about a repository (its local store rows, its per-repository state,
- * its .rigour folder's records, the team queue): true when `root` belongs to the profile this process applied (or both
- * to none, or a RIGOUR_HOME you set turned profiles off). Otherwise the caller drops the write; this counts it
- * (droppedWrites) and, with RIGOUR_DEBUG set, says so. A checkout profiles claim equally is never this run's.
- */
-export function assertOwnRepository(root: string): boolean {
-    const key = [real(root), process.env.RIGOUR_PROFILE ?? '', process.env.RIGOUR_HOME ?? '', profilesPath()].join('\u0000');
-    if (!own.has(key)) own.set(key, hookProfileConflict(root) === null);
-    if (own.get(key)) return true;
-    dropped++;
-    if (process.env.RIGOUR_DEBUG) process.stderr.write(`[rigour debug] not kept: ${root} is not this run's profile's repository\n`);
-    return false;
-}
-
-/** How many writes assertOwnRepository dropped in this process. */
-export function droppedWrites(): number {
-    return dropped;
 }
 
 /**
