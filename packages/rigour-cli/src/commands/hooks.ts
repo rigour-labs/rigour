@@ -21,7 +21,6 @@ import {
     formatDLPAlert,
     generateDLPHookFiles,
     recordInteractionEvidence,
-    runHookChecker,
     countUsage,
     scanInputForCredentials,
     updateAutomaticIndexForFiles,
@@ -33,7 +32,8 @@ import {
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
 import { rigourUserDir } from '@rigour-labs/core';
-import { groupFilesByRepo, recordEditCatches } from './hooks-check-repos.js';
+import { checkRepositories, recordEditCatches } from './hooks-check-repos.js';
+import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { describePushGate, installGitPushHook } from './hooks-git.js';
 import { isRigourScript, mergeHooksInto, recordCreated } from './install-record.js';
 import { agentHome, asUserLevel, installedAgents } from './personal.js';
@@ -922,17 +922,20 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
                 cursorMode = true;
             }
             hookEvent = payload.hook_event_name;
+            if (typeof payload.cwd === 'string' && payload.cwd) cwd = payload.cwd; // the agent's directory, as bin.ts chose the profile by
             // The session's first edit fixes the commit its stop review starts from (hooks-stop.ts).
             const session = payload.session_id || payload.conversation_id;
             if (typeof session === 'string') {
-                recordSessionBaseline(cwd, session);
+                if (!hookProfileConflict(cwd)) recordSessionBaseline(cwd, session); // never into another profile's home
                 hookSession = session;
             }
             // A shell call: the files it wrote, found from the working tree, not the command (shell-writes.ts).
             if (payload.tool_name === 'Bash') {
                 const repo = repositoryOf(typeof payload.cwd === 'string' ? payload.cwd : cwd);
                 const call = toolCallId(payload);
-                shellWrites = repo && call ? filesWrittenSince(repo, call) ?? [] : [];
+                const foreign = repo ? hookProfileConflict(repo) : null; // what the call wrote is recorded in that profile's home
+                if (foreign) process.stderr.write(`[rigour] The files this shell call wrote were not checked. ${foreign}\n`);
+                shellWrites = repo && call && !foreign ? filesWrittenSince(repo, call) ?? [] : [];
             }
         } catch (parseErr: any) {
             // Not valid JSON — log for debugging (stderr only, stdout must stay clean)
@@ -959,10 +962,8 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
     }
 
     const agentId = options.agent || process.env.RIGOUR_AGENT_ID;
-    const runs = await Promise.all(groupFilesByRepo(cwd, files).map(async (group) => ({
-        ...group,
-        result: await runHookChecker({ cwd: group.root, files: group.files, timeout_ms: Number.isFinite(timeout) ? timeout : 5000, agentId }),
-    })));
+    const runs = await checkRepositories(cwd, files, { timeout_ms: Number.isFinite(timeout) ? timeout : 5000, ...(agentId ? { agentId } : {}) });
+    for (const run of runs) if (run.foreign) process.stderr.write(`[rigour] ${run.files.join(', ')}: only checked for credentials. ${run.foreign}\n`);
     const result = mergeHookResults(runs.map(r => r.result));
     // A team's first week: the findings are said, and the edit goes through (report-only.ts).
     const blocking = !!options.block && !(await Promise.all(runs.map(async run => reportOnly(run.root, await loadHookConfig(run.root).catch(() => undefined))))).some(Boolean);
@@ -970,7 +971,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
     const counted = { agent: cursorMode ? 'cursor' : agentId };
     countUsage('hook_check', 1, counted);
     for (const failure of result.failures) countUsage(`hook_finding:${failure.gate}`, 1, counted);
-    await Promise.allSettled(runs.flatMap(({ root, files: repoFiles, result: repoResult }) => {
+    await Promise.allSettled(runs.filter(run => !run.foreign).flatMap(({ root, files: repoFiles, result: repoResult }) => {
         const requestId = randomUUID();
         const outcome = repoResult.status === 'pass' ? 'success' : repoResult.status === 'fail' ? 'rejected' : 'error';
         return [
