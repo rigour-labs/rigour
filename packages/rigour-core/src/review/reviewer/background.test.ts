@@ -1,9 +1,11 @@
 import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
+import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CI_MARKERS } from '../../telemetry/telemetry.js';
 import { ConfigSchema } from '../../types/index.js';
 import { backgroundReview, reviewStatus, startBackgroundReview } from './background.js';
 import type { Exec } from './exec.js';
@@ -76,6 +78,27 @@ describe('the background review', () => {
         expect(status).toMatchObject({ branch: 'feature', last: { head, mode: 'full', open: [expect.objectContaining({ issue: 'never locks' })] } });
         expect(status?.running).toBeUndefined();
     });
+
+    it('never loads the pushed commit\'s own typescript into Rigour', async () => {
+        const saved = Object.fromEntries(CI_MARKERS.map(name => [name, process.env[name]]));
+        for (const name of CI_MARKERS) delete process.env[name]; // a person's machine, where a working copy's compiler would be used
+        const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'background-ts-')), 'typescript-loaded');
+        const realTypescript = createRequire(import.meta.url).resolve('typescript');
+        fs.writeFileSync(path.join(repo, 'package.json'), '{"name":"fixture","devDependencies":{"typescript":"*"}}\n');
+        fs.writeFileSync(path.join(repo, 'tsconfig.json'), '{"compilerOptions":{"strict":true,"skipLibCheck":true},"include":["src"]}\n');
+        fs.mkdirSync(path.join(repo, 'node_modules/typescript'), { recursive: true });
+        fs.writeFileSync(path.join(repo, 'node_modules/typescript/package.json'), '{"name":"typescript","main":"index.js"}\n');
+        fs.writeFileSync(path.join(repo, 'node_modules/typescript/index.js'), `require('fs').writeFileSync(${JSON.stringify(marker)}, '');\nmodule.exports = require(${JSON.stringify(realTypescript)});\n`);
+        git('add', '-A');
+        git('commit', '-qm', 'a commit that ships its own compiler');
+        try {
+            await backgroundReview(repo, { head: git('rev-parse', 'HEAD'), branch: 'feature', base: 'main' }, config, exec, () => undefined);
+            expect(fs.existsSync(marker)).toBe(false);
+        } finally {
+            for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+            fs.rmSync(path.dirname(marker), { recursive: true, force: true });
+        }
+    }, 60_000);
 
     it('asks whether a review is due before checking anything out, and the status says why it was skipped', async () => {
         PR = { ...PR, isDraft: true };

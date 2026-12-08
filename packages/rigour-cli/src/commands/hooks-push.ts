@@ -17,7 +17,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-    appendTaskEvent, branchBase, branchFailures, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, runReviewer, runToolchain, startBackgroundReview,
+    appendTaskEvent, branchBase, branchFailures, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     type Config, type Failure, type ReviewerResult,
 } from '@rigour-labs/core';
 import { loadHookConfig } from './hooks-stop.js';
@@ -95,7 +95,7 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
     const mustFix = [...review.findings, ...branchFailures(repo, base, mainRef, config)];
     for (const f of mustFix) lines.push(`- ${finding(f)}`);
     // A check that could not run is never a pass: a checkout that cannot prove the change blocks it.
-    if (review.status === 'ERROR') for (const id of review.gateErrors) lines.push(`- ${id} could not run${id === 'typed-checks-unavailable' && review.typedError ? `: ${review.typedError}` : ''}`);
+    if (review.status === 'ERROR') for (const id of review.gateErrors) lines.push(`- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`);
     for (const tool of await runToolchain(repo, Object.keys(review.changedLines), config, review.changedLines)) {
         if (tool.status === 'fail') {
             // A tool that names places (the lint overlay, knip) gets one line per place, like a finding.

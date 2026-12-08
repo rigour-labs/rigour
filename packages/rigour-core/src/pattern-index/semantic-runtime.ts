@@ -5,7 +5,8 @@
  * once into Rigour's home, where every version finds it.
  *
  * Search order: next to Rigour itself (a checkout, or a project that installs Rigour and the
- * library as devDependencies), the project being worked on, then Rigour's home. Without it,
+ * library as devDependencies), then Rigour's home. Never the project being worked on: its node_modules is the
+ * change's code (a pull request can commit one), and the library is imported into Rigour. Without it,
  * recall and pattern matching fall back to keywords, which find far less (on the committed eval
  * sets, 6% of memories and 20% of existing helpers, against 81% and 93% by meaning).
  */
@@ -67,8 +68,8 @@ export function semanticRuntimeDir(): string {
 }
 
 /** Where the library resolves from, or undefined when it is not installed anywhere Rigour looks. */
-export function locateTransformers(cwd = process.cwd()): string | undefined {
-    for (const base of [import.meta.url, path.join(cwd, 'package.json'), path.join(semanticRuntimeDir(), 'package.json')]) {
+export function locateTransformers(): string | undefined {
+    for (const base of [import.meta.url, path.join(semanticRuntimeDir(), 'package.json')]) {
         try {
             return createRequire(base).resolve(PACKAGE);
         } catch {
@@ -79,8 +80,8 @@ export function locateTransformers(cwd = process.cwd()): string | undefined {
 }
 
 /** The library's module, loaded from wherever it is installed. */
-export async function loadTransformers(cwd = process.cwd()): Promise<any | undefined> {
-    const entry = locateTransformers(cwd);
+export async function loadTransformers(): Promise<any | undefined> {
+    const entry = locateTransformers();
     if (!entry) return undefined;
     return import(pathToFileURL(entry).href);
 }

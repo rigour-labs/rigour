@@ -69,6 +69,14 @@ describe('readiness: technically ready', () => {
         expect(r.coverage).toContainEqual({ category: 'checks', item: 'typed-checks', state: 'not verified', detail: 'could not run' });
     });
 
+    it('says why the typed checks could not run, whichever way they did not', () => {
+        const summary = { 'typed-checks-unavailable': 'ERROR' } as const;
+        const notRun = run({ review: review({ status: 'ERROR', gateErrors: ['typed-checks-unavailable'], typedNotRun: 'needs svelte-kit sync' }, summary) });
+        expect(notRun.technical.reasons).toEqual(['could not run: typed-checks-unavailable (needs svelte-kit sync)']);
+        const broken = run({ review: review({ status: 'ERROR', gateErrors: ['typed-checks-unavailable'], typedError: 'bad JSON' }, summary) });
+        expect(broken.technical.reasons).toEqual(['could not run: typed-checks-unavailable (bad JSON)']);
+    });
+
     it('says a crashed check that left the status PASS could not run', () => {
         const r = run({ review: review({ gateErrors: ['context-drift'] }, { 'context-drift': 'ERROR', 'semantic-bugs': 'PASS' }) });
         expect(r.technical).toEqual({ state: 'ready', reasons: [], caveats: ['model review not run', '1 check could not run'] });

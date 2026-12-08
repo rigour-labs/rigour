@@ -17,6 +17,7 @@
  */
 import type { QualityReceipt } from './receipt.js';
 import type { ReviewResult } from './review.js';
+import { TYPED_CHECKS, typedChecksReason } from './typed/redundancy.js';
 import type { ReviewerResult } from './reviewer.js';
 import { coverageRows, type CoverageRow } from './readiness-coverage.js';
 import { productReadiness } from './readiness-product.js';
@@ -74,7 +75,8 @@ function unknownReasons({ review, reviewer, reviewerAsked }: ReadinessInput): st
     const reasons: string[] = [];
     if (review.status === 'ERROR') {
         if (review.deepError) reasons.push(`deep analysis did not run (${review.deepError})`);
-        if (review.gateErrors.length) reasons.push(`could not run: ${review.gateErrors.join(', ')}`);
+        const typed = typedChecksReason(review);
+        if (review.gateErrors.length) reasons.push(`could not run: ${review.gateErrors.map(id => id === TYPED_CHECKS && typed ? `${id} (${typed})` : id).join(', ')}`);
         if (!review.deepError && !review.gateErrors.length) reasons.push('the review ended in ERROR');
     }
     if (!reviewerAsked) return reasons;
