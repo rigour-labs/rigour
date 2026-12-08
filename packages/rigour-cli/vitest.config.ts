@@ -13,6 +13,8 @@ export default defineConfig({
         // Init tests exercise package discovery and file scaffolding. They can exceed Vitest's 5s default when all
         // workspace packages test concurrently in CI, and Windows runners spawn processes several times slower again.
         testTimeout: process.platform === 'win32' ? 30_000 : 15_000,
+        // Setup hooks build real repositories, profiles and stores (profile-isolation suites); slower runners pass vitest's 10 s default.
+        hookTimeout: process.platform === 'win32' ? 60_000 : 30_000,
         deps: {
             external: ['@xenova/transformers', 'sharp'],
         },
