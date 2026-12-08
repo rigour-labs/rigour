@@ -1,7 +1,9 @@
 /**
- * The project's TypeScript program, built once per review from its own tsconfig.json and its own
- * `typescript` (the compiler version and options then match what the project type-checks with;
- * Rigour's bundled compiler is the fallback). What the type checker knows (which literal is typed
+ * The project's TypeScript program, built once per review from its own tsconfig.json and, on a person's own
+ * machine, its own `typescript` (the compiler version and options then match what the project type-checks with;
+ * Rigour's bundled compiler is the fallback). An independent review or one in CI judges code it must not run:
+ * there only the bundled compiler is used and `svelte-kit sync` never runs, since the checkout's node_modules
+ * (a fork can commit one) would run inside Rigour (`projectCode: false`). What the type checker knows (which literal is typed
  * as T, which property is read where) is what the typed checks reason from. Files outside the
  * program (.svelte, a package under its own tsconfig) are kept as text and scanned by name only,
  * which can suppress a finding and never adds one.
@@ -33,13 +35,21 @@ export interface TypedProgram {
 
 const GIT_TIMEOUT_MS = 10_000;
 
-/** The program, `skip` when this is not a TypeScript project, or `error` when it is one that cannot be loaded. */
-export function loadProgram(root: string): { program: TypedProgram } | { skip: string } | { error: string } {
+/** Whether the project's own code (its `typescript`, its `svelte-kit`) may run to build the program. */
+export interface LoadOptions { projectCode: boolean }
+
+/**
+ * The program; `skip` when this is not a TypeScript project; `notRun` when building it needs the project's own code,
+ * which this run may not execute; `error` when it is one that cannot be loaded.
+ */
+export function loadProgram(root: string, options: LoadOptions): { program: TypedProgram } | { skip: string } | { notRun: string } | { error: string } {
     const tsconfig = path.join(root, 'tsconfig.json');
     if (!fs.existsSync(tsconfig)) return { skip: 'no tsconfig.json' };
-    const ts = projectTypescript(root);
+    const ts = options.projectCode ? projectTypescript(root) : ownTs as unknown as typeof TS;
     let parsed = parseConfig(ts, tsconfig);
-    if ('error' in parsed && /\.svelte-kit\//.test(parsed.error) && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig);
+    const needsSync = 'error' in parsed && /\.svelte-kit\//.test(parsed.error);
+    if (needsSync && !options.projectCode) return { notRun: "the tsconfig extends .svelte-kit, which `svelte-kit sync` writes, and an independent or CI review never runs the project's code (run the sync in an earlier step)" };
+    if (needsSync && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig);
     if ('error' in parsed) return { error: `tsconfig.json cannot be loaded: ${parsed.error}` };
     const program = ts.createProgram({ rootNames: parsed.config.fileNames, options: { ...parsed.config.options, noEmit: true } });
     const rel = (sf: TS.SourceFile) => path.relative(root, sf.fileName).split(path.sep).join('/');
