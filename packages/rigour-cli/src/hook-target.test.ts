@@ -17,6 +17,11 @@ describe("the repository a hook's profile comes from", () => {
         expect((await hookTarget(['hooks', 'brief'], '/work/acme/api', {}, stream('not json'))).dir).toBe('/work/acme/api');
     });
 
+    it('reads no stdin for --help, which is printed at once while the agent or terminal keeps stdin open', async () => {
+        const open = new Readable({ read() { /* never ends */ } });
+        for (const args of [['hooks', 'stop', '--help'], ['hooks', 'brief', '-h']]) expect(await hookTarget(args, '/work/acme/api', {}, open)).toEqual({ dir: '/work/acme/api' });
+    });
+
     it('reads no stdin for a command or hook that takes no payload', async () => {
         for (const args of [['brief'], ['hooks', 'push', '--git'], ['hooks', 'check', '--files', 'a.ts'], ['hooks', 'init']]) {
             expect(await hookTarget(args, '/work/acme/api', {}, stream(payload)), args.join(' ')).toEqual({ dir: '/work/acme/api' });

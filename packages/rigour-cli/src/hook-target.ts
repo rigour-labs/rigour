@@ -23,6 +23,7 @@ export async function hookTarget(args: string[], cwd: string, env: NodeJS.Proces
 
 function readsPayload(args: string[]): boolean {
     if (args[0] !== 'hooks' || !PAYLOAD_HOOKS.has(args[1])) return false;
+    if (args.includes('--help') || args.includes('-h')) return false; // help is printed at once, never after stdin ends
     if (args[1] === 'push') return !args.includes('--git'); // git's pre-push sends refs, not a payload
     if (args[1] === 'check') return args.includes('--stdin');
     return true;
