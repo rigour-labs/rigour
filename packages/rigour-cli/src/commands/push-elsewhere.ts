@@ -3,16 +3,15 @@
  * another, `git -C <dir> push`): the gate runs again in a process of its own started in that repository, which applies
  * that repository's profile (bin.ts; utils/profile.ts takes back this run's), and its answer is the answer. Refused,
  * saying why, when that cannot be done or does not finish in time (RIGOUR_PUSH_GATE_TIMEOUT_MS, below the agent's own
- * hook timeout); the run and everything it started are stopped then, and when this process is stopped.
+ * hook timeout, a minute under it unless set); the run and everything it started are stopped then, and when this process is stopped.
  */
 import { spawn } from 'child_process';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { gateTimeout } from './hook-timeouts.js';
 
 /** Set on the gate's own run, so a run that still finds another profile refuses instead of starting another. */
 const RERUN = 'RIGOUR_PUSH_GATE_RERUN';
-/** Under Claude Code's default hook timeout (120 s), so the refusal is said before the agent gives up on the hook. */
-const DEFAULT_TIMEOUT_MS = 110_000;
 const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
 
 export interface ElsewhereResult { exitCode: 0 | 2; message: string }
@@ -63,11 +62,6 @@ function runGate(bin: string, repo: string, input: string, timeoutMs: number): P
         child.on('close', (code, signal) => { cleanup(); done({ ...out, code, ...(signal ? { signal } : {}) }); });
         child.stdin.end(input);
     });
-}
-
-function gateTimeout(): number {
-    const set = Number(process.env.RIGOUR_PUSH_GATE_TIMEOUT_MS);
-    return Number.isFinite(set) && set > 0 ? set : DEFAULT_TIMEOUT_MS;
 }
 
 /** The gate's refusal, without its progress lines (`info: …`): the reasons only. */
