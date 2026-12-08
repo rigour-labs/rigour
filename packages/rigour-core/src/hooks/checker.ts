@@ -38,7 +38,7 @@ export interface CheckerOptions {
     /** How long the write contract may follow rows beyond the edited file, per edit (ms); 300 by default. */
     write_budget_ms?: number;
     /**
-     * Only the checks that need nothing but the files (protected paths, and the security patterns: credentials and
+     * Only the checks that need nothing but the files (protected paths, memory and skills governance, and the security patterns: credentials and
      * command injection), with the same verdict as a full run; nothing else read or kept. For a repository of another
      * profile than the one applied, whose state is not this run's (the edit hook, hooks-check-repos.ts).
      */
@@ -385,10 +385,13 @@ function checkUnhandledFetch(
     }
 }
 
-/** The protected-path and security-pattern checks, as a full run makes them (`write`: of the edit, else of the file before it). */
+/** The protected-path, memory and skills governance, and security-pattern checks, as a full run makes them (`write`: of the edit, else of the file before it). */
 function statelessChecks(content: string, relPath: string, config: Config, write: boolean): FailureEntry[] {
     const failures: FailureEntry[] = [];
-    if (write) checkProtectedPaths(relPath, config, failures);
+    if (write) {
+        checkProtectedPaths(relPath, config, failures);
+        checkGovernance(content, relPath, config, failures); // agent memory and skills files: their enforcement and credential scan
+    }
     checkSecurityPatterns(content.split('\n'), relPath, failures);
     return failures;
 }
