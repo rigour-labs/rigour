@@ -213,7 +213,7 @@ jobs:
             const r = require(process.argv[1]);
             if (!r.status) { console.error(JSON.stringify(r)); process.exit(1); }
             console.log("Verdict: " + r.status);
-            if (r.gate_errors?.length) console.log("Could not run: " + r.gate_errors.join(", ") + (r.typed_error ? " (" + r.typed_error + ")" : ""));
+            if (r.gate_errors?.length) console.log("Could not run: " + r.gate_errors.join(", ") + ((r.typed_error || r.typed_not_run) ? " (" + (r.typed_error || r.typed_not_run) + ")" : ""));
             if (r.deep?.error) console.log("Model review did not run: " + r.deep.error);
           ' "$RUNNER_TEMP/rigour-review.json"
 
@@ -386,11 +386,14 @@ when the report has no verdict (the review did not start), when it is not in Git
 `actions/checkout`.
 
 **The verdict is `ERROR`.** The summary comment gives the verdict, not the reason. The "Review the
-change" step's log prints it, from the report's `gate_errors`, `typed_error` and `deep.error` fields:
+change" step's log prints it, from the report's `gate_errors`, `typed_error`, `typed_not_run` and `deep.error` fields:
 
 - *Could not run: typed-checks-unavailable.* The project has a `tsconfig.json` Rigour could not load,
   usually because dependencies are not installed. Install them before the review step, and run the
-  framework's sync step if it has one.
+  framework's sync step if it has one. In CI or with `--independent`, Rigour builds the program with its own
+  bundled TypeScript and never runs the checkout's code: a `tsconfig.json` that extends a generated one
+  (`.svelte-kit/tsconfig.json`) needs the sync run in an earlier step, or the check cannot run
+  (`typed_not_run` says so) and blocks.
 - *Model review did not run.* A wrong key, provider, model name or base URL, or the provider failed.
   The message is the provider's error.
 

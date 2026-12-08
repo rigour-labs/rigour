@@ -100,7 +100,7 @@ export interface ReviewResult {
     hints: string[];
     /** Why the typed checks could not run on a TypeScript project (`gateErrors` then names `typed-checks-unavailable`). */
     typedError?: string;
-    /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute. */
+    /** Why the typed checks were not run: building the program needs the project's own code, which this run may not execute (`gateErrors` then names `typed-checks-unavailable`). */
     typedNotRun?: string;
     /** The goal the description declared, when the goal check ran on one with something to check. */
     goal?: Goal;
@@ -173,8 +173,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // An independent review or one in CI never runs the checkout's own typescript or svelte-kit (typed/program.ts).
     const projectCode = !input.trustedRef && !isCi(undefined);
     const typed: Redundancy = input.typed ? typedChecks(input.cwd, changedLines, input.config, { projectCode }) : { failures: [], hints: [] };
-    if (typed.error) report.summary[TYPED_CHECKS] = 'ERROR'; // a check that could not run is a crashed gate, never a pass
-    else if (typed.notRun) report.summary.redundancy = 'SKIP'; // not judged, and shown as not run: never a pass
+    // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
+    // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
+    if (typed.error || typed.notRun) report.summary[TYPED_CHECKS] = 'ERROR';
     else if (input.typed) reviewCheck('redundancy', 'redundancy', typed.failures);
     const split = splitByChangedLines(report.failures, changedLines, deep ? changedFunctionSpans(input.cwd, changedLines) : {}, removedByFile(diff));
     const outside = new Set(split.outsideFindings);

@@ -269,6 +269,7 @@ rigour review --base origin/main --json > review.json
 | `hints` | string[] | Always | Candidates for the reviewer to confirm, from the typed checks. |
 | `gate_errors` | string[] | Always | Gates that crashed instead of running. |
 | `typed_error` | string | When the typed checks could not run | Why. |
+| `typed_not_run` | string | When an independent or CI review could not build the program without running the project's own code (`gate_errors` names `typed-checks-unavailable`) | Why. |
 | `receipt` | object | When the change's diff can be read and the receipt built | The changed functions: how many were reviewed by agents, changed after review, low risk, and which risky ones were not reviewed. |
 | `reviewer` | object | With `--reviewer` | The reviewer's verdict. Its `outcome` is `passed`, `findings`, `unavailable` or `skipped`, and `blocks` is `true` for `findings` and `unavailable`. See [REVIEWER.md](REVIEWER.md). |
 

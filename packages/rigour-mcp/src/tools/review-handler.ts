@@ -74,6 +74,8 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
             preexisting_not_reported: result.preexisting,
             unlocated_failures: result.unlocated,
             gate_errors: result.gateErrors,
+            ...(result.typedError ? { typed_error: result.typedError } : {}),
+            ...(result.typedNotRun ? { typed_not_run: result.typedNotRun } : {}),
             ...(receipt ? { quality_receipt: receiptReport(receipt) } : {}),
             ...(task ? { review_task: { items: task.items, already_reviewed: task.alreadyReviewed, team_lessons: task.lessons, repo_rules: task.rules, instructions: task.instructions } } : {}),
             next_step: nextStep(result.findings.length, task?.items.length ?? 0),

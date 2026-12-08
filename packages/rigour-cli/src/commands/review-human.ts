@@ -10,7 +10,7 @@
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import { findingKey, gateOf, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
+import { findingKey, gateOf, typedChecksReason, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
 import { enabledHere } from './personal.js';
 import { printReceipt } from './review-receipt.js';
 
@@ -128,7 +128,8 @@ function notFinished(result: ReviewResult, cwd: string): { why: string; fix: str
     if (result.typedError && (!fs.existsSync(path.join(cwd, 'node_modules')) || /not found|cannot find/i.test(result.typedError))) {
         return { why: 'the type checks need your dependencies installed', fix: `Run ${installCommand(cwd)}, then rigour review again.` };
     }
-    return { why: `${result.gateErrors.join(', ')} could not run${result.typedError ? ` (${result.typedError})` : ''}`, fix: 'Fix that, then rigour review again.' };
+    const reason = typedChecksReason(result);
+    return { why: `${result.gateErrors.join(', ')} could not run${reason ? ` (${reason})` : ''}`, fix: 'Fix that, then rigour review again.' };
 }
 
 /** The project's own install command, by its lockfile. */
