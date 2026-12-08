@@ -5,7 +5,8 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { recheckOpenFindings, recordFixLessons, recordReviewOutcome, runHookChecker, type Failure, type HookCheckerResult } from '@rigour-labs/core';
+import { recheckOpenFindings, recordFixLessons, recordReviewOutcome, runHookChecker, scanInputForCredentials, type Failure, type HookCheckerResult } from '@rigour-labs/core';
+import { hookProfileConflict } from '@rigour-labs/core/profile';
 
 /** Findings about the write or the file's size, not a defect in the code: never stories. */
 const NOT_CODE = new Set(['file-guard', 'agent-scope', 'hook-timeout', 'file-size']);
@@ -27,6 +28,39 @@ export function groupFilesByRepo(cwd: string, files: string[]): Array<{ root: st
         groups.set(root, [...(groups.get(root) ?? []), path.relative(root, abs).split(path.sep).join('/')]);
     }
     return [...groups].map(([root, grouped]) => ({ root, files: grouped }));
+}
+
+/** One repository's files checked by the edit hook; `foreign` says why its checks and records were not this run's to make. */
+export interface RepoCheck { root: string; files: string[]; result: HookCheckerResult; foreign?: string }
+
+/**
+ * Checks each repository's files. A repository of another profile than the one this run applied gets only the
+ * credential scan, which reads no profile's state, and none of the records (its findings, lessons, sync, baseline):
+ * those would land in this profile's home. A credential found there still blocks.
+ */
+export async function checkRepositories(cwd: string, files: string[], options: { timeout_ms: number; agentId?: string }): Promise<RepoCheck[]> {
+    return Promise.all(groupFilesByRepo(cwd, files).map(async group => {
+        const foreign = hookProfileConflict(group.root);
+        if (foreign) return { ...group, foreign, result: credentialScan(group.root, group.files) };
+        return { ...group, result: await runHookChecker({ cwd: group.root, files: group.files, ...options }) };
+    }));
+}
+
+/** The credentials written into files, as blocking findings: the one check that needs nothing but the files. */
+function credentialScan(root: string, files: string[]): HookCheckerResult {
+    const start = Date.now();
+    const failures = files.flatMap(file => {
+        let content: string;
+        try {
+            content = fs.readFileSync(path.join(root, file), 'utf8');
+        } catch {
+            return [];
+        }
+        return scanInputForCredentials(content).detections
+            .filter(d => (d.decision ? d.decision === 'block' : d.severity === 'critical'))
+            .map(d => ({ gate: 'security-patterns', file, message: `${d.description} in code`, severity: 'critical', ...(d.position ? { line: content.slice(0, d.position.start).split('\n').length } : {}) }));
+    });
+    return { status: failures.length ? 'fail' : 'pass', failures, duration_ms: Date.now() - start };
 }
 
 /** The code findings of one hook run, as review findings: what fix capture and stories need. */
