@@ -150,7 +150,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const compiled = compiledChecksOn(input.cwd, changedLines, input.config);
     const deep = input.deep ? { ...input.deep, focusLines: changedLinesByFile(changedLines), removedLines: removedByFile(diff), diff, settled: settledChecks(compiled.failures), covered: compiled.covered } : undefined;
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
-    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep);
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted: !!input.trustedRef || isCi(undefined) });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
     // The change's own test runner never runs in CI or an independent review, as run_code does not (reviewer/run-code.ts).

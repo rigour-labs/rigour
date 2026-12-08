@@ -58,8 +58,9 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
             ? await checkRelativeImport(file, importPath, ctx)
             : await checkBareImport(file, importPath, depsForFile, kitRoot, ctx, typeOnly.has(spec.importPath));
         if (reason) {
-            // A bare name could be a path alias from a tsconfig that was not here to read: a note, never a block.
-            const unread = !importPath.startsWith('.') && ctx.unreadExtends;
+            // A bare specifier that cannot be an npm package name (`~/db`, `$lib/x`, `#internal`) may be a path alias from
+            // a tsconfig that was not here to read: a note. A plausible package name still blocks.
+            const unread = !importPath.startsWith('.') && !isNpmPackageName(ctx.extractPackageName(importPath)) && ctx.unreadExtends;
             ctx.hallucinated.push({
                 file, line, importPath,
                 type: importPath.startsWith('.') ? 'relative' : 'package',
@@ -68,6 +69,11 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
             });
         }
     }
+}
+
+/** npm's rule for a new package name: lowercase letters, digits, - . _, optionally scoped; not starting with . or _ (no ~ ' ! ( ) *). */
+export function isNpmPackageName(name: string): boolean {
+    return name.length <= 214 && /^(?:@[a-z0-9-][a-z0-9-._]*\/)?[a-z0-9-][a-z0-9-._]*$/.test(name);
 }
 
 /** Specifiers imported only for types: `import type`, `export type … from`, or anything in a .d.ts file. */

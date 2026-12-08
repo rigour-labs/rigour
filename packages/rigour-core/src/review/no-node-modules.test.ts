@@ -72,14 +72,61 @@ describe('an independent review of a checkout with no node_modules', () => {
         expect(result.findings.some(f => f.id === 'hallucinated-imports')).toBe(true);
     }, 60_000);
 
-    it('notes, never blocks, a bare import that may be a path alias from a tsconfig package that is not installed', async () => {
+    it('notes, never blocks, a specifier that cannot be a package name when the base tsconfig extends one not installed', async () => {
+        // The extends is the base branch's own, not the pull request's.
+        git('checkout', '-q', 'main');
         write('tsconfig.json', '{"extends":"@acme/tsconfig/base.json","include":["src"]}\n');
-        write('src/use.ts', "import { db } from '@app/db';\nexport const use = db;\n");
+        git('commit', '-qam', 'shared tsconfig');
+        git('checkout', '-q', 'feature');
+        git('merge', '-q', 'main');
+        write('src/use.ts', "import { db } from '~/db';\nexport const use = db;\n");
         const result = await independent();
         expect(result.findings.filter(f => f.id === 'hallucinated-imports')).toEqual([]);
         const note = imports(result)[0];
         expect(note.details).toContain('the tsconfig extends @acme/tsconfig/base.json, which is not installed');
         expect(note.severity).toBe('low');
+    }, 60_000);
+
+    const invented = "import made from 'invented-helper-pkg';\nexport const use = made;\n";
+    const blocks = (result: Awaited<ReturnType<typeof reviewChange>>) => result.findings.some(f => f.id === 'hallucinated-imports' && f.details.includes('invented-helper-pkg'));
+
+    it('still blocks a plausible package name declared and locked nowhere, whatever the tsconfig extends', async () => {
+        // A: a shared base known to hold no paths.
+        write('tsconfig.json', '{"extends":"@tsconfig/node20/tsconfig.json","include":["src"]}\n');
+        write('src/use.ts', invented);
+        expect(blocks(await independent())).toBe(true);
+    }, 60_000);
+
+    it('reads the tsconfig at the base: an extends the pull request adds turns nothing into a note', async () => {
+        // B: the pull request adds an extends of a package that is nowhere, and an alias-shaped import too.
+        write('tsconfig.json', '{"extends":["x-not-here"],"include":["src"]}\n');
+        write('src/use.ts', `${invented}import { db } from '~/db';\nexport const other = db;\n`);
+        const result = await independent();
+        expect(blocks(result)).toBe(true);
+        expect(result.findings.find(f => f.id === 'hallucinated-imports')?.details).toContain("'~/db'");
+    }, 60_000);
+
+    it('control: no extends, the invented package blocks', async () => {
+        write('src/use.ts', invented);
+        expect(blocks(await independent())).toBe(true);
+    }, 60_000);
+
+    it('never trusts a node_modules the pull request committed', async () => {
+        write('node_modules/invented-helper-pkg/package.json', '{"name":"invented-helper-pkg","version":"1.0.0"}');
+        git('add', '-f', 'node_modules');
+        write('src/use.ts', invented);
+        const result = await independent();
+        expect(blocks(result)).toBe(true);
+        expect(result.typedNotJudged).toContain("the project's dependencies are not installed");
+    }, 60_000);
+
+    it('never trusts a node_modules that is a link', async () => {
+        fs.symlinkSync(path.parse(repo).root, path.join(repo, 'node_modules'));
+        write('.gitignore', 'node_modules\n');
+        write('src/use.ts', invented);
+        const result = await independent();
+        expect(blocks(result)).toBe(true);
+        expect(result.report?.summary.redundancy).toBe('SKIP');
     }, 60_000);
 
     it('reports the typed checks as not judged, with the reason, never as a pass or a crash', async () => {

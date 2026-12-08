@@ -11,6 +11,10 @@ export interface GateContext {
     fileCache?: FileSystemCache;
     /** A gate that could not check (nothing to compare with) says why: the run shows SKIP, never PASS. */
     skip?: (reason: string) => void;
+    /** An independent review reads what the pull request could steer (a tsconfig) at this commit, the base. */
+    trustedRef?: string;
+    /** An independent or CI review: what the checkout holds is the change's own (a committed node_modules, …). */
+    untrusted?: boolean;
 }
 
 export abstract class Gate {

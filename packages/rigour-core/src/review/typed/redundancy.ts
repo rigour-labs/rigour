@@ -27,6 +27,7 @@ import type * as TS from 'typescript';
 import type { Config, Failure } from '../../types/index.js';
 import { emitsDeclarations } from '../package-layout.js';
 import { isTestFile } from '../test-files.js';
+import { installedNodeModules } from '../../utils/node-modules.js';
 import { loadProgram, type LoadOptions, type TextFile, type TypedProgram } from './program.js';
 import { loadSchemaNullability, tableKey, type SchemaNullability } from './schema-nullability.js';
 import { deadNullGuards } from './dead-null-guards.js';
@@ -72,7 +73,8 @@ export function typedChecks(cwd: string, changedLines: Record<string, Set<number
 
 /** Why the typed checks cannot be judged here: package.json declares dependencies and none are installed. */
 function dependenciesNotInstalled(cwd: string): string | undefined {
-    if (fs.existsSync(path.join(cwd, 'node_modules'))) return undefined;
+    // Only a node_modules the install made: never one the pull request committed or linked (utils/node-modules.ts).
+    if (installedNodeModules(cwd, true)) return undefined;
     let pkg: any;
     try { pkg = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')); } catch { return undefined; }
     const declared = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].some(field => Object.keys(pkg?.[field] ?? {}).length > 0);

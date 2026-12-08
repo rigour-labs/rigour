@@ -31,7 +31,8 @@ import { NuxtRoots, SvelteKitRoots } from './framework-modules.js';
 import { checkPyImports } from './python-resolver.js';
 import { discoverWorkspacePackages, loadPackageJson } from './manifest-discovery.js';
 import { lockedPackages } from './lockfile-packages.js';
-import { unreadPackageExtends } from './tsconfig-paths.js';
+import { configReader, unreadPackageExtends } from './tsconfig-paths.js';
+import { installedNodeModules } from '../../utils/node-modules.js';
 
 export interface HallucinatedImport {
     file: string;
@@ -111,8 +112,9 @@ export class HallucinatedImportsGate extends Gate {
         const depCacheByDir = new Map<string, Set<string>>();
         const tsPathCacheByDir = new Map<string, any>();
 
-        const hasNodeModules = await fs.pathExists(path.join(context.cwd, 'node_modules'));
-        const unread = hasNodeModules ? undefined : await unreadPackageExtends(context.cwd);
+        // An independent or CI review never trusts a node_modules the pull request committed or linked (utils/node-modules.ts).
+        const hasNodeModules = installedNodeModules(context.cwd, !!context.untrusted);
+        const unread = hasNodeModules ? undefined : unreadPackageExtends(context.cwd, configReader(context.cwd, context.trustedRef), hasNodeModules);
         const jsContext: JsImportContext = {
             cwd: context.cwd, projectFiles, rootDeps, depCacheByDir, hasNodeModules, hallucinated, tsPathCacheByDir,
             ...(hasNodeModules ? {} : { lockedPackages: lockedPackages(context.cwd), ...(unread ? { unreadExtends: unread } : {}) }),
