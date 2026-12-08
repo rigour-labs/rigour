@@ -11,8 +11,8 @@
 import path from 'path';
 import { fileSpecifiers, fileText } from './file-cache.js';
 import { SKIPPED, SOURCE } from './files.js';
-import { git, repositoryKey, type RepositoryKey } from './git-run.js';
-import { readStoredGraph, recalledFailure, rememberFailure, storeGraph } from './graph-store.js';
+import { git, GIT_OUT_OF_TIME, repositoryKey, type RepositoryKey } from './git-run.js';
+import { readKept, rememberFailure, storeGraph } from './graph-store.js';
 import { LimitReached } from './shape.js';
 
 const GLOBS = ['*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.jsx', '*.mjs', '*.cjs'];
@@ -39,12 +39,11 @@ export function gitImportGraph(cwd: string, budgetMs = FULL_READ_MS): ImportGrap
     if (last?.cwd === cwd && Date.now() - last.at < FRESH_MS) return last.graph;
     const deadline = Date.now() + budgetMs;
     const key = repositoryKey(cwd, deadline);
-    if (!key) throw new LimitReached(NOT_A_REPOSITORY);
-    const failed = recalledFailure(cwd, key);
-    if (failed) throw new LimitReached(failed);
+    if (!key) throw new LimitReached(NOT_A_REPOSITORY, true);
+    const kept = readKept(cwd, key);
+    if (kept.failed) throw new LimitReached(kept.failed, true);
     const dirty = changedFiles(cwd, key, deadline);
-    const stored = readStoredGraph(cwd, key);
-    const graph = stored ? overlay(cwd, stored.graph, new Set([...stored.dirty, ...dirty])) : fullRead(cwd, key, dirty);
+    const graph = kept.graph ? overlay(cwd, kept.graph, new Set([...(kept.dirty ?? []), ...dirty])) : fullRead(cwd, key, dirty);
     last = { cwd, at: Date.now(), graph };
     return graph;
 }
@@ -67,8 +66,9 @@ function listImports(cwd: string, key: RepositoryKey): { listed: string; grepped
         if (listed === undefined || grepped === undefined) throw new LimitReached(GIT_FAILED);
         return { listed, grepped };
     } catch (error) {
-        if (error instanceof LimitReached) rememberFailure(cwd, key, error.note ?? GIT_FAILED);
-        throw error;
+        if (!(error instanceof LimitReached)) throw error;
+        const reason = error.note ?? GIT_FAILED;
+        throw new LimitReached(rememberFailure(cwd, key, reason, reason === GIT_OUT_OF_TIME), true);
     }
 }
 
@@ -85,7 +85,7 @@ function overlay(cwd: string, graph: ImportGraph, dirty: Set<string>): ImportGra
 /** Source files (relative to cwd) that differ from the index or HEAD, or that git does not track; tests and build output left out. */
 function changedFiles(cwd: string, key: RepositoryKey, deadline: number): string[] {
     const status = git(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], deadline);
-    if (status === undefined) throw new LimitReached(GIT_FAILED);
+    if (status === undefined) throw new LimitReached(GIT_FAILED, true);
     // Paths are from the top level: a file under cwd starts with its prefix (no path resolving, so no short or linked names).
     return status.split('\0').filter(entry => entry.length > 3).map(entry => entry.slice(3))
         .filter(file => file.startsWith(key.prefix)).map(file => file.slice(key.prefix.length))

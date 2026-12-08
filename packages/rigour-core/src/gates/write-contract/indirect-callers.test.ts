@@ -50,6 +50,10 @@ describe('callers the flow cannot see', () => {
         ['`export default save`', "import { save } from './save';\nexport default save;\n"],
         ['`export const store = save`', "import { save } from './save';\nexport const store = save;\n"],
         ['`export const store = ns.save`', "import * as ns from './save';\nexport const store = ns.save;\n"],
+        ['`export const db = { save }`', "import { save } from './save';\nexport const db = { save };\n"],
+        ['`module.exports = { save }`', "import { save } from './save';\nmodule.exports = { save };\n"],
+        ['`exports.store = save`', "import { save } from './save';\nexports.store = save;\n"],
+        ['`const s = save; export { s }`', "import { save } from './save';\nconst s = save;\nexport { s };\n"],
     ])('does not judge the write when a module hands the import on with %s', async (_, barrel) => {
         write('src/index.ts', barrel);
         expect(await check()).toEqual({ details: [], unjudged: ['callers through a re-export not followed'] });

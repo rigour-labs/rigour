@@ -263,6 +263,16 @@ describe('the bounds of following a changed builder are never silent', () => {
         expect((await reviewed()).review.advisory.map(f => [f.files, f.line])).toEqual([[['src/build.ts'], 7]]);
     }, 30_000);
 
+    it("in rigour check, never stops at importers it could not search: it follows the repository's own files, with no git", async () => {
+        fieldShape({
+            'src/mid.ts': "import { buildEvent, type LedgerInput } from './build';\nexport const rowsOf = (xs: LedgerInput[]) => xs.map(buildEvent);\n",
+            'src/sync.ts': "import { rowsOf } from './mid';\nimport { upsertChunk } from './store';\nexport const sync = (xs: never[]) => upsertChunk(rowsOf(xs));\n",
+        });
+        const { findings, unjudged } = await check(['src/build.ts']);
+        expect(findings.map(f => [f.files, f.line])).toEqual([[['src/build.ts'], 7]]);
+        expect(unjudged).toEqual([]);
+    });
+
     it('names every write one changed line feeds in one finding', async () => {
         fieldShape({
             'src/archive.ts': store().replace('upsertChunk', 'archiveChunk'),

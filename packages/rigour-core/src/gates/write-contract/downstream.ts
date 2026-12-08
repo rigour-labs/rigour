@@ -44,7 +44,7 @@ export function downstreamJudgement(changed: string[], sources: Sources, databas
     for (const reach of reaches) {
         const left = [...reach.near].filter(([file]) => !judged.has(file)).flatMap(([, { via }]) => [...via]);
         limited(judgement, reach, [...reach.beyond, ...left], sources);
-        if (reach.remark) (judgement.remarks ??= []).push({ text: reach.remark, lines: [...new Set([...reach.carriers.values()].flat())] });
+        if (reach.remark) (judgement.remarks ??= []).push({ file: sources.relative(reach.file), text: reach.remark, lines: [...new Set([...reach.carriers.values()].flat())].sort((a, b) => a - b) });
     }
     return judgement;
 }
@@ -74,16 +74,18 @@ function reachOf(file: string, changed: Set<string>, sources: Sources): Reach[] 
 }
 
 /**
- * Following stopped at a limit. Only when the file can reach a write (one near it already, in it, or in what it imports)
- * is that a write not judged; else there is no write to count, and what stopped it is said once, if it says.
+ * Following stopped at a limit: a write not judged on every carrier. The one exception: importers could not be searched
+ * at all, and nothing with a write was reached, in the file or what it imports. Then there is no write to count, and
+ * that importers were not searched is said once. A stop is never silent.
  */
 function stopped(reach: Reach, error: LimitReached, sources: Sources): void {
-    if (reach.near.size > 0 || hasWrite(reach.file) || sources.importsOf(reach.file).some(hasWrite)) {
-        for (const name of reach.carriers.keys()) reach.beyond.add(name);
-        reach.note = error.note;
-    } else {
+    const nothingReached = reach.near.size === 0 && !hasWrite(reach.file) && !sources.importsOf(reach.file).some(hasWrite);
+    if (error.unsearched && error.note && nothingReached) {
         reach.remark = error.note;
+        return;
     }
+    for (const name of reach.carriers.keys()) reach.beyond.add(name);
+    reach.note = error.note;
 }
 
 type Add = (files: string[], hop: number, via: Set<string>) => void;

@@ -9,7 +9,7 @@
 import { spawnSync } from 'child_process';
 import { LimitReached } from './shape.js';
 
-const GIT_OUT_OF_TIME = 'importers not searched: git ran past the time allowed';
+export const GIT_OUT_OF_TIME = 'importers not searched: git ran past the time allowed';
 
 /** `top`: the repository's top level; `prefix`: where cwd is in it (`sub/dir/`, or empty); `state`: the commit, and the prefix. */
 export interface RepositoryKey { top: string; prefix: string; state: string }

@@ -98,7 +98,7 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         commit(FIELD);
         shimGrep('exit 128');
         write('src/build.ts', OPTIONAL);
-        const limit = ['write contract: importers not searched: git could not list the imports'];
+        const limit = [expect.stringMatching(/^write contract: importers not searched: git could not list the imports; tried again in \d+ s, or run `rigour check` to judge now$/)];
         expect((await hook('src/build.ts')).info).toEqual(limit);
         expect(stored()).toEqual(expect.objectContaining({ failed: 'importers not searched: git could not list the imports' }));
         expect(stored().files).toBeUndefined();
@@ -106,14 +106,17 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         expect(greps()).toBe(1);
     });
 
-    it('remembers a full read that ran out of time, so later edits say so at once', async () => {
+    it('remembers a full read that ran out of time for a minute, says how to judge now, and reads again once that is up', async () => {
         commit(FIELD);
-        shimGrep('sleep 3');
+        shimGrep('if [ ! -f "$(dirname "$0")/slow-once" ]; then touch "$(dirname "$0")/slow-once"; sleep 3; fi');
         write('src/build.ts', OPTIONAL);
-        const limit = ['write contract: importers not searched: git ran past the time allowed'];
+        const limit = [expect.stringMatching(/^write contract: importers not searched: git ran past the time allowed; tried again in (60|59) s, or run `rigour check` to judge now$/)];
         expect((await hook('src/build.ts')).info).toEqual(limit);
         expect((await hook('src/build.ts')).info).toEqual(limit);
         expect(greps()).toBe(1);
+        fs.writeFileSync(path.join(repo, '.rigour', 'import-graph.json'), JSON.stringify({ ...stored(), until: Date.now() - 1 }));
+        expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
+        expect(greps()).toBe(2);
     });
 
     it('keeps the graph through `git add`: what is staged is read again, the rest is not', async () => {
@@ -133,7 +136,7 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         try {
             write('src/build.ts', OPTIONAL);
             expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
-            expect((await hook('src/build.ts')).info).toEqual(['write contract: importers not searched: the import graph could not be kept']);
+            expect((await hook('src/build.ts')).info).toEqual([expect.stringContaining('write contract: importers not searched: the import graph could not be kept; tried again in')]);
             expect(greps()).toBe(1);
         } finally {
             fs.chmodSync(path.join(repo, '.rigour'), 0o755);
@@ -190,5 +193,53 @@ describe.skipIf(process.platform === 'win32')('what an edit to a widely imported
         commit({ 'supabase/migrations/20260101000000_billing.sql': MIGRATION, 'src/client.ts': CLIENT, 'src/util.ts': UTIL, ...WIDE });
         write('src/util.ts', UTIL.replace('text: string', 'text: string; lang?: string'));
         expect((await hook('src/util.ts')).info).toBeUndefined();
+    });
+});
+
+describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
+    /** The builder two imports from the write, through a module with no write of its own. */
+    const CHAIN: Record<string, string> = {
+        'supabase/migrations/20260101000000_billing.sql': MIGRATION,
+        'src/client.ts': CLIENT,
+        'src/build.ts': FIELD['src/build.ts'],
+        'src/mid.ts': "import { buildEvent } from './build';\nexport const rowsOf = (xs: { id: string; meta?: object }[]) => xs.map(buildEvent);\n",
+        'src/sync.ts': "import { client } from './client';\nimport { rowsOf } from './mid';\nexport const sync = (xs: { id: string; meta?: object }[]) =>\n  client.from('ledger_event').upsert(rowsOf(xs));\n",
+    };
+    const said = (result: { info?: string[]; notes?: unknown[] }) => [...(result.info ?? []), ...(result.notes ?? [])];
+
+    it('reaches the write two imports away through a module with no write, given the time', async () => {
+        commit(CHAIN);
+        write('src/build.ts', OPTIONAL);
+        expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ file: 'src/build.ts', message: expect.stringContaining('(the upsert at `src/sync.ts:4`)') })]);
+    });
+
+    it('counts a write not judged when the time runs out after following began, even with no write one import away', async () => {
+        commit(CHAIN);
+        shimGrep('sleep 1');
+        write('src/build.ts', OPTIONAL);
+        expect((await hook('src/build.ts', 300)).info).toEqual([expect.stringContaining('1 write not judged: rows from this file may reach writes beyond')]);
+    });
+
+    const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/w${String(i).padStart(2, '0')}.ts`,
+        `import { client } from './client';\nimport { buildEvent } from './build';\nexport const w${i} = () => client.from('ledger_event').insert(buildEvent({ id: '${i}' }));\n`]));
+    const far = { ...CHAIN, 'src/mid.ts': "import { buildEvent } from './build';\nexport const one = buildEvent;\n", 'src/mid2.ts': "import { one } from './mid';\nexport const two = one;\n",
+        'src/sync.ts': "import { client } from './client';\nimport { two } from './mid2';\nexport const sync = () => client.from('ledger_event').insert(two({ id: 'a' }));\n" };
+    it.each<[string, () => void, number, string | undefined]>([
+        ['the time budget', () => shimGrep('sleep 1'), 300, undefined],
+        ['the time budget before git could run', () => undefined, 1, undefined],
+        ['git failing', () => shimGrep('exit 128'), 60_000, undefined],
+        ['git out of time', () => shimGrep('sleep 3'), 60_000, undefined],
+        ['a remembered failure', () => shimGrep('sleep 3'), 60_000, 'again'],
+        ['the hop bound', () => undefined, 60_000, 'far'],
+        ['the file bound', () => undefined, 60_000, 'many'],
+        ['no git repository', () => undefined, 60_000, 'no git'],
+    ])('says something when an edit to a carrier stops at %s', async (_, setup, budget, variant) => {
+        const files = variant === 'far' ? far : variant === 'many' ? { ...CHAIN, ...many } : CHAIN;
+        if (variant === 'no git') for (const [rel, body] of Object.entries({ 'rigour.yml': yaml.stringify({ version: 1 }), ...files })) write(rel, body);
+        else commit(files);
+        setup();
+        write('src/build.ts', OPTIONAL);
+        if (variant === 'again') await hook('src/build.ts', budget);
+        expect(said(await hook('src/build.ts', budget))).not.toEqual([]);
     });
 });

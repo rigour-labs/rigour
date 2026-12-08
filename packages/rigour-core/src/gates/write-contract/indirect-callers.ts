@@ -6,6 +6,7 @@
  * never judged on the callers found.
  */
 import ts from 'typescript';
+import { isCommonJsExport } from './carriers.js';
 import { unwrapExpression } from './rows.js';
 import { LimitReached, type Flow } from './shape.js';
 
@@ -17,7 +18,7 @@ type Resolves = (specifier: ts.Expression | undefined) => boolean;
 /** Throws `LimitReached` when this importer re-exports `exported` from the module, or loads the module at runtime. */
 export function refuseIndirect(source: ts.SourceFile, module: ts.SourceFile, exported: string, flow: Flow): void {
     const resolves: Resolves = specifier => !!specifier && ts.isStringLiteralLike(specifier) && flow.state.sources.imported(source, specifier.text) === module;
-    const locals = importedAs(source, resolves, exported);
+    const locals = withAliases(source, importedAs(source, resolves, exported));
     for (const statement of source.statements) {
         const reason = indirectly(statement, resolves, exported, locals);
         if (reason) throw new LimitReached(reason);
@@ -57,8 +58,29 @@ function boundTo(clause: ts.ImportClause, exported: string): string[] {
     return clause.name && exported === 'default' ? [clause.name.text, ...named] : named;
 }
 
-/** `export { f }`, `export default f`, `export const g = f` (or `ns.f`, or `ns`): the import handed on to other modules. */
+/** The import's names, and the local constants that hold it (`const s = save`), so a later `export { s }` is seen. */
+function withAliases(source: ts.SourceFile, locals: Set<string>): Set<string> {
+    for (let grew = locals.size > 0; grew;) {
+        grew = false;
+        for (const statement of source.statements) {
+            if (!ts.isVariableStatement(statement)) continue;
+            for (const d of statement.declarationList.declarations) {
+                if (ts.isIdentifier(d.name) && !locals.has(d.name.text) && d.initializer && handsOn(d.initializer, locals)) {
+                    locals.add(d.name.text);
+                    grew = true;
+                }
+            }
+        }
+    }
+    return locals;
+}
+
+/**
+ * `export { f }`, `export default f`, `export const g = f` (or `ns.f`, `ns`, `{ f }`), `module.exports = { f }`,
+ * `exports.g = f`: the import handed on to other modules.
+ */
 function exportsAgain(statement: ts.Statement, locals: Set<string>): boolean {
+    if (isCommonJsExport(statement)) return handsOn(statement.expression.right, locals);
     if (ts.isExportDeclaration(statement) && !statement.moduleSpecifier && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
         return statement.exportClause.elements.some(element => locals.has((element.propertyName ?? element.name).text));
     }
@@ -67,11 +89,18 @@ function exportsAgain(statement: ts.Statement, locals: Set<string>): boolean {
     return !!exported && (statement as ts.VariableStatement).declarationList.declarations.some(d => !!d.initializer && handsOn(d.initializer, locals));
 }
 
-/** The value is the import itself (`f`, `ns.f`, `ns`), not a call of it or anything built from it. */
+/** The value is the import itself (`f`, `ns.f`, `ns`) or an object holding it (`{ f }`), not a call of it. */
 function handsOn(expression: ts.Expression, locals: Set<string>): boolean {
     const node = unwrapExpression(expression);
     if (ts.isIdentifier(node)) return locals.has(node.text);
+    if (ts.isObjectLiteralExpression(node)) return node.properties.some(property => holds(property, locals));
     return ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && locals.has(node.expression.text);
+}
+
+function holds(property: ts.ObjectLiteralElementLike, locals: Set<string>): boolean {
+    if (ts.isShorthandPropertyAssignment(property)) return locals.has(property.name.text);
+    if (ts.isPropertyAssignment(property)) return handsOn(property.initializer, locals);
+    return ts.isSpreadAssignment(property) && handsOn(property.expression, locals);
 }
 
 /** `require('…')` or `import('…')` of the module anywhere in the file. */

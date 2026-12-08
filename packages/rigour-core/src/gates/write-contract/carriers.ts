@@ -50,7 +50,7 @@ function reExportedNames(statement: ts.ExportDeclaration): string[] {
 }
 
 /** `module.exports = …`, `module.exports.f = …` or `exports.f = …`: names an importer cannot be matched on. */
-function isCommonJsExport(statement: ts.Statement): boolean {
+export function isCommonJsExport(statement: ts.Statement): statement is ts.ExpressionStatement & { expression: ts.BinaryExpression } {
     if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression) || statement.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
     const target = statement.expression.left.getText().replace(/\s+/g, '');
     return /^(module\.exports|exports)(\.|$)/.test(target);

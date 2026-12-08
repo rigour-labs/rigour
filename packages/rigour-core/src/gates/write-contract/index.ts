@@ -54,7 +54,7 @@ export interface WriteJudgement {
      * What stopped it looking further where no write it could count was left unjudged (importers not searched), with
      * the lines it applies to: said once, never counted as a write.
      */
-    remarks?: { text: string; lines: number[] }[];
+    remarks?: { file: string; text: string; lines: number[] }[];
 }
 
 const NO_MIGRATIONS = 'no migrations found';
@@ -101,7 +101,9 @@ export class WriteContractGate extends Gate {
      * writes it saw, so a review says so only when the change touched one of them.
      */
     private report(judged: WriteJudgement[], context: GateContext): void {
-        const unjudged = judged.flatMap(result => result.unjudged);
+        // A stop that left no write to count (importers not searched) is still said, on the lines it applies to: here as a limit.
+        const remarks = judged.flatMap(result => result.remarks ?? []).map((remark): UnjudgedWrite => ({ file: remark.file, line: remark.lines[0] ?? 1, lines: remark.lines, reason: 'limit', note: remark.text }));
+        const unjudged = [...judged.flatMap(result => result.unjudged), ...remarks];
         if (unjudged.length === 0) return;
         const inapplicable = judged.find(result => result.inapplicable && result.unjudged.length > 0)?.inapplicable;
         if (inapplicable) context.inapplicable?.(inapplicable);

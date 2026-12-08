@@ -33,9 +33,12 @@ export interface FlowState {
 
 export interface Flow { state: FlowState; env: Env; hops: number }
 
-/** A bound the flow reached; `note` says which when a plain "too far to follow" would not (importers not searched). */
+/**
+ * A bound the flow reached; `note` says which when a plain "too far to follow" would not. `unsearched`: importers could
+ * not be searched at all (no git repository, git failing, a read that failed), as against a bound reached while following.
+ */
 export class LimitReached extends Error {
-    constructor(readonly note?: string) {
+    constructor(readonly note?: string, readonly unsearched = false) {
         super(note ?? 'limit reached');
     }
 }
