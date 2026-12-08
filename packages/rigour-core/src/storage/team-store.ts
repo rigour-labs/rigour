@@ -8,6 +8,7 @@ import { accessChange, readCandidateRules, readMembershipAccess, recordTeamAcces
 import { pushLesson, writePulledLesson } from './team-sync-lessons.js';
 import { diagnoseMissingMembership, explainSyncError, explainTeamConnectionError, missingReviewDecisionGrants, TABLE_GRANTS } from './team-diagnostics.js';
 import { rigourUserDir } from '../utils/user-state.js';
+import { appliedProfileHasHome, homelessProfileTeamNote } from '../utils/profile.js';
 import { addToTeamList } from './team-scope.js';
 import { markNotSent, outboxCounts, queuedChanges, QUEUED, SEND_BATCH, splitOutbox } from './team-outbox.js';
 import { getRepositoryId, originOf } from './repository-origin.js';
@@ -121,6 +122,7 @@ export function validateTeamDatabaseUrl(databaseUrl: string): void {
 }
 
 async function readTeamFile(): Promise<Partial<TeamConfiguration>> {
+    if (appliedProfileHasHome() === false) return {}; // a profile's team is its own, never the default home's team.json
     try {
         return await fs.readJson(TEAM_CONFIG_PATH);
     } catch {
@@ -181,6 +183,7 @@ function databaseUrlFromCommand(): string | undefined {
 }
 
 export async function saveTeamConfiguration(config: TeamConfiguration): Promise<void> {
+    if (appliedProfileHasHome() === false) throw new Error(homelessProfileTeamNote());
     if (!config.databaseUrl) throw new Error('A PostgreSQL database URL is required.');
     validateTeamDatabaseUrl(config.databaseUrl);
     for (const [name, value] of Object.entries({
