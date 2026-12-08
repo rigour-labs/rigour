@@ -63,5 +63,6 @@ describe('the write contract on this repository', () => {
         // 20 tables and 50 writes (12 of them ON CONFLICT upserts) when this was written: the guard is not vacuous.
         expect(judged.length).toBeGreaterThan(30);
         expect(findings).toEqual([]);
-    });
+        // Parses every source file in the monorepo three times; slower CI runners pass 5 s.
+    }, 30_000);
 });
