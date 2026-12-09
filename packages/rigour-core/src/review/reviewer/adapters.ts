@@ -10,6 +10,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { defaultExec, type Exec } from './exec.js';
+import { claudeRunCost } from './claude-cost.js';
 import { claudeSandbox, CODEX_RUN_CODE, codexWritable, runCodePlatformRefusal, type SandboxPlace } from './judge-sandbox.js';
 
 export type ReviewerName = 'claude' | 'cursor' | 'codex' | 'api';
@@ -40,7 +41,7 @@ export interface Adapter {
     runCodeRefusal(version: string | undefined): string | undefined;
 }
 
-/** What a run used: dollars when the CLI reports them (Claude Code), tokens otherwise (Codex reports only tokens). */
+/** What a run used: dollars when the CLI reports them (Claude Code, repriced by Rigour where it can), tokens otherwise (Codex reports only tokens). */
 export interface Spend { costUsd?: number; tokens?: Tokens; trace?: RunTrace }
 
 /**
@@ -303,7 +304,10 @@ export async function reviewerAvailability(cwd: string, exec: Exec = defaultExec
     }));
 }
 
-/** Claude Code's answer: a stream of JSON events (the final `result` one carries the text and cost), or one JSON object from older runs. */
+/**
+ * Claude Code's answer: a stream of JSON events (the final `result` one carries the text and tokens), or one JSON object
+ * from older runs. The cost is Rigour's own price for those tokens where it knows the model's (claude-cost.ts).
+ */
 function claudeAnswer(stdout: string): { text: string } & Spend {
     const events = stdout.split('\n').map(line => line.trim()).filter(line => line.startsWith('{')).flatMap(line => {
         try {
@@ -316,9 +320,10 @@ function claudeAnswer(stdout: string): { text: string } & Spend {
     if (!result) return { text: stdout };
     const usage = result.usage;
     const trace = traceOf(events);
+    const costUsd = claudeRunCost(events, result);
     return {
         text: String(result.result ?? ''),
-        ...(typeof result.total_cost_usd === 'number' ? { costUsd: result.total_cost_usd } : {}),
+        ...(costUsd !== undefined ? { costUsd } : {}),
         ...(usage ? { tokens: withCache(usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens, usage.output_tokens) } : {}),
         ...(trace ? { trace } : {}),
     };
