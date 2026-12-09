@@ -1,28 +1,60 @@
 /**
- * List prices for pricing a run's tokens when the provider does not report
- * cost itself (OpenRouter does; see cloud-provider.ts). USD per million tokens.
+ * List prices for pricing a run's tokens when the provider does not report cost itself (OpenRouter does; see
+ * cloud-provider.ts), or reports a figure Rigour cannot trust (Claude Code behind a gateway: reviewer/claude-cost.ts).
+ * USD per million tokens.
  *
  * Only models whose price we have checked are listed. An unlisted model gets
  * no cost at all rather than a guess: a wrong number in Studio is worse than
  * a missing one.
  */
-interface Price {
+interface Rates {
     input: number;
     output: number;
+    cacheRead: number;
 }
 
+/** A model's rates, and the higher ones it is billed at when a request's prompt is longer than `above` tokens. */
+interface Price extends Rates {
+    long?: Rates & { above: number };
+}
+
+/** Cache writes, as multiples of the input rate: a five-minute entry, and a one-hour one. */
+const CACHE_WRITE = 1.25;
+const CACHE_WRITE_1H = 2;
+
 const PRICES: Array<[RegExp, Price]> = [
-    [/claude-opus-5[.-]5/, { input: 4, output: 20 }],
-    [/claude-sonnet-5[.-]5/, { input: 2, output: 10 }],
-    [/claude-haiku-4[.-]5/, { input: 1, output: 5 }],
+    [/claude-opus-5[.-]5/, { input: 4, output: 20, cacheRead: 0.2 }],
+    [/claude-sonnet-5[.-]5/, { input: 2, output: 10, cacheRead: 0.1 }],
+    [/claude-haiku-5[.-]5/, { input: 0.1, output: 0.5, cacheRead: 0.01, long: { above: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } }],
+    [/claude-haiku-4[.-]5/, { input: 1, output: 5, cacheRead: 0.1 }],
 ];
 
+/** A model id without a gateway's prefix: `anthropic/claude-haiku-5.5` and `openrouter/anthropic/claude-haiku-5.5` are `claude-haiku-5.5`. */
+function modelKey(model: string): string {
+    return model.trim().toLowerCase().split('/').pop() ?? '';
+}
+
 export function listPrice(model: string): Price | undefined {
-    const name = model.toLowerCase();
+    const name = modelKey(model);
     return PRICES.find(([pattern]) => pattern.test(name))?.[1];
 }
 
-export function priceTokens(model: string, inputTokens: number, outputTokens: number): number | undefined {
+/** A run's tokens: `fresh` is the input read neither from nor into the cache. */
+export interface RunTokens { fresh: number; cacheRead: number; cacheWrite: number; output: number }
+
+/**
+ * What a run's tokens cost at list price, or undefined for a model whose price we have not checked. `largestPrompt` is
+ * the longest prompt any one of its requests sent; unknown, a model with a long-prompt rate is priced at it, so the
+ * figure is never lower than the bill. `hourCache`: its cache entries were written for an hour, at the higher rate.
+ */
+export function priceRun(model: string, tokens: RunTokens, largestPrompt?: number, hourCache = false): number | undefined {
     const price = listPrice(model);
-    return price ? (inputTokens * price.input + outputTokens * price.output) / 1_000_000 : undefined;
+    if (!price) return undefined;
+    const rates = price.long && (largestPrompt === undefined || largestPrompt > price.long.above) ? price.long : price;
+    const write = rates.input * (hourCache ? CACHE_WRITE_1H : CACHE_WRITE);
+    return (tokens.fresh * rates.input + tokens.cacheRead * rates.cacheRead + tokens.cacheWrite * write + tokens.output * rates.output) / 1_000_000;
+}
+
+export function priceTokens(model: string, inputTokens: number, outputTokens: number): number | undefined {
+    return priceRun(model, { fresh: inputTokens, cacheRead: 0, cacheWrite: 0, output: outputTokens });
 }

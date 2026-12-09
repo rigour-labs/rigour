@@ -403,6 +403,23 @@ describe('the reviewer', () => {
         expect(result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining("no other judge asked: this review's cost cap is reached: $3.00 of $2.00 spent by this review (review.reviewer.max_usd_per_review)") });
     });
 
+    it("counts a gateway model's runs at Rigour's price for their tokens, not the figure Claude Code guessed for an id it did not know", async () => {
+        const seen = seenNow();
+        const capped = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 2 } } });
+        // Each run reports $1.50 again, but names its model, as Claude Code does through OpenRouter: about a cent at Haiku 5.5's rates.
+        const viaGateway: Exec = async (command, args, options) => {
+            const out = await fakes(() => 'not json', seen)(command, args, options);
+            if (path.basename(command).replace(/\.(cmd|exe)$/, '') !== 'claude' || args[0] === '--version') return out;
+            const usage = { input_tokens: 2_000, cache_read_input_tokens: 40_000, cache_creation_input_tokens: 20_000, output_tokens: 3_000 };
+            const events = [{ type: 'system', subtype: 'init', model: 'anthropic/claude-haiku-5.5' }, { type: 'result', result: 'not json', total_cost_usd: 1.5, usage }];
+            return { ...out, stdout: events.map(e => JSON.stringify(e)).join('\n') };
+        };
+        const result = await runReviewer(repo, 'main', capped, viaGateway, () => undefined, { force: true });
+        expect(seen.prompts).toHaveLength(3); // the retry and the spare judge both fit under the cap now
+        expect(result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('no valid verdict') });
+        expect(result.reason).not.toContain('cost cap');
+    });
+
     it('says what was asked and that nothing ran when a review ends early, with why a judge is missing', async () => {
         const seen = { ...seenNow(), installed: ['claude'] }; // cursor is listed but not installed
         const unreadable: Exec = async (command, args, options) => command === 'gh' && args[0] === 'pr' ? { exitCode: 1, stdout: '', stderr: 'gh auth login required' } : fakes(() => '', seen)(command, args, options);
