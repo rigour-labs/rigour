@@ -458,7 +458,10 @@ review:
 Runs are counted before any judge starts, so a review that would pass the run cap does not start,
 and a cross-examination that would pass it is not made (its findings are shown as disputed, with
 the cap as the reason). Dollars are known only after a run, so the cost cap stops new reviews once
-today's reported spend reaches it. Past a cap, a review is skipped and says why; where the team
+today's reported spend reaches it. A Claude Code run is counted at Rigour's own list price for its tokens (fresh
+input, cache reads and writes, output) when Rigour knows the model's price, gateway ids such as OpenRouter's
+`anthropic/claude-haiku-5.5` included: Claude Code prices a model id it does not know at another model's rates, which
+can be many times the bill. For a model Rigour has no price for, Claude Code's own figure is kept. Past a cap, a review is skipped and says why; where the team
 requires the reviewer, it is unavailable instead, which blocks like any review that could not run.
 At a push, the agent is told so, and no background review starts. The daily cost cap's reason says what the cap is,
 where it comes from (Rigour's default, `rigour.yml`, or your own lower cap) and how to change it ("the model review of
