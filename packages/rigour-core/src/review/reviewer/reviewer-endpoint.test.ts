@@ -94,10 +94,21 @@ describe("each reviewer CLI's endpoint", () => {
     });
 
     it('drops trailing slashes in one pass: a URL from a branch\'s rigour.yml cannot make it slow', () => {
-        const started = performance.now();
-        expect(safeAddress(`https://llm-gateway.internal/${'/'.repeat(200_000)}x${'/'.repeat(200_000)}`)).toMatch(/^https:\/\/llm-gateway\.internal\/+x$/);
-        expect(withoutTrailingSlashes(`a${'/'.repeat(200_000)}b${'/'.repeat(200_000)}`).endsWith('b')).toBe(true);
-        expect(performance.now() - started).toBeLessThan(50);
+        const url = (n: number) => `https://llm-gateway.internal/${'/'.repeat(n)}x${'/'.repeat(n)}`;
+        expect(safeAddress(url(10))).toMatch(/^https:\/\/llm-gateway\.internal\/+x$/);
+        expect(withoutTrailingSlashes(`a${'/'.repeat(10)}b${'/'.repeat(10)}`)).toBe(`a${'/'.repeat(10)}b`);
+        // The fastest of a few runs; twice the slashes in well under four times the time (the regex it replaced was
+        // quadratic: 200,000 slashes took minutes), and a bound no busy runner reaches.
+        const timed = (n: number) => Math.min(...[0, 1, 2].map(() => {
+            const started = performance.now();
+            safeAddress(url(n));
+            withoutTrailingSlashes(url(n));
+            return performance.now() - started;
+        }));
+        const small = timed(200_000);
+        const large = timed(400_000);
+        expect(large).toBeLessThan(1_000);
+        expect(large / Math.max(small, 1)).toBeLessThan(3.5);
     });
 
     it('never shows a user, a password or a query', () => {

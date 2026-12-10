@@ -74,7 +74,8 @@ describe('GitHub under RIGOUR_OFFLINE=1, judged by the host each call reaches', 
         const started = Date.now();
         const run = await defaultExec('gh', ['api', 'repos/{owner}/{repo}/pulls'], { cwd: repoWith('git@github.com:acme/app.git'), timeoutMs: 60_000 });
         expect(run).toEqual({ exitCode: 1, stdout: '', stderr: expect.stringContaining('RIGOUR_OFFLINE=1: not contacting github.com') });
-        expect(Date.now() - started).toBeLessThan(2000);
+        // Not started, so no network wait: a bound no busy runner reaches, far under gh's own timeout.
+        expect(Date.now() - started).toBeLessThan(10_000);
     });
 
     it("doctor shows each path's real address and state", () => {

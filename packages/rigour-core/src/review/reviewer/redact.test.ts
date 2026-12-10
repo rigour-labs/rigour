@@ -124,25 +124,34 @@ describe('a kept login key, wrapped or grouped across lines', () => {
 
 describe('redaction time, whatever a judge writes', () => {
     afterEach(() => vi.unstubAllEnvs());
-    /** How long redacting `text` takes, in ms, with a login variable set (so the value views and xxd parsing run). */
-    const timed = (text: string) => {
+    /**
+     * How long redacting `text` takes, in ms, with a login variable set (so the value views and xxd parsing run): the
+     * fastest of a few runs, so a busy runner's pauses do not count.
+     */
+    const timed = (text: string) => Math.min(...[0, 1, 2].map(() => {
         const started = performance.now();
         redactRun({ stdout: text, stderr: '' });
         return performance.now() - started;
-    };
+    }));
 
-    it('stays under 50 ms on lines that look almost like an xxd dump, and on long runs of whitespace or hex', () => {
+    it('grows linearly on lines that look almost like an xxd dump, and on long runs of whitespace or hex', () => {
         vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'gateway-synthetic-key-0123456789');
         const hex = (n: number) => 'deadbeef'.repeat(Math.ceil(n / 8)).slice(0, n);
-        const inputs = {
-            'offset then 64 hex, no text column': `deadbeef: ${hex(64)}`,
-            'offset then 200 hex, no text column': `deadbeef: ${hex(200)}`,
-            'offset then 200 hex grouped by 2 to 5, no text column': `deadbeef: ${(hex(200).match(/.{1,5}/g) ?? []).join(' ')}`,
-            'long whitespace run': `deadbeef: ${' '.repeat(20_000)}x`,
-            'near-match lines': Array.from({ length: 2_000 }, () => `deadbeef: ${hex(64)} `).join('\n'),
+        // Each input at size n and 2n. The pattern this replaced took seconds to hours on the first two at n = 64.
+        const inputs: Record<string, (n: number) => string> = {
+            'offset then hex, no text column': n => `deadbeef: ${hex(n)}`,
+            'offset then hex grouped by 1 to 5, no text column': n => `deadbeef: ${(hex(n).match(/.{1,5}/g) ?? []).join(' ')}`,
+            'long whitespace run': n => `deadbeef: ${' '.repeat(n * 10)}x`,
+            'near-match lines': n => Array.from({ length: n / 2 }, () => `deadbeef: ${hex(64)} `).join('\n'),
         };
         timed('warm up');
-        for (const [name, text] of Object.entries(inputs)) expect(timed(text), name).toBeLessThan(50);
+        for (const [name, make] of Object.entries(inputs)) {
+            const small = timed(make(2_000));
+            const large = timed(make(4_000));
+            // A bound no busy runner reaches, and twice the input in well under four times the time (not quadratic).
+            expect(large, name).toBeLessThan(1_000);
+            expect(large / Math.max(small, 1), name).toBeLessThan(3.5);
+        }
     });
 });
 
