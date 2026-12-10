@@ -157,7 +157,9 @@ rigour init --preset api --paradigm functional --force
 | `RIGOUR_MCP_TOOLS` | `governance` adds the agent-team tools to the MCP server ([Coding agents and MCP](./AGENTS.md)). |
 | `RIGOUR_CWD` | The repository the MCP server works in when the agent does not say. |
 | `RIGOUR_USER_MEMORY` | `off` keeps the MCP server from writing lessons to your home folder. |
-| `RIGOUR_UPDATE_CHECK` | `0` turns off the daily check for a newer version. `DO_NOT_TRACK=1` does too. |
+| `RIGOUR_UPDATE_CHECK` | `0` turns off the daily check for a newer version. `DO_NOT_TRACK=1` and `RIGOUR_OFFLINE=1` do too. |
+| `RIGOUR_OFFLINE` | `1`: Rigour contacts only addresses you configured; anything else is refused with the address and the setting that allows it. See [Behind a model gateway](./GATEWAY.md). |
+| `HF_ENDPOINT` | A Hugging Face mirror for local models and the embedding model, such as `https://hf-mirror.internal`. |
 
 The team database has its own variables; see [Team database](./TEAM_DATABASE.md).
 

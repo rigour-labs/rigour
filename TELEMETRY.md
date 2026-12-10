@@ -14,6 +14,7 @@ The question is skipped, and nothing is recorded, when:
 - a CI variable is set (`CI`, `GITHUB_ACTIONS`, `BUILDKITE`, `GITLAB_CI`, `CIRCLECI`, `JENKINS_URL`, `TF_BUILD` or `TEAMCITY_VERSION`);
 - `RIGOUR_TELEMETRY` is set to any value;
 - `DO_NOT_TRACK` is set to anything other than `0`;
+- `RIGOUR_OFFLINE=1` is set;
 - the build has no telemetry token;
 - you already answered.
 
@@ -35,6 +36,7 @@ The answer is stored in `telemetry.json` in Rigour's home: `~/.rigour/telemetry.
 | --- | --- |
 | `DO_NOT_TRACK` set to any value except `0` | Off, whatever you chose |
 | `RIGOUR_TELEMETRY=0` | Off, whatever you chose |
+| `RIGOUR_OFFLINE=1` | Off, whatever you chose, even with `RIGOUR_TELEMETRY=1` |
 | `RIGOUR_TELEMETRY=1` | On without asking, in CI too. Use it for a CI job you want measured |
 | `RIGOUR_MIXPANEL_TOKEN` | The Mixpanel project token to send with, in place of the one built into the release |
 

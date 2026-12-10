@@ -16,6 +16,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { ghOfflineRefusal, originOfflineRefusal } from '@rigour-labs/core';
 import { getCliVersion } from '../utils/cli-version.js';
 import { detectDefaultBranch, type DefaultBranchSource } from './github-default-branch.js';
 import { githubWorkflows, type GeneratedWorkflow, type PackageManager } from './github-workflows.js';
@@ -151,6 +152,12 @@ function step(run: Run, cwd: string, cmd: string, args: string[]): string {
 async function openPr(cwd: string, base: string | undefined, options: SetupGithubOptions, run: Run): Promise<number> {
     if (!base) {
         console.error(chalk.red("Cannot tell origin's default branch: run `git remote set-head origin --auto`, then try again."));
+        return 2;
+    }
+    // Offline: git fetch/push reach origin's host and gh its own; public GitHub is refused before anything starts.
+    const refused = originOfflineRefusal(cwd) ?? ghOfflineRefusal(['pr'], cwd);
+    if (refused) {
+        console.error(chalk.red(`Cannot open the pull request: ${refused}`));
         return 2;
     }
     const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-github-'));

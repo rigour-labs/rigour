@@ -9,6 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import { modelSettings } from './judge-isolation.js';
+import { loginVariableRefusal } from './judge-env.js';
 
 export interface CodexModel { overrides: string[]; model?: string; keyVariable?: string; refused?: string }
 
@@ -37,10 +38,10 @@ function valueOf(raw: string): string {
 const unquote = (value: string) => (/^["']/.test(value) ? value.slice(1, -1) : value);
 
 /** Every `table.key` → value in the model lines of `toml`. */
-function settingsOf(toml: string): Map<string, string> {
+function settingsOf(toml: string, lines: string = modelSettings(toml)): Map<string, string> {
     const settings = new Map<string, string>();
     let table = '';
-    for (const line of modelSettings(toml).split('\n')) {
+    for (const line of lines.split(/\r?\n/)) {
         const header = /^\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$/.exec(line)?.[1];
         if (header !== undefined) {
             table = `${header}.`;
@@ -52,16 +53,53 @@ function settingsOf(toml: string): Map<string, string> {
     return settings;
 }
 
-/** The overrides, the model, and the chosen provider's key variable, or why run_code is refused, from `codexHome`. */
+/**
+ * Every `table.key` → unquoted value in `codexHome`'s config.toml, all tables (profiles included), for working out
+ * where Codex sends its calls (codex-endpoint.ts). Empty when there is no readable file.
+ */
+export function codexConfig(codexHome: string): Map<string, string> {
+    try {
+        const toml = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8');
+        return new Map([...settingsOf(toml, toml)].map(([key, value]) => [key.replace(/"/g, ''), unquote(value)]));
+    } catch {
+        return new Map();
+    }
+}
+
+/**
+ * The provider id Codex uses with a config (`codexConfig`): the selected profile's (`profile = "x"` picks
+ * `[profiles.x]`), else the top level's, else openai. The one resolver for both the offline check (codex-endpoint.ts)
+ * and the provider a judge that runs code is given on its command line (`codexModel`), so the two cannot disagree.
+ */
+export function codexProvider(config: Map<string, string>): { id: string; via: string; profile?: string } {
+    // The selected profile is returned whether or not it names a provider: it can set the model alone.
+    const profile = config.get('profile');
+    const selected = profile ? { profile } : {};
+    const fromProfile = profile ? config.get(`profiles.${profile}.model_provider`) : undefined;
+    if (fromProfile) return { id: fromProfile, via: `profiles.${profile}.model_provider`, ...selected };
+    const top = config.get('model_provider');
+    return top ? { id: top, via: 'model_provider', ...selected } : { id: 'openai', via: 'Codex default', ...selected };
+}
+
+/**
+ * The overrides, the model, and the chosen provider's key variable, or why run_code is refused, from `codexHome`. The
+ * provider is the one `codexProvider` resolves, a profile's included: the judge runs with --ignore-user-config, so a
+ * provider left out here would make it call OpenAI.
+ */
 export function codexModel(codexHome: string): CodexModel {
     let settings: Map<string, string>;
+    let config: Map<string, string>;
     try {
-        settings = settingsOf(fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8'));
+        const toml = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8');
+        settings = settingsOf(toml);
+        config = codexConfig(codexHome);
     } catch {
         return { overrides: [] };
     }
-    const model = settings.get('model');
-    const provider = settings.get('model_provider');
+    const resolved = codexProvider(config);
+    const fromProfile = resolved.profile ? config.get(`profiles.${resolved.profile}.model`) : undefined;
+    const model = fromProfile ? JSON.stringify(fromProfile) : settings.get('model');
+    const provider = resolved.via === 'Codex default' ? undefined : JSON.stringify(resolved.id);
     const table = provider ? `model_providers.${unquote(provider)}.` : undefined;
     const ofProvider = [...settings].filter(([key]) => table && key.startsWith(table)).map(([key, value]) => [key.slice(table!.length), value] as const);
     const baseUrl = ofProvider.find(([key]) => key === 'base_url')?.[1];
@@ -74,6 +112,9 @@ export function codexModel(codexHome: string): CodexModel {
         ...ofProvider.filter(([key]) => PROVIDER_KEYS.has(key)).map(([key, value]) => [`${table}${key}`, value] as [string, string]),
     ];
     const keyVariable = ofProvider.find(([key]) => key === 'env_key')?.[1];
+    // A key variable that names something other than a model login is never kept for a judge that runs code (judge-env.ts).
+    const notALogin = keyVariable ? loginVariableRefusal('codex', unquote(keyVariable)) : undefined;
+    if (notALogin) return { overrides: [], refused: `codex's provider env_key is not kept for a judge that runs code: ${notALogin}` };
     return {
         overrides: pass.flatMap(([key, value]) => ['-c', `${key}=${value}`]),
         ...(model ? { model: unquote(model) } : {}),

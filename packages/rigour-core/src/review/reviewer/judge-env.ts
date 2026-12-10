@@ -40,16 +40,69 @@ const SECRET_PREFIX = /^(AWS_|GH_)/i;
 const SECRET_NAMES = new Set(['DATABASE_URL', 'GITHUB_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN', 'KUBECONFIG', 'DOCKER_HOST', 'GOOGLE_APPLICATION_CREDENTIALS', 'SSH_AUTH_SOCK']);
 /** A URL with a user (and usually a password) in it: `postgres://user:pass@host`. */
 const URL_WITH_CREDENTIALS = /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i;
-/** What each judge's own login needs, kept: removing it would sign the judge out. Its answer is redacted like any other (redact.ts). */
-const OWN_LOGIN: Record<string, string[]> = { claude: ['CLAUDE_CODE_OAUTH_TOKEN'], codex: ['CODEX_HOME'] };
+/**
+ * What each judge's own login needs, kept: removing it would sign the judge out, and a judge behind a company's model
+ * gateway logs in with a key (ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY). Safe because the run-code sandbox has no network
+ * (judge-sandbox.ts); a kept value the judge prints is redacted by value (ownLoginValues, redact.ts).
+ */
+const OWN_LOGIN: Record<string, string[]> = {
+    claude: ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+    codex: ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'],
+};
+/** Kept login variables that name a place, not a secret: never redacted by value. */
+const LOGIN_PLACES = new Set(['CODEX_HOME']);
+/** A value shorter than this is too common to redact wherever it appears. */
+const MIN_REDACTED_VALUE = 8;
 
 /**
  * The variables a judge that runs code must not see: whatever a scratch script could read and print. Its own login
- * variable stays (`CLAUDE_CODE_OAUTH_TOKEN`, the Codex home); an API key does not, so a key-only login fails with a hint.
+ * stays (OWN_LOGIN, and `extra`: a codex provider's `env_key`); the other judge's, and Rigour's own key, never do.
  */
-export function secretVariables(judge: string, env: NodeJS.ProcessEnv = process.env): string[] {
-    const keep = new Set(['CODEX_HOME', ...(OWN_LOGIN[judge] ?? [])]);
+export function secretVariables(judge: string, env: NodeJS.ProcessEnv = process.env, extra: string[] = []): string[] {
+    const own = extra.filter(name => !loginVariableRefusal(judge, name));
+    const keep = new Set(['CODEX_HOME', ...(OWN_LOGIN[judge] ?? []), ...own]);
     return Object.keys(env).filter(name => !keep.has(name) && (secretName(name) || (/_URL$/i.test(name) && URL_WITH_CREDENTIALS.test(env[name] ?? '')))).sort();
+}
+
+/**
+ * Why `name`, given as a judge's own login (a codex provider's `env_key`), is not kept for a judge that runs code:
+ * Rigour's own key, a cloud or GitHub credential (AWS_*, GH_*, GITHUB_TOKEN, ...), or another judge's login. Undefined
+ * when it may be kept.
+ */
+export function loginVariableRefusal(judge: string, name: string): string | undefined {
+    const upper = name.toUpperCase();
+    if (NEVER_TO_JUDGES.includes(upper)) return `${name} is Rigour's own key, never passed to a judge`;
+    if (SECRET_PREFIX.test(name) || SECRET_NAMES.has(upper)) return `${name} is a cloud, GitHub or system credential, not a model login`;
+    const other = Object.entries(OWN_LOGIN).find(([owner, names]) => owner !== judge && names.includes(upper));
+    return other ? `${name} is ${other[0]}'s login` : undefined;
+}
+
+/**
+ * The values of every judge's kept login (and of `extra`, a codex provider's `env_key`) set in `env`, longest first:
+ * a judge that prints one bare, with no name or known shape around it, still has it redacted.
+ */
+export function ownLoginValues(env: NodeJS.ProcessEnv = process.env, extra: string[] = []): string[] {
+    const names = new Set([...Object.values(OWN_LOGIN).flat(), ...extra].filter(name => !LOGIN_PLACES.has(name)));
+    const values = [...names].map(name => env[name]?.trim() ?? '').filter(value => value.length >= MIN_REDACTED_VALUE);
+    return [...new Set(values.flatMap(encodedForms))].filter(form => form.length >= MIN_REDACTED_VALUE).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * A value as a judge could print it to get it past a plain match: as it is, in hex (either case), and in base64 and
+ * base64url. Base64 depends on where the value starts within what was encoded, so each of the three alignments is
+ * kept, without the characters that also encode what came before or after it.
+ */
+function encodedForms(value: string): string[] {
+    const bytes = Buffer.from(value, 'utf8');
+    const hex = bytes.toString('hex');
+    const base64 = [0, 1, 2].flatMap(shift => {
+        const encoded = Buffer.concat([Buffer.alloc(shift), bytes]).toString('base64').replace(/=+$/, '');
+        const start = shift ? 4 : 0;
+        const end = (shift + bytes.length) % 3 ? encoded.length - (encoded.length % 4 || 4) : encoded.length;
+        const core = encoded.slice(start, end);
+        return [core, core.replace(/\+/g, '-').replace(/\//g, '_')];
+    });
+    return [value, hex, hex.toUpperCase(), ...base64];
 }
 
 /** Whether a variable's name says it holds a secret (also what the redaction of an env-style line asks, redact.ts). */

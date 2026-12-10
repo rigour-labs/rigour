@@ -82,20 +82,22 @@ describe.runIf(ON_MACOS)(`run_code: codex ${MACOS_ONLY}`, () => {
         fs.rmSync(outside, { recursive: true, force: true });
     });
 
-    it('gives the judge no secret-looking variable, no git credential helper or prompt, and keeps its own login', async () => {
+    it("gives the judge no secret-looking variable, no git credential helper or prompt, and keeps its own login and only its own", async () => {
         const secrets = {
-            EXAMPLE_API_KEY: 'k', DEPLOY_TOKEN: 't', SIGNING_SECRET: 's', DB_PASSWORD: 'p', SMTP_PASSWD: 'p', CLOUD_CREDENTIAL: 'c', ACME_PAT: 'p', ANTHROPIC_API_KEY: 'k', OPENAI_API_KEY: 'k',
-            DATABASE_URL: 'postgres://app@db.example.com/app', CACHE_URL: 'redis://user:pw@cache.example.com', AWS_REGION: 'us-east-1', GH_HOST: 'github.example.com', GITHUB_TOKEN: 'g', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'n',
-            SSH_AUTH_SOCK: '/tmp/agent.sock', KUBECONFIG: '/k', DOCKER_HOST: 'tcp://d', GOOGLE_APPLICATION_CREDENTIALS: '/g.json', CLAUDE_CODE_OAUTH_TOKEN: 'o',
+            EXAMPLE_API_KEY: 'k', DEPLOY_TOKEN: 't', SIGNING_SECRET: 's', DB_PASSWORD: 'p', SMTP_PASSWD: 'p', CLOUD_CREDENTIAL: 'c', ACME_PAT: 'p', RIGOUR_API_KEY: 'r',
+            DATABASE_URL: 'postgres://app@db.example.com/app', CACHE_URL: 'redis://user:pw@cache.example.com', AWS_REGION: 'us-east-1', AWS_ACCESS_KEY_ID: 'a', GH_HOST: 'github.example.com', GITHUB_TOKEN: 'g', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'n',
+            SSH_AUTH_SOCK: '/tmp/agent.sock', KUBECONFIG: '/k', DOCKER_HOST: 'tcp://d', GOOGLE_APPLICATION_CREDENTIALS: '/g.json',
         };
-        harnessEnv.set({ ...secrets, DOCS_URL: 'https://docs.example.com', CODEX_HOME: '/tmp/codex-home-example' });
+        const claudeLogin = { CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_API_KEY: 'ka', ANTHROPIC_AUTH_TOKEN: 'ta' };
+        const codexLogin = { OPENAI_API_KEY: 'ko', CODEX_API_KEY: 'kc' };
+        harnessEnv.set({ ...secrets, ...claudeLogin, ...codexLogin, DOCS_URL: 'https://docs.example.com', CODEX_HOME: '/tmp/codex-home-example' });
         await review();
         await review({ reviewers: ['claude'] });
         const [codex, claude] = h.judges.runs();
-        for (const name of Object.keys(secrets)) expect(codex.env[name], name).toBeUndefined();
-        expect(codex.env).toMatchObject({ DOCS_URL: 'https://docs.example.com', CODEX_HOME: '/tmp/codex-home-example', ...GIT_OFF });
-        expect(claude.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'o', ...GIT_OFF }); // claude's own login stays
-        expect(claude.env.ANTHROPIC_API_KEY).toBeUndefined();
+        for (const name of [...Object.keys(secrets), ...Object.keys(claudeLogin)]) expect(codex.env[name], name).toBeUndefined();
+        for (const name of [...Object.keys(secrets), ...Object.keys(codexLogin)]) expect(claude.env[name], name).toBeUndefined();
+        expect(codex.env).toMatchObject({ DOCS_URL: 'https://docs.example.com', CODEX_HOME: '/tmp/codex-home-example', ...codexLogin, ...GIT_OFF }); // codex's own login stays
+        expect(claude.env).toMatchObject({ ...claudeLogin, ...GIT_OFF }); // claude's own login stays: a gateway key included
     });
 
     it('never verifies a quote from what the judge wrote in its copy: quotes are read from the checkout', async () => {
@@ -228,12 +230,13 @@ describe.runIf(ON_MACOS)(`run_code: claude ${MACOS_ONLY}`, () => {
         fs.rmSync(tmpBase, { recursive: true, force: true });
     });
 
-    it('tells a key-only person to sign in when run_code took the key and the judge could not log in', async () => {
-        harnessEnv.set({ ANTHROPIC_API_KEY: 'example-key', OPENAI_API_KEY: 'example-key' });
-        h.judges.behave({ exitCode: 1, answer: 'Not logged in · Please run /login' });
-        expect((await review({ reviewers: ['claude'] })).reason).toContain("run_code removed ANTHROPIC_API_KEY from the judge's environment; sign in with `claude` instead");
-        h.judges.behave({ exitCode: 1, answer: '401 Unauthorized' });
-        expect((await review()).reason).toContain("run_code removed OPENAI_API_KEY from the judge's environment; sign in with `codex login` instead");
+    it('redacts a kept login key the judge prints bare, with no name or known shape around it', async () => {
+        const key = 'gateway-synthetic-0123456789';
+        harnessEnv.set({ ANTHROPIC_AUTH_TOKEN: key });
+        h.judges.behave({ exitCode: 1, answer: `the key is ${key}` });
+        const result = await review({ reviewers: ['claude'] });
+        expect(JSON.stringify(result)).not.toContain(key);
+        expect(h.judges.runs()[0].env.ANTHROPIC_AUTH_TOKEN).toBe(key);
     });
 });
 

@@ -74,6 +74,27 @@ describe('CloudProvider', () => {
     });
 });
 
+describe('CloudProvider offline', () => {
+    it('refuses a provider\'s public API, naming it and the fix, and allows a gateway URL or this machine', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        try {
+            await expect(new CloudProvider('claude', 'k').setup()).rejects.toThrow("RIGOUR_OFFLINE=1: not contacting api.anthropic.com; give your gateway as the API base URL (deep.apiBaseUrl in Rigour's settings");
+            await expect(new CloudProvider('openai', 'k').setup()).rejects.toThrow('not contacting api.openai.com');
+            await expect(new CloudProvider('custom', 'k', { modelName: 'm' }).setup()).rejects.toThrow('not contacting api.openai.com');
+            await new CloudProvider('claude', 'k', { baseUrl: 'https://llm-gateway.internal/anthropic' }).setup();
+            await new CloudProvider('custom', 'k', { modelName: 'm', baseUrl: 'https://llm-gateway.internal/v1' }).setup();
+            await new CloudProvider('ollama', 'k').setup();
+            await new CloudProvider('lmstudio', 'k').setup();
+            // A provider's own API given as the base URL is still that provider, not a gateway.
+            await expect(new CloudProvider('claude', 'k', { baseUrl: 'https://api.anthropic.com' }).setup()).rejects.toThrow('not contacting api.anthropic.com');
+            await expect(new CloudProvider('custom', 'k', { modelName: 'm', baseUrl: 'https://api.groq.com/openai/v1' }).setup()).rejects.toThrow('not contacting api.groq.com');
+            await new CloudProvider('custom', 'k', { modelName: 'm', baseUrl: 'http://127.0.0.1:8000/v1' }).setup();
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+});
+
 describe('CloudProvider.chat', () => {
     const history = [
         { role: 'user' as const, content: 'review' },

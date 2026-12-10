@@ -247,11 +247,16 @@ branch controls too (fine for local development, where the author is you); and o
   `WEBHOOK_URL`, or contains `CONNECTION_STRING`, or starts with `NPM_CONFIG__AUTH`; without any
   `*_URL` holding a user and password; and without `AWS_*`, `GH_*`, `DATABASE_URL`, `KUBECONFIG`,
   `DOCKER_HOST` and `SSH_AUTH_SOCK`. Kept: `TOKENIZERS_PARALLELISM` and `KEYTIMEOUT` (settings, not
-  secrets), and each judge's own login (`CLAUDE_CODE_OAUTH_TOKEN` for claude; `CODEX_HOME` and its
-  provider's key variable for codex). `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are removed, so a
-  judge you log in with a key alone fails, and the review says "run_code removed
-  ANTHROPIC_API_KEY from the judge's environment; sign in with `claude` instead" (or `codex
-  login`).
+  secrets), and each judge's own login: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and
+  `ANTHROPIC_AUTH_TOKEN` for claude; `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_API_KEY` and its
+  provider's `env_key` for codex. So a judge that logs in with a key, a company gateway's
+  included, still works. A judge never gets the other judge's login, and a codex provider `env_key`
+  naming `RIGOUR_API_KEY`, a cloud or GitHub credential or the other judge's login is not kept (codex
+  stays read-only and the review says why). The judge holds its key and its code has no network, so
+  its answer is the only way out: kept values are redacted from it as they are and in hex, base64
+  and base64url, also wrapped, grouped or split across an `xxd` dump's lines, but another disguise
+  could get past that, so running code on someone else's pull request is still a trust decision. Bedrock with `run_code` is not supported: `AWS_*` is removed,
+  so a claude judge on Bedrock stays without its credentials (see [GATEWAY.md](GATEWAY.md)).
 - **Without git credentials.** Git runs with no credential helper, no terminal prompt, no askpass
   program and no global config (`GIT_CONFIG_GLOBAL=/dev/null`), so `git credential fill` returns
   no password.

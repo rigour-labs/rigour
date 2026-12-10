@@ -129,6 +129,21 @@ describe('rigour brief', () => {
         expect(await briefCommand(repo, 'retry', { files: 'src/jobs/retry.ts', json: true })).toBe(0);
         expect(JSON.parse(out.join('\n'))).toMatchObject({ goal: 'retry', files: ['src/jobs/retry.ts'], items: [{ kind: 'rule', requirement: true, cite: 'AGENTS.md' }] });
     });
+
+    it('offline, briefs without the pull request goal and says why, without asking GitHub', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('GH_HOST', '');
+        vi.stubEnv('GITHUB_API_URL', '');
+        const said: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => { said.push(String(chunk)); return true; });
+        try {
+            expect(await briefCommand(repo, undefined, { files: 'src/jobs/retry.ts', json: true })).toBe(0);
+            expect(said.join('')).toContain('Brief: no pull request goal read (RIGOUR_OFFLINE=1: not contacting github.com');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
 });
 
 describe('rigour hooks init --brief', () => {
