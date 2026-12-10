@@ -72,7 +72,7 @@ describe('what a judge knows besides the repository', () => {
     it('launches claude with no memory file, auto-memory, user settings, hooks or MCP servers of its own', () => {
         expect(ADAPTERS.claude.env).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
         const args = ADAPTERS.claude.args('p', undefined);
-        expect(args.slice(args.indexOf('--setting-sources'), args.indexOf('--setting-sources') + 2)).toEqual(['--setting-sources', 'project']);
+        expect(args.slice(args.indexOf('--setting-sources'), args.indexOf('--setting-sources') + 2)).toEqual(['--setting-sources', '']);
         expect(args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}']));
         expect(JSON.parse(args[args.indexOf('--settings') + 1])).toMatchObject({ hooks: {} });
         for (const v of ['2.1.285 (Claude Code)', '2.1.300', '2.2.0', '3.0.0']) expect(ADAPTERS.claude.outsideRepo!('/home/x', v)).toBeUndefined();
@@ -80,6 +80,23 @@ describe('what a judge knows besides the repository', () => {
         expect(ADAPTERS.claude.outsideRepo!('/home/x', '2.0.999')).toContain('unverified');
         expect(ADAPTERS.claude.outsideRepo!('/home/x', '1.9.400')).toContain('unverified');
         expect(ADAPTERS.claude.outsideRepo!('/home/x', undefined)).toBe('claude (version unknown): memory isolation unverified and every built-in tool loaded (needs 2.1.285 or later)');
+    });
+
+    it("reads no settings file of the repository under review, whose apiKeyHelper or hooks would run on this machine", () => {
+        // A reviewed repository's .claude/settings.json ran its apiKeyHelper, SessionStart and PreToolUse hooks under
+        // `--setting-sources project`, with `--settings {"hooks":{}}` in place (Claude Code 2.1.332): no source is read now.
+        for (const version of ['2.1.332 (Claude Code)', '2.1.284', undefined]) {
+            const args = ADAPTERS.claude.args('p', undefined, { version });
+            const sources = args.indexOf('--setting-sources');
+            expect(sources).toBeGreaterThan(-1);
+            expect(args[sources + 1]).toBe('');
+            expect(args).not.toContain('--restricted'); // read-only keeps the file tools able to reach Rigour's inputs
+        }
+    });
+
+    it('keeps no Claude Code session of a review on a version verified for it, and passes no flag an older one may not know', () => {
+        expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.332 (Claude Code)' })).toContain('--no-session-persistence');
+        for (const version of ['2.1.284 (Claude Code)', 'not a version', undefined]) expect(ADAPTERS.claude.args('p', undefined, { version })).not.toContain('--no-session-persistence');
     });
 
     it('loads only the read-only tools on a claude verified for --tools, and keeps the arguments an older or unknown one accepts', () => {

@@ -275,7 +275,7 @@ describe('run_code refused', () => {
                 const result = await reviewIn(h.repo, { reviewers: [judge] });
                 const run = h.judges.runs().at(-1)!;
                 expect(fs.realpathSync(run.cwd)).toBe(fs.realpathSync(h.repo)); // in the checkout: no copy is made
-                expect(run.argv).toEqual(expect.arrayContaining(judge === 'codex' ? ['--sandbox', 'read-only'] : ['--setting-sources', 'project']));
+                expect(run.argv).toEqual(expect.arrayContaining(judge === 'codex' ? ['--sandbox', 'read-only'] : ['--setting-sources', '']));
                 expect(result.mode?.ranCode).toBeUndefined();
                 expect(result.mode?.caveats).toContain(`run_code: its sandbox is verified on macOS only, and this is ${offMacos}; ${judge} stays read-only`);
             }

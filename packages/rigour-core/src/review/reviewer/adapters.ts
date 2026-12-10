@@ -94,7 +94,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
     claude: {
         vendor: 'anthropic',
         binary: 'claude',
-        // Isolated: no MCP servers, no hooks, no user-level settings (an output style or permission
+        // Isolated: no MCP servers, no hooks, no user or repository settings (an output style or permission
         // of the author's session must not shape the reviewer), read-only tools.
         args: (prompt, model, options) => [
             '-p', prompt,
@@ -102,10 +102,13 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             '--output-format', 'stream-json', '--verbose', // every turn's usage and tool calls, for the run's trace
             '--max-turns', '80',
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-            // Running code: --restricted reads no settings file (a committed .claude/settings.json is never loaded) and
-            // confines the file tools to the working directory; --settings, with the sandbox, still applies. No session
-            // is kept: each copy is a new path, so each run would leave a project of its own under ~/.claude.
-            ...(options?.runCode ? ['--restricted', '--no-session-persistence'] : ['--setting-sources', 'project']),
+            // No settings file of the repository under review is read: its .claude/settings.json could run an apiKeyHelper
+            // or a hook on this machine (an empty --settings hooks object does not replace them) or allow it more tools.
+            // Running code: --restricted reads no settings file and confines the file tools to the working directory;
+            // --settings, with the sandbox, still applies. Read-only: no setting source at all, so the file tools still
+            // reach Rigour's inputs outside the checkout. No session is kept: each review would leave a project of its
+            // own under ~/.claude (a copy is a new path every run).
+            ...(options?.runCode ? ['--restricted', '--no-session-persistence'] : ['--setting-sources', '', ...(atLeast(options?.version, CLAUDE_MEMORY_ISOLATION) ? ['--no-session-persistence'] : [])]),
             '--settings', JSON.stringify({ hooks: {}, outputStyle: 'default', ...(options?.runCode ? { sandbox: claudeSandbox(options.place ?? { copy: process.cwd(), repo: process.cwd() }) } : {}) }),
             // Below the verified version, or when it cannot be read, the CLI may not know --tools: today's args, said on the record.
             ...(atLeast(options?.version, CLAUDE_MEMORY_ISOLATION) ? ['--tools', ...JUDGE_TOOLS] : []),
