@@ -31,7 +31,7 @@ export interface EgressLine {
 
 const DEFAULT = "Rigour's default";
 /** Said of an address from rigour.yml: whose it is, and what offline does with it (review/config-at-base.ts). */
-const CHECKOUT = "this checkout's rigour.yml; offline, a review uses it only when the base's rigour.yml has the same value, a plain rigour check as it is";
+const CHECKOUT = "this checkout's rigour.yml; offline, it is used only when the base's rigour.yml has the same value (a review's base, or in CI the pull request's target or default branch), and as it is only by a local run with no base";
 
 export interface EgressInput {
     env?: Env;

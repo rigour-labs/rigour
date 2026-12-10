@@ -19,6 +19,8 @@ import type { Failure } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
 import { isOffline, offlineRefusal } from '../utils/offline.js';
 import { checkoutAddressRefusal, type ConfigBase } from '../review/config-at-base.js';
+import { ciConfigBase } from '../review/ci-base.js';
+import { isCi } from '../utils/ci.js';
 import { withoutTrailingSlashes } from '../utils/url-display.js';
 
 export interface DeprecatedDependenciesConfig {
@@ -49,9 +51,10 @@ export class DeprecatedDependenciesGate extends Gate {
         const manifest = JSON.parse(manifestText);
         const names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).slice(0, MAX_PACKAGES);
         const installed = await installedVersions(context.cwd, names);
-        // A base is compared only when the run asked for one (a review with --base or --since); a plain rigour check,
-        // in CI or not, uses the checkout's registry (config-at-base.ts).
-        const answers = await this.deprecations(context.cwd, installed, context.configBase);
+        // The base a review asked for; else, offline in CI, the one the CI run implies (ci-base.ts): the checkout can be a
+        // pull request's. A config read at a trusted ref needs none. A local run with no base uses the checkout's registry.
+        const ciBase = () => (isOffline() && isCi(undefined) && !context.trustedRef && this.config.registry ? ciConfigBase(context.cwd) : undefined);
+        const answers = await this.deprecations(context.cwd, installed, context.configBase ?? ciBase());
         return [...answers].flatMap(([name, message]) => [this.createFailure(
             `${name}@${installed.get(name)} is deprecated on npm: ${message}`,
             ['package.json'],

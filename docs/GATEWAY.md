@@ -46,10 +46,16 @@ reason. When a base was asked for (`--base`, `--since`, or the reviewer's base) 
 a missing ref, unrelated history), the address is refused too. A review that already reads its config at a trusted
 ref (`--independent`) uses it as read.
 
-A run that asks for no base uses the checkout's `rigour.yml` as it is: `rigour check` (in CI too, such as a push to
-main), the MCP `rigour_check` tool and the agent hooks use the checkout's `registry` even under offline. For pull
-requests in CI, run `rigour review --base <ref> --independent`, so the config itself is read from the base.
-`rigour doctor` says, for every address, where it came from.
+In CI, a run that was given no base (`rigour check`, the MCP `rigour_check` tool, the agent hooks) finds its own: a
+pull request's target branch, from the CI's variable (`GITHUB_BASE_REF`, GitLab's, Bitbucket's, Azure's, Jenkins's,
+Buildkite's), else the repository's default branch (origin's `HEAD`, GitHub's event, or `CI_DEFAULT_BRANCH`), and
+compares with `rigour.yml` at the merge-base. A pull request that changes the `registry` is refused; a push to the
+default branch is its own base, so the team's `registry` is used. When that base was not fetched (a shallow clone),
+the `registry` is refused, and the reason says to check out with full history (`actions/checkout` with
+`fetch-depth: 0`) or to `git fetch origin <branch>` first.
+
+Only a local run outside CI that asks for no base uses the checkout's `rigour.yml` as it is. `rigour doctor` says,
+for every address, where it came from.
 
 With it on:
 
@@ -69,7 +75,7 @@ With it on:
 | Local model files and version check (`huggingface.co`) | Refused unless `HF_ENDPOINT` is set; a cached model is still used |
 | llama.cpp engine download (`github.com`) | Refused; install `llama-cli` on `PATH`, or copy `~/.rigour/bin` from a connected machine |
 | Embedding model for semantic search (`huggingface.co`) | Loaded only from the library's cache unless `HF_ENDPOINT` is set; without it, recall and pattern matching use keywords, and the warning says why |
-| Deprecated-dependencies registry (`registry.npmjs.org`) | Asked only when `gates.deprecated_dependencies.registry` is set; otherwise only the day's cache answers, and the check says so |
+| Deprecated-dependencies registry (`registry.npmjs.org`) | Asked only when `gates.deprecated_dependencies.registry` is set, and, in a review or in CI, when the base's `rigour.yml` names the same one (see above); otherwise only the day's cache answers, and the check says so |
 | `--deep` with a cloud provider | Refused unless `--api-base-url` (or `deep.apiBaseUrl`) is given; `--provider ollama` and `lmstudio` on this machine still work |
 | API judge | Runs: its `url` is configured |
 | `rigour learn-reviews`, `rigour review-post` (`api.github.com`) | Refused unless `GITHUB_API_URL` names a GitHub Enterprise API (`GH_HOST` does not count: these calls do not use it) |
