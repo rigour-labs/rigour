@@ -10,7 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { execa } from 'execa';
 import type { RunTrace } from './adapters.js';
-import { GIT_SUBCOMMANDS, gitRefusal } from './api-judge-git.js';
+import { GIT_SUBCOMMANDS, gitCommandLine, gitEnvironment, gitRefusal } from './api-judge-git.js';
 
 export type Reasoning = 'low' | 'medium' | 'high';
 
@@ -177,16 +177,18 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
     }
     if (name === 'search') {
         const pattern = String(args.pattern ?? '');
+        if (pattern.includes('\0') || String(args.path ?? '').includes('\0')) return { tool: 'Grep', target: pattern, result: 'refused: a NUL character' };
         const under = args.path ? inside(String(args.path), o) : undefined;
         if (args.path && !under) return { tool: 'Grep', target: pattern, result: 'refused: outside the repository' };
-        const run = await execa('git', ['grep', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])], { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024 });
+        const grep = ['-c', 'core.fsmonitor=false', 'grep', '--no-textconv', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])];
+        const run = await execa('git', grep, { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Grep', target: pattern, result: clip(run.stdout || (run.exitCode === 1 ? '(no match)' : run.stderr)) };
     }
     if (name === 'git') {
         const gitArgs: string[] = Array.isArray(args.args) ? args.args.map(String) : [];
         const refused = gitRefusal(gitArgs, o.cwd, p => inside(p, o));
         if (refused) return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: `refused: ${refused}` };
-        const run = await execa('git', ['--no-pager', ...gitArgs], { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024 });
+        const run = await execa('git', gitCommandLine(gitArgs), { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: clip(run.stdout || run.stderr) };
     }
     return { tool: name, target: '', result: `refused: no tool named ${name}` };

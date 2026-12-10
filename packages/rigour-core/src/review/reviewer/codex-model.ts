@@ -1,10 +1,12 @@
 /**
  * The person's own model for a codex judge that runs code. It runs with `--ignore-user-config` (judge-sandbox.ts), so
  * from its home's config.toml Rigour passes back, as `-c` overrides, only `model`, `model_provider`, and of the chosen
- * provider's table only `name`, `base_url`, `env_key` and `wire_api`. A provider whose table carries credentials
- * (headers, a bearer token, query parameters, a base_url with a user, a password or a key in its query) is refused
- * for run_code: Rigour won't put them on a command line, where any process can read them. The provider's key variable
- * is the judge's own login, kept in its environment; the record names the model.
+ * provider's table only `name`, `base_url`, `env_key`, `wire_api`, `requires_openai_auth`, `env_http_headers` (variable
+ * names) and `query_params` holding only `api-version`, plus the top-level `cli_auth_credentials_store` and
+ * `forced_login_method`. A provider whose table may carry a credential is refused, read-only and for run_code alike:
+ * any literal `http_headers`, any other query parameter, a bearer token or a key's shape, or a base_url with a user, a
+ * password or a key in its query. Rigour won't put them on a command line, where any process can read them. The
+ * provider's key variable is the judge's own login, kept in its environment; the record names the model.
  */
 import fs from 'fs';
 import path from 'path';
@@ -34,13 +36,14 @@ export function readOnlyConfig(name: ReviewerName, env: Record<string, string> |
 export interface CodexModel { overrides: string[]; model?: string; keyVariable?: string; refused?: string; credentials?: boolean }
 
 /**
- * The provider settings passed back: how to reach it and how it signs in by name. `query_params` (Azure's api-version),
- * `requires_openai_auth` and `env_http_headers` (which names variables, never holds values) are ordinary settings; a
- * table is refused only for a literal credential in it (credentialIn).
+ * The provider settings passed back: how to reach it and how it signs in by name. `query_params` holding only known
+ * settings (Azure's `api-version`), `requires_openai_auth` and `env_http_headers` (which names variables, never holds
+ * values) are ordinary settings. Literal `http_headers` are never passed back: a header's value is a credential too
+ * often to tell by its shape (credentialIn).
  */
-const PROVIDER_KEYS = new Set(['name', 'base_url', 'env_key', 'wire_api', 'requires_openai_auth', 'env_http_headers', 'query_params', 'http_headers']);
-/** A name for a secret: a key, a token, a password, a signature, a cookie, an authorization. */
-const SECRET_NAME = /key|token|secret|sig|auth|pass|credential|cookie|bearer/i;
+const PROVIDER_KEYS = new Set(['name', 'base_url', 'env_key', 'wire_api', 'requires_openai_auth', 'env_http_headers', 'query_params']);
+/** Query parameters that are settings, never credentials. */
+const SAFE_QUERY_PARAMS = new Set(['api-version']);
 /** A value that is a credential whatever its name: a bearer string or a provider key's shape. */
 const SECRET_VALUE = /^\s*bearer\s|^sk-[\w-]{8,}|^[A-Za-z0-9_-]{32,}$/i;
 /** Top-level settings that decide how codex signs in, passed back too since the judge runs without its config.toml. */
@@ -53,15 +56,22 @@ function inlinePairs(value: string): Array<[string, string]> {
 }
 
 /**
- * Whether a provider setting holds a literal credential, judged by values: a literal bearer token, a query parameter
- * or a header whose name or value is a secret. `env_key` and `env_http_headers` name variables, never hold values.
+ * Whether a provider setting may hold a literal credential: any literal `http_headers` (inline or as a table), a query
+ * parameter other than a known setting, or a bearer token or a key's shape anywhere. `env_key` and `env_http_headers`
+ * name variables, never hold values.
  */
 function credentialIn(key: string, value: string): boolean {
     if (key === 'env_key' || key === 'env_http_headers' || key.startsWith('env_http_headers.')) return false;
-    if (key === 'query_params' || key === 'http_headers') return inlinePairs(value).some(([name, v]) => SECRET_NAME.test(name) || SECRET_VALUE.test(v));
-    const sub = /^(query_params|http_headers)\.(.+)$/.exec(key);
-    if (sub) return SECRET_NAME.test(sub[2]) || SECRET_VALUE.test(unquote(value));
+    if (key === 'http_headers' || key.startsWith('http_headers.')) return true;
+    if (key === 'query_params') return inlinePairs(value).some(([name, v]) => !safeQueryParam(name, v));
+    const sub = /^query_params\.(.+)$/.exec(key);
+    if (sub) return !safeQueryParam(unquote(sub[1]), unquote(value));
     return /bearer|token|secret|password/i.test(key) || SECRET_VALUE.test(unquote(value));
+}
+
+/** A query parameter Rigour may put on a command line: a known setting with a value that is not a credential's shape. */
+function safeQueryParam(name: string, value: string): boolean {
+    return SAFE_QUERY_PARAMS.has(name.toLowerCase()) && /^[\w.-]{1,40}$/.test(value) && !SECRET_VALUE.test(value);
 }
 
 /** A URL with a user or password in it, or a query parameter that names a key, a token, a secret or a signature. */

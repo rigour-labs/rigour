@@ -120,6 +120,36 @@ describe('a codex provider env_key that is not a model login', () => {
         }
     });
 
+    it('refuses any literal http_headers and any query parameter but api-version, whatever its shape', () => {
+        // Judged by name or value pattern, these headers were passed back on the command line.
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        const provider = ['model_provider = "azure"', '[model_providers.azure]', 'base_url = "https://example-resource.openai.azure.example/openai"'];
+        try {
+            const leaks = [
+                ['http_headers = { "X-Team" = "q7Zt" }'],
+                ['http_headers = { "X-Team" = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl" }'],
+                ['http_headers = { "X-Team" = "aGVsbG8+d29ybGQ/Zm9v=" }'],
+                ['http_headers = { X-Team = "q7Zt" }'],
+                ["http_headers = { 'X-Team' = 'q7Zt' }"],
+                ['[model_providers.azure.http_headers]', '"X-Team" = "q7Zt"'],
+                ['[model_providers.azure.http_headers]', 'X-Team = "q7Zt"'],
+                ['query_params = { "deployment" = "q7Zt" }'],
+                ['query_params = { "api-version" = "2025-04-01", "code" = "q7Zt" }'],
+                ['query_params = { "api-version" = "sk-live-0123456789abcdef" }'],
+                ['[model_providers.azure.query_params]', '"code" = "q7Zt"'],
+            ];
+            for (const leak of leaks) {
+                fs.writeFileSync(path.join(home, 'config.toml'), [...provider, ...leak, ''].join('\n'));
+                expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home }), leak.join(' ')).toContain('codex judge refused');
+                expect(JSON.stringify(readOnlyConfig('codex', { CODEX_HOME: home })), leak.join(' ')).not.toContain('q7Zt');
+            }
+            fs.writeFileSync(path.join(home, 'config.toml'), [...provider, '[model_providers.azure.query_params]', '"api-version" = "2025-04-01-preview"', ''].join('\n'));
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home })).toBeUndefined();
+        } finally {
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    });
+
     it('refuses a read-only codex judge whose provider carries credentials: it can run neither with its config.toml nor without', () => {
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
         try {
