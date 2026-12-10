@@ -9,7 +9,8 @@ import { RIGOUR_DIR } from '../storage/db.js';
 import { downloadToFile, type HttpGet } from './http-download.js';
 import { MODELS, FALLBACK_MODELS, versionCheckUrl, BUNDLED_MODEL_VERSION, updateModelVersion, type ModelTier, type ModelInfo } from './types.js';
 import { Logger } from '../utils/logger.js';
-import { hfEndpoint } from '../utils/hf-endpoint.js';
+import { hfEndpoint, hfOfflineAllow } from '../utils/hf-endpoint.js';
+import { safeAddress } from '../utils/url-display.js';
 import { isOffline, OfflineRefused } from '../utils/offline.js';
 
 /** Offline, and no HF_ENDPOINT mirror configured: Hugging Face's own host is not contacted. */
@@ -194,7 +195,7 @@ async function downloadFromUrl(
         sha256,
         sizeBytes: bytes,
         verifiedAt: new Date().toISOString(),
-        sourceUrl: model.url,
+        sourceUrl: safeAddress(model.url),
         sourceEtag: etag || undefined,
     });
     onProgress?.(`Model ${model.name} ready`, 100);
@@ -309,7 +310,7 @@ export async function downloadModel(
     // Offline with no mirror: a cached model is used as it is, and a download is refused, said in one line.
     if (hfOffline()) {
         if (cached) return cached.path;
-        throw new OfflineRefused(new URL(MODELS[tier].url).host, 'set HF_ENDPOINT to a mirror, or pass --model-path <file.gguf>');
+        throw new OfflineRefused(new URL(MODELS[tier].url).host, `${hfOfflineAllow()}, or pass --model-path <file.gguf>`);
     }
     // Only the stock fallback is cached: try the fine-tuned model again, at most once a day,
     // so one failed download does not pin a user to the stock model forever.
@@ -326,9 +327,9 @@ export async function downloadModel(
         const fallback = FALLBACK_MODELS[tier];
         if (!fallback || fallback.url === model.url) throw error;
         const reason = error?.message ?? 'unknown error';
-        Logger.warn(`Fine-tuned model ${model.name} could not be downloaded from ${model.url} (${reason}); using the stock ${fallback.name}. Deep findings will be less accurate.`);
+        Logger.warn(`Fine-tuned model ${model.name} could not be downloaded from ${safeAddress(model.url)} (${reason}); using the stock ${fallback.name}. Deep findings will be less accurate.`);
         onProgress?.(`Fine-tuned model unavailable (${reason}); using stock ${fallback.name}`, 0);
-        await fs.writeJson(retryMarker(tier), { failedAt: new Date().toISOString(), url: model.url, reason }).catch(() => {});
+        await fs.writeJson(retryMarker(tier), { failedAt: new Date().toISOString(), url: safeAddress(model.url), reason }).catch(() => {});
         return cached?.path ?? downloadFromUrl(fallback, onProgress, get);
     }
 }
@@ -340,7 +341,7 @@ function retryMarker(tier: ModelTier): string {
 async function fineTunedRetryDue(tier: ModelTier): Promise<boolean> {
     try {
         const marker = await fs.readJson(retryMarker(tier));
-        return Date.now() - new Date(marker.failedAt).getTime() >= FINE_TUNED_RETRY_MS || marker.url !== MODELS[tier].url;
+        return Date.now() - new Date(marker.failedAt).getTime() >= FINE_TUNED_RETRY_MS || marker.url !== safeAddress(MODELS[tier].url);
     } catch {
         return true;
     }

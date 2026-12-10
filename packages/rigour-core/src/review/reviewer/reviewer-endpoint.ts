@@ -8,6 +8,7 @@
 import { codexHomeOf } from './cli-leftovers.js';
 import { codexBaseUrl } from './codex-model.js';
 import { isOffline, offlineRefusal } from '../../utils/offline.js';
+import { safeAddress } from '../../utils/url-display.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -26,16 +27,6 @@ const CLAUDE_CLOUDS: Array<{ use: string; name: string; baseUrl: string }> = [
     { use: 'CLAUDE_CODE_USE_VERTEX', name: 'Google Vertex AI', baseUrl: 'ANTHROPIC_VERTEX_BASE_URL' },
     { use: 'CLAUDE_CODE_USE_FOUNDRY', name: 'Microsoft Foundry', baseUrl: 'ANTHROPIC_FOUNDRY_BASE_URL' },
 ];
-
-/** A URL as a host and path: no user, password, query or fragment. A value that is not a URL is named as unreadable. */
-export function safeAddress(raw: string): string {
-    try {
-        const url = new URL(raw);
-        return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`;
-    } catch {
-        return '(not a URL)';
-    }
-}
 
 const on = (value: string | undefined) => !!value && value !== '0' && value.toLowerCase() !== 'false';
 

@@ -152,8 +152,11 @@ Bedrock has no credentials there. Leave `run_code` off for it, or use a gateway 
 ## Hugging Face mirror
 
 `HF_ENDPOINT` (the variable Hugging Face's own tools read) moves every Hugging Face download: the local model files,
-the model version check and the embedding model for semantic search. A trailing slash is fine. A value that is not
-an http or https URL is warned about once and the default is used.
+the model version check and the embedding model for semantic search. A trailing slash is fine. Downloads are https
+only: a value that is not an https URL (http included) is warned about once and Hugging Face is used, and under
+`RIGOUR_OFFLINE=1` it counts as not set, so the download is refused with that reason. Only the mirror's origin and
+path are used: a user, a password, a query or a fragment in the value is dropped (and said), so the mirror cannot need
+credentials in its URL, and no URL Rigour prints or stores carries one.
 
 ```bash
 export HF_ENDPOINT=https://hf-mirror.internal

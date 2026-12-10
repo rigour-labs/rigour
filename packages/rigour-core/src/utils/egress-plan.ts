@@ -4,11 +4,12 @@
  * secret: a URL is shown as its host and path (reviewer-endpoint.ts), the team database as its host and port.
  * docs/GATEWAY.md describes each line.
  */
-import { hfEndpoint } from './hf-endpoint.js';
+import { hfEndpoint, hfOfflineAllow } from './hf-endpoint.js';
 import { isOffline } from './offline.js';
 import { envProxyState, type EnvProxy } from './env-proxy.js';
 import { isTelemetryEnabled, updateCheckOff } from '../telemetry/telemetry.js';
-import { reviewerEndpoint, safeAddress } from '../review/reviewer/reviewer-endpoint.js';
+import { reviewerEndpoint } from '../review/reviewer/reviewer-endpoint.js';
+import { safeAddress } from './url-display.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -73,7 +74,7 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
     return [
         line('rigour', 'Update check', 'registry.npmjs.org', state(offline, false, updateCheckOff(env)), 'once a day, a CLI command', ''),
         line('rigour', 'Telemetry', 'api.mixpanel.com', state(offline, false, telemetry ? undefined : (offline ? 'RIGOUR_OFFLINE=1' : 'not opted in')), 'opted in', ''),
-        line('rigour', 'Hugging Face (local models, version check, embedding model)', hf.base, state(offline, hf.configured), 'first local model or embedding run; cached after', 'set HF_ENDPOINT to a mirror; cached models are still used'),
+        line('rigour', 'Hugging Face (local models, version check, embedding model)', safeAddress(hf.base), state(offline, hf.configured), hf.invalid ?? 'first local model or embedding run; cached after', `${hfOfflineAllow(env)}; cached models are still used`),
         line('rigour', 'llama.cpp engine download', 'github.com', state(offline, false), 'first local model run without llama-cli', 'install llama-cli on PATH'),
         line('rigour', 'Deprecated-dependencies registry', safeAddress(input.registryCheck.registry ?? 'https://registry.npmjs.org'), state(offline, !!input.registryCheck.registry, input.registryCheck.enabled ? undefined : 'gates.deprecated_dependencies.enabled is false'), 'rigour check, cached a day', 'set gates.deprecated_dependencies.registry'),
         line('rigour', '--deep cloud provider', input.deepBaseUrl ? safeAddress(input.deepBaseUrl) : "the provider's public API", state(offline, !!input.deepBaseUrl), 'only with --deep and a key', 'pass --api-base-url (or set deep.apiBaseUrl)'),

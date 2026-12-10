@@ -71,7 +71,7 @@ describe('downloadModel', () => {
         try {
             const requested: string[] = [];
             const get: HttpGet = (url) => { requested.push(url); return ok(PAYLOAD, PAYLOAD_SHA); };
-            await expect(downloadModel('lite', undefined, get)).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting huggingface.co; set HF_ENDPOINT to a mirror, or pass --model-path <file.gguf>');
+            await expect(downloadModel('lite', undefined, get)).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting huggingface.co; set HF_ENDPOINT to an https mirror, or pass --model-path <file.gguf>');
             expect(requested).toEqual([]);
             vi.stubEnv('RIGOUR_OFFLINE', '0');
             const stockPath = await downloadModel('lite', undefined, (url) => (url.includes('rigour-labs/') ? unauthorized : ok(PAYLOAD, PAYLOAD_SHA)));
@@ -97,6 +97,23 @@ describe('downloadModel', () => {
         } finally {
             MODELS.lite = saved;
             vi.unstubAllEnvs();
+        }
+    });
+
+    it('prints and stores a download URL without a user, a password or a query', async () => {
+        vi.stubEnv('HF_ENDPOINT', 'https://user:s3cret@hf-mirror.internal/?token=t0k');
+        const warn = vi.spyOn((await import('../utils/logger.js')).Logger, 'warn').mockImplementation(() => {});
+        try {
+            const asked: string[] = [];
+            const failing: HttpGet = (url) => { asked.push(url); return url.includes('rigour-labs/') ? unauthorized : ok(PAYLOAD, PAYLOAD_SHA); };
+            const stockPath = await downloadModel('lite', undefined, failing);
+            const stored = [await fs.readFile(path.join(modelsDir, '.fine-tuned-unavailable-lite.json'), 'utf8'), await fs.readFile(`${stockPath}.meta.json`, 'utf8'), ...warn.mock.calls.map(c => String(c[0]))].join('\n');
+            expect(asked[0]).toBe('https://hf-mirror.internal/rigour-labs/rigour-lite-v5-gguf/resolve/main/rigour-lite-v5-q4_k_m.gguf');
+            expect(stored).toContain('https://hf-mirror.internal/rigour-labs/rigour-lite-v5-gguf/resolve/main/rigour-lite-v5-q4_k_m.gguf');
+            expect(stored).not.toMatch(/s3cret|user:|token=|t0k/);
+        } finally {
+            vi.unstubAllEnvs();
+            warn.mockRestore();
         }
     });
 

@@ -2,7 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { offlineReviewerRefusal, reviewerEndpoint, safeAddress } from './reviewer-endpoint.js';
+import { offlineReviewerRefusal, reviewerEndpoint } from './reviewer-endpoint.js';
+import { safeAddress } from '../../utils/url-display.js';
 
 const homes: string[] = [];
 afterEach(() => { for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true }); });
