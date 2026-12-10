@@ -145,6 +145,15 @@ describe('a codex provider env_key that is not a model login', () => {
             }
             fs.writeFileSync(path.join(home, 'config.toml'), [...provider, '[model_providers.azure.query_params]', '"api-version" = "2025-04-01-preview"', ''].join('\n'));
             expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home })).toBeUndefined();
+            // A key in the base_url's path is a credential too.
+            fs.writeFileSync(path.join(home, 'config.toml'), ['model_provider = "azure"', '[model_providers.azure]', 'base_url = "https://llm.example.test/v1/sk-live-0123456789abcdef/openai"', ''].join('\n'));
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home })).toContain('codex judge refused');
+            // The dotted form of api-version is passed back, as the inline table codex reads from -c; the table form too.
+            for (const form of [['query_params."api-version" = "2025-04-01-preview"'], ['[model_providers.azure.query_params]', '"api-version" = "2025-04-01-preview"']]) {
+                fs.writeFileSync(path.join(home, 'config.toml'), [...provider, ...form, ''].join('\n'));
+                expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home }), form.join(' ')).toBeUndefined();
+                expect(readOnlyConfig('codex', { CODEX_HOME: home }).codexConfig, form.join(' ')).toContain('model_providers.azure.query_params={ "api-version" = "2025-04-01-preview" }');
+            }
         } finally {
             fs.rmSync(home, { recursive: true, force: true });
         }

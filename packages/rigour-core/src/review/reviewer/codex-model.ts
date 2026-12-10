@@ -69,20 +69,33 @@ function credentialIn(key: string, value: string): boolean {
     return /bearer|token|secret|password/i.test(key) || SECRET_VALUE.test(unquote(value));
 }
 
+/**
+ * Query parameters written one per line (`query_params."api-version" = "…"`, or under a `[….query_params]` table),
+ * passed back as the one inline table codex reads from `-c`. credentialIn has already refused any but `api-version`.
+ */
+function dottedQueryParams(ofProvider: ReadonlyArray<readonly [string, string]>, table: string | undefined): Array<[string, string]> {
+    const pairs = ofProvider.filter(([key]) => key.startsWith('query_params.')).map(([key, value]) => `${JSON.stringify(unquote(key.slice('query_params.'.length)))} = ${JSON.stringify(unquote(value))}`);
+    return table && pairs.length ? [[`${table}query_params`, `{ ${pairs.join(', ')} }`]] : [];
+}
+
 /** A query parameter Rigour may put on a command line: a known setting with a value that is not a credential's shape. */
 function safeQueryParam(name: string, value: string): boolean {
     return SAFE_QUERY_PARAMS.has(name.toLowerCase()) && /^[\w.-]{1,40}$/.test(value) && !SECRET_VALUE.test(value);
 }
 
-/** A URL with a user or password in it, or a query parameter that names a key, a token, a secret or a signature. */
+/**
+ * A URL with a user or password in it, a query parameter that names a key, a token, a secret or a signature, or a path
+ * segment shaped like a key (`https://host/v1/sk-…`).
+ */
 function urlCarriesCredential(text: string): boolean {
     let url: URL;
     try {
         url = new URL(text);
     } catch {
-        return /@|[?&][^=]*(key|token|secret|sig|auth|pass)/i.test(text); // not a URL Node reads: judged by its text
+        return /@|[?&][^=]*(key|token|secret|sig|auth|pass)/i.test(text) || text.split(/[/?#]/).some(part => SECRET_VALUE.test(part)); // not a URL Node reads: judged by its text
     }
-    return !!url.username || !!url.password || [...url.searchParams.keys()].some(name => /key|token|secret|sig|auth|pass|credential/i.test(name));
+    const segments = url.pathname.split('/').map(segment => { try { return decodeURIComponent(segment); } catch { return segment; } });
+    return !!url.username || !!url.password || [...url.searchParams.keys()].some(name => /key|token|secret|sig|auth|pass|credential/i.test(name)) || segments.some(segment => SECRET_VALUE.test(segment));
 }
 
 /** A TOML `key = value` line's value, its trailing comment dropped when it is outside a string. */
@@ -104,7 +117,8 @@ function settingsOf(toml: string, lines: string = modelSettings(toml)): Map<stri
             table = `${header}.`;
             continue;
         }
-        const pair = /^\s*([A-Za-z0-9_.-]+|"[^"]+")\s*=\s*(.+)$/.exec(line);
+        // A dotted key may quote a part (`query_params."api-version" = "…"`).
+        const pair = /^\s*((?:[A-Za-z0-9_-]+|"[^"]+")(?:\.(?:[A-Za-z0-9_-]+|"[^"]+"))*)\s*=\s*(.+)$/.exec(line);
         if (pair) settings.set(`${table}${pair[1]}`, valueOf(pair[2]));
     }
     return settings;
@@ -179,7 +193,8 @@ export function codexModel(codexHome: string): CodexModel {
     const pass: Array<[string, string]> = [
         ...(model ? [['model', model] as [string, string]] : []),
         ...(provider ? [['model_provider', provider] as [string, string]] : []),
-        ...ofProvider.filter(([key]) => PROVIDER_KEYS.has(key.split('.')[0])).map(([key, value]) => [`${table}${key}`, value] as [string, string]),
+        ...ofProvider.filter(([key]) => PROVIDER_KEYS.has(key.split('.')[0]) && !key.startsWith('query_params.')).map(([key, value]) => [`${table}${key}`, value] as [string, string]),
+        ...dottedQueryParams(ofProvider, table),
         ...LOGIN_KEYS.flatMap(key => (config.has(key) ? [[key, JSON.stringify(config.get(key))] as [string, string]] : [])),
     ];
     const keyVariable = ofProvider.find(([key]) => key === 'env_key')?.[1];

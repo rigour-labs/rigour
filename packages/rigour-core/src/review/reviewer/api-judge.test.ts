@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runApiJudge, type ApiJudgeAnswer } from './api-judge.js';
+import { gitCommandLine, gitEnvironment } from './api-judge-git.js';
 
 let repo: string;
 let work: string;
@@ -133,6 +134,36 @@ describe('the API judge', () => {
                 else process.env[name] = saved[name];
             }
         }
+        expect(fs.existsSync(marker)).toBe(false);
+    });
+
+    it('refuses a format with a signature placeholder, and runs git with no signature program and none of the caller\'s secrets', async () => {
+        // `%G…` makes git hand the commit's signature bytes, which the pull request supplies, to gpg.
+        const asks = [['log', '-1', '--format=%G?'], ['show', '-s', '--pretty=format:%H %GS', 'HEAD'], ['log', '-1', '--format=%h %s']];
+        const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results.slice(0, 2)).toEqual(['refused: option --format=%G? is not allowed for git log', 'refused: option --pretty=format:%H %GS is not allowed for git show']);
+        expect(results[2]).toMatch(/^[0-9a-f]{7,} init$/);
+        const line = gitCommandLine(['log', '-1']);
+        for (const setting of ['gpg.program=false', 'gpg.ssh.program=false', 'gpg.x509.program=false', 'core.fsmonitor=false']) expect(line[line.indexOf(setting) - 1]).toBe('-c');
+        expect(Object.keys(gitEnvironment({ PATH: '/bin', HOME: '/h', GIT_DIR: '/x', OPENAI_API_KEY: 'k', GITHUB_TOKEN: 't', ACME_SECRET: 's' })).sort()).toEqual(['HOME', 'PATH']);
+    });
+
+    it.skipIf(process.platform === 'win32')('never runs the repository\'s gpg program on a signed commit, whatever reads its signature', () => {
+        const marker = path.join(work, 'GPG-RAN');
+        const hook = path.join(work, 'gpg.sh');
+        fs.writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+        execFileSync('git', ['-C', repo, 'config', 'gpg.program', hook]);
+        const tree = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+        const signed = [`tree ${tree}`, 'author t <t@x> 1700000000 +0000', 'committer t <t@x> 1700000000 +0000',
+            'gpgsig -----BEGIN PGP SIGNATURE-----', ' ', ' iQEzBAABCAAdFiEE', ' -----END PGP SIGNATURE-----', '', 'signed', ''].join('\n');
+        const commit = execFileSync('git', ['-C', repo, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: signed, encoding: 'utf8' }).trim();
+        // The repository's own setting runs it (the attack), and the judge's command line does not.
+        execFileSync('git', ['-C', repo, 'log', '-1', '--format=%G?', commit], { encoding: 'utf8' });
+        expect(fs.existsSync(marker)).toBe(true);
+        fs.rmSync(marker);
+        execFileSync('git', ['-C', repo, ...gitCommandLine(['log', '-1', '--format=%G?', commit])], { encoding: 'utf8', env: gitEnvironment() });
         expect(fs.existsSync(marker)).toBe(false);
     });
 

@@ -180,7 +180,7 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
         if (pattern.includes('\0') || String(args.path ?? '').includes('\0')) return { tool: 'Grep', target: pattern, result: 'refused: a NUL character' };
         const under = args.path ? inside(String(args.path), o) : undefined;
         if (args.path && !under) return { tool: 'Grep', target: pattern, result: 'refused: outside the repository' };
-        const grep = ['-c', 'core.fsmonitor=false', 'grep', '--no-textconv', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])];
+        const grep = gitCommandLine(['grep', '--no-textconv', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])]);
         const run = await execa('git', grep, { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Grep', target: pattern, result: clip(run.stdout || (run.exitCode === 1 ? '(no match)' : run.stderr)) };
     }

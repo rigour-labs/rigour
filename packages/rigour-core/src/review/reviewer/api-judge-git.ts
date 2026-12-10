@@ -7,13 +7,15 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { secretVariables } from './judge-env.js';
 
 /** A subcommand's options: exact spellings, attached forms (`-n5`, `--format=…`), and ones whose value is the next argument. */
 interface OptionSpec { exact: string[]; attached?: RegExp[]; next?: Record<string, RegExp> }
 
 const NUMBER = /^[0-9]{1,6}$/;
 const RANGE = /^[0-9]{1,7},[0-9+-]{1,8}$/;
-const FORMAT = /^--(?:format|pretty)=[^\n]{0,200}$/;
+/** A format, never one with `%G` (a signature placeholder: git would run gpg on the commit's signature bytes). */
+const FORMAT = /^--(?:format|pretty)=(?![^\n]*%G)[^\n]{0,200}$/;
 const OUTPUT_SHAPE = ['--stat', '--name-only', '--name-status', '--oneline', '-p', '--patch', '--no-patch', '-w', '--ignore-all-space', '--word-diff', '--no-color', '-M'];
 /** Diff shapes with a value: rename detection's threshold (`-M50%`) and which changes to list (`--diff-filter=AM`). */
 const DIFF_SHAPE = [/^-M[0-9]{1,3}%?$/, /^--diff-filter=[ACDMRTUXBacdmrtuxb*]{1,12}$/];
@@ -40,15 +42,25 @@ export const GIT_SUBCOMMANDS = Object.keys(SUBCOMMANDS);
  */
 const NO_PROGRAMS: Record<string, string[]> = { log: ['--no-ext-diff', '--no-textconv'], show: ['--no-ext-diff', '--no-textconv'], diff: ['--no-ext-diff', '--no-textconv'], blame: ['--no-textconv'] };
 
-/** The command line for an allowed `args`: no pager, no fsmonitor hook, and the subcommand's no-program options. */
+/**
+ * Settings that keep git from running a program: no fsmonitor hook, and no signature program (a `%G` format, refused
+ * above, or a signed commit shown some other way would hand the commit's signature bytes to gpg).
+ */
+const NO_PROGRAM_CONFIG = ['core.fsmonitor=false', 'gpg.program=false', 'gpg.openpgp.program=false', 'gpg.ssh.program=false', 'gpg.x509.program=false'];
+
+/** The command line for an allowed `args`: no pager, no hook or signature program, and the subcommand's no-program options. */
 export function gitCommandLine(args: string[]): string[] {
     const [command, ...rest] = args;
-    return ['-c', 'core.fsmonitor=false', '--no-pager', command, ...(NO_PROGRAMS[command] ?? []), ...rest];
+    return [...NO_PROGRAM_CONFIG.flatMap(setting => ['-c', setting]), '--no-pager', command, ...(NO_PROGRAMS[command] ?? []), ...rest];
 }
 
-/** The environment git runs in: the caller's, without any `GIT_*` variable (one can name a program, a config or another repository). */
+/**
+ * The environment git runs in: the caller's, without any `GIT_*` variable (one can name a program, a config or another
+ * repository) and without the caller's secrets (judge-env.ts `secretVariables`): git needs none to read history.
+ */
 export function gitEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-    return Object.fromEntries(Object.entries(env).filter(([name]) => !/^GIT_/i.test(name)));
+    const secrets = new Set(secretVariables('git', env));
+    return Object.fromEntries(Object.entries(env).filter(([name]) => !/^GIT_/i.test(name) && !secrets.has(name)));
 }
 
 /**
