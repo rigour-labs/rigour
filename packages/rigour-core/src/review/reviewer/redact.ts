@@ -20,7 +20,7 @@ import type { Verify } from './verdict.js';
  * redacted wherever they appear. The provider key is read from each Codex home a judge runs with: the person's, and
  * the one a profile gives the judge (judge-isolation.ts), so redaction reads the same home as the run (run-code.ts).
  */
-export function loginValues(env: NodeJS.ProcessEnv = process.env): string[] {
+function loginValues(env: NodeJS.ProcessEnv = process.env): string[] {
     const homes = new Set([codexHomeOf(undefined), codexHomeOf(judgeIsolation('codex', appliedProfile(), undefined, env).env)]);
     const keys = [...homes].map(home => codexModel(home).keyVariable).filter((name): name is string => !!name && !loginVariableRefusal('codex', name));
     return ownLoginValues(env, keys);

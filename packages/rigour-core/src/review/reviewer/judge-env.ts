@@ -92,7 +92,7 @@ export function ownLoginValues(env: NodeJS.ProcessEnv = process.env, extra: stri
  * base64url. Base64 depends on where the value starts within what was encoded, so each of the three alignments is
  * kept, without the characters that also encode what came before or after it.
  */
-export function encodedForms(value: string): string[] {
+function encodedForms(value: string): string[] {
     const bytes = Buffer.from(value, 'utf8');
     const hex = bytes.toString('hex');
     const base64 = [0, 1, 2].flatMap(shift => {
