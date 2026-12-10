@@ -5,8 +5,9 @@
  * there only the bundled compiler is used and `svelte-kit sync` never runs, since the checkout's node_modules
  * (a fork can commit one) would run inside Rigour (`projectCode: false`). What the type checker knows (which literal is typed
  * as T, which property is read where) is what the typed checks reason from. Files outside the
- * program (.svelte, a package under its own tsconfig) are kept as text and scanned by name only,
- * which can suppress a finding and never adds one.
+ * program (.svelte, a package under its own tsconfig, and in a review every file neither changed nor importing a
+ * changed one) are kept as text and scanned by name only. They can only suppress a finding: a reader, a host or a
+ * caller the program does not see may exist, so where one could be (a text file names it) the checks say nothing.
  */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
@@ -31,6 +32,11 @@ export interface TypedProgram {
     /** Files the program does not type, as text. */
     textFiles: TextFile[];
     inProgram: Set<string>;
+    /**
+     * Whether the program holds every file the tsconfig includes. When it holds only the changed files and their
+     * importers, what it does not see is unknown: a text file that names a type or a function may read, host or call it.
+     */
+    complete: boolean;
     /** Compiler options in the tsconfig that the bundled compiler does not know, left out of the program (`projectCode: false`). */
     ignoredOptions: string[];
 }
@@ -39,9 +45,10 @@ const GIT_TIMEOUT_MS = 10_000;
 
 /**
  * Whether the project's own code (its `typescript`, its `svelte-kit`) may run to build the program, and its roots: the
- * changed files (repository-relative), when given, rather than every file the tsconfig includes. A large monorepo's
- * whole file list, with the type packages it pulls in, took more than 4 GB; the changed files and what they import do
- * not. Files left out are read as text, which can suppress a finding and never adds one.
+ * changed files (repository-relative), when given, and the tsconfig's files that import one of them, rather than
+ * every file the tsconfig includes. A large monorepo's whole file list, with the type packages it pulls in, took more
+ * than 4 GB; the changed files, their direct importers and what they import do not. Files left out are read as text,
+ * which can suppress a finding and never adds one.
  */
 export interface LoadOptions { projectCode: boolean; roots?: string[] }
 
@@ -60,7 +67,7 @@ export function loadProgram(root: string, options: LoadOptions): { program: Type
     if (needsSync && !options.projectCode) return { notRun: "the tsconfig extends .svelte-kit, which `svelte-kit sync` writes, and an independent or CI review never runs the project's code. Never run the sync, or any of the pull request's code, before an enforcing review: set gates.redundancy.enabled: false in the base branch's rigour.yml, or run svelte-kit sync in a separate job with no secrets and pass .svelte-kit/ to the enforcing job as an artifact." };
     if (needsSync && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig, tolerateUnknown);
     if ('error' in parsed) return { error: `tsconfig.json cannot be loaded: ${parsed.error}` };
-    const rootNames = rootsIn(parsed.config.fileNames, root, options.roots);
+    const rootNames = rootsIn(ts, parsed.config, root, options.roots);
     if (!rootNames.length) return { skip: 'no changed file is in the tsconfig' };
     const program = ts.createProgram({ rootNames, options: { ...parsed.config.options, noEmit: true } });
     const rel = (sf: TS.SourceFile) => path.relative(root, sf.fileName).split(path.sep).join('/');
@@ -72,16 +79,53 @@ export function loadProgram(root: string, options: LoadOptions): { program: Type
             appSources: sources.filter(sf => !isTestFile(rel(sf))),
             textFiles: textFiles(root, inProgram),
             inProgram,
+            complete: !options.roots,
             ignoredOptions: parsed.ignored,
         },
     };
 }
 
-/** The tsconfig's files that are among `roots` (all of them without roots), compared as absolute paths. */
-function rootsIn(fileNames: string[], root: string, roots: string[] | undefined): string[] {
-    if (!roots) return fileNames;
+/**
+ * The tsconfig's files that are among `roots`, and the tsconfig's files that import one of those (all of them without
+ * roots), compared as absolute paths. An importer is where a changed file's members are read and its functions called.
+ */
+function rootsIn(ts: typeof TS, config: TS.ParsedCommandLine, root: string, roots: string[] | undefined): string[] {
+    if (!roots) return config.fileNames;
     const wanted = new Set(roots.map(file => path.resolve(root, file)));
-    return fileNames.filter(file => wanted.has(path.resolve(file)));
+    const changed = config.fileNames.filter(file => wanted.has(path.resolve(file)));
+    return changed.length ? [...changed, ...importersOf(ts, config, root, new Set(changed.map(file => path.resolve(file))))] : [];
+}
+
+/**
+ * The tsconfig's files that import one of `targets`, read with `ts.preProcessFile` (no program). Only a specifier whose
+ * last segment names a target (its file name, or its folder for an index file) is resolved, so the cost stays a read of
+ * each file's text.
+ */
+function importersOf(ts: typeof TS, config: TS.ParsedCommandLine, root: string, targets: Set<string>): string[] {
+    const names = new Set<string>();
+    for (const target of targets) {
+        const stem = path.basename(target).replace(/\.[cm]?tsx?$/, '');
+        names.add(stem === 'index' ? path.basename(path.dirname(target)) : stem);
+    }
+    const cache = ts.createModuleResolutionCache(root, name => name, config.options);
+    const importers: string[] = [];
+    for (const file of config.fileNames) {
+        if (targets.has(path.resolve(file))) continue;
+        let text: string;
+        try {
+            text = fs.readFileSync(file, 'utf8');
+        } catch {
+            continue;
+        }
+        const imports = ts.preProcessFile(text, true, true).importedFiles.map(i => i.fileName);
+        const hit = imports.some(spec => {
+            if (!names.has(spec.split('/').pop()!.replace(/\.[cm]?[jt]sx?$/, ''))) return false;
+            const resolved = ts.resolveModuleName(spec, file, config.options, ts.sys, cache).resolvedModule?.resolvedFileName;
+            return !!resolved && targets.has(path.resolve(resolved));
+        });
+        if (hit) importers.push(file);
+    }
+    return importers;
 }
 
 function projectTypescript(root: string): typeof TS {

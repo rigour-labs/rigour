@@ -114,6 +114,13 @@ function redundancyFailures(typed: TypedProgram, changedLines: Record<string, Se
     const strArg = (call: TS.CallExpression, i: number) => call.arguments[i] && ts.isStringLiteralLike(call.arguments[i]) ? (call.arguments[i] as TS.StringLiteralLike).text : undefined;
     const isNullLiteral = (n: TS.Node | undefined) => !!n && n.kind === ts.SyntaxKind.NullKeyword;
     const changedSources = changed.map(file => typed.program.getSourceFile(`${typed.root}/${file}`)).filter((sf): sf is TS.SourceFile => !!sf);
+    // A file outside a partial program that names `name` (a type, a function): it may host, read or call it, so a
+    // finding that needs every host, reader or caller is unknown, never reported.
+    const unseen = (name: string): string | undefined => {
+        if (typed.complete) return undefined;
+        const named = new RegExp(`\\b${name.replace(/[$]/g, '\\$')}\\b`);
+        return typed.textFiles.find(s => named.test(s.text))?.file;
+    };
 
     // A method chain `a.b(...).c(...)` as its calls, outermost last.
     const chainOf = (call: TS.CallExpression) => {
@@ -207,7 +214,7 @@ function redundancyFailures(typed: TypedProgram, changedLines: Record<string, Se
         });
     }
 
-    deadNullGuards(typed, changedSources, { chainOf, outermost, rowTypeOf, strArg, isNullLiteral, isNullable, touched, at, report, walk });
+    deadNullGuards(typed, changedSources, { chainOf, outermost, rowTypeOf, strArg, isNullLiteral, isNullable, touched, at, report, walk, unseen });
 
     // Interfaces and type literals declared in changed files, with their properties.
     interface Declared { node: TS.InterfaceDeclaration | TS.TypeAliasDeclaration; name: string; sym: TS.Symbol; type: TS.Type; members: TS.PropertySignature[] }
@@ -263,13 +270,15 @@ function redundancyFailures(typed: TypedProgram, changedLines: Record<string, Se
         const keys = required.length ? required : t.members.map(m => m.name.getText());
         return typed.textFiles.filter(s => word(t.name).test(s.text) && keys.some(k => supplyRe(k).test(s.text)));
     };
-    // A read in an untyped file counts only where that file names the type or imports its module.
+    // A read in an untyped file counts where that file names the type or imports its module. When the program holds
+    // only the change and its importers, any file outside it may hold a value of the type: a read there by name counts.
     const textReads = (t: Declared, prop: string): TextFile | undefined => {
         const stem = rel(t.node.getSourceFile()).replace(/\.[cm]?ts$/, '');
-        return typed.textFiles.find(s => (word(t.name).test(s.text) || s.text.includes(stem) || s.text.includes(stem.replace(/^src\/lib\//, '$lib/'))) && new RegExp(`\\.${prop}\\b|\\{[^}]*\\b${prop}\\b[^}]*\\}`).test(s.text));
+        const reads = new RegExp(`\\.${prop}\\b|\\{[^}]*\\b${prop}\\b[^}]*\\}`);
+        const related = (s: TextFile) => !typed.complete || word(t.name).test(s.text) || s.text.includes(stem) || s.text.includes(stem.replace(/^src\/lib\//, '$lib/'));
+        return typed.textFiles.find(s => related(s) && reads.test(s.text));
     };
-
-    constantInputs(typed, changedSources, declaredTypes, { hostsOf, touched, spanTouched, at, rel, report, walk });
+    constantInputs(typed, changedSources, declaredTypes, { hostsOf, touched, spanTouched, at, rel, report, walk, unseen });
 
     // Functions some code in the program calls, by symbol: a function nothing calls is called from outside (a route
     // handler, a library entry), so what it returns goes where the analysis cannot follow.
@@ -517,7 +526,7 @@ function redundancyFailures(typed: TypedProgram, changedLines: Record<string, Se
             const anchor = touched(m) ? m : hosts.length && hosts.every(spanTouched) ? hosts.find(spanTouched)! : undefined;
             if (!anchor) continue;
             const member = `\`${t.name}.${name}\`${anchor === m ? '' : ` (${at(m)})`}`;
-            if (m.questionToken && !spreads) {
+            if (m.questionToken && !spreads && !unseen(t.name)) {
                 const outside = textHosts(t);
                 const all = hosts.length + outside.length;
                 if (all > 0 && supplied.length === hosts.length && outside.every(s => supplyRe(name).test(s.text))) {

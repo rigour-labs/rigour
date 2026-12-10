@@ -113,6 +113,9 @@ points at the JSON report (the job's report artifact) for the rest. `--json` and
 row under `readiness.coverage`, beside `readiness.technical`, `readiness.product` and the printed
 `readiness.line`.
 
+In `--json`, `total_failures` also counts advisory findings and findings on lines the change did not touch: to count
+what must be fixed, use `filtered_failures` (or `failures.length`).
+
 `rigour review-post` then posts (and, when the report includes the reviewer's record, the summary carries it: blocking items, up to five should-fixes, the counts and the integrity hash):
 
 - **Inline comments**, at most two by default (`--max-comments`). The most severe go first, and among
@@ -194,7 +197,8 @@ PASS. So the enforcing job has no install step. Without `node_modules` the revie
 installed (an import of a package the lockfile installs is not reported missing; one declared and locked nowhere still
 blocks), and the typed checks, which read types from `node_modules`, do not run: `redundancy` reads SKIP with the
 reason (`typed_not_judged` in `--json`), and readiness shows them as not verified. They do not block: the verdict is
-decided without them. If something needs the dependencies,
+decided without them. Typed checks that do run and go over their memory or time limit are different: in CI or with
+`--independent` that is `typed-checks-unavailable`, which blocks, never a pass. If something needs the dependencies,
 install them in a separate job with no secrets. `CODEOWNERS` on those files gates what merges, not what a pull
 request's own run reads.
 

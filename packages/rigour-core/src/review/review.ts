@@ -65,8 +65,8 @@ export interface ReviewInput {
     trustedRef?: string;
     /**
      * false: keep nothing of this review in the person's own Rigour database (~/.rigour: scans, findings, pattern
-     * strengths and their decay). An independent review of someone else's checkout is not the person's history;
-     * an untrusted one (a trustedRef, or CI) never records either.
+     * strengths and their decay), nor in the checkout's `.rigour/reported-findings.json`. An independent review of
+     * someone else's checkout is not the person's history; an untrusted one (a trustedRef, or CI) never records either.
      */
     record?: boolean;
     /** Run the typed checks (review/typed): the project's TypeScript program takes seconds, so at push, in `rigour review` and in a backtest, not at every stop. */
@@ -76,6 +76,8 @@ export interface ReviewInput {
      * never load its `typescript` nor run its `svelte-kit`. A trustedRef or CI implies false whatever is passed.
      */
     projectCode?: boolean;
+    /** The typed checks' time limit, in ms: shorter at push, where a person waits, than in a review or in CI (typed/bounded.ts). */
+    typedTimeoutMs?: number;
     /** The pull request's description, when the goal check is on (switches.ts): the change is checked against the goal it declares. */
     goalDescription?: string;
 }
@@ -204,8 +206,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     report.failures.push(...fileSizeFailures(input.cwd, changedLines, baseCommit(input.cwd, input.source ?? (input.diff ? undefined : { mode: 'working' })), input.config));
     // An independent review or one in CI never runs the checkout's own typescript or svelte-kit (typed/program.ts).
     const projectCode = input.projectCode !== false && !input.trustedRef && !isCi(undefined);
-    // In a process of their own, within a memory and a time limit: past either, not judged, never a crashed review.
-    const typed: Redundancy = input.typed ? boundedTypedChecks(input.cwd, changedLines, input.config, { projectCode }) : { failures: [], hints: [] };
+    // In a process of their own, within a memory and a time limit: past either, never a crashed review. Locally the typed
+    // checks are then not judged; in an independent or CI review, which enforces, they could not run (a gate error).
+    const typedRun = { untrusted, ...(input.typedTimeoutMs ? { limits: { timeoutMs: input.typedTimeoutMs } } : {}) };
+    const typed: Redundancy = input.typed ? boundedTypedChecks(input.cwd, changedLines, input.config, { projectCode }, typedRun) : { failures: [], hints: [] };
     // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
     // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
     if (typed.error || typed.notRun) report.summary[TYPED_CHECKS] = 'ERROR';
@@ -245,7 +249,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         for (const file of testChanges.files) changedLines[file] ??= new Set();
         report.summary['verification-integrity'] = testChanges.changes.length || mutedTestChanges ? 'NOTE' : testChanges.incomplete.length ? 'SKIP' : 'PASS';
     }
-    rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
+    // What this checkout's reviews reported, for its own dismissals: never written into a checkout a review keeps nothing of.
+    if (input.record !== false && !untrusted) rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
     const gateErrors = crashedGates(report);
     // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
     const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));

@@ -162,7 +162,7 @@ export async function persistAndReinforce(
             );
         }
 
-        await decayPatterns(db, 30);
+        await decayPatterns(db, repoName, 30);
 
         Logger.info(
             `Local memory: stored ${report.failures.length} findings, ` +

@@ -43,4 +43,14 @@ describe("what a review keeps in the person's own database", () => {
         await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
         expect(await scans()).toBe(1);
     }, 60_000);
+
+    it("writes nothing into the checkout's .rigour for an independent review, and its findings record for an own one", async () => {
+        const reported = path.join(repo, '.rigour', 'reported-findings.json');
+        await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, record: false });
+        expect(fs.existsSync(reported)).toBe(false);
+        await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, trustedRef: git('rev-parse', 'main') });
+        expect(fs.existsSync(reported)).toBe(false);
+        await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
+        expect(fs.existsSync(reported)).toBe(true);
+    }, 60_000);
 });

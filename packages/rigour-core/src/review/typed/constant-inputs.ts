@@ -24,6 +24,8 @@ export interface ConstantHelpers {
     rel: (sf: TS.SourceFile) => string;
     report: (id: string, title: string, node: TS.Node, details: string, hint: string) => void;
     walk: (node: TS.Node, fn: (n: TS.Node) => void) => void;
+    /** A file outside a partial program that names it: a host or a caller there is unknown. */
+    unseen: (name: string) => string | undefined;
 }
 
 export function constantInputs(typed: TypedProgram, changedSources: TS.SourceFile[], declared: Array<DeclaredType & { sym: TS.Symbol; type: TS.Type }>, h: ConstantHelpers): void {
@@ -63,7 +65,7 @@ function constantMembers(typed: TypedProgram, declared: Array<DeclaredType & { s
     const { ts, checker } = typed;
     for (const t of declared) {
         const hosts = h.hostsOf(t).filter(host => !isTestFile(h.rel(host.getSourceFile())));
-        if (hosts.length < 2 || hosts.some(host => host.properties.some(p => ts.isSpreadAssignment(p)))) continue;
+        if (hosts.length < 2 || h.unseen(t.name) ||hosts.some(host => host.properties.some(p => ts.isSpreadAssignment(p)))) continue;
         for (const m of t.members) {
             const name = m.name.getText();
             const values = hosts.map(host => {
@@ -145,7 +147,9 @@ function constantArguments(typed: TypedProgram, changedSources: TS.SourceFile[],
     };
     for (const fn of functions) {
         const entry = calls.get(fn);
-        if (!entry || entry.prod.length < 2 || passedAsValue(fn) || !fn.body) continue;
+        // Every production caller must be in the program: a file outside it that names the function may call it otherwise.
+        const fnName = ts.isFunctionDeclaration(fn) ? fn.name?.text : ts.isIdentifier((fn.parent as TS.VariableDeclaration).name) ? ((fn.parent as TS.VariableDeclaration).name as TS.Identifier).text : undefined;
+        if (!entry || entry.prod.length < 2 || !fnName || h.unseen(fnName) || passedAsValue(fn) || !fn.body) continue;
         fn.parameters.forEach((param, i) => {
             if (param.dotDotDotToken || !ts.isIdentifier(param.name)) return;
             // Literals only: two calls passing a variable of the same name do not pass the same value.
@@ -160,7 +164,6 @@ function constantArguments(typed: TypedProgram, changedSources: TS.SourceFile[],
             if (!tested) return;
             const anchor = h.touched(param) ? param : entry.prod.every(c => h.spanTouched(c)) ? entry.prod[0] : undefined;
             if (!anchor) return;
-            const fnName = ts.isFunctionDeclaration(fn) ? fn.name!.text : ((fn.parent as TS.VariableDeclaration).name as TS.Identifier).text;
             h.report('constant-argument', 'A parameter every production call passes the same value', anchor,
                 `\`${fnName}\`'s \`${param.name.text}\` is ${texts[0]} in all ${entry.prod.length} production calls (e.g. ${h.at(entry.prod[0])}), yet ${h.at(tested)} branches on it: the other branch never runs outside tests.`,
                 `Inline the value and delete the branch, or pass the real value where it is called.`);

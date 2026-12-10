@@ -9,7 +9,8 @@
  *
  * Reported only when it is certain: the row type is the one the filtered query returns (`.returns<Row[]>()`
  * or `read…<Row>()`), EVERY query in the program that returns that row type filters the same column,
- * and no object literal builds a row of that type with the column missing or null. A guard is
+ * and no object literal builds a row of that type with the column missing or null; no file outside the program names
+ * the row type (where a query or a row could be that the program does not see). A guard is
  * reported on a line the change touched, or anywhere in a file whose filtered query the change touched.
  */
 import type * as TS from 'typescript';
@@ -28,6 +29,8 @@ export interface GuardHelpers {
     at: (node: TS.Node) => string;
     report: (id: string, title: string, node: TS.Node, details: string, hint: string) => void;
     walk: (node: TS.Node, fn: (n: TS.Node) => void) => void;
+    /** A file outside a partial program that names it: a query or a row built there is unknown. */
+    unseen: (name: string) => string | undefined;
 }
 
 /** Filters SQL never satisfies with NULL: the column of each, as the query names it. */
@@ -83,7 +86,8 @@ export function deadNullGuards(typed: TypedProgram, changedSources: TS.SourceFil
     }
 
     for (const [sym, queries] of byRow) {
-        if (!sym.declarations?.length) continue;
+        // Every query returning the row must be seen: one in a file outside the program may not filter the column.
+        if (!sym.declarations?.length || h.unseen(sym.name)) continue;
         const type = checker.getDeclaredTypeOfSymbol(sym);
         for (const prop of checker.getPropertiesOfType(type)) {
             const decl = prop.declarations?.[0];

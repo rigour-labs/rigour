@@ -1,21 +1,20 @@
 /**
  * The typed checks within a memory and a time limit (bounded.ts). A large monorepo's TypeScript program ran 4 GB and
- * 10 GB reviews out of memory; with the typed checks off the same review finished in 30 s. These tests run the built
- * worker (dist/review/typed/typed-worker.js): the package is built before its tests, in CI and by `pnpm build`.
+ * 10 GB reviews out of memory; with the typed checks off the same review finished in 30 s. From source, these tests
+ * run the source worker through tsx, never a built one that may be older than the source.
  */
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../../types/index.js';
 import { reviewChange } from '../review.js';
 import { boundedTypedChecks } from './bounded.js';
+import { workerEnv } from './worker-env.js';
 import { loadProgram } from './program.js';
 
-const built = fs.existsSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'dist', 'review', 'typed', 'typed-worker.js'));
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 const write = (rel: string, body: string) => {
@@ -60,17 +59,30 @@ describe('the typed checks on a large project', () => {
         expect(loadProgram(repo, { projectCode: false, roots: ['README.md'] })).toEqual({ skip: 'no changed file is in the tsconfig' });
     });
 
-    it.skipIf(!built)('run in a process of their own and find what they find in this one', () => {
+    it('run in a process of their own and find what they find in this one', () => {
         const result = boundedTypedChecks(repo, changed, config, { projectCode: false });
         expect(result.failures.map(f => [f.id, f.files?.[0], f.line])).toEqual(expect.arrayContaining([['duplicate-null-filter', 'src/scan.ts', 3], ['nullable-filtered-column', 'src/scan.ts', 3]]));
         expect(result.notJudged).toBeUndefined();
-    }, 60_000);
+    }, 120_000);
 
-    it.skipIf(!built)('are not judged, never a crash, past their memory or their time limit', async () => {
-        const memory = boundedTypedChecks(repo, changed, config, { projectCode: false }, { heapMb: 16, timeoutMs: 60_000 });
+    it('give the worker only what node needs from the environment, never a secret', () => {
+        const env = workerEnv({ PATH: '/bin', HOME: '/h', NODE_OPTIONS: '--x', TMPDIR: '/t', TEMP: 'C:\\t', SystemRoot: 'C:\\W', GITHUB_TOKEN: 'x', ACME_API_KEY: 'y', AWS_SECRET_ACCESS_KEY: 'z' });
+        expect(Object.keys(env).sort()).toEqual(['HOME', 'NODE_OPTIONS', 'PATH', 'SystemRoot', 'TEMP', 'TMPDIR']);
+    });
+
+    it('are a gate error past their limits in an independent or CI review, which enforces, and not judged on a person\'s machine', () => {
+        const memory = { limits: { heapMb: 16, timeoutMs: 60_000 } };
+        expect(boundedTypedChecks(repo, changed, config, { projectCode: false }, { ...memory, untrusted: true })).toEqual({ failures: [], hints: [], notRun: "the typed checks needed more than their 16 MB memory limit to build this project's TypeScript program: not judged" });
+        const time = boundedTypedChecks(repo, changed, config, { projectCode: false }, { limits: { heapMb: 512, timeoutMs: 50 }, untrusted: true });
+        expect(time.notRun).toBe('the typed checks took longer than their 50 ms limit on this project: not judged');
+        expect(time.notJudged).toBeUndefined();
+    }, 120_000);
+
+    it('are not judged, never a crash, past their memory or their time limit', async () => {
+        const memory = boundedTypedChecks(repo, changed, config, { projectCode: false }, { limits: { heapMb: 16, timeoutMs: 60_000 } });
         expect(memory).toEqual({ failures: [], hints: [], notJudged: "the typed checks needed more than their 16 MB memory limit to build this project's TypeScript program: not judged" });
-        const time = boundedTypedChecks(repo, changed, config, { projectCode: false }, { heapMb: 512, timeoutMs: 50 });
-        expect(time.notJudged).toBe('the typed checks took longer than their 0 s limit on this project: not judged');
+        const time = boundedTypedChecks(repo, changed, config, { projectCode: false }, { limits: { heapMb: 512, timeoutMs: 50 } });
+        expect(time.notJudged).toBe('the typed checks took longer than their 50 ms limit on this project: not judged');
         // A whole review, with the typed checks in their own process at the default limits: it completes and judges them.
         const review = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, typed: true });
         expect(review.status).not.toBe('ERROR');
