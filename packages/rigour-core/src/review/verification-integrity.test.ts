@@ -213,7 +213,7 @@ it('reports a skip added to a Python test, the shape of a test skipped to make C
     expect(review.status).toBe('PASS');
 });
 
-it('takes a JS/TS skipIf or runIf on the platform, the runtime or the environment as a note, and any other skip as one to fix', async () => {
+it('takes a JS/TS skipIf or runIf on the platform or the runtime as a note, and any other skip, one on an environment variable included, as one to fix', async () => {
     // As for a Python skipif on sys.platform: a test turned off where it cannot run is not a test turned off.
     put('links.test.ts', ["import { describe, it } from 'vitest';", "it('moves', () => moved());"].join('\n'));
     save();
@@ -222,8 +222,10 @@ it('takes a JS/TS skipIf or runIf on the platform, the runtime or the environmen
         "import { describe, it } from 'vitest';",
         "it.skipIf(process.platform === 'win32')('links a folder', () => {});",
         "it.runIf(os.platform() !== 'win32')('runs a shell script', () => {});",
-        "describe.skipIf(!process.env.DATABASE_URL)('with a database', () => { it('queries', () => {}); });",
         "it.skipIf(Number(process.versions.node.split('.')[0]) < 22)('uses node:sqlite', () => {});",
+        // An environment variable is how a failing test is hidden from CI: never a platform condition.
+        "it.skipIf(process.env.CI)('off in CI', () => {});",
+        "describe.skipIf(!process.env.DATABASE_URL)('with a database', () => { it('queries', () => {}); });",
         "it.skipIf(true)('always off', () => {});",
         "it.skip('turned off', () => {});",
         "it.skipIf(flaky)('off when flaky', () => {});",
@@ -233,8 +235,9 @@ it('takes a JS/TS skipIf or runIf on the platform, the runtime or the environmen
     expect(changes.map(c => [c.after?.declaration.split('(')[0], c.note ?? 'to fix'])).toEqual([
         ['it.skipIf', 'conditional'],
         ['it.runIf', 'conditional'],
-        ['describe.skipIf', 'conditional'],
         ['it.skipIf', 'conditional'],
+        ['it.skipIf', 'to fix'],
+        ['describe.skipIf', 'to fix'],
         ['it.skipIf', 'to fix'],
         ['it.skip', 'to fix'],
         ['it.skipIf', 'to fix'],
