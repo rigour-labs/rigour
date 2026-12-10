@@ -34,7 +34,7 @@ describe("rigour doctor's egress plan", () => {
         expect(byWhat(plan.lines, 'Hugging Face')).toMatchObject({ address: 'https://hf-mirror.internal', state: 'on' });
         expect(byWhat(plan.lines, 'Deprecated-dependencies')).toMatchObject({ state: 'refused', note: expect.stringContaining('set gates.deprecated_dependencies.registry') });
         expect(byWhat(plan.lines, '--deep')).toMatchObject({ state: 'refused', note: expect.stringContaining('--api-base-url') });
-        expect(byWhat(plan.lines, 'API judge')).toMatchObject({ address: 'https://llm-gateway.internal/v1', state: 'on', source: expect.stringContaining("this checkout's rigour.yml; offline, a review uses it only when the base's rigour.yml has the same value") });
+        expect(byWhat(plan.lines, 'API judge')).toMatchObject({ address: 'https://llm-gateway.internal/v1', state: 'on', source: expect.stringContaining("this checkout's rigour.yml; offline, it is used only when the base's rigour.yml has the same value (a review's base, or in CI the pull request's target or default branch)") });
         expect(byWhat(plan.lines, 'Hugging Face')).toMatchObject({ source: 'HF_ENDPOINT' });
         expect(byWhat(plan.lines, 'GitHub API')).toMatchObject({ state: 'refused' });
         expect(byWhat(plan.lines, 'gh (')).toMatchObject({ address: 'github.com', state: 'refused', note: expect.stringContaining('go on without pull request context') });
