@@ -10,7 +10,7 @@
  * Codex's top-level `openai_base_url` setting is not read: its effect could not be verified, so a Codex that relies on
  * it is treated as calling OpenAI (refused under offline), the reading that refuses.
  */
-import { codexConfig } from './codex-model.js';
+import { codexConfig, codexProvider } from './codex-model.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -22,19 +22,10 @@ const LOCAL_BUILT_INS: Record<string, string> = {
     lmstudio: 'http://localhost:1234/v1',
 };
 
-/** The provider id Codex uses with `codexHome`'s config: the selected profile's, else the top level's, else openai. */
-function providerId(config: Map<string, string>): { id: string; via: string } {
-    const profile = config.get('profile');
-    const fromProfile = profile ? config.get(`profiles.${profile}.model_provider`) : undefined;
-    if (fromProfile) return { id: fromProfile, via: `profiles.${profile}.model_provider` };
-    const top = config.get('model_provider');
-    return top ? { id: top, via: 'model_provider' } : { id: 'openai', via: 'Codex default' };
-}
-
 /** Where Codex with `codexHome` sends its calls: a URL, a cloud account's name, or OpenAI's own (no url). */
 export function codexEndpoint(codexHome: string, env: Env): CodexEndpoint {
     const config = codexConfig(codexHome);
-    const { id, via } = providerId(config);
+    const { id, via } = codexProvider(config);
     if (id === 'openai') {
         const base = env.OPENAI_BASE_URL?.trim();
         return base ? { url: base, via: `OPENAI_BASE_URL (${via} openai)` } : { via: `${via} openai` };

@@ -66,16 +66,38 @@ export function codexConfig(codexHome: string): Map<string, string> {
     }
 }
 
-/** The overrides, the model, and the chosen provider's key variable, or why run_code is refused, from `codexHome`. */
+/**
+ * The provider id Codex uses with a config (`codexConfig`): the selected profile's (`profile = "x"` picks
+ * `[profiles.x]`), else the top level's, else openai. The one resolver for both the offline check (codex-endpoint.ts)
+ * and the provider a judge that runs code is given on its command line (`codexModel`), so the two cannot disagree.
+ */
+export function codexProvider(config: Map<string, string>): { id: string; via: string; profile?: string } {
+    const profile = config.get('profile');
+    const fromProfile = profile ? config.get(`profiles.${profile}.model_provider`) : undefined;
+    if (fromProfile) return { id: fromProfile, via: `profiles.${profile}.model_provider`, profile };
+    const top = config.get('model_provider');
+    return top ? { id: top, via: 'model_provider' } : { id: 'openai', via: 'Codex default' };
+}
+
+/**
+ * The overrides, the model, and the chosen provider's key variable, or why run_code is refused, from `codexHome`. The
+ * provider is the one `codexProvider` resolves, a profile's included: the judge runs with --ignore-user-config, so a
+ * provider left out here would make it call OpenAI.
+ */
 export function codexModel(codexHome: string): CodexModel {
     let settings: Map<string, string>;
+    let config: Map<string, string>;
     try {
-        settings = settingsOf(fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8'));
+        const toml = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8');
+        settings = settingsOf(toml);
+        config = codexConfig(codexHome);
     } catch {
         return { overrides: [] };
     }
-    const model = settings.get('model');
-    const provider = settings.get('model_provider');
+    const resolved = codexProvider(config);
+    const fromProfile = resolved.profile ? config.get(`profiles.${resolved.profile}.model`) : undefined;
+    const model = fromProfile ? JSON.stringify(fromProfile) : settings.get('model');
+    const provider = resolved.via === 'Codex default' ? undefined : JSON.stringify(resolved.id);
     const table = provider ? `model_providers.${unquote(provider)}.` : undefined;
     const ofProvider = [...settings].filter(([key]) => table && key.startsWith(table)).map(([key, value]) => [key.slice(table!.length), value] as const);
     const baseUrl = ofProvider.find(([key]) => key === 'base_url')?.[1];

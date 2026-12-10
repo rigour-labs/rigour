@@ -4,6 +4,8 @@ import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { offlineReviewerRefusal, reviewerEndpoint } from './reviewer-endpoint.js';
 import { safeAddress } from '../../utils/url-display.js';
+import { codexEndpoint } from './codex-endpoint.js';
+import { codexModel } from './codex-model.js';
 
 const homes: string[] = [];
 afterEach(() => { for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true }); });
@@ -63,6 +65,27 @@ describe("each reviewer CLI's endpoint", () => {
         }
         // Amazon Bedrock, the company's own AWS account.
         expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome('model_provider = "amazon-bedrock"\n') })).toMatchObject({ address: 'Amazon Bedrock', vendor: false });
+    });
+
+    it('gives a judge that runs code the provider the offline check approved: a profile\'s included', () => {
+        const overridesOf = (home: string) => codexModel(home).overrides.filter((_, i, all) => all[i - 1] === '-c');
+        const cases = [
+            'profile = "work"\nmodel = "top-model"\nmodel_provider = "openai"\n[profiles.work]\nmodel = "gw-model"\nmodel_provider = "gw"\n[model_providers.gw]\nname = "gw"\nbase_url = "https://llm-gateway.internal/v1"\nenv_key = "GATEWAY_KEY"\n',
+            'model_provider = "gw"\n[model_providers.gw]\nbase_url = "https://llm-gateway.internal/v1"\n',
+        ];
+        for (const toml of cases) {
+            const home = codexHome(toml);
+            const endpoint = codexEndpoint(home, {});
+            const overrides = overridesOf(home);
+            expect(endpoint.url).toBe('https://llm-gateway.internal/v1');
+            expect(overrides).toContain('model_provider="gw"');
+            expect(overrides).toContain(`model_providers.gw.base_url="${endpoint.url}"`);
+        }
+        expect(overridesOf(codexHome(cases[0]))).toContain('model="gw-model"');
+        // No provider set: neither names one, and codex uses openai in both.
+        const plain = codexHome('model = "gpt-5"\n');
+        expect(codexEndpoint(plain, {}).url).toBeUndefined();
+        expect(overridesOf(plain).some(o => o.startsWith('model_provider'))).toBe(false);
     });
 
     it('never shows a user, a password or a query', () => {
