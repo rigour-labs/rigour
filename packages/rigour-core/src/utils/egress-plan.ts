@@ -6,7 +6,7 @@
  */
 import { hfEndpoint, hfOfflineAllow } from './hf-endpoint.js';
 import { isOffline } from './offline.js';
-import { ghHost, githubApiHost } from './github-offline.js';
+import { ghChildEnv, ghHost, githubApiHost } from './github-offline.js';
 
 const PUBLIC_GITHUB = /(^|\.)github\.com$/;
 import { envProxyState, type EnvProxy } from './env-proxy.js';
@@ -82,9 +82,12 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
     const hf = hfEndpoint(env);
     const github = env.GITHUB_API_URL?.trim();
     const apiHost = githubApiHost(github);
-    // As `gh api` reaches it (the reviewer, outcomes and backtest init read with it): GH_HOST, else github.com.
-    const gh = ghHost(input.cwd ?? process.cwd(), env, 'api');
-    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST' : "gh's default for gh api (GH_HOST unset)";
+    // As `gh api` reaches it (the reviewer, outcomes and backtest init read with it): GH_HOST; offline, the GitHub
+    // Enterprise host every remote reaches, which Rigour passes to gh as GH_HOST; else github.com.
+    const cwd = input.cwd ?? process.cwd();
+    const gh = ghHost(cwd, env, 'api');
+    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST'
+        : ghChildEnv(cwd, env).GH_HOST ? "every remote of this repository (Rigour sets GH_HOST to it for its gh calls)" : "gh's default for gh api (GH_HOST unset)";
     const telemetry = input.telemetry ?? isTelemetryEnabled({ env });
     const registry = input.registryCheck.registry;
     return [
