@@ -72,11 +72,13 @@ export function codexConfig(codexHome: string): Map<string, string> {
  * and the provider a judge that runs code is given on its command line (`codexModel`), so the two cannot disagree.
  */
 export function codexProvider(config: Map<string, string>): { id: string; via: string; profile?: string } {
+    // The selected profile is returned whether or not it names a provider: it can set the model alone.
     const profile = config.get('profile');
+    const selected = profile ? { profile } : {};
     const fromProfile = profile ? config.get(`profiles.${profile}.model_provider`) : undefined;
-    if (fromProfile) return { id: fromProfile, via: `profiles.${profile}.model_provider`, profile };
+    if (fromProfile) return { id: fromProfile, via: `profiles.${profile}.model_provider`, ...selected };
     const top = config.get('model_provider');
-    return top ? { id: top, via: 'model_provider' } : { id: 'openai', via: 'Codex default' };
+    return top ? { id: top, via: 'model_provider', ...selected } : { id: 'openai', via: 'Codex default', ...selected };
 }
 
 /**

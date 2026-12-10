@@ -82,6 +82,11 @@ describe("each reviewer CLI's endpoint", () => {
             expect(overrides).toContain(`model_providers.gw.base_url="${endpoint.url}"`);
         }
         expect(overridesOf(codexHome(cases[0]))).toContain('model="gw-model"');
+        // A profile that sets only the model: the judge that runs code gets that model, as codex reading the profile does.
+        const modelOnly = codexHome('profile = "fast"\nmodel = "top-model"\nmodel_provider = "gw"\n[profiles.fast]\nmodel = "fast-model"\n[model_providers.gw]\nbase_url = "https://llm-gateway.internal/v1"\n');
+        expect(overridesOf(modelOnly)).toEqual(expect.arrayContaining(['model="fast-model"', 'model_provider="gw"']));
+        expect(overridesOf(modelOnly)).not.toContain('model="top-model"');
+        expect(codexEndpoint(modelOnly, {}).url).toBe('https://llm-gateway.internal/v1');
         // No provider set: neither names one, and codex uses openai in both.
         const plain = codexHome('model = "gpt-5"\n');
         expect(codexEndpoint(plain, {}).url).toBeUndefined();
