@@ -85,6 +85,10 @@ describe('CloudProvider offline', () => {
             await new CloudProvider('custom', 'k', { modelName: 'm', baseUrl: 'https://llm-gateway.internal/v1' }).setup();
             await new CloudProvider('ollama', 'k').setup();
             await new CloudProvider('lmstudio', 'k').setup();
+            // A provider's own API given as the base URL is still that provider, not a gateway.
+            await expect(new CloudProvider('claude', 'k', { baseUrl: 'https://api.anthropic.com' }).setup()).rejects.toThrow('not contacting api.anthropic.com');
+            await expect(new CloudProvider('custom', 'k', { modelName: 'm', baseUrl: 'https://api.groq.com/openai/v1' }).setup()).rejects.toThrow('not contacting api.groq.com');
+            await new CloudProvider('custom', 'k', { modelName: 'm', baseUrl: 'http://127.0.0.1:8000/v1' }).setup();
         } finally {
             vi.unstubAllEnvs();
         }

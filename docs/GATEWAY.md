@@ -62,9 +62,15 @@ where its model calls go, and refuses one that would call its vendor's public AP
 
 | CLI | Runs under offline when | Refused otherwise, with |
 | --- | --- | --- |
-| `claude` | `ANTHROPIC_BASE_URL` is set, or `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is on | `claude: RIGOUR_OFFLINE=1: not contacting api.anthropic.com; set ANTHROPIC_BASE_URL to your gateway, or ...` |
-| `codex` | The `model_provider` its `config.toml` chooses has a `base_url` | `... give codex a custom model provider with base_url in its config.toml` |
+| `claude` | `ANTHROPIC_BASE_URL` is set, or `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is on (`1`, `true`, `yes` or `on`, as Claude Code reads it) | `claude: RIGOUR_OFFLINE=1: not contacting api.anthropic.com; set ANTHROPIC_BASE_URL to your gateway, or ...` |
+| `codex` | The provider Codex uses (`model_provider`, or the selected `profile`'s) is a custom provider with a `base_url`, the built-in `openai` with `OPENAI_BASE_URL`, `amazon-bedrock`, or a local server (`ollama`, `lmstudio`, `oss`) | `... choose a custom model provider whose base_url is your gateway ...` |
 | `cursor-agent` | Never: it has no gateway setting | `... leave cursor out of review.reviewer.reviewers` |
+
+A base URL on a vendor's own domain (`anthropic.com`, `claude.ai`, `openai.com`, `chatgpt.com`, `cursor.com`) is the
+vendor, whichever variable names it: `ANTHROPIC_BASE_URL=https://api.anthropic.com` is refused like no setting at all.
+Codex is read as Codex 0.173 resolves it: a `[model_providers.openai]` table cannot override the built-in `openai`
+provider (Codex itself says so), so it does not make codex a gateway. Codex's top-level `openai_base_url` setting is
+not read; a codex that relies on it is refused under offline.
 
 A refused judge is listed under `skipped` in the review's mode; when no judge is left, the review is unavailable,
 never a pass, and its reason is that line. A CLI that runs still makes whatever other calls it makes (its login, its own update

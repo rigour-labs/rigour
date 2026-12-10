@@ -34,6 +34,37 @@ describe("each reviewer CLI's endpoint", () => {
         expect(reviewerEndpoint('codex', { CODEX_HOME: '/nowhere' }, { CODEX_HOME: gateway })).toMatchObject({ vendor: false });
     });
 
+    it("treats a base URL on the vendor's own domain as the vendor, whatever variable named it", () => {
+        expect(reviewerEndpoint('claude', { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' })).toMatchObject({ vendor: true });
+        expect(reviewerEndpoint('claude', { CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_BEDROCK_BASE_URL: 'https://api.anthropic.com/' })).toMatchObject({ vendor: true });
+        expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome('model_provider = "gw"\n[model_providers.gw]\nbase_url = "https://api.openai.com/v1"\n') })).toMatchObject({ vendor: true });
+        expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome('model_provider = "gw"\n[model_providers.gw]\nbase_url = "https://chatgpt.com/backend-api/codex"\n') })).toMatchObject({ vendor: true });
+        expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome(''), OPENAI_BASE_URL: 'https://api.openai.com/v1' })).toMatchObject({ vendor: true });
+    });
+
+    it("reads Claude Code's switches as Claude Code does: 1, true, yes or on, in any case; anything else is off", () => {
+        for (const value of ['1', 'true', 'TRUE', 'yes', 'On', ' on ']) expect(reviewerEndpoint('claude', { CLAUDE_CODE_USE_VERTEX: value }), value).toMatchObject({ vendor: false });
+        for (const value of ['0', 'false', 'no', 'off', 'enabled', '2', '']) expect(reviewerEndpoint('claude', { CLAUDE_CODE_USE_VERTEX: value }), value).toMatchObject({ vendor: true });
+    });
+
+    it('resolves codex as Codex does: built-in ids cannot be overridden, a profile picks the provider, local servers are local', () => {
+        // A [model_providers.openai] table is ignored by Codex (built-in providers cannot be overridden): still OpenAI.
+        expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome('model_provider = "openai"\n[model_providers.openai]\nbase_url = "https://llm-gateway.internal/v1"\n') })).toMatchObject({ address: 'api.openai.com', vendor: true });
+        // OPENAI_BASE_URL moves the built-in openai provider.
+        expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome(''), OPENAI_BASE_URL: 'https://llm-gateway.internal/v1' })).toMatchObject({ address: 'https://llm-gateway.internal/v1', vendor: false });
+        // A top-level profile picks [profiles.x].model_provider.
+        const profiled = codexHome('profile = "work"\nmodel_provider = "openai"\n[profiles.work]\nmodel_provider = "gw"\n[model_providers.gw]\nbase_url = "https://llm-gateway.internal/v1"\n');
+        expect(reviewerEndpoint('codex', { CODEX_HOME: profiled })).toMatchObject({ address: 'https://llm-gateway.internal/v1', vendor: false, via: expect.stringContaining('profiles.work') });
+        // Local built-ins are this machine, allowed offline.
+        for (const [id, port] of [['ollama', '11434'], ['oss', '11434'], ['lmstudio', '1234']]) {
+            const home = codexHome(`model_provider = "${id}"\n`);
+            expect(reviewerEndpoint('codex', { CODEX_HOME: home }), id).toMatchObject({ address: `http://localhost:${port}/v1`, vendor: false });
+            expect(offlineReviewerRefusal('codex', { RIGOUR_OFFLINE: '1', CODEX_HOME: home }), id).toBeUndefined();
+        }
+        // Amazon Bedrock, the company's own AWS account.
+        expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome('model_provider = "amazon-bedrock"\n') })).toMatchObject({ address: 'Amazon Bedrock', vendor: false });
+    });
+
     it('never shows a user, a password or a query', () => {
         expect(safeAddress('https://user:pa55@llm-gateway.internal/v1?key=abc#x')).toBe('https://llm-gateway.internal/v1');
         expect(safeAddress('not a url')).toBe('(not a URL)');
@@ -45,7 +76,7 @@ describe('a reviewer CLI under RIGOUR_OFFLINE=1', () => {
         expect(offlineReviewerRefusal('claude', {})).toBeUndefined(); // offline off
         expect(offlineReviewerRefusal('claude', { RIGOUR_OFFLINE: '1' })).toBe('claude: RIGOUR_OFFLINE=1: not contacting api.anthropic.com; set ANTHROPIC_BASE_URL to your gateway, or CLAUDE_CODE_USE_BEDROCK / CLAUDE_CODE_USE_VERTEX / CLAUDE_CODE_USE_FOUNDRY');
         expect(offlineReviewerRefusal('claude', { RIGOUR_OFFLINE: '1', ANTHROPIC_BASE_URL: 'https://llm-gateway.internal' })).toBeUndefined();
-        expect(offlineReviewerRefusal('codex', { RIGOUR_OFFLINE: '1', CODEX_HOME: codexHome('') })).toContain('give codex a custom model provider with base_url');
+        expect(offlineReviewerRefusal('codex', { RIGOUR_OFFLINE: '1', CODEX_HOME: codexHome('') })).toContain('choose a custom model provider whose base_url is your gateway');
         expect(offlineReviewerRefusal('cursor', { RIGOUR_OFFLINE: '1' })).toContain("not contacting Cursor's API");
         expect(offlineReviewerRefusal('api', { RIGOUR_OFFLINE: '1' })).toBeUndefined(); // its url is the team's
     });

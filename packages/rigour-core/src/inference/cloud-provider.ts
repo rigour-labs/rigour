@@ -14,12 +14,8 @@
  */
 import type { ChatMessage, ChatReply, ChatTool, InferenceProvider, InferenceOptions, InferenceUsage, ToolCall } from './types.js';
 import { priceTokens } from './pricing.js';
-import { refuseWhenOffline } from '../utils/offline.js';
-
-/** This machine: never egress. */
-function isLoopback(host: string): boolean {
-    return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
-}
+import { isOffline, OfflineRefused } from '../utils/offline.js';
+import { isLoopbackHost, vendorDomain } from '../utils/url-display.js';
 
 /** Default models per provider (user can override via model_name) */
 const DEFAULT_MODELS: Record<string, string> = {
@@ -82,9 +78,9 @@ export class CloudProvider implements InferenceProvider {
     }
 
     async setup(onProgress?: (message: string) => void): Promise<void> {
-        // Offline: only an address the person gave (--api-base-url) or this machine's own (Ollama, LM Studio).
-        if (!this.baseUrl && !isLoopback(this.vendorHost())) {
-            refuseWhenOffline(this.vendorHost(), 'pass --api-base-url <your gateway>, or use --provider ollama or lmstudio');
+        // Offline: only a gateway the person gave (--api-base-url), never a provider's own API, or this machine's own.
+        if (isOffline() && !isLoopbackHost(this.endpoint() || 'https://api.openai.com') && (!this.baseUrl || this.isProviderApi(this.baseUrl))) {
+            throw new OfflineRefused(this.vendorHost(), 'pass --api-base-url <your gateway>, or use --provider ollama or lmstudio');
         }
         if (this.isClaude) {
             try {
@@ -242,10 +238,16 @@ export class CloudProvider implements InferenceProvider {
         return this.baseUrl || DEFAULT_BASE_URLS[this.providerName] || '';
     }
 
-    /** The host a call goes to without a base URL: the provider's own, or its SDK's default. */
+    /** Whether `url` is a provider's own public API (a vendor domain, or any provider's default host), not a gateway. */
+    private isProviderApi(url: string): boolean {
+        const host = URL.canParse(url) ? new URL(url).host : '';
+        return !!vendorDomain(url) || Object.values(DEFAULT_BASE_URLS).some(known => new URL(known).host === host);
+    }
+
+    /** The host a call goes to: the base URL's, else the provider's own, or its SDK's default. */
     private vendorHost(): string {
         const url = this.endpoint() || (this.isClaude ? 'https://api.anthropic.com' : 'https://api.openai.com/v1');
-        return new URL(url).host;
+        return URL.canParse(url) ? new URL(url).host : '(not a URL)';
     }
 
     dispose(): void {

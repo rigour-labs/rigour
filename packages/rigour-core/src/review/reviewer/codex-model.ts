@@ -38,10 +38,10 @@ function valueOf(raw: string): string {
 const unquote = (value: string) => (/^["']/.test(value) ? value.slice(1, -1) : value);
 
 /** Every `table.key` → value in the model lines of `toml`. */
-function settingsOf(toml: string): Map<string, string> {
+function settingsOf(toml: string, lines: string = modelSettings(toml)): Map<string, string> {
     const settings = new Map<string, string>();
     let table = '';
-    for (const line of modelSettings(toml).split('\n')) {
+    for (const line of lines.split(/\r?\n/)) {
         const header = /^\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$/.exec(line)?.[1];
         if (header !== undefined) {
             table = `${header}.`;
@@ -53,17 +53,17 @@ function settingsOf(toml: string): Map<string, string> {
     return settings;
 }
 
-/** The chosen provider's `base_url` in `codexHome`'s config.toml (a company gateway), or undefined for OpenAI's own. */
-export function codexBaseUrl(codexHome: string): string | undefined {
-    let settings: Map<string, string>;
+/**
+ * Every `table.key` → unquoted value in `codexHome`'s config.toml, all tables (profiles included), for working out
+ * where Codex sends its calls (codex-endpoint.ts). Empty when there is no readable file.
+ */
+export function codexConfig(codexHome: string): Map<string, string> {
     try {
-        settings = settingsOf(fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8'));
+        const toml = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8');
+        return new Map([...settingsOf(toml, toml)].map(([key, value]) => [key.replace(/"/g, ''), unquote(value)]));
     } catch {
-        return undefined;
+        return new Map();
     }
-    const provider = settings.get('model_provider');
-    const baseUrl = provider ? settings.get(`model_providers.${unquote(provider)}.base_url`) : undefined;
-    return baseUrl ? unquote(baseUrl) : undefined;
 }
 
 /** The overrides, the model, and the chosen provider's key variable, or why run_code is refused, from `codexHome`. */
