@@ -51,10 +51,14 @@ ref (`--independent`) uses it as read.
 In CI, a run that was given no base (`rigour check`, the MCP `rigour_check` tool, the agent hooks) finds its own: a
 pull request's target branch, from the CI's variable (`GITHUB_BASE_REF`, GitLab's, Bitbucket's, Azure's, Jenkins's,
 Buildkite's), else the repository's default branch (origin's `HEAD`, GitHub's event, or `CI_DEFAULT_BRANCH`), and
-compares with `rigour.yml` at the merge-base. A pull request that changes the `registry` is refused; a push to the
-default branch is its own base, so the team's `registry` is used. When that base was not fetched (a shallow clone),
-the `registry` is refused, and the reason says to check out with full history (`actions/checkout` with
-`fetch-depth: 0`) or to `git fetch origin <branch>` first.
+compares with `rigour.yml` at the merge-base. A pull request that changes the `registry` is refused. A push to the
+default branch, and a `pull_request_target` run that checks out the base branch's commit (its default), are their own
+base, so the team's `registry` is used.
+
+**Offline CI that sets `gates.deprecated_dependencies.registry` needs the base's commits:** check out with full
+history (`actions/checkout` with `fetch-depth: 0`), or `git fetch origin <branch>` before Rigour. With a shallow
+checkout the registry lookup is skipped, and the reason names what is missing (the pull request's target branch, the
+default branch, or which branch is the default) and how to fetch it.
 
 Only a local run outside CI that asks for no base uses the checkout's `rigour.yml` as it is. `rigour doctor` says,
 for every address, where it came from.
