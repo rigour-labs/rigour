@@ -16,6 +16,17 @@ import { isOffline, offlineRefusal } from './offline.js';
 type Env = Record<string, string | undefined>;
 
 const PUBLIC_GITHUB = /(^|\.)github\.com$/;
+/** Public forges that are not GitHub: never a GitHub Enterprise server, and never an address a team configured. */
+const OTHER_FORGES = ['gitlab.com', 'bitbucket.org', 'dev.azure.com', 'ssh.dev.azure.com', 'codeberg.org'];
+
+/**
+ * Whether `host` can be a company's own GitHub server: neither public GitHub nor another public forge (a repository
+ * on gitlab.com is not one gh can read, and it is public, so offline it is refused like github.com).
+ */
+export function isCompanyGithubHost(host: string): boolean {
+    const name = host.toLowerCase();
+    return !PUBLIC_GITHUB.test(name) && !OTHER_FORGES.some(forge => name === forge || name.endsWith(`.${forge}`));
+}
 
 /** The host a URL or bare host value names, lower case, or undefined. */
 function hostOf(value: string | undefined): string | undefined {
@@ -72,7 +83,7 @@ function remotesHost(cwd: string): string | undefined {
 export function ghChildEnv(cwd: string, env: Env = process.env): Record<string, string> {
     if (!isOffline(env) || hostOf(env.GH_HOST)) return {};
     const host = remotesHost(cwd);
-    return host && !PUBLIC_GITHUB.test(host) ? { GH_HOST: host } : {};
+    return host && isCompanyGithubHost(host) ? { GH_HOST: host } : {};
 }
 
 /**
@@ -96,23 +107,23 @@ export function githubApiHost(apiUrl: string | undefined): string {
 /** gh subcommands that only read this machine's own gh settings: no network. */
 const GH_LOCAL = new Set(['auth', 'config', '--version', 'version', 'help']);
 
-/** Why `gh <args>` run in `cwd` is refused under offline: it would reach public GitHub. Undefined when it may run. */
+/** Why `gh <args>` run in `cwd` is refused under offline: it would reach a public forge. Undefined when it may run. */
 export function ghOfflineRefusal(args: string[], cwd: string, env: Env = process.env): string | undefined {
     if (GH_LOCAL.has(args[0] ?? '') || !isOffline(env)) return undefined;
     const host = ghHost(cwd, env, args[0]);
-    return PUBLIC_GITHUB.test(host) ? offlineRefusal(host, 'set GH_HOST to your GitHub Enterprise host') : undefined;
+    return isCompanyGithubHost(host) ? undefined : offlineRefusal(host, 'set GH_HOST to your GitHub Enterprise host');
 }
 
 /** Why a GitHub API call to `apiUrl` (else api.github.com) is refused under offline. Undefined when it may run. */
 export function githubApiOfflineRefusal(apiUrl: string | undefined, env: Env = process.env): string | undefined {
     if (!isOffline(env)) return undefined;
     const host = githubApiHost(apiUrl);
-    return PUBLIC_GITHUB.test(host) ? offlineRefusal(host, 'set GITHUB_API_URL to your GitHub Enterprise API') : undefined;
+    return isCompanyGithubHost(host) ? undefined : offlineRefusal(host, 'set GITHUB_API_URL to your GitHub Enterprise API');
 }
 
-/** Why a git fetch or push to origin from `cwd` is refused under offline: origin is public GitHub. */
+/** Why a git fetch or push to origin from `cwd` is refused under offline: origin is a public forge. */
 export function originOfflineRefusal(cwd: string, env: Env = process.env): string | undefined {
     if (!isOffline(env)) return undefined;
     const host = originHost(cwd) ?? 'github.com';
-    return PUBLIC_GITHUB.test(host) ? offlineRefusal(host, "origin is public GitHub; run it where origin is your GitHub Enterprise host") : undefined;
+    return isCompanyGithubHost(host) ? undefined : offlineRefusal(host, "origin is a public forge; run it where origin is your GitHub Enterprise host");
 }

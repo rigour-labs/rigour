@@ -6,9 +6,7 @@
  */
 import { hfEndpoint, hfOfflineAllow } from './hf-endpoint.js';
 import { isOffline } from './offline.js';
-import { ghChildEnv, ghHost, githubApiHost } from './github-offline.js';
-
-const PUBLIC_GITHUB = /(^|\.)github\.com$/;
+import { ghChildEnv, ghHost, githubApiHost, isCompanyGithubHost } from './github-offline.js';
 import { envProxyState, type EnvProxy } from './env-proxy.js';
 import { isTelemetryEnabled, updateCheckOff } from '../telemetry/telemetry.js';
 import { reviewerEndpoint } from '../review/reviewer/reviewer-endpoint.js';
@@ -98,8 +96,8 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
         line('rigour', 'Deprecated-dependencies registry', safeAddress(registry ?? 'https://registry.npmjs.org'), state(offline, !!registry, input.registryCheck.enabled ? undefined : 'gates.deprecated_dependencies.enabled is false'), 'rigour check, cached a day', 'set gates.deprecated_dependencies.registry', registry ? CHECKOUT : DEFAULT),
         line('rigour', '--deep cloud provider', input.deepBaseUrl ? safeAddress(input.deepBaseUrl) : "the provider's public API", state(offline, !!input.deepBaseUrl), 'only with --deep and a key', 'pass --api-base-url (or set deep.apiBaseUrl)', input.deepBaseUrl ? "deep.apiBaseUrl in Rigour's settings (--api-base-url wins)" : DEFAULT),
         ...(input.apiJudgeUrl ? [line('rigour', 'API judge (review.reviewer.api.url)', safeAddress(input.apiJudgeUrl), state(offline, true), 'each review that names api', '', CHECKOUT)] : []),
-        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, !PUBLIC_GITHUB.test(apiHost)), 'only those commands', 'set GITHUB_API_URL to your GitHub Enterprise API', github ? 'GITHUB_API_URL' : DEFAULT),
-        line('rigour', 'gh (pull request, reviews, CI results, goal check, brief goal, backtest init, setup --github)', gh, state(offline, !PUBLIC_GITHUB.test(gh)),
+        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, isCompanyGithubHost(apiHost)), 'only those commands', 'set GITHUB_API_URL to your GitHub Enterprise API', github ? 'GITHUB_API_URL' : DEFAULT),
+        line('rigour', 'gh (pull request, reviews, CI results, goal check, brief goal, backtest init, setup --github)', gh, state(offline, isCompanyGithubHost(gh)),
             'the reviewer, outcomes, the goal check, rigour brief, backtest init', 'set GH_HOST to your GitHub Enterprise host; the review and brief go on without pull request context, and say so', ghSource),
     ];
 }

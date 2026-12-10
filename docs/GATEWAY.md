@@ -36,7 +36,8 @@ rigour doctor                                            # the Network section l
 repository reaches one GitHub Enterprise host, Rigour sets `GH_HOST` to that host for the gh calls it starts, `gh api`
 included (which the reviewer, outcomes and `backtest init` read with), so they reach your server and the review keeps
 its pull request context; nothing else needs setting. Anything in doubt is refused: remotes on different hosts (gh may
-prefer `upstream` to `origin`), a remote on public github.com, no remote, or an SSH remote ssh cannot resolve (it is
+prefer `upstream` to `origin`), a remote on public github.com or another public forge (gitlab.com, bitbucket.org,
+dev.azure.com, codeberg.org: never taken for a GitHub server), no remote, or an SSH remote ssh cannot resolve (it is
 read as ssh reads it, an alias's `HostName` from `ssh -G`; with no ssh or an unreadable config the host is unknown).
 Rigour does not read gh's own per-repository choice (`gh repo set-default`). With offline off, gh is started as before.
 

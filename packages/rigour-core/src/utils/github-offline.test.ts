@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ghChildEnv, ghHost, ghOfflineRefusal, githubApiOfflineRefusal, originOfflineRefusal } from './github-offline.js';
+import { ghChildEnv, ghHost, ghOfflineRefusal, githubApiOfflineRefusal, isCompanyGithubHost, originOfflineRefusal } from './github-offline.js';
 import { defaultExec } from '../review/reviewer/exec.js';
 import { egressPlan } from './egress-plan.js';
 
@@ -95,6 +95,21 @@ describe('GitHub under RIGOUR_OFFLINE=1, judged by the host each call reaches', 
         expect(line(fromOrigin, 'gh (')).toMatchObject({ address: 'github.internal', state: 'on', source: 'every remote of this repository (Rigour sets GH_HOST to it for its gh calls)' });
         const fromPublic = egressPlan({ ...base, cwd: repoWith('https://github.com/acme/app'), env: ON });
         expect(line(fromPublic, 'gh (')).toMatchObject({ address: 'github.com', state: 'refused', source: "gh's default for gh api (GH_HOST unset)" });
+    });
+});
+
+describe('a repository on another public forge', () => {
+    it('is never taken for GitHub Enterprise: no GH_HOST is passed, and gh, the API and git fetch stay refused', () => {
+        for (const remote of ['https://gitlab.com/acme/app.git', 'git@bitbucket.org:acme/app.git', 'https://dev.azure.com/acme/app/_git/app', 'https://codeberg.org/acme/app.git']) {
+            const repo = repoWith(remote);
+            expect(ghChildEnv(repo, ON), remote).toEqual({});
+            expect(ghOfflineRefusal(['api', 'repos/{owner}/{repo}/pulls'], repo, ON), remote).toContain('set GH_HOST to your GitHub Enterprise host');
+            expect(ghOfflineRefusal(['pr', 'view'], repo, ON), remote).toContain('set GH_HOST to your GitHub Enterprise host');
+            expect(originOfflineRefusal(repo, ON), remote).toContain('origin is a public forge');
+        }
+        expect(isCompanyGithubHost('ssh.dev.azure.com')).toBe(false);
+        expect(isCompanyGithubHost('github.internal')).toBe(true);
+        expect(githubApiOfflineRefusal('https://gitlab.com/api/v4', ON)).toContain('not contacting gitlab.com');
     });
 });
 
