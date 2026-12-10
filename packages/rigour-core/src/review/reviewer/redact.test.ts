@@ -82,6 +82,46 @@ describe("a kept login key, from the judge's own Codex home and in other encodin
     });
 });
 
+describe('a kept login key, wrapped or grouped across lines', () => {
+    afterEach(() => vi.unstubAllEnvs());
+    const key = 'gateway-synthetic-key-0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJ';
+    const wrap = (text: string, width: number) => text.match(new RegExp(`.{1,${width}}`, 'g'))!.join('\n');
+    /** What `xxd` prints: an offset, 16 bytes as hex in groups of `group` bytes, two spaces, the bytes as text. */
+    const xxd = (bytes: Buffer, group = 2) => {
+        const lines: string[] = [];
+        for (let offset = 0; offset < bytes.length; offset += 16) {
+            const row = bytes.subarray(offset, offset + 16);
+            const hex = (row.toString('hex').match(new RegExp(`.{1,${group * 2}}`, 'g')) ?? []).join(' ');
+            lines.push(`${offset.toString(16).padStart(8, '0')}: ${hex.padEnd(16 * 2 + 16 / group - 1)}  ${[...row].map(b => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('')}`);
+        }
+        return lines.join('\n');
+    };
+    const redacts = (shown: string) => {
+        const out = redactRun({ stdout: `before\n${shown}\nafter`, stderr: '' }).stdout;
+        expect(out, shown).toContain('[redacted: reviewer_login]');
+        return out;
+    };
+
+    it('finds base64 wrapped at 64 (openssl base64) and 76 columns (Python encodebytes), and hex wrapped or grouped', () => {
+        vi.stubEnv('ANTHROPIC_AUTH_TOKEN', key);
+        const b64 = Buffer.from(`token=${key}\n`).toString('base64');
+        for (const shown of [wrap(b64, 64), wrap(b64, 76), wrap(Buffer.from(key).toString('hex'), 60), (Buffer.from(key).toString('hex').match(/.{1,4}/g) ?? []).join(' ')]) {
+            const out = redacts(shown);
+            expect(out.replace(/\[redacted: reviewer_login\]/, '').replace(/\s/g, '').length, shown).toBeLessThan('beforeafter'.length + 10);
+        }
+    });
+
+    it("finds an xxd dump's hex column and its text column across lines, its offsets left out", () => {
+        vi.stubEnv('ANTHROPIC_AUTH_TOKEN', key);
+        for (const group of [1, 2, 4]) {
+            const out = redacts(xxd(Buffer.from(`prefix:${key}\n`), group));
+            expect(out).not.toContain(Buffer.from(key).toString('hex').slice(8, 24));
+            // Nor any of the key in the text column, its padded last line included.
+            for (const piece of ['synthetic', 'klmnop', 'ABCDEFGHIJ']) expect(out, `${group}: ${piece}`).not.toContain(piece);
+        }
+    });
+});
+
 describe('what is not a secret stays as it is', () => {
     it('an env-style line is redacted only when its name says secret or its value is a token', () => {
         const plain = 'PWD=/var/folders/g_/s9bc0tcs4c93tryjd/T\nHOME=/Users/dev-a\nNODE_OPTIONS=--max-old-space-size=4096\nssh git@github.example.com';

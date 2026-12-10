@@ -26,11 +26,60 @@ function loginValues(env: NodeJS.ProcessEnv = process.env): string[] {
     return ownLoginValues(env, keys);
 }
 
-/** Every place a kept login value appears in `text`, as it is: no name or shape around it is needed. */
+/** A copy of a text with some characters left out, and where each kept character is in the original. */
+interface View { text: string; at: number[] }
+
+/** `text` without the characters `drop` names, mapped back character by character. */
+function viewOf(text: string, drop: (i: number) => boolean): View {
+    const at: number[] = [];
+    let kept = '';
+    for (let i = 0; i < text.length; i++) {
+        if (drop(i)) continue;
+        at.push(i);
+        kept += text[i];
+    }
+    return { text: kept, at };
+}
+
+/**
+ * An `xxd` dump line: its offset, its hex (grouped), then the same bytes as text after two spaces (more on a short last
+ * line, padded: the padding is not text).
+ */
+const XXD_LINE = /^[0-9a-f]{6,}: ((?:[0-9a-f]{2,4} ?)+?) {2,}(\S.*)$/gim;
+
+/**
+ * The views a kept value is looked for in: the text as it is; without whitespace, so a value wrapped across lines
+ * (`openssl base64` at 64 columns, Python's encodebytes at 76) or grouped (`xxd -p`, hex in pairs) is found; and an
+ * `xxd` dump's hex column and its text column, each read across its lines without the offsets.
+ */
+function views(text: string): View[] {
+    const all = viewOf(text, () => false);
+    const space = viewOf(text, i => /\s/.test(text[i]));
+    const hexColumn = new Uint8Array(text.length);
+    const textColumn = new Uint8Array(text.length);
+    for (const line of text.matchAll(XXD_LINE)) {
+        const hexStart = line.index! + line[0].indexOf(line[1]);
+        hexColumn.fill(1, hexStart, hexStart + line[1].length);
+        const textStart = line.index! + line[0].length - line[2].length;
+        textColumn.fill(1, textStart, textStart + line[2].length);
+    }
+    const xxd = hexColumn.includes(1) ? [viewOf(text, i => !hexColumn[i] || /\s/.test(text[i])), viewOf(text, i => !textColumn[i])] : [];
+    return [all, space, ...xxd];
+}
+
+/**
+ * Every place a kept login value appears in `text`, in any of its views: no name or shape around it is needed. A match
+ * in a view is the span of the original text from its first character to its last, line breaks and offsets included.
+ */
 function loginMatches(text: string, logins: string[]): Array<{ type: string; start: number; end: number }> {
+    if (!logins.length) return [];
     const found: Array<{ type: string; start: number; end: number }> = [];
-    for (const value of logins) {
-        for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) found.push({ type: 'reviewer_login', start: at, end: at + value.length });
+    for (const view of views(text)) {
+        for (const value of logins) {
+            for (let at = view.text.indexOf(value); at !== -1; at = view.text.indexOf(value, at + value.length)) {
+                found.push({ type: 'reviewer_login', start: view.at[at], end: view.at[at + value.length - 1] + 1 });
+            }
+        }
     }
     return found;
 }
@@ -45,14 +94,19 @@ function secretEnvLine(match: string): boolean {
     return secretName(match.slice(0, match.indexOf('=')).trim());
 }
 
-/** Every span to redact in `text` (already normalized), overlapping ones merged into the first. */
+/** Every span to redact in `text` (already normalized), overlapping ones merged into the first, which covers them all. */
 function spans(text: string, logins: string[]): Array<{ type: string; start: number; end: number }> {
     const scanned = scanInputForCredentials(text, { use_learned_feedback: false }).detections
         .filter(d => d.position && !NOT_SECRETS.has(d.type) && (d.type !== 'env_variable' || secretEnvLine(text.slice(d.position.start, d.position.end))))
         .map(d => ({ type: d.type, start: d.position!.start, end: blockEnd(text, d.type, d.position!.end) }));
     const all = [...scanned, ...shapeMatches(text), ...loginMatches(text, logins)].map(span => ({ ...span, end: valueEnd(text, span.end) })).sort((x, y) => x.start - y.start || y.end - x.end);
     const kept: typeof all = [];
-    for (const span of all) if (!kept.length || span.start >= kept[kept.length - 1].end) kept.push(span);
+    for (const span of all) {
+        const last = kept[kept.length - 1];
+        // An overlapping span joins the first, which grows to cover both: none of either is left.
+        if (last && span.start < last.end) last.end = Math.max(last.end, span.end);
+        else kept.push({ ...span });
+    }
     return kept;
 }
 

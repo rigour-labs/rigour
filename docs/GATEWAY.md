@@ -167,7 +167,9 @@ codex judge stays read-only, and the review says why.
 
 What this means: the judge that runs code holds the key. The code it runs has no network, so the judge's answer is
 the only way the key could leave. Rigour redacts the kept values from that answer as they are and in hex, base64 and
-base64url, wherever they appear, but a judge told to disguise a key some other way could get past that. Running code
+base64url, wherever they appear, also wrapped across lines (`openssl base64`, Python's `encodebytes`), grouped with
+spaces, or split across an `xxd` dump's lines. A judge told to disguise a key any other way (another encoding, a
+reversed or interleaved string, a few characters at a time) could get past that. Running code
 on a pull request someone else wrote is a trust decision: turn `run_code` on only where you would trust that code
 with the key.
 

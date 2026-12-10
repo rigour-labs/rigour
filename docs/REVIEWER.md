@@ -254,7 +254,8 @@ branch controls too (fine for local development, where the author is you); and o
   naming `RIGOUR_API_KEY`, a cloud or GitHub credential or the other judge's login is not kept (codex
   stays read-only and the review says why). The judge holds its key and its code has no network, so
   its answer is the only way out: kept values are redacted from it as they are and in hex, base64
-  and base64url, but running code on someone else's pull request is still a trust decision. Bedrock with `run_code` is not supported: `AWS_*` is removed,
+  and base64url, also wrapped, grouped or split across an `xxd` dump's lines, but another disguise
+  could get past that, so running code on someone else's pull request is still a trust decision. Bedrock with `run_code` is not supported: `AWS_*` is removed,
   so a claude judge on Bedrock stays without its credentials (see [GATEWAY.md](GATEWAY.md)).
 - **Without git credentials.** Git runs with no credential helper, no terminal prompt, no askpass
   program and no global config (`GIT_CONFIG_GLOBAL=/dev/null`), so `git credential fill` returns
