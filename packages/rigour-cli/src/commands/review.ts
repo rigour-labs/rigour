@@ -16,12 +16,12 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
 import { reviewStatus } from './review-status.js';
-import { testChangeLines, testChangeSummary } from './review-test-changes.js';
+import { testChangeLines, testChangesBlock, testChangeSummary } from './review-test-changes.js';
 import { reviewRevision, whatWasChecked, type Checked } from './review-checked.js';
 import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } from './review-reviewer.js';
 import { printHuman, type HumanContext } from './review-human.js';
@@ -102,7 +102,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         });
         // The checkout's event log is its own agents' history: an independent review of it writes nothing there.
         if (options.base && !options.independent) recordPrCatches(cwd, result.findings);
-        const receipt = receiptFor(cwd, diff ?? changeDiff(cwd, source), config, !!options.independent);
+        const receipt = receiptFor(cwd, await inScope(cwd, diff ?? changeDiff(cwd, source), options.files), config, !!options.independent);
         const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
@@ -230,8 +230,8 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
     if (options.json) return writeJson(outcome, summary);
     if (goal?.refused.length && !options.githubSummary) console.error(chalk.yellow(`Goal check: ${goal.refused.join('; ')}`));
     if (result.diffTestsRefused) console.error(chalk.yellow(result.diffTestsRefused));
-    const testLines = testChangeLines(result.testChanges);
-    if (testLines.length) console.log(['Test changes (advisory)', ...testLines.map(line => '    ' + line)].join('\n'));
+    const testLines = testChangesBlock(result.testChanges, !!(options.githubSummary || options.ci));
+    if (testLines.length) console.log(testLines.join('\n'));
     if (options.githubSummary || options.ci) {
         // The machine-read outputs say why a review is not a pass on stderr; the human one says it in its verdict.
         if (result.deepError) console.error(chalk.red(`Deep analysis did not run: ${result.deepError}`));
@@ -269,6 +269,12 @@ function changeDiff(cwd: string, source: DiffSource): string | undefined {
     } catch {
         return undefined;
     }
+}
+
+/** The diff cut to --files, as the review itself is (reviewChange): the receipt counts only what was reviewed. */
+async function inScope(cwd: string, diff: string | undefined, files: string | undefined): Promise<string | undefined> {
+    const named = files?.split(',').map(f => f.trim()).filter(Boolean) ?? [];
+    return diff !== undefined && named.length ? diffInScope(diff, await normalizeScopePatterns(cwd, named)) : diff;
 }
 
 function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome, summary: ReturnType<typeof buildCiReviewSummary>): Promise<void> {

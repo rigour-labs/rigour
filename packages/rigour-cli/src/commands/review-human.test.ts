@@ -97,6 +97,28 @@ describe('rigour review, as a person reads it', () => {
         expect(show(result({ advisory: [finding(1)] }), { notes: true })).toContain('src/a.ts:1  export f1 is used nowhere');
     });
 
+    it('shows tests the change removed or skipped as points to fix that never block, without --notes', () => {
+        // A revert that deleted 6 integration tests printed PASS and "Nothing to fix", the removals hidden among the notes.
+        const removed = (n: number) => finding(n, { id: 'verification-integrity', title: 'Base test no longer matched', severity: 'medium',
+            files: ['src/budgets.integration.test.tsx'], details: `test removed: "budgets" > it("creates a team scope ${n}", …)` });
+        const moved = finding(9, { id: 'verification-integrity', title: 'Base test possibly moved or renamed', severity: 'low', details: 'test possibly-moved: it("x", …)' });
+        const text = show(result({ advisory: [1, 2, 3, 4, 5, 6].map(removed).concat(moved) }));
+        expect(text).toContain('✔ Nothing blocks this change.');
+        expect(text).not.toContain('Nothing to fix');
+        expect(text).toContain('Should fix, never blocks: 6 tests removed or turned off by this change');
+        expect(text).toContain('src/budgets.integration.test.tsx:1  test removed: "budgets" > it("creates a team scope 1", …)');
+        expect(text).toContain('…and 1 more');
+        expect(text).not.toContain('test possibly-moved'); // a test that may only have moved stays a note
+        expect(show(result({ advisory: [moved] }))).toContain('✔ Nothing to fix in what this changed.');
+    });
+
+    it('says "tests or test settings" when a line of CI or runner config is among the tests turned off', () => {
+        const setting = finding(4, { id: 'verification-integrity', title: 'setting skipped', severity: 'medium', files: ['.github/workflows/ci.yml'], details: 'setting skipped: continue-on-error: true' });
+        const test = finding(2, { id: 'verification-integrity', title: 'test skipped', severity: 'medium', files: ['tests/test_a.py'], details: 'test skipped: @pytest.mark.skip' });
+        expect(show(result({ advisory: [setting, test] }))).toContain('Should fix, never blocks: 2 tests or test settings removed or turned off by this change');
+        expect(show(result({ advisory: [test] }))).toContain('Should fix, never blocks: 1 test removed or turned off by this change');
+    });
+
     it('lists each note under its own line with --notes, never under a "Not shown" line', () => {
         const hint = 'nested-scan src/a.ts:9: confirm the sizes';
         show(result({ advisory: [finding(1)], fileFindings: [finding(0, { id: 'style-drift', line: undefined, title: 'naming drifts' })], hints: [hint], preexisting: 12, excludedOutsideChangedLines: 3 }), { notes: true });

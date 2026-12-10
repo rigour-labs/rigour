@@ -5,11 +5,18 @@ import { readGitBlobs } from '../gates/logic-drift-git-base.js';
 import { candidateText, diffPath } from './verification-diff.js';
 import { isTestFile } from './test-files.js';
 import { testDefinitions, type Definition, type TestLocation } from './test-definitions.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { unread } from '../gates/write-contract/confined.js';
+import { addedSkips } from './added-skips.js';
 
 export interface TestChange {
     /** `possibly-moved`: a base test with no match in a candidate file that could not be fully read, so it may live on under a declaration the comparison cannot name. */
     change: 'skipped' | 'focused' | 'removed' | 'possibly-moved';
-    kind: 'suite' | 'test';
+    /** `setting`: a line of CI or test-runner config that turns tests off (added-skips.ts). */
+    kind: 'suite' | 'test' | 'setting';
+    /** A skip that is a note (low): one that applies only on some platforms, versions or installs, or one the change moved. */
+    note?: 'conditional' | 'moved';
     before?: TestLocation;
     after?: TestLocation;
 }
@@ -131,14 +138,25 @@ export function compareTestDefinitions(cwd: string, diff: string, files?: string
             }
         }
     }
-    if (!comparedFiles.size && !reasons.size) return undefined;
-    return { changes: changesBetween(before, after, partial), incomplete: [...reasons].map(([file, why]) => file + ' (' + why + ')').sort(), files: [...comparedFiles] };
+    // Skips the definitions cannot show: in Python tests, and in CI or test-runner config.
+    // A whole-repository review covers dot folders too (`.github/workflows`), which `**/*` alone does not match.
+    const skips = addedSkips(diff, paths => FileScanner.filterPaths(paths, { patterns: files ?? ['**/*', '**/.*', '**/.*/**'], ignore }), file => readInside(cwd, file));
+    if (!comparedFiles.size && !reasons.size && !skips.length) return undefined;
+    return { changes: [...changesBetween(before, after, partial), ...skips], incomplete: [...reasons].map(([file, why]) => file + ' (' + why + ')').sort(), files: [...comparedFiles] };
 }
 
 function headline(change: TestChange): string {
     if (change.change === 'removed') return 'base test no longer matched';
     if (change.change === 'possibly-moved') return 'base test possibly moved or renamed';
     return change.kind + ' ' + change.change;
+}
+
+/**
+ * A test the change removed or turned off (skipped, or others left out by a focused one) is a point to fix, shown by
+ * default and never blocking (medium); one that may only have moved is a note (low).
+ */
+export function testChangeSeverity(change: TestChange): 'medium' | 'low' {
+    return change.change === 'possibly-moved' || change.note ? 'low' : 'medium';
 }
 
 /** The title a review finding uses for a test change. */
@@ -149,7 +167,19 @@ export function testChangeTitle(change: TestChange): string {
 
 export function testChangeText(change: TestChange): string {
     const where = (d: TestLocation) => d.file + ':' + d.line + ' ' + d.declaration;
-    const note = change.change === 'possibly-moved' ? ' (its file is only partly read)' : '';
+    const note = change.change === 'possibly-moved' ? ' (its file is only partly read)'
+        : change.note === 'conditional' ? ' (only on some platforms, versions or installs)'
+        : change.note === 'moved' ? ' (moved: the same skip was removed elsewhere in the change)' : '';
     return [headline(change) + note, ...(change.before ? ['base ' + where(change.before)] : []),
         ...(change.after ? ['candidate ' + where(change.after)] : [])].join(' · ');
+}
+
+/** A file of the checkout as the change leaves it, for the context of an added line; never one that leads outside the repository. */
+function readInside(cwd: string, file: string): string | undefined {
+    if (unread(cwd, file, true)) return undefined;
+    try {
+        return fs.readFileSync(path.join(cwd, file), 'utf8');
+    } catch {
+        return undefined;
+    }
 }

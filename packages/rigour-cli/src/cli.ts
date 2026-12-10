@@ -291,7 +291,7 @@ program
     .option('-c, --config <path>', 'Path to custom rigour.yml configuration')
     .option('--diff <path>', 'Path to a diff file (else stdin, else taken from git)')
     .option('--base <ref>', 'Review this branch against a base ref, e.g. main (a pull request)')
-    .option('--files <paths>', 'Comma-separated list of changed files (auto-detected from diff if omitted)')
+    .option('--files <paths>', 'Review only these of the changed files, comma separated (default: every changed file); with --base too. The model reviewer (--reviewer) still reads the whole change')
     .option('--deep', 'Enable deep LLM-powered analysis')
     .option('--pro', 'Use full deep model for analysis')
     .option('--max', 'Use the strongest local model (Qwen2.5-Coder-7B, 4.7GB; 16GB RAM)')

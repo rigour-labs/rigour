@@ -12,6 +12,7 @@ import { GateRunner, gateOf } from '../gates/runner.js';
 import type { Config, DeepOptions, Failure, Report } from '../types/index.js';
 import { changedLinesByFile, parseDiff, removedByFile } from '../utils/diff.js';
 import { normalizeScopePatterns } from '../utils/scope.js';
+import { diffInScope } from './scoped-diff.js';
 import { deepAnalysisError } from '../utils/deep-status.js';
 import { splitByChangedLines } from './changed-lines.js';
 import { changedFunctionSpans } from './changed-function-spans.js';
@@ -43,7 +44,7 @@ import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
-import { compareTestDefinitions, testChangeTitle, type TestComparison } from './verification-integrity.js';
+import { compareTestDefinitions, testChangeSeverity, testChangeTitle, type TestComparison } from './verification-integrity.js';
 
 export interface ReviewInput {
     cwd: string;
@@ -149,14 +150,17 @@ export interface ReviewFinding {
 }
 
 export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
-    const diff = input.diff ?? diffFromGit(input.cwd, input.source);
+    const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
+    // --files narrows the change itself: another file's lines are not reviewed, counted or reported.
+    const whole = input.diff ?? diffFromGit(input.cwd, input.source);
+    const diff = scopes ? diffInScope(whole, scopes) : whole;
+    // What steers Rigour (its config, hooks) and which file names exist are about the whole change, whatever --files reviews.
     const changedLines = withoutGenerated(input.cwd, parseDiff(diff));
     const targets = input.files?.length ? input.files : Object.keys(changedLines);
-    const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
     const renameBase = input.diff === undefined || input.diffIsFromGit ? () => baseCommit(input.cwd, input.source ?? { mode: 'working' }) : undefined;
     const testChanges = input.compareTests !== false && input.config.gates.verification_integrity.enabled ? compareTestDefinitions(input.cwd, diff, scopes, input.config.ignore, renameBase) : undefined;
     if (targets.length === 0 && !testChanges) {
-        return { status: 'PASS', findings: [], fileFindings: [], contextFindings: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {}, unlocated: 0, excludedOutsideChangedLines: 0, preexisting: 0, preexistingByCheck: {}, outsideChangeByCheck: {}, changedLines, report: null, gateErrors: [], controlFilesChanged: controlFiles(diff), hints: [], covered: [], blockingByCheck: {} };
+        return { status: 'PASS', findings: [], fileFindings: [], contextFindings: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {}, unlocated: 0, excludedOutsideChangedLines: 0, preexisting: 0, preexistingByCheck: {}, outsideChangeByCheck: {}, changedLines, report: null, gateErrors: [], controlFilesChanged: controlFiles(whole), hints: [], covered: [], blockingByCheck: {} };
     }
     // The team's compiled checks run before the deep review, so it is told what they found and which lessons they covered.
     const compiled = compiledChecksOn(input.cwd, changedLines, input.config);
@@ -174,7 +178,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
     report.unjudged = inChange.unjudged;
     report.inapplicable = inChange.inapplicable;
-    const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
+    const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, whole)) : undefined;
     // The change's own test runner never runs in CI or an independent review, as run_code does not (reviewer/run-code.ts).
     const diffTestsRefused = input.diffTests && deep ? diffTestsRefusal({ ci: isCi(undefined), independent: !!input.trustedRef }) : undefined;
     if (diffTestsRefused) report.summary['diff-tests'] = 'SKIP';
@@ -222,7 +226,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const deepError = deepAnalysisError(report);
     // The goal's findings are about the change as a whole (a file it should not touch, an item it never did), not a line, so they skip the changed-line split.
     const checkedGoal = goal && hasCheckableGoal(goal) ? goal : undefined;
-    const goalFindings = checkedGoal ? goalFailures(checkedGoal, changedLines, diff, file => isGeneratedFile(input.cwd, file)) : [];
+    const goalFindings = checkedGoal ? goalFailures(checkedGoal, changedLines, diff, file => isGeneratedFile(input.cwd, file), whole) : [];
     for (const f of goalFindings) owner.set(f, 'goal');
     if (checkedGoal) report.summary.goal = goalFindings.length ? 'FAIL' : 'PASS';
     const quiet = quietSplit(input.cwd, [...split.findings, ...goalFindings], input.config.review?.include_heuristics, input.trustedRef);
@@ -234,7 +238,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
             const declaration = suite ? suite + ' > ' + at.declaration : at.declaration;
             return { id: 'verification-integrity', title: testChangeTitle(change),
                 details: change.kind + ' ' + change.change + ': ' + declaration, files: [at.file], line: at.line,
-                provenance: 'traditional', severity: 'low' };
+                provenance: 'traditional', severity: testChangeSeverity(change) };
         });
         if (notes.length) {
             const visible = quietSplit(input.cwd, notes, false, input.trustedRef);
@@ -273,7 +277,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         changedLines,
         report,
         gateErrors,
-        controlFilesChanged: controlFiles(diff),
+        controlFilesChanged: controlFiles(whole),
         hints: typed.hints,
         covered: compiled.covered,
         blockingByCheck: blockingByCheck(quiet.speaking, [...report.failures, ...goalFindings], owner),

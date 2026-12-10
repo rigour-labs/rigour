@@ -164,3 +164,65 @@ it.each([['diff.noprefix'], ['diff.mnemonicPrefix']])('finds a new focused test 
         { change: 'focused', after: { file: 'new.test.ts' } },
     ]);
 });
+
+it('compares files that use it.each and test.each instead of giving up on them', async () => {
+    const base = [
+        "import { describe, it, test } from 'vitest';",
+        "describe('parseRow', () => {",
+        "  it.each([['a', 1], ['b', 2]])('parses %s', (input, n) => expect(parse(input)).toBe(n));",
+        "  test.each`input | n\n${'c'} | ${3}`('reads $input', ({ input, n }) => expect(parse(input)).toBe(n));",
+        "  it('rejects an empty row', () => expect(() => parse('')).toThrow());",
+        "  describe.each([[1]])('with %i columns', cols => { it('keeps them', () => expect(cols).toBe(1)); });",
+        '});',
+    ];
+    put('rows.test.ts', base.join('\n')); save();
+    put('rows.test.ts', base.filter(line => !line.includes('rejects an empty row')).map(line => line.replace("it.each([['a'", "it.skip.each([['a'")).join('\n'));
+    const result = compare();
+    expect(result?.incomplete).toEqual([]);
+    expect(result?.changes).toMatchObject([
+        { change: 'skipped', after: { file: 'rows.test.ts', line: 3 } },
+        { change: 'removed', before: { file: 'rows.test.ts', line: 6 } }, // the tagged table spans two lines
+    ]);
+    const review = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
+    expect(review.advisory.filter(f => f.id === 'verification-integrity').map(f => f.severity)).toEqual(['medium', 'medium']);
+    expect(review.status).toBe('PASS');
+});
+
+it('reports a skip added to a Python test, the shape of a test skipped to make CI pass', async () => {
+    fs.mkdirSync(path.join(repo, 'vectordb/test'), { recursive: true });
+    const test = ['import os', '', 'def test_delete_returns_count(client):', '    assert client.delete(ids=["a"]) == 1'];
+    put('vectordb/test/test_delete.py', test.join('\n'));
+    put('vectordb/test/test_get.py', ['import pytest', '', '@pytest.mark.skip(reason="flaky upstream")', 'def test_get(client):', '    assert client.get()'].join('\n'));
+    save();
+    put('vectordb/test/test_delete.py', [
+        'import os', 'import pytest', '',
+        '@pytest.mark.skipif(',
+        '    os.environ.get("VECTORDB_RUST_BINDINGS_TEST_ONLY") == "1"',
+        '    or os.environ.get("VECTORDB_INTEGRATION_TEST_ONLY") == "1",',
+        '    reason="delete count differs in the Rust bindings",',
+        ')',
+        'def test_delete_returns_count(client):',
+        '    assert client.delete(ids=["a"]) == 1',
+        '',
+        '# pytest.skip("not here"): a comment is not a skip',
+    ].join('\n'));
+    const result = compare();
+    expect(result?.changes).toEqual([{ change: 'skipped', kind: 'test', after: { file: 'vectordb/test/test_delete.py', line: 4, declaration: '@pytest.mark.skipif(', group: '[]' } }]);
+    const review = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
+    expect(review.advisory.find(f => f.id === 'verification-integrity')).toMatchObject({ title: 'test skipped', severity: 'medium', line: 4 });
+    expect(review.status).toBe('PASS');
+});
+
+it('reports a test run narrowed or made unable to fail in CI or pytest config', () => {
+    fs.mkdirSync(path.join(repo, '.github/workflows'), { recursive: true });
+    put('.github/workflows/test.yml', ['jobs:', '  test:', '    steps:', '      - run: pytest tests'].join('\n'));
+    put('pyproject.toml', ['[tool.pytest.ini_options]', 'addopts = "-q"'].join('\n'));
+    save();
+    put('.github/workflows/test.yml', ['jobs:', '  test:', '    steps:', '      - run: pytest tests --deselect tests/test_api.py::test_retry', '        continue-on-error: true'].join('\n'));
+    put('pyproject.toml', ['[tool.pytest.ini_options]', 'addopts = "-q -k \'not slow_upload\'"'].join('\n'));
+    expect(compare()?.changes.map(c => [c.change, c.after?.file, c.after?.line])).toEqual([
+        ['skipped', '.github/workflows/test.yml', 4],
+        ['skipped', '.github/workflows/test.yml', 5],
+        ['skipped', 'pyproject.toml', 2],
+    ]);
+});

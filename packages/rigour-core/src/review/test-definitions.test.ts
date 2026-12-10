@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { testDefinitions } from './test-definitions.js';
+
+describe('testDefinitions on vitest\'s other forms', () => {
+    it('reads it.skipIf and it.runIf as skipped, test.for as a test, and a title held in a const', () => {
+        const text = [
+            "import { describe, it, test } from 'vitest';",
+            "const TITLE = 'parses %s';",
+            "it.skipIf(process.platform === 'win32')('links a folder', () => {});",
+            "it.runIf(process.env.CI)('uploads', () => {});",
+            "test.for([['a', 1]])('reads %s', ([input, n]) => {});",
+            'it.each(rows)(TITLE, row => {});',
+        ].join('\n');
+        const { definitions, partial } = testDefinitions('rows.test.ts', text);
+        expect(partial).toBe(false);
+        expect(definitions.map(d => [d.name, d.mode, d.line])).toEqual([
+            ['links a folder', 'skip', 3],
+            ['uploads', 'skip', 4],
+            ['reads %s', 'normal', 5],
+            ['parses %s', 'normal', 6],
+        ]);
+    });
+
+    it('still reads a title that is not a string or a const string as an incomplete file', () => {
+        expect(testDefinitions('a.test.ts', "import { it } from 'vitest';\nlet title = 'x';\nit(title, () => {});").partial).toBe(true);
+    });
+});
