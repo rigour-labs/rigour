@@ -22,7 +22,7 @@ import { TestQualityGate } from './test-quality.js';
 
 async function issuesIn(file: string, content: string) {
     mockFindFiles.mockResolvedValue([file]);
-    mockReadFile.mockImplementation(async (p: string) => (p.endsWith(file) ? content : Promise.reject(new Error('ENOENT'))));
+    mockReadFile.mockImplementation(async (p: string) => (p.replace(/\\/g, '/').endsWith(file) ? content : Promise.reject(new Error('ENOENT'))));
     return new TestQualityGate().run({ cwd: '/project' });
 }
 
