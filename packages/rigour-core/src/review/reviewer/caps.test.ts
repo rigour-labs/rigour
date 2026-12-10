@@ -38,6 +38,9 @@ describe('the spending caps', () => {
         expect(overBudget({ runs: 3, usd: 1 }, caps, 1, 1.99)).toBeUndefined();
         expect(overBudget({ runs: 40, usd: 1 }, caps, 1)).toContain('(review.reviewer.max_runs_per_day)');
         expect(overBudget({ runs: 3, usd: 10 }, caps, 1)).toContain('(review.reviewer.max_usd_per_day)');
+        // A day with less than a cent left starts no run either, as a review's cap does.
+        expect(overBudget({ runs: 3, usd: 9.995 }, caps, 1)).toContain("the daily cost cap is reached: $9.99 of $10.00");
+        expect(overBudget({ runs: 3, usd: 9.98 }, caps, 1)).toBeUndefined();
     });
 
     it('checks the review first: one review may not spend the day', () => {

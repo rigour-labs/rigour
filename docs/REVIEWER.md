@@ -495,7 +495,10 @@ if one is installed and the caps leave a run, and otherwise the review ends unav
 a specialist pass stopped there is a part not reviewed. One stopped when the review's or today's cap is spent ends
 the review with that cap as the reason ("claude stopped at this review's cost cap: $0.16 spent of $0.15…"), and nothing
 else is asked. A retry of an answer that was not a verdict, a spare judge and a follow-up each start only when the
-per-review and daily caps leave room, the runs still going counted. Raise `max_usd_per_review` for large changes. Codex reports tokens, not dollars:
+per-review and daily caps leave room, the runs still going counted. A day with less than a cent left starts no run.
+The daily cap holds within one review: two reviews running at once in the same repository each see what the day
+has left when they check, so together they can pass it by what the other's runs spend. Raise `max_usd_per_review`
+for large changes. Codex reports tokens, not dollars:
 its run is counted at the list price of the model it ran (`review.reviewer.models.codex`, else the `model` in its
 `config.toml`; a cross-examination at its `cross_models` model) when Rigour has checked that model's price (OpenAI's
 Standard rates for prompts up to 272K tokens), and the cap is checked after it, as Codex cannot be stopped mid-run. A

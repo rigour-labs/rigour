@@ -455,6 +455,8 @@ describe('the reviewer', () => {
         expect(seen.prompts).toHaveLength(1);
         expect(result.outcome).toBe('unavailable');
         expect(result.reason).toContain("claude stopped at this review's cost cap: $1.50 spent of $1.00 (review.reviewer.max_usd_per_review)");
+        // The cap's words once: the spare judge's refusal does not repeat them.
+        expect(result.reason!.split("stopped at this review's cost cap").length - 1).toBe(1);
     });
 
     for (const cursorMs of [0, 300]) {
@@ -1299,6 +1301,38 @@ describe('a panel of judges', () => {
         for (const run of runs) expect(run.unset).toContain('RIGOUR_API_KEY');
         expect(runs.filter(r => r.unset.includes('OPENAI_API_KEY')).map(r => r.judge)).toEqual(['codex']);
     });
+
+    for (const order of [['claude', 'cursor', 'codex'], ['cursor', 'claude', 'codex']]) {
+        it(`gives each cross-examination its equal share, fixed before any starts, and records one stopped there as no call (${order.join(', ')})`, async () => {
+            // Round 5: the first cross-examination to start took all that was left; the next got $0.01, stopped, and its
+            // missing answer read as unsure, which turned a blocking finding into a disputed one by start order alone.
+            installFake(bins[0], 'codex');
+            const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
+            const budgets: number[] = [];
+            const reply = (name: string) => {
+                const prompt = seen.prompts.at(-1) ?? '';
+                if (prompt.includes('The other\nreviewer raised')) {
+                    const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
+                    return JSON.stringify({ answers: ids.map(id => ({ id, call: 'confirm', evidence: `src/job.ts:1 ${name}: job is exported and never called` })) });
+                }
+                return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
+            };
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const out = await fakes(reply, seen)(command, args, options);
+                if (!claude || args[0] === '--version') return out;
+                const cross = args.some(a => a.includes('The other\nreviewer raised'));
+                if (cross) budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+                if (cross) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.1 }), stderr: '' };
+                return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.parse(out.stdout).result ?? out.stdout, total_cost_usd: 0 }) };
+            };
+            const result = await runReviewer(repo, 'main', panelConfig({ judges: 3, reviewers: order, max_usd_per_review: 3 }), exec, () => undefined);
+            expect(budgets).toEqual([1]); // $3 left among three judges, whichever starts first
+            const said = JSON.stringify(result);
+            expect(said).toContain('no call: claude stopped at its share of the cost cap ($1.10 spent of its $1.00 share)');
+        });
+    }
 
     it("prices a cross-examination at the model it ran (review.reviewer.cross_models), not the judge's own", async () => {
         installFake(bins[0], 'codex');

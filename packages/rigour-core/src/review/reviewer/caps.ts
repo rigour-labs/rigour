@@ -28,7 +28,7 @@ export function overBudget(spent: { runs: number; usd: number }, caps: Caps, pla
     // Less than a run's minimum left is reached too: a run is never started on a budget it cannot use.
     if (caps.max_usd_per_review !== undefined && caps.max_usd_per_review - review < MIN_RUN_USD) return `this review's cost cap is reached: $${review.toFixed(2)} of $${caps.max_usd_per_review.toFixed(2)} spent by this review (review.reviewer.max_usd_per_review)`;
     if (caps.max_runs_per_day !== undefined && spent.runs + planned > caps.max_runs_per_day) return `the daily run cap is reached: ${spent.runs} of ${caps.max_runs_per_day} agent runs used today in this repository, and this needs ${planned} more (review.reviewer.max_runs_per_day)`;
-    if (caps.max_usd_per_day !== undefined && spent.usd >= caps.max_usd_per_day) return `the daily cost cap is reached: $${spent.usd.toFixed(2)} of $${caps.max_usd_per_day.toFixed(2)} reported today in this repository (review.reviewer.max_usd_per_day). ${usdPerDayNote(caps.max_usd_per_day, caps.usd_per_day_origin ?? (caps.usd_per_day_from === 'user' ? 'user' : undefined))}`;
+    if (caps.max_usd_per_day !== undefined && caps.max_usd_per_day - spent.usd < MIN_RUN_USD) return `the daily cost cap is reached: $${spent.usd.toFixed(2)} of $${caps.max_usd_per_day.toFixed(2)} reported today in this repository (review.reviewer.max_usd_per_day). ${usdPerDayNote(caps.max_usd_per_day, caps.usd_per_day_origin ?? (caps.usd_per_day_from === 'user' ? 'user' : undefined))}`;
     return undefined;
 }
 

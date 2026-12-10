@@ -824,7 +824,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                         // A cap that leaves no run for the spare judge is the reason the review ends here: said, not hidden.
                         const capped = noRoomForOneMore();
                         if (capped) {
-                            answer = { error: `${answer.error}; no other judge asked: ${capped}` };
+                            // The cap's own words once: a judge stopped at a cap already says them.
+                            answer = { error: answer.error.includes(capped) ? `${answer.error}; no other judge asked` : `${answer.error}; no other judge asked: ${capped}` };
                             break;
                         }
                         const next = spare.shift()!;
@@ -885,6 +886,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             const previousPanel = scope === 'delta' ? store.readJson<Verdict>(previous!.verdict)?.panel : undefined;
             const cross: Array<{ reviewer: string; cost_usd?: number; tokens?: Tokens }> = [];
             let reserved = 0;
+            // The judges cross-examine at once: each its equal share, fixed before any starts, so which starts first decides nothing.
+            const crossShare = shareOfCap(parts.length);
             const items = await runPanel({
                 judges: parts.map(part => part.reviewer!),
                 items: judgeItems,
@@ -893,10 +896,13 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 evidenced: text => evidenceNames(text).some(([file, line]) => verify(file, line)),
                 touched,
                 maxItems: settings.panel_max_items,
-                // Judges cross-examine at the same time: a run is reserved when allowed, so together they never pass the cap.
+                // Judges cross-examine at the same time, checked before any starts: each one allowed is reserved (a run, and
+                // its share), so together they never pass the per-review or daily caps.
                 capped: () => {
-                    const spent = store.spend();
-                    const reason = overBudget({ ...spent, runs: spent.runs + reserved }, caps, 1, tally.usd);
+                    if (tooSmall(crossShare)) return `the cost caps leave less than $${MIN_RUN_USD.toFixed(2)} for each cross-examination (${capsLeftNote()})`;
+                    const held = reserved * (crossShare ?? 0);
+                    const today = store.spend();
+                    const reason = capStop ?? overBudget({ runs: today.runs + inFlightRuns + reserved, usd: today.usd + inFlightUsd + held }, caps, 1, tally.usd + inFlightUsd + held);
                     if (!reason) reserved++;
                     return reason;
                 },
@@ -904,12 +910,14 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     const name = judge as ReviewerName;
                     const examPrompt = crossExamPrompt(repoRoot, head.slice(0, 9), diffFile, asked);
                     const crossModel = settings.cross_models[name] ?? modelFor(name);
-                    const run = await runJudge(name, examPrompt, crossModel);
+                    reserved--;
+                    const run = await runJudge(name, examPrompt, crossModel, crossShare);
                     const answer = answerOf(name, run.stdout, crossModel);
                     spent(answer.costUsd, examPrompt.length);
-                    reserved--;
                     cross.push({ reviewer: `${name} cross-exam`, ...(answer.costUsd !== undefined ? { cost_usd: answer.costUsd } : {}), ...(answer.tokens ? { tokens: answer.tokens } : {}) });
                     progress(`Rigour reviewer: ${name} cross-examined ${asked.length} finding(s) (exit ${run.exitCode})`);
+                    // Stopped at its share, or at a cap now spent: no call at all, said so, never read as unsure.
+                    if (stoppedByCap(name, answer, crossShare)) return { noCall: capStop ?? `no call: ${name} stopped at its share of the cost cap ($${(answer.costUsd ?? 0).toFixed(2)} spent of its $${(crossShare ?? 0).toFixed(2)} share)` };
                     return parseAnswers(answer.text);
                 },
             });
