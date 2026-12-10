@@ -5,6 +5,7 @@
  * (semantic-runtime.ts). Without it, embeddings are empty and callers fall back to keywords.
  */
 import { loadTransformers } from './semantic-runtime.js';
+import { applyHfEndpoint } from '../utils/hf-endpoint.js';
 
 /**
  * Singleton for the embedding pipeline to avoid re-loading the model.
@@ -38,6 +39,8 @@ async function getPipeline() {
                 embeddingUnavailable = true;
                 return null;
             }
+            // The model comes from HF_ENDPOINT's host when one is set (a company mirror); a cached copy is used first.
+            applyHfEndpoint(transformers.env);
             // Using a compact but high-quality model for local embeddings
             // The model's 8-bit weights, which the library loaded by default before version 3 and every index was built with.
             embeddingPipeline = await transformers.pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { dtype: 'q8' });

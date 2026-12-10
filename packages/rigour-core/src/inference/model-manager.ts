@@ -7,7 +7,7 @@ import fs from 'fs-extra';
 import { createHash } from 'crypto';
 import { RIGOUR_DIR } from '../storage/db.js';
 import { downloadToFile, type HttpGet } from './http-download.js';
-import { MODELS, FALLBACK_MODELS, VERSION_CHECK_URL, BUNDLED_MODEL_VERSION, updateModelVersion, type ModelTier, type ModelInfo } from './types.js';
+import { MODELS, FALLBACK_MODELS, versionCheckUrl, BUNDLED_MODEL_VERSION, updateModelVersion, type ModelTier, type ModelInfo } from './types.js';
 import { Logger } from '../utils/logger.js';
 
 const MODELS_DIR = path.join(RIGOUR_DIR, 'models');
@@ -247,7 +247,7 @@ export async function checkForUpdates(
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), VERSION_CHECK_TIMEOUT_MS);
 
-        const response = await fetch(VERSION_CHECK_URL, { signal: controller.signal });
+        const response = await fetch(versionCheckUrl(), { signal: controller.signal });
         clearTimeout(timeout);
 
         if (response.ok) {
