@@ -18,6 +18,9 @@ export function workerOutcome(child: Finished, limits: WorkerLimits, untrusted: 
     if (code === 'ETIMEDOUT' || (child.signal === 'SIGTERM' && child.status === null)) {
         return overLimit(`the typed checks took longer than their ${readable(limits.timeoutMs)} limit on this project`);
     }
+    // The time limit ends the worker with SIGTERM; a SIGKILL comes from outside, as the system's or a container's
+    // out-of-memory killer sends it: over the memory there is, like the heap limit.
+    if (child.signal === 'SIGKILL') return overLimit('the typed checks were killed by the system (SIGKILL), as when the machine or its container runs out of memory');
     if (child.status !== 0) {
         if (/heap out of memory|Reached heap limit|Allocation failed/i.test(child.stderr ?? '') || child.signal === 'SIGABRT' || child.status === 134) {
             return overLimit(`the typed checks needed more than their ${limits.heapMb} MB memory limit to build this project's TypeScript program`);

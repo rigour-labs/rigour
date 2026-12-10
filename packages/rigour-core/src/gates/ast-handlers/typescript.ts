@@ -229,7 +229,8 @@ export class TypeScriptHandler extends ASTHandler {
                     addFailure({
                         id: 'AST_COMPLEXITY',
                         title: `Function '${name}' has cyclomatic complexity of ${complexity} (max: ${maxComplexity})`,
-                        details: `Function '${name}' at ${relativePath}:${line} has cyclomatic complexity ${complexity}, over the limit of ${maxComplexity}`,
+                        // No line here: a finding's key comes from its details, and a dismissal must outlast an edit above it.
+                        details: `Function '${name}' in ${relativePath} has cyclomatic complexity ${complexity}, over the limit of ${maxComplexity}`,
                         files: [relativePath],
                         line,
                         lines: Array.from({ length: end - line + 1 }, (_, i) => line + i),

@@ -8,7 +8,6 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import { createRequire } from 'module';
-import os from 'os';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import type { Config } from '../../types/index.js';
@@ -16,15 +15,16 @@ import type { LoadOptions } from './program.js';
 import { typedChecks, type Redundancy } from './redundancy.js';
 import { workerEnv } from './worker-env.js';
 import { workerOutcome, type WorkerLimits } from './worker-outcome.js';
+import { workerHeapMb } from './worker-heap.js';
 
 /** What the worker is given: changed lines as arrays, since a Set does not survive JSON. */
 export interface TypedJob { cwd: string; changedLines: Record<string, number[]>; config: Config; options: LoadOptions }
 
 type TypedLimits = WorkerLimits;
 
-/** At most 3 GB of heap, and never more than 40% of the machine's memory; three minutes. */
+/** The heap a review in this process could have used (worker-heap.ts), never more than the machine has; three minutes. */
 const TYPED_LIMITS: TypedLimits = {
-    heapMb: Math.max(256, Math.min(3072, Math.floor((os.totalmem() / 1024 / 1024) * 0.4))),
+    heapMb: workerHeapMb(),
     timeoutMs: 180_000,
 };
 

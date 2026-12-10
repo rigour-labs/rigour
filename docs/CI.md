@@ -197,8 +197,8 @@ PASS. So the enforcing job has no install step. Without `node_modules` the revie
 installed (an import of a package the lockfile installs is not reported missing; one declared and locked nowhere still
 blocks), and the typed checks, which read types from `node_modules`, do not run: `redundancy` reads SKIP with the
 reason (`typed_not_judged` in `--json`), and readiness shows them as not verified. They do not block: the verdict is
-decided without them. Typed checks that do run and go over their memory or time limit are different: in CI or with
-`--independent` that is `typed-checks-unavailable`, which blocks, never a pass. A very large repository can reach
+decided without them. Typed checks that do run and go over their memory or time limit are different: in an enforcing
+review (CI, or `--independent --base`) that is `typed-checks-unavailable`, which blocks, never a pass. A very large repository can reach
 the limit on every pull request; a team that would rather go without these checks sets `gates.redundancy.enabled:
 false` in the base branch's `rigour.yml`. If something needs the dependencies,
 install them in a separate job with no secrets. `CODEOWNERS` on those files gates what merges, not what a pull
@@ -679,7 +679,7 @@ change" step's log prints it, from the report's `gate_errors`, `typed_error`, `t
 - *Could not run: typed-checks-unavailable.* The project has a `tsconfig.json` Rigour could not load,
   usually because dependencies are not installed. Install them before the review step in an advisory job
   (an enforcing job installs nothing: there, for a project that declares dependencies, the typed checks are
-  reported as not judged, `typed_not_judged`, instead). In CI or with `--independent`, Rigour builds the program with its own
+  reported as not judged, `typed_not_judged`, instead). In CI or with `--independent --base`, Rigour builds the program with its own
   bundled TypeScript and never runs the checkout's code: a `tsconfig.json` that extends a generated one
   (`.svelte-kit/tsconfig.json`) cannot be loaded, so the check cannot run (`typed_not_run` says so) and
   blocks. Never run the sync before an enforcing review; instead set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.

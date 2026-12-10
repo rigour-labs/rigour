@@ -18,6 +18,12 @@ describe('what a finished typed-checks worker means for the review', () => {
         expect(workerOutcome(finished({ status: null, signal: 'SIGTERM' }), { ...limits, timeoutMs: 500 }, true)).toEqual({ failures: [], hints: [], notRun: 'the typed checks took longer than their 500 ms limit on this project, so they could not run' });
     });
 
+    it("takes a SIGKILL, the out-of-memory killer's signal in a container, as over the memory there is: not judged locally, could not run in CI", () => {
+        const killed = finished({ status: null, signal: 'SIGKILL' });
+        expect(workerOutcome(killed, limits, false)).toEqual({ failures: [], hints: [], notJudged: 'the typed checks were killed by the system (SIGKILL), as when the machine or its container runs out of memory: not judged' });
+        expect(workerOutcome(killed, limits, true)).toEqual({ failures: [], hints: [], notRun: 'the typed checks were killed by the system (SIGKILL), as when the machine or its container runs out of memory, so they could not run' });
+    });
+
     it('says too much output, not a timeout, and gives any other stop or an unreadable result as an error', () => {
         expect(workerOutcome(finished({ status: null, signal: 'SIGTERM', error: failure('ENOBUFS') }), limits, false)).toEqual({ failures: [], hints: [], error: 'the typed checks gave more output than a review reads (64 MB)' });
         expect(workerOutcome(finished({ status: 1, stderr: 'TypeError: x is not a function' }), limits, false).error).toBe('the typed checks stopped (exit 1): TypeError: x is not a function');

@@ -42,9 +42,14 @@ describe('the base comparison run', () => {
             git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
             fs.writeFileSync(path.join(repo, 'a.ts'), 'export const a = 1;\n');
             git('add', '-A'); git('commit', '-qm', 'base');
-            await baseFindings(repo, ConfigSchema.parse({ version: 1 }), git('rev-parse', 'HEAD'), ['a.ts']);
+            const pass = baseFindings(repo, ConfigSchema.parse({ version: 1 }), git('rev-parse', 'HEAD'), ['a.ts']);
+            // Another review running beside it (the MCP server) keeps its own level while the pass is quiet.
+            await new Promise(resolve => setTimeout(resolve, 5));
+            Logger.info('beside the base pass');
+            await pass;
+            Logger.info('after the base pass');
             expect(printed.filter(line => line.includes('Scanning'))).toEqual([]);
-            expect(Logger.getLevel()).toBe(LogLevel.INFO);
+            expect(printed.filter(line => /beside|after/.test(line))).toEqual([expect.stringContaining('beside the base pass'), expect.stringContaining('after the base pass')]);
         } finally {
             spy.mockRestore();
             fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
