@@ -82,8 +82,9 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
     const hf = hfEndpoint(env);
     const github = env.GITHUB_API_URL?.trim();
     const apiHost = githubApiHost(github);
-    const gh = ghHost(input.cwd ?? process.cwd(), env);
-    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST' : gh === 'github.com' ? "gh's default" : "this repository's origin";
+    // As `gh api` reaches it (the reviewer, outcomes and backtest init read with it): GH_HOST, else github.com.
+    const gh = ghHost(input.cwd ?? process.cwd(), env, 'api');
+    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST' : "gh's default for gh api (GH_HOST unset)";
     const telemetry = input.telemetry ?? isTelemetryEnabled({ env });
     const registry = input.registryCheck.registry;
     return [

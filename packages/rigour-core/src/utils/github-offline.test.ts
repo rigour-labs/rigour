@@ -25,7 +25,14 @@ describe('GitHub under RIGOUR_OFFLINE=1, judged by the host each call reaches', 
         const publicRepo = repoWith('git@github.com:acme/app.git');
         const enterpriseRepo = repoWith('https://github.internal/acme/app.git');
         const bare = repoWith();
-        expect(ghOfflineRefusal(['pr', 'view'], publicRepo, ON)).toBe("RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST to your GitHub Enterprise host (gh uses it, else origin's host)");
+        expect(ghOfflineRefusal(['pr', 'view'], publicRepo, ON)).toBe('RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST to your GitHub Enterprise host');
+        // gh api does not follow the remotes: without GH_HOST it reaches github.com.
+        expect(ghOfflineRefusal(['api', 'repos/{owner}/{repo}/pulls'], enterpriseRepo, ON)).toBeTruthy();
+        expect(ghOfflineRefusal(['api', 'repos/{owner}/{repo}/pulls'], enterpriseRepo, { ...ON, GH_HOST: 'github.internal' })).toBeUndefined();
+        // gh may pick upstream over origin: a remote's host counts only when every remote reaches it.
+        const forked = repoWith('https://github.internal/acme/app.git');
+        execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/acme/app.git'], { cwd: forked });
+        expect(ghOfflineRefusal(['pr', 'view'], forked, ON)).toBeTruthy();
         expect(ghOfflineRefusal(['pr', 'view'], enterpriseRepo, ON)).toBeUndefined();
         expect(ghOfflineRefusal(['pr', 'view'], bare, ON)).toBeTruthy(); // no origin: gh's default, github.com
         expect(ghOfflineRefusal(['pr', 'view'], publicRepo, { ...ON, GH_HOST: 'github.internal' })).toBeUndefined();
@@ -33,6 +40,19 @@ describe('GitHub under RIGOUR_OFFLINE=1, judged by the host each call reaches', 
         expect(ghOfflineRefusal(['auth', 'token'], publicRepo, ON)).toBeUndefined(); // no network
         expect(ghOfflineRefusal(['pr', 'view'], publicRepo, {})).toBeUndefined(); // offline off
         expect(ghHost(enterpriseRepo, {})).toBe('github.internal');
+    });
+
+    it("reads an SSH alias as ssh does, and refuses one ssh cannot resolve: never an enterprise host on trust", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-config-'));
+        made.push(dir);
+        fs.writeFileSync(path.join(dir, 'config'), 'Host work-forge-alias\n  HostName github.internal\nHost public-forge-alias\n  HostName github.com\n');
+        vi.stubEnv('RIGOUR_SSH_CONFIG', path.join(dir, 'config'));
+        expect(ghOfflineRefusal(['pr'], repoWith('git@work-forge-alias:acme/app.git'), ON)).toBeUndefined();
+        expect(ghOfflineRefusal(['pr'], repoWith('ssh://git@public-forge-alias:22/acme/app.git'), ON)).toContain('not contacting github.com');
+        // ssh cannot answer (here: a config it cannot read): the host is unknown, so refused.
+        vi.stubEnv('RIGOUR_SSH_CONFIG', path.join(dir, 'no-such-config'));
+        expect(ghOfflineRefusal(['pr'], repoWith('git@unresolved-forge-alias:acme/app.git'), ON)).toContain('not contacting github.com');
+        expect(originOfflineRefusal(repoWith('git@unresolved-forge-alias:acme/app.git'), ON)).toContain('not contacting github.com');
     });
 
     it('the GitHub API: GITHUB_API_URL, else api.github.com; GH_HOST never counts for it', () => {
@@ -65,7 +85,8 @@ describe('GitHub under RIGOUR_OFFLINE=1, judged by the host each call reaches', 
         expect(line(ghOnly, 'GitHub API')).toMatchObject({ address: 'api.github.com', state: 'refused' });
         const both = egressPlan({ ...base, cwd: repoWith('git@github.com:acme/app.git'), env: { ...ON, GH_HOST: 'github.internal', GITHUB_API_URL: 'https://api.github.com' } });
         expect(line(both, 'GitHub API')).toMatchObject({ address: 'https://api.github.com', state: 'refused' });
+        // gh api (the reviewer's reads) does not follow origin: without GH_HOST the line says github.com, refused.
         const fromOrigin = egressPlan({ ...base, cwd: repoWith('https://github.internal/acme/app'), env: ON });
-        expect(line(fromOrigin, 'gh (')).toMatchObject({ address: 'github.internal', state: 'on', source: "this repository's origin" });
+        expect(line(fromOrigin, 'gh (')).toMatchObject({ address: 'github.com', state: 'refused', source: "gh's default for gh api (GH_HOST unset)" });
     });
 });

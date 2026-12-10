@@ -41,7 +41,7 @@ describe('the reviewer under RIGOUR_OFFLINE=1', () => {
         const said: string[] = [];
         const result = await runReviewer(repo, 'main', config, defaultExec, line => said.push(line), { force: true });
         expect(result.outcome).toBe('passed');
-        expect(result.mode?.caveats).toContain('no pull request, description or human review was read: RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST to your GitHub Enterprise host (gh uses it, else origin\'s host)');
+        expect(result.mode?.caveats).toContain('no pull request, description or human review was read: RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST to your GitHub Enterprise host');
         expect(said.join('\n')).toContain('no pull request context read (RIGOUR_OFFLINE=1: not contacting github.com');
     });
 

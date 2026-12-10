@@ -349,7 +349,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     }
 
     // RIGOUR_OFFLINE=1 without a GitHub Enterprise host: reviewed without pull request context, and said (utils/offline.ts).
-    const githubRefused = options.blind ? undefined : ghOfflineRefusal(['pr'], cwd);
+    // Judged as `gh api`, which the reviews are read with: offline, only GH_HOST names its host (github-offline.ts).
+    const githubRefused = options.blind ? undefined : ghOfflineRefusal(['api'], cwd);
     if (githubRefused) progress(`Rigour reviewer: no pull request context read (${githubRefused})`);
     const gh = options.blind || githubRefused ? undefined : ghFor(cwd, exec, await githubEnv(cwd, config.review?.github_account ?? process.env.RIGOUR_GITHUB_ACCOUNT, exec));
     const found = gh ? await findPullRequest(gh, branch, head, options.pr) : {};

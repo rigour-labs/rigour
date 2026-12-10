@@ -44,7 +44,7 @@ function originOfSync(cwd: string): string | undefined {
  * `work-forge:acme/api`, `ssh://git@work-forge:22/acme/api`), lowercase, without `.git`. Never an id by itself: ids stay
  * as they were recorded (repositoryIdSync); this only finds the other ids one repository has.
  */
-export function canonicalRemote(remote: string): string | undefined {
+function canonicalRemote(remote: string): string | undefined {
     const ssh = remote.match(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/) ?? remote.match(/^(?:[^@/:\s]+@)?([^/:\s]+):(?!\/\/)(.+)$/);
     if (ssh) {
         const host = ssh[1].toLowerCase();
