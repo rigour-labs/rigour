@@ -1,11 +1,11 @@
 /**
  * The update check: one request to the npm registry for the latest version number, at most once a day,
  * cached in Rigour's home. It sends nothing about you or your code, and it never runs in CI, in agent
- * hooks, under DO_NOT_TRACK, or with RIGOUR_UPDATE_CHECK=0 (docs/SECURITY.md lists every network call).
+ * hooks, under DO_NOT_TRACK or RIGOUR_OFFLINE=1, or with RIGOUR_UPDATE_CHECK=0 (docs/GATEWAY.md lists every network call).
  */
 import fs from 'fs-extra';
 import path from 'path';
-import { doNotTrack, rigourUserDir } from '@rigour-labs/core';
+import { doNotTrack, isOffline, rigourUserDir } from '@rigour-labs/core';
 
 const cacheFile = () => path.join(rigourUserDir(), 'version-cache.json');
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -85,7 +85,7 @@ function compareVersions(current: string, latest: string): boolean {
 
 /** Whether this run may ask the registry at all: never in CI, in agent hooks, or when the person opted out. */
 function updateCheckAllowed(env: NodeJS.ProcessEnv, argv: string[]): boolean {
-    if (env.RIGOUR_UPDATE_CHECK === '0' || doNotTrack(env)) return false;
+    if (env.RIGOUR_UPDATE_CHECK === '0' || doNotTrack(env) || isOffline(env)) return false;
     if (env.CI || env.GITHUB_ACTIONS) return false;
     return !argv.includes('hooks');
 }

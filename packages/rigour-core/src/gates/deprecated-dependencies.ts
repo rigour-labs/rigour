@@ -17,6 +17,7 @@ import path from 'path';
 import { Gate, type GateContext } from './base.js';
 import type { Failure } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
+import { isOffline, offlineRefusal } from '../utils/offline.js';
 
 export interface DeprecatedDependenciesConfig {
     enabled?: boolean;
@@ -63,7 +64,12 @@ export class DeprecatedDependenciesGate extends Gate {
         const cachePath = path.join(cwd, CACHE_FILE);
         const cache: Record<string, CacheEntry> = await fs.readJson(cachePath).catch(() => ({}));
         const now = Date.now();
-        const stale = [...installed].filter(([name, version]) => !(cache[`${name}@${version}`]?.checkedAt > now - CACHE_TTL_MS));
+        let stale = [...installed].filter(([name, version]) => !(cache[`${name}@${version}`]?.checkedAt > now - CACHE_TTL_MS));
+        // Offline, only a registry the team named is asked; without one, the day's cache alone answers (utils/offline.ts).
+        if (stale.length && isOffline() && !this.config.registry) {
+            Logger.info(`Deprecated dependencies: ${offlineRefusal('registry.npmjs.org', 'set gates.deprecated_dependencies.registry to an internal mirror')}; ${stale.length} package(s) skipped this run.`);
+            stale = [];
+        }
         let unreachable = 0;
         for (let i = 0; i < stale.length; i += CONCURRENCY) {
             await Promise.all(stale.slice(i, i + CONCURRENCY).map(async ([name, version]) => {

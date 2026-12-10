@@ -1,5 +1,5 @@
 import { buildRecord, readiness, readinessJson, type ReviewResult } from '@rigour-labs/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { findingKey, postReview, rankFindings, receiptLines, summaryBody, type ReportFinding, type ReviewReport } from './review-post.js';
 
 const target = { token: 't', repo: 'acme/app', pr: 7, sha: 'abc123' };
@@ -93,6 +93,19 @@ describe('postReview', () => {
         expect(result).toMatchObject({ inline: 2, summaryUpdated: true });
         expect(state.issue[0].body).toContain('2 already reviewed before the PR');
         expect(state.issue[0].body).toContain('cost $0.042');
+    });
+
+    it('offline, posts only to the GITHUB_API_URL the runner or the team set', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        try {
+            const { fetchImpl, calls } = fakeGitHub({ review: [], issue: [] });
+            await expect(postReview(report, target, 2, fetchImpl)).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting api.github.com; set GITHUB_API_URL to your GitHub API');
+            expect(calls).toEqual([]);
+            await postReview(report, { ...target, apiUrl: 'https://api.github.com' }, 2, fetchImpl);
+            expect(calls.length).toBeGreaterThan(0);
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it('never re-posts a finding on the next push, and edits the summary instead of adding one', async () => {

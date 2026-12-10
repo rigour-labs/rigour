@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-import { applyHfEndpoint, hfBase, hfEndpoint, hfFileUrl } from './hf-endpoint.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyHfEndpoint, hfEndpoint, hfFileUrl, semanticDegradedNote } from './hf-endpoint.js';
 import { Logger } from './logger.js';
 import { buildModelInfo, versionCheckUrl } from '../inference/types.js';
 
 const MIRROR = { HF_ENDPOINT: 'https://hf-mirror.internal' };
+
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('the Hugging Face host', () => {
     it('is huggingface.co without HF_ENDPOINT, and the mirror with it, a trailing slash or not', () => {
@@ -17,19 +19,18 @@ describe('the Hugging Face host', () => {
         expect(hfEndpoint({ HF_ENDPOINT: 'hf-mirror.internal' })).toMatchObject({ base: 'https://huggingface.co', configured: false, invalid: expect.stringContaining('not a URL') });
         expect(hfEndpoint({ HF_ENDPOINT: 'ftp://hf-mirror.internal' })).toMatchObject({ base: 'https://huggingface.co', invalid: expect.stringContaining('http or https') });
         const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
-        try {
-            expect(hfBase({ HF_ENDPOINT: 'file:///models' })).toBe('https://huggingface.co');
-            expect(hfBase({ HF_ENDPOINT: 'file:///models' })).toBe('https://huggingface.co');
-            expect(warn).toHaveBeenCalledTimes(1);
-        } finally {
-            warn.mockRestore();
-        }
+        const invalid = { HF_ENDPOINT: 'file:///models' };
+        expect(hfFileUrl('Qwen/Model-GGUF', 'model.gguf', invalid)).toBe('https://huggingface.co/Qwen/Model-GGUF/resolve/main/model.gguf');
+        expect(hfFileUrl('Qwen/Model-GGUF', 'model.gguf', invalid)).toBe('https://huggingface.co/Qwen/Model-GGUF/resolve/main/model.gguf');
+        expect(warn).toHaveBeenCalledTimes(1);
     });
 
     it('builds the model files and the version check from it', () => {
-        expect(buildModelInfo('lite', '6.0.0', MIRROR).url).toBe('https://hf-mirror.internal/rigour-labs/rigour-lite-v6.0.0-gguf/resolve/main/rigour-lite-v6.0.0-q4_k_m.gguf');
-        expect(buildModelInfo('lite', '6.0.0', {}).url).toBe('https://huggingface.co/rigour-labs/rigour-lite-v6.0.0-gguf/resolve/main/rigour-lite-v6.0.0-q4_k_m.gguf');
-        expect(versionCheckUrl(MIRROR)).toBe('https://hf-mirror.internal/datasets/rigour-labs/rigour-rlaif-data/resolve/main/latest_version.json');
+        vi.stubEnv('HF_ENDPOINT', 'https://hf-mirror.internal/');
+        expect(buildModelInfo('lite', '6.0.0').url).toBe('https://hf-mirror.internal/rigour-labs/rigour-lite-v6.0.0-gguf/resolve/main/rigour-lite-v6.0.0-q4_k_m.gguf');
+        expect(versionCheckUrl()).toBe('https://hf-mirror.internal/datasets/rigour-labs/rigour-rlaif-data/resolve/main/latest_version.json');
+        vi.stubEnv('HF_ENDPOINT', '');
+        expect(buildModelInfo('lite', '6.0.0').url).toBe('https://huggingface.co/rigour-labs/rigour-lite-v6.0.0-gguf/resolve/main/rigour-lite-v6.0.0-q4_k_m.gguf');
         expect(versionCheckUrl({})).toBe('https://huggingface.co/datasets/rigour-labs/rigour-rlaif-data/resolve/main/latest_version.json');
     });
 
@@ -39,5 +40,13 @@ describe('the Hugging Face host', () => {
         expect(library.remoteHost).toBe('https://hf-mirror.internal/');
         applyHfEndpoint(library, {});
         expect(library.remoteHost).toBe('https://huggingface.co/');
+    });
+});
+
+describe('the note when embeddings are unavailable', () => {
+    it('names the offline refusal and its fix when offline without a mirror, and nothing more otherwise', () => {
+        expect(semanticDegradedNote({ RIGOUR_OFFLINE: '1' })).toBe('Semantic enrichment is degraded (RIGOUR_OFFLINE=1: not contacting huggingface.co for the embedding model; set HF_ENDPOINT to a mirror, or run once online to cache it); structural and text retrieval remain available.');
+        expect(semanticDegradedNote({ RIGOUR_OFFLINE: '1', ...MIRROR })).toBe('Semantic enrichment is degraded; structural and text retrieval remain available.');
+        expect(semanticDegradedNote({})).toBe('Semantic enrichment is degraded; structural and text retrieval remain available.');
     });
 });

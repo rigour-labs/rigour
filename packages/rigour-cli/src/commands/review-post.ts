@@ -8,7 +8,7 @@
  */
 import { testChangeLines } from './review-test-changes.js';
 import { withoutMentions } from './review-post-mentions.js';
-import { type TestComparison, readinessMarkdown, recordLines, type Readiness, type ReviewRecord } from '@rigour-labs/core';
+import { type TestComparison, readinessMarkdown, recordLines, refuseWhenOffline, type Readiness, type ReviewRecord } from '@rigour-labs/core';
 import crypto from 'crypto';
 import fs from 'fs';
 
@@ -221,6 +221,8 @@ export class GitHub {
     private readonly base: string;
 
     constructor(private readonly target: PostTarget, private readonly fetchImpl: Fetch) {
+        // GitHub Actions always sets GITHUB_API_URL; offline, a run without it is refused (core's offline.ts).
+        if (!target.apiUrl) refuseWhenOffline('api.github.com', 'set GITHUB_API_URL to your GitHub API');
         this.base = `${(target.apiUrl || 'https://api.github.com').replace(/\/$/, '')}/repos/${target.repo}`;
     }
 

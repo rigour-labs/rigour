@@ -6,8 +6,8 @@
  * Never sent: code, file or repository names, paths, git remotes, finding
  * text, emails, keys, IP addresses (Mixpanel is told not to record them). The
  * only identity is a random install id. Nothing is sent unless the person said
- * yes, a token is built in (release builds only), and neither DO_NOT_TRACK nor
- * RIGOUR_TELEMETRY=0 is set. CI never sends unless RIGOUR_TELEMETRY=1. A send
+ * yes, a token is built in (release builds only), and none of DO_NOT_TRACK,
+ * RIGOUR_OFFLINE=1 and RIGOUR_TELEMETRY=0 is set. CI never sends unless RIGOUR_TELEMETRY=1. A send
  * that fails or is slow is dropped: telemetry never fails or slows a command.
  *
  * Two shapes: an event per CLI command or review (`trackUsage`), and, for the
@@ -20,6 +20,7 @@ import os from 'os';
 import path from 'path';
 import { rigourHome } from '../utils/user-state.js';
 import { MIXPANEL_TOKEN } from './token.js';
+import { isOffline } from '../utils/offline.js';
 
 const ENDPOINT = 'https://api.mixpanel.com/track?ip=0';
 const TIMEOUT_MS = 2000;
@@ -127,7 +128,7 @@ export function doNotTrack(env: Env = process.env): boolean {
 }
 
 function vetoed(env: Env): boolean {
-    return doNotTrack(env) || env.RIGOUR_TELEMETRY === '0' || !telemetryToken(env);
+    return doNotTrack(env) || isOffline(env) || env.RIGOUR_TELEMETRY === '0' || !telemetryToken(env);
 }
 
 export function isTelemetryEnabled(deps: TelemetryDeps = {}): boolean {

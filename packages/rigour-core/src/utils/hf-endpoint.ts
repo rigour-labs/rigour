@@ -4,6 +4,7 @@
  * `https://hf-mirror.internal`. A value that is not an http or https URL is warned about once and the default is used.
  */
 import { Logger } from './logger.js';
+import { isOffline, offlineRefusal } from './offline.js';
 
 export const HF_DEFAULT = 'https://huggingface.co';
 
@@ -37,7 +38,7 @@ export function hfEndpoint(env: Env = process.env): HfEndpoint {
 let warned = false;
 
 /** The host to download from, with a one-time warning when HF_ENDPOINT was set to something unusable. */
-export function hfBase(env: Env = process.env): string {
+function hfBase(env: Env = process.env): string {
     const endpoint = hfEndpoint(env);
     if (endpoint.invalid && !warned) {
         warned = true;
@@ -52,6 +53,16 @@ export function hfBase(env: Env = process.env): string {
  */
 export function applyHfEndpoint(library: { remoteHost: string }, env: Env = process.env): void {
     library.remoteHost = `${hfBase(env)}/`;
+}
+
+/**
+ * What a run without embeddings says once (pattern-index/embeddings.ts): offline with no mirror, the address and the
+ * fix are named, since the model could not be fetched.
+ */
+export function semanticDegradedNote(env: Env = process.env): string {
+    const why = isOffline(env) && !hfEndpoint(env).configured
+        ? ` (${offlineRefusal('huggingface.co for the embedding model', 'set HF_ENDPOINT to a mirror, or run once online to cache it')})` : '';
+    return `Semantic enrichment is degraded${why}; structural and text retrieval remain available.`;
 }
 
 /** A file on the Hugging Face host: `repo` and `file` joined under `/resolve/main/`. */

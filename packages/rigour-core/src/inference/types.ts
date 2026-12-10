@@ -165,7 +165,7 @@ export function versionCheckUrl(env: Record<string, string | undefined> = proces
 }
 
 /** Build model info for a given tier and version */
-export function buildModelInfo(tier: ModelTier, version: string, env: Record<string, string | undefined> = process.env): ModelInfo {
+export function buildModelInfo(tier: ModelTier, version: string): ModelInfo {
     const meta: Record<ModelTier, { base: string; size: number; sizeH: string }> = {
         deep:   { base: 'Qwen2.5-Coder-1.5B',     size: 900_000_000, sizeH: '900MB' },
         lite:   { base: 'Qwen2.5-Coder-0.5B',      size: 400_000_000, sizeH: '400MB' },
@@ -177,7 +177,7 @@ export function buildModelInfo(tier: ModelTier, version: string, env: Record<str
         tier,
         name: `Rigour-${tier[0].toUpperCase() + tier.slice(1)}-v${version} (${m.base} fine-tuned)`,
         filename: `rigour-${tier}-v${version}-q4_k_m.gguf`,
-        url: hfFileUrl(`rigour-labs/rigour-${tier}-v${version}-gguf`, `rigour-${tier}-v${version}-q4_k_m.gguf`, env),
+        url: hfFileUrl(`rigour-labs/rigour-${tier}-v${version}-gguf`, `rigour-${tier}-v${version}-q4_k_m.gguf`),
         sizeBytes: m.size,
         sizeHuman: m.sizeH,
     };

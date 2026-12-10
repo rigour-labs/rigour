@@ -22,6 +22,7 @@ import path from 'path';
 import type { NotRequestReason } from './requests.js';
 import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
 import { rulesFromReviews, type RuleWriter } from './rules-from-reviews.js';
+import { refuseWhenOffline } from '../utils/offline.js';
 
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
@@ -161,6 +162,7 @@ function cannotRead(options: LearnFromReviewsOptions, status: number, path: stri
 }
 
 async function mergedPrs(options: LearnFromReviewsOptions): Promise<MergedPr[]> {
+    if (!options.apiUrl) refuseWhenOffline('api.github.com', 'set GITHUB_API_URL to your GitHub API');
     const fetchImpl = options.fetch ?? (fetch as unknown as Fetch);
     const base = `${(options.apiUrl || 'https://api.github.com').replace(/\/$/, '')}/repos/${options.repo}`;
     const get = async (url: string) => {

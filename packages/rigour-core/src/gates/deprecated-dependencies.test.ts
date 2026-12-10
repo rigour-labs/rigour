@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeprecatedDependenciesGate, installedVersions, lineOfDependency } from './deprecated-dependencies.js';
+import { Logger } from '../utils/logger.js';
 
 let cwd: string;
 beforeEach(() => {
@@ -40,6 +41,21 @@ describe('DeprecatedDependenciesGate', () => {
         fs.rmSync(path.join(cwd, '.rigour'), { recursive: true });
         const down = vi.fn(async () => { throw new Error('offline'); });
         expect(await new DeprecatedDependenciesGate({ enabled: true }, down).run({ cwd })).toEqual([]);
+    });
+
+    it('offline, asks only a registry the team named, and says so once when it asks none', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        try {
+            const fetch = registry({ 'request@2.88.2': 'deprecated' });
+            const info = vi.spyOn(Logger, 'info').mockImplementation(() => {});
+            expect(await new DeprecatedDependenciesGate({ enabled: true }, fetch).run({ cwd })).toEqual([]);
+            expect(fetch).not.toHaveBeenCalled();
+            expect(info).toHaveBeenCalledWith(expect.stringContaining('RIGOUR_OFFLINE=1: not contacting registry.npmjs.org; set gates.deprecated_dependencies.registry'));
+            info.mockRestore();
+            expect(await new DeprecatedDependenciesGate({ enabled: true, registry: 'https://registry.test' }, fetch).run({ cwd })).toHaveLength(1);
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it('is off unless enabled', async () => {

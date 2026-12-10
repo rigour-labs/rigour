@@ -1,0 +1,51 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { offlineReviewerRefusal, reviewerEndpoint, safeAddress } from './reviewer-endpoint.js';
+
+const homes: string[] = [];
+afterEach(() => { for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true }); });
+
+/** A Codex home whose config.toml chooses `provider`, with the given table. */
+function codexHome(toml: string): string {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+    homes.push(home);
+    fs.writeFileSync(path.join(home, 'config.toml'), toml);
+    return home;
+}
+
+describe("each reviewer CLI's endpoint", () => {
+    it('claude: the vendor by default, a gateway with ANTHROPIC_BASE_URL, the cloud with a provider switch', () => {
+        expect(reviewerEndpoint('claude', {})).toEqual({ address: 'api.anthropic.com', vendor: true, via: 'Claude Code default' });
+        expect(reviewerEndpoint('claude', { ANTHROPIC_BASE_URL: 'https://llm-gateway.internal/anthropic/' })).toEqual({ address: 'https://llm-gateway.internal/anthropic', vendor: false, via: 'ANTHROPIC_BASE_URL' });
+        expect(reviewerEndpoint('claude', { CLAUDE_CODE_USE_BEDROCK: '1' })).toEqual({ address: 'Amazon Bedrock', vendor: false, via: 'CLAUDE_CODE_USE_BEDROCK' });
+        expect(reviewerEndpoint('claude', { CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_BASE_URL: 'https://vertex-proxy.internal' })).toMatchObject({ address: 'https://vertex-proxy.internal', vendor: false });
+        expect(reviewerEndpoint('claude', { CLAUDE_CODE_USE_FOUNDRY: '1' })).toMatchObject({ address: 'Microsoft Foundry', vendor: false });
+        expect(reviewerEndpoint('claude', { CLAUDE_CODE_USE_BEDROCK: '0' })).toMatchObject({ vendor: true });
+    });
+
+    it("codex: the vendor by default, its chosen provider's base_url when it has one", () => {
+        expect(reviewerEndpoint('codex', { CODEX_HOME: codexHome('model = "gpt-5"\n') })).toMatchObject({ address: 'api.openai.com', vendor: true });
+        const gateway = codexHome('model_provider = "gateway"\n[model_providers.gateway]\nname = "gateway"\nbase_url = "https://llm-gateway.internal/v1"\nenv_key = "GATEWAY_KEY"\n');
+        expect(reviewerEndpoint('codex', { CODEX_HOME: gateway })).toMatchObject({ address: 'https://llm-gateway.internal/v1', vendor: false });
+        // The judge's own Codex home (a profile's) is the one read.
+        expect(reviewerEndpoint('codex', { CODEX_HOME: '/nowhere' }, { CODEX_HOME: gateway })).toMatchObject({ vendor: false });
+    });
+
+    it('never shows a user, a password or a query', () => {
+        expect(safeAddress('https://user:pa55@llm-gateway.internal/v1?key=abc#x')).toBe('https://llm-gateway.internal/v1');
+        expect(safeAddress('not a url')).toBe('(not a URL)');
+    });
+});
+
+describe('a reviewer CLI under RIGOUR_OFFLINE=1', () => {
+    it('is refused when it calls its vendor, naming the address and the fix, and runs when it calls a gateway', () => {
+        expect(offlineReviewerRefusal('claude', {})).toBeUndefined(); // offline off
+        expect(offlineReviewerRefusal('claude', { RIGOUR_OFFLINE: '1' })).toBe('claude: RIGOUR_OFFLINE=1: not contacting api.anthropic.com; set ANTHROPIC_BASE_URL to your gateway, or CLAUDE_CODE_USE_BEDROCK / CLAUDE_CODE_USE_VERTEX / CLAUDE_CODE_USE_FOUNDRY');
+        expect(offlineReviewerRefusal('claude', { RIGOUR_OFFLINE: '1', ANTHROPIC_BASE_URL: 'https://llm-gateway.internal' })).toBeUndefined();
+        expect(offlineReviewerRefusal('codex', { RIGOUR_OFFLINE: '1', CODEX_HOME: codexHome('') })).toContain('give codex a custom model provider with base_url');
+        expect(offlineReviewerRefusal('cursor', { RIGOUR_OFFLINE: '1' })).toContain("not contacting Cursor's API");
+        expect(offlineReviewerRefusal('api', { RIGOUR_OFFLINE: '1' })).toBeUndefined(); // its url is the team's
+    });
+});

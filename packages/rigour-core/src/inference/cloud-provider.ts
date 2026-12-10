@@ -14,6 +14,12 @@
  */
 import type { ChatMessage, ChatReply, ChatTool, InferenceProvider, InferenceOptions, InferenceUsage, ToolCall } from './types.js';
 import { priceTokens } from './pricing.js';
+import { refuseWhenOffline } from '../utils/offline.js';
+
+/** This machine: never egress. */
+function isLoopback(host: string): boolean {
+    return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
+}
 
 /** Default models per provider (user can override via model_name) */
 const DEFAULT_MODELS: Record<string, string> = {
@@ -76,6 +82,10 @@ export class CloudProvider implements InferenceProvider {
     }
 
     async setup(onProgress?: (message: string) => void): Promise<void> {
+        // Offline: only an address the person gave (--api-base-url) or this machine's own (Ollama, LM Studio).
+        if (!this.baseUrl && !isLoopback(this.vendorHost())) {
+            refuseWhenOffline(this.vendorHost(), 'pass --api-base-url <your gateway>, or use --provider ollama or lmstudio');
+        }
         if (this.isClaude) {
             try {
                 const { default: Anthropic } = await import('@anthropic-ai/sdk');
@@ -230,6 +240,12 @@ export class CloudProvider implements InferenceProvider {
     /** The API base URL: the one given, else the provider's own. */
     private endpoint(): string {
         return this.baseUrl || DEFAULT_BASE_URLS[this.providerName] || '';
+    }
+
+    /** The host a call goes to without a base URL: the provider's own, or its SDK's default. */
+    private vendorHost(): string {
+        const url = this.endpoint() || (this.isClaude ? 'https://api.anthropic.com' : 'https://api.openai.com/v1');
+        return new URL(url).host;
     }
 
     dispose(): void {

@@ -9,6 +9,13 @@ import { RIGOUR_DIR } from '../storage/db.js';
 import { downloadToFile, type HttpGet } from './http-download.js';
 import { MODELS, FALLBACK_MODELS, versionCheckUrl, BUNDLED_MODEL_VERSION, updateModelVersion, type ModelTier, type ModelInfo } from './types.js';
 import { Logger } from '../utils/logger.js';
+import { hfEndpoint } from '../utils/hf-endpoint.js';
+import { isOffline, OfflineRefused } from '../utils/offline.js';
+
+/** Offline, and no HF_ENDPOINT mirror configured: Hugging Face's own host is not contacted. */
+function hfOffline(): boolean {
+    return isOffline() && !hfEndpoint().configured;
+}
 
 const MODELS_DIR = path.join(RIGOUR_DIR, 'models');
 const VERSION_CACHE_PATH = path.join(MODELS_DIR, '.latest_version.json');
@@ -226,6 +233,8 @@ export async function checkForUpdates(
     onProgress?: (message: string, percent?: number) => void
 ): Promise<string> {
     fs.ensureDirSync(MODELS_DIR);
+    // Offline with no mirror: the version check is skipped, and the cached or bundled version is used (utils/offline.ts).
+    const skipNetwork = hfOffline();
 
     // Check local version cache first — avoid network on every run
     try {
@@ -233,7 +242,7 @@ export async function checkForUpdates(
             const cached = await fs.readJson(VERSION_CACHE_PATH);
             const age = Date.now() - new Date(cached.checkedAt).getTime();
             const v = cached.format === VERSION_CACHE_FORMAT ? normalizeModelVersion(cached.version) : null;
-            if (age < VERSION_CHECK_INTERVAL_MS && v) {
+            if ((age < VERSION_CHECK_INTERVAL_MS || skipNetwork) && v) {
                 updateModelVersion(v);
                 return v;
             }
@@ -241,6 +250,7 @@ export async function checkForUpdates(
     } catch {
         // Corrupted cache — proceed to network check
     }
+    if (skipNetwork) return BUNDLED_MODEL_VERSION;
 
     // Fetch latest version from HuggingFace (with timeout)
     try {
@@ -295,6 +305,11 @@ export async function downloadModel(
     if (cached && !cached.fallback) {
         onProgress?.(`Model ${cached.info.name} already cached`, 100);
         return cached.path;
+    }
+    // Offline with no mirror: a cached model is used as it is, and a download is refused, said in one line.
+    if (hfOffline()) {
+        if (cached) return cached.path;
+        throw new OfflineRefused(new URL(MODELS[tier].url).host, 'set HF_ENDPOINT to a mirror, or pass --model-path <file.gguf>');
     }
     // Only the stock fallback is cached: try the fine-tuned model again, at most once a day,
     // so one failed download does not pin a user to the stock model forever.

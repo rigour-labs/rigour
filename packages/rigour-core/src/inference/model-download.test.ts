@@ -66,6 +66,40 @@ describe('downloadModel', () => {
         expect(await fs.pathExists(path.join(modelsDir, '.fine-tuned-unavailable-lite.json'))).toBe(false);
     });
 
+    it('offline, downloads nothing from huggingface.co: a cached model is used, and with none the refusal names the fix', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        try {
+            const requested: string[] = [];
+            const get: HttpGet = (url) => { requested.push(url); return ok(PAYLOAD, PAYLOAD_SHA); };
+            await expect(downloadModel('lite', undefined, get)).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting huggingface.co; set HF_ENDPOINT to a mirror, or pass --model-path <file.gguf>');
+            expect(requested).toEqual([]);
+            vi.stubEnv('RIGOUR_OFFLINE', '0');
+            const stockPath = await downloadModel('lite', undefined, (url) => (url.includes('rigour-labs/') ? unauthorized : ok(PAYLOAD, PAYLOAD_SHA)));
+            vi.stubEnv('RIGOUR_OFFLINE', '1');
+            await fs.writeJson(path.join(modelsDir, '.fine-tuned-unavailable-lite.json'), { failedAt: '2000-01-01T00:00:00Z', url: MODELS.lite.url });
+            expect(await downloadModel('lite', undefined, get)).toBe(stockPath); // the retry is due, but offline it is not made
+            expect(requested).toEqual([]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it('offline with HF_ENDPOINT, downloads from the mirror the team configured', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('HF_ENDPOINT', 'https://hf-mirror.internal/');
+        const { buildModelInfo } = await import('./types.js');
+        const saved = MODELS.lite;
+        MODELS.lite = buildModelInfo('lite', '5');
+        try {
+            const requested: string[] = [];
+            await downloadModel('lite', undefined, (url) => { requested.push(url); return ok(PAYLOAD, PAYLOAD_SHA); });
+            expect(requested).toEqual(['https://hf-mirror.internal/rigour-labs/rigour-lite-v5-gguf/resolve/main/rigour-lite-v5-q4_k_m.gguf']);
+        } finally {
+            MODELS.lite = saved;
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('rejects a checksum mismatch and deletes the partial download', async () => {
         const get: HttpGet = () => ok(PAYLOAD, 'f'.repeat(64));
         await expect(downloadModel('lite', undefined, get)).rejects.toThrow('Checksum mismatch');
@@ -160,5 +194,19 @@ describe('model versions', () => {
         expect(await checkForUpdates()).toBe('5');
         expect(await fs.readJson(path.join(modelsDir, '.latest_version.json'))).toMatchObject({ format: 2, version: '5' });
         expect(MODELS.deep.filename).toBe('rigour-deep-v5-q4_k_m.gguf');
+    });
+
+    it('offline, never asks Hugging Face for the version: a stale cached version is kept, else the bundled one', async () => {
+        const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ version: 9 }) }));
+        vi.stubGlobal('fetch', fetch);
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        try {
+            expect(await checkForUpdates()).toBe('5');
+            await fs.outputJson(path.join(modelsDir, '.latest_version.json'), { format: 2, version: '5', checkedAt: '2000-01-01T00:00:00Z' });
+            expect(await checkForUpdates()).toBe('5');
+            expect(fetch).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 });

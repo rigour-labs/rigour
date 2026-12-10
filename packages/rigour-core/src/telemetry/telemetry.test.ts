@@ -20,6 +20,8 @@ describe('telemetry consent', () => {
         expect(shouldAskTelemetry(true, { env, home })).toBe(false); // asked once
         expect(isTelemetryEnabled({ env: { ...env, DO_NOT_TRACK: '1' }, home })).toBe(false);
         expect(isTelemetryEnabled({ env: { ...env, RIGOUR_TELEMETRY: '0' }, home })).toBe(false);
+        expect(isTelemetryEnabled({ env: { ...env, RIGOUR_OFFLINE: '1' }, home })).toBe(false);
+        expect(isTelemetryEnabled({ env: { ...env, RIGOUR_OFFLINE: '1', RIGOUR_TELEMETRY: '1' }, home })).toBe(false); // offline wins
         expect(isTelemetryEnabled({ env: { ...env, CI: 'true' }, home })).toBe(false);
         expect(isTelemetryEnabled({ env: {}, home })).toBe(false); // a build without a token never sends
     });

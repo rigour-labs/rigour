@@ -57,6 +57,7 @@ import { onTermination } from './reviewer/on-termination.js';
 import { emptyAnswer, insideAgentNote } from './reviewer/judge-empty.js';
 import { hintIn, judgeFailureHint, withFailureHint } from './reviewer/judge-failure.js';
 import { judgeIsolation, withJudgeHome, type JudgeHomes, type JudgeIsolation } from './reviewer/judge-isolation.js';
+import { offlineReviewerRefusal } from './reviewer/reviewer-endpoint.js';
 import { appliedProfile } from '../utils/profile.js';
 import { appendTaskEvent } from '../task/thread.js';
 import type { CoveredLesson } from './settled-checks.js';
@@ -301,6 +302,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const isolated = withJudgeHome(judgeIsolation(name, profile), options.judgeHomes?.[name]);
         if (isolated.skip) {
             skipped.push(`${name} skipped under profile ${profile!.name}: ${isolated.skip}`);
+            continue;
+        }
+        // RIGOUR_OFFLINE=1: a CLI that would call its vendor's public API is refused, said with the fix (reviewer-endpoint.ts).
+        const offline = offlineReviewerRefusal(name, process.env, isolated.env);
+        if (offline) {
+            skipped.push(offline);
             continue;
         }
         installed.set(name, found);

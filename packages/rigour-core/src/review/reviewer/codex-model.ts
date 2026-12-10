@@ -52,6 +52,19 @@ function settingsOf(toml: string): Map<string, string> {
     return settings;
 }
 
+/** The chosen provider's `base_url` in `codexHome`'s config.toml (a company gateway), or undefined for OpenAI's own. */
+export function codexBaseUrl(codexHome: string): string | undefined {
+    let settings: Map<string, string>;
+    try {
+        settings = settingsOf(fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8'));
+    } catch {
+        return undefined;
+    }
+    const provider = settings.get('model_provider');
+    const baseUrl = provider ? settings.get(`model_providers.${unquote(provider)}.base_url`) : undefined;
+    return baseUrl ? unquote(baseUrl) : undefined;
+}
+
 /** The overrides, the model, and the chosen provider's key variable, or why run_code is refused, from `codexHome`. */
 export function codexModel(codexHome: string): CodexModel {
     let settings: Map<string, string>;
