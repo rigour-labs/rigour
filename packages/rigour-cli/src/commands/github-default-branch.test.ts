@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { detectDefaultBranch, isSafeBranchName } from './github-default-branch.js';
 import type { Run } from './setup-github.js';
 
@@ -31,6 +31,17 @@ describe('the default branch setup writes into the learn workflow', () => {
         expect(detectDefaultBranch('.', answers(null, 'develop').run)).toEqual({ ok: true, branch: 'develop', source: 'gh' });
         expect(detectDefaultBranch('.', answers(null, null).run)).toEqual({ ok: true, branch: 'main', source: 'assumed' });
         expect(detectDefaultBranch('.', answers(null, '').run)).toEqual({ ok: true, branch: 'main', source: 'assumed' });
+    });
+
+    it('offline, does not ask gh: main is assumed, and said', () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('GH_HOST', '');
+        vi.stubEnv('GITHUB_API_URL', '');
+        try {
+            expect(detectDefaultBranch('.', answers(null, 'develop').run)).toEqual({ ok: true, branch: 'main', source: 'assumed' });
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it('refuses a name it cannot write safely rather than guessing another', () => {

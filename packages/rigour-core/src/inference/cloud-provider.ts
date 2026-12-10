@@ -14,6 +14,8 @@
  */
 import type { ChatMessage, ChatReply, ChatTool, InferenceProvider, InferenceOptions, InferenceUsage, ToolCall } from './types.js';
 import { priceTokens } from './pricing.js';
+import { isOffline, OfflineRefused } from '../utils/offline.js';
+import { isLoopbackHost, vendorDomain } from '../utils/url-display.js';
 
 /** Default models per provider (user can override via model_name) */
 const DEFAULT_MODELS: Record<string, string> = {
@@ -76,6 +78,10 @@ export class CloudProvider implements InferenceProvider {
     }
 
     async setup(onProgress?: (message: string) => void): Promise<void> {
+        // Offline: only a gateway the person gave (--api-base-url), never a provider's own API, or this machine's own.
+        if (isOffline() && !isLoopbackHost(this.endpoint() || 'https://api.openai.com') && (!this.baseUrl || this.isProviderApi(this.baseUrl))) {
+            throw new OfflineRefused(this.vendorHost(), "give your gateway as the API base URL (deep.apiBaseUrl in Rigour's settings, or --api-base-url where the command takes it), or use the ollama or lmstudio provider");
+        }
         if (this.isClaude) {
             try {
                 const { default: Anthropic } = await import('@anthropic-ai/sdk');
@@ -230,6 +236,18 @@ export class CloudProvider implements InferenceProvider {
     /** The API base URL: the one given, else the provider's own. */
     private endpoint(): string {
         return this.baseUrl || DEFAULT_BASE_URLS[this.providerName] || '';
+    }
+
+    /** Whether `url` is a provider's own public API (a vendor domain, or any provider's default host), not a gateway. */
+    private isProviderApi(url: string): boolean {
+        const host = URL.canParse(url) ? new URL(url).host : '';
+        return !!vendorDomain(url) || Object.values(DEFAULT_BASE_URLS).some(known => new URL(known).host === host);
+    }
+
+    /** The host a call goes to: the base URL's, else the provider's own, or its SDK's default. */
+    private vendorHost(): string {
+        const url = this.endpoint() || (this.isClaude ? 'https://api.anthropic.com' : 'https://api.openai.com/v1');
+        return URL.canParse(url) ? new URL(url).host : '(not a URL)';
     }
 
     dispose(): void {

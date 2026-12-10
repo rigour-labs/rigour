@@ -12,6 +12,7 @@ import fs from 'fs-extra';
 import { RIGOUR_DIR } from '../storage/db.js';
 import { downloadToFile, type HttpGet } from './http-download.js';
 import { runProcess } from './llama-process.js';
+import { refuseWhenOffline } from '../utils/offline.js';
 
 export const LLAMA_RELEASE_TAG = 'b5604';
 const LLAMA_RELEASE_BASE = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_RELEASE_TAG}`;
@@ -105,6 +106,7 @@ export async function installLlamaEngine(
         throw new Error(`No llama.cpp ${LLAMA_RELEASE_TAG} build is published for ${platformKey}. Install llama-cli on PATH or use a cloud provider.`);
     }
 
+    refuseWhenOffline('github.com (the llama.cpp release)', 'install llama-cli on PATH, or copy ~/.rigour/bin from a connected machine');
     const installDir = managedEngineDir();
     const workDir = `${installDir}.partial`;
     const zipPath = path.join(path.dirname(installDir), asset.file);

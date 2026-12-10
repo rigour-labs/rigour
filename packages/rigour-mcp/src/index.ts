@@ -20,7 +20,7 @@ import {
     ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "crypto";
-import { GateRunner, countUsage, flushDailyUsage } from "@rigour-labs/core";
+import { GateRunner, countUsage, flushDailyUsage, useEnvProxy } from "@rigour-labs/core";
 
 // Utils
 import { loadConfig, loadMcpSettings, logStudioEvent, resolveCwd } from './utils/config.js';
@@ -55,6 +55,9 @@ import { handleIndex } from './tools/index-handlers.js';
 import { recordContextEvent, recordInteractionEvidence, syncTeamOutbox, estimateTokenCount } from '@rigour-labs/core';
 
 // ─── Server Setup ─────────────────────────────────────────────────
+
+// Rigour's own calls go through HTTPS_PROXY where Node can (core's env-proxy.ts).
+useEnvProxy();
 
 const server = new Server(
     { name: "rigour-mcp", version: getMcpVersion('5.5.0') },

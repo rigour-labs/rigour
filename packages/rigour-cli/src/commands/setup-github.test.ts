@@ -88,6 +88,22 @@ describe('rigour setup --github', () => {
         expect(git(cwd, 'worktree', 'list').split('\n')).toHaveLength(1); // the temporary worktree is gone
     });
 
+    it('--open-pr under RIGOUR_OFFLINE=1 with origin on public GitHub fetches, pushes and asks nothing, and says why', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('GH_HOST', '');
+        try {
+            git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git');
+            const calls: string[][] = [];
+            const said = vi.spyOn(console, 'error');
+            expect(await setupGithubCommand(cwd, { rigourVersion: '7.1.0', openPr: true }, runner(calls))).toBe(2);
+            expect(calls).toEqual([]);
+            expect(said.mock.calls.map(c => String(c[0])).join('\n')).toContain('Cannot open the pull request: RIGOUR_OFFLINE=1: not contacting github.com');
+            expect(git(cwd, 'worktree', 'list').split('\n')).toHaveLength(1);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('--open-pr takes the install from the default branch, not the working tree', async () => {
         fs.writeFileSync(path.join(cwd, 'tsconfig.json'), '{}\n');
         fs.writeFileSync(path.join(cwd, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");

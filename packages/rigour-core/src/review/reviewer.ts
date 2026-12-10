@@ -57,6 +57,9 @@ import { onTermination } from './reviewer/on-termination.js';
 import { emptyAnswer, insideAgentNote } from './reviewer/judge-empty.js';
 import { hintIn, judgeFailureHint, withFailureHint } from './reviewer/judge-failure.js';
 import { judgeIsolation, withJudgeHome, type JudgeHomes, type JudgeIsolation } from './reviewer/judge-isolation.js';
+import { offlineReviewerRefusal } from './reviewer/reviewer-endpoint.js';
+import { ghOfflineRefusal } from '../utils/github-offline.js';
+import { checkoutAddressRefusal } from './config-at-base.js';
 import { appliedProfile } from '../utils/profile.js';
 import { appendTaskEvent } from '../task/thread.js';
 import type { CoveredLesson } from './settled-checks.js';
@@ -292,8 +295,15 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const skipped: string[] = [];
     for (const name of candidates) {
         if (name === 'api') {
-            // The API judge is installed when the team configured it and the key it names is set.
-            if (settings.api && process.env[settings.api.key_env]) installed.set('api', { binary: 'api', version: settings.api.model });
+            // The API judge is installed when the team configured it and the key it names is set. Offline, its url and
+            // key_env must be the base's too, unless the config was already read at a trusted ref (config-at-base.ts).
+            const api = settings.api;
+            const refused = api ? checkoutAddressRefusal(repoRoot, options.trustedRef ? undefined : { ref: runCodeBase(repoRoot, head, baseSha) }, {
+                setting: 'review.reviewer.api.url and key_env', url: api.url, value: `${api.url} ${api.key_env}`,
+                pick: config => config.review?.reviewer?.api ? `${config.review.reviewer.api.url} ${config.review.reviewer.api.key_env}` : undefined,
+            }) : undefined;
+            if (refused) skipped.push(`api: ${refused}`);
+            else if (api && process.env[api.key_env]) installed.set('api', { binary: 'api', version: api.model });
             continue;
         }
         const found = await resolveAdapter(ADAPTERS[name], cwd, exec);
@@ -301,6 +311,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const isolated = withJudgeHome(judgeIsolation(name, profile), options.judgeHomes?.[name]);
         if (isolated.skip) {
             skipped.push(`${name} skipped under profile ${profile!.name}: ${isolated.skip}`);
+            continue;
+        }
+        // RIGOUR_OFFLINE=1: a CLI that would call its vendor's public API is refused, said with the fix (reviewer-endpoint.ts).
+        const offline = offlineReviewerRefusal(name, process.env, isolated.env);
+        if (offline) {
+            skipped.push(offline);
             continue;
         }
         installed.set(name, found);
@@ -332,7 +348,11 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         modeRecord = { ...modeRecord, asked: 'orchestrator', ran: 'orchestrator', source: orchestrator.source };
     }
 
-    const gh = options.blind ? undefined : ghFor(cwd, exec, await githubEnv(cwd, config.review?.github_account ?? process.env.RIGOUR_GITHUB_ACCOUNT, exec));
+    // RIGOUR_OFFLINE=1 without a GitHub Enterprise host: reviewed without pull request context, and said (utils/offline.ts).
+    // Judged as `gh api`, which the reviews are read with: offline, only GH_HOST names its host (github-offline.ts).
+    const githubRefused = options.blind ? undefined : ghOfflineRefusal(['api'], cwd);
+    if (githubRefused) progress(`Rigour reviewer: no pull request context read (${githubRefused})`);
+    const gh = options.blind || githubRefused ? undefined : ghFor(cwd, exec, await githubEnv(cwd, config.review?.github_account ?? process.env.RIGOUR_GITHUB_ACCOUNT, exec));
     const found = gh ? await findPullRequest(gh, branch, head, options.pr) : {};
     if (found.error) return none('unavailable', found.error, { reviewers });
     const pr = found.pr;
@@ -408,7 +428,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // What changes the instructions themselves; the context pack changes with every commit, so it is in the fingerprint, not here.
     const rulesHash = sha([reviewerVersions, PROMPT_VERSION, rules, body, reviews.key, ...switchKeys]);
     // What the review says about the instructions and run_code, and which judges run code (those whose sandbox was verified).
-    const caveats = [...instructionsCaveats(instructions), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
+    const caveats = [...instructionsCaveats(instructions), ...(githubRefused ? [`no pull request, description or human review was read: ${githubRefused}`] : []), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
     if (instructions) modeRecord = { ...modeRecord, instructions: { path: instructions.path, from: instructions.from, ...(instructions.hash ? { hash: instructions.hash } : {}), served: !!teamBlock } };
     if (caveats.length) modeRecord = { ...modeRecord, caveats };
     const ranCode = new Set<ReviewerName>();
@@ -570,7 +590,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
     };
     // A failed run's own output can say why (a refused API key): the reason carries it.
-    const hinted = <T extends object>(name: ReviewerName, run: { stdout: string; stderr: string }, answer: T | { error: string }) => withFailureHint(answer, name === 'api' ? undefined : judgeFailureHint(name, run, runsCode(name) ? runCodeUnset(name, judgeUnset(name, settings.judge_env)) : judgeUnset(name, settings.judge_env), process.env, runsCode(name)));
+    const hinted = <T extends object>(name: ReviewerName, run: { stdout: string; stderr: string }, answer: T | { error: string }) => withFailureHint(answer, name === 'api' ? undefined : judgeFailureHint(name, run, runsCode(name) ? runCodeUnset(name, judgeUnset(name, settings.judge_env)) : judgeUnset(name, settings.judge_env)));
     // What a killed run_code review left behind (its copies, what the CLIs kept under them) goes before this one starts.
     if (reviewers.some(runsCode)) {
         sweepStaleCopies();

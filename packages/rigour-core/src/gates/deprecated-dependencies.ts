@@ -17,6 +17,9 @@ import path from 'path';
 import { Gate, type GateContext } from './base.js';
 import type { Failure } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
+import { isOffline, offlineRefusal } from '../utils/offline.js';
+import { checkoutAddressRefusal, type ConfigBase } from '../review/config-at-base.js';
+import { withoutTrailingSlashes } from '../utils/url-display.js';
 
 export interface DeprecatedDependenciesConfig {
     enabled?: boolean;
@@ -46,7 +49,9 @@ export class DeprecatedDependenciesGate extends Gate {
         const manifest = JSON.parse(manifestText);
         const names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).slice(0, MAX_PACKAGES);
         const installed = await installedVersions(context.cwd, names);
-        const answers = await this.deprecations(context.cwd, installed);
+        // A base is compared only when the run asked for one (a review with --base or --since); a plain rigour check,
+        // in CI or not, uses the checkout's registry (config-at-base.ts).
+        const answers = await this.deprecations(context.cwd, installed, context.configBase);
         return [...answers].flatMap(([name, message]) => [this.createFailure(
             `${name}@${installed.get(name)} is deprecated on npm: ${message}`,
             ['package.json'],
@@ -59,11 +64,18 @@ export class DeprecatedDependenciesGate extends Gate {
     }
 
     /** Deprecation messages for installed versions, from the day's cache and then the registry. */
-    private async deprecations(cwd: string, installed: Map<string, string>): Promise<Map<string, string>> {
+    private async deprecations(cwd: string, installed: Map<string, string>, configBase?: ConfigBase): Promise<Map<string, string>> {
         const cachePath = path.join(cwd, CACHE_FILE);
         const cache: Record<string, CacheEntry> = await fs.readJson(cachePath).catch(() => ({}));
         const now = Date.now();
-        const stale = [...installed].filter(([name, version]) => !(cache[`${name}@${version}`]?.checkedAt > now - CACHE_TTL_MS));
+        let stale = [...installed].filter(([name, version]) => !(cache[`${name}@${version}`]?.checkedAt > now - CACHE_TTL_MS));
+        // Offline, only a registry the team named is asked, and in a review only one the base names too; otherwise the
+        // day's cache alone answers (utils/offline.ts, review/config-at-base.ts).
+        const refused = isOffline() ? this.offlineRefusal(cwd, configBase) : undefined;
+        if (stale.length && refused) {
+            Logger.info(`Deprecated dependencies: ${refused}; ${stale.length} package(s) skipped this run.`);
+            stale = [];
+        }
         let unreachable = 0;
         for (let i = 0; i < stale.length; i += CONCURRENCY) {
             await Promise.all(stale.slice(i, i + CONCURRENCY).map(async ([name, version]) => {
@@ -82,9 +94,16 @@ export class DeprecatedDependenciesGate extends Gate {
         return found;
     }
 
+    /** Why the registry is not asked under offline: none named, or one this checkout's rigour.yml names and the base does not. */
+    private offlineRefusal(cwd: string, configBase: ConfigBase | undefined): string | undefined {
+        const registry = this.config.registry;
+        if (!registry) return offlineRefusal('registry.npmjs.org', 'set gates.deprecated_dependencies.registry to an internal mirror');
+        return checkoutAddressRefusal(cwd, configBase, { setting: 'gates.deprecated_dependencies.registry', url: registry, value: registry, pick: config => config.gates?.deprecated_dependencies?.registry });
+    }
+
     /** The version's deprecation message, null when it is not deprecated, undefined when the registry did not answer. */
     private async lookup(name: string, version: string): Promise<string | null | undefined> {
-        const registry = (this.config.registry ?? 'https://registry.npmjs.org').replace(/\/+$/, '');
+        const registry = withoutTrailingSlashes(this.config.registry ?? 'https://registry.npmjs.org');
         try {
             const response = await this.fetchImpl(`${registry}/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
             if (!response.ok) return undefined;

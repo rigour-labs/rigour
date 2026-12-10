@@ -5,6 +5,8 @@
  * (semantic-runtime.ts). Without it, embeddings are empty and callers fall back to keywords.
  */
 import { loadTransformers } from './semantic-runtime.js';
+import { applyHfEndpoint, hfEndpoint, semanticDegradedNote } from '../utils/hf-endpoint.js';
+import { isOffline } from '../utils/offline.js';
 
 /**
  * Singleton for the embedding pipeline to avoid re-loading the model.
@@ -38,12 +40,16 @@ async function getPipeline() {
                 embeddingUnavailable = true;
                 return null;
             }
+            // The model comes from HF_ENDPOINT's host when one is set (a company mirror); a cached copy is used first.
+            // Offline with no mirror, only the cached copy (utils/offline.ts).
+            applyHfEndpoint(transformers.env);
+            if (isOffline() && !hfEndpoint().configured) transformers.env.allowRemoteModels = false;
             // Using a compact but high-quality model for local embeddings
             // The model's 8-bit weights, which the library loaded by default before version 3 and every index was built with.
             embeddingPipeline = await transformers.pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { dtype: 'q8' });
         } catch (error) {
             embeddingUnavailable = true;
-            console.warn('Semantic enrichment is degraded; structural and text retrieval remain available.');
+            console.warn(semanticDegradedNote());
             return null;
         }
     }
@@ -61,7 +67,7 @@ export async function generateEmbedding(text: string): Promise<number[]> {
         return Array.from(output.data);
     } catch (error) {
         embeddingUnavailable = true;
-        console.warn('Semantic enrichment is degraded; structural and text retrieval remain available.');
+        console.warn(semanticDegradedNote());
         return [];
     }
 }

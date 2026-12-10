@@ -9,6 +9,7 @@ import { blockOptIns, configMigrations, sharedBotWarnings, toolNameWarnings } fr
 import { pushGateLine, pushHookTarget, selfTestCommand, selfTestGitPushHook } from './hooks-git.js';
 import { pinnedCliCommand } from './hooks.js';
 import { semanticStatusLine } from './semantic.js';
+import { printEgress } from './doctor-egress.js';
 
 function runText(command: string, args: string[]): string {
     try {
@@ -76,6 +77,7 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     console.log(semanticStatusLine(cwd) + '\n');
     await printPushGate(cwd);
     await printProfileJudges(cwd);
+    await printEgress(cwd);
     await printDatabaseHealth();
 
     const paths = Array.from(new Set(listRigourPaths()));

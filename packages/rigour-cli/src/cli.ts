@@ -36,7 +36,7 @@ import { learnReviewsCommand } from './commands/learn-reviews.js';
 import { dismissCommand } from './commands/dismiss.js';
 import { precisionCommand } from './commands/precision.js';
 import { telemetryCommand } from './commands/telemetry.js';
-import { durationBucket, flushDailyUsage, trackUsage } from '@rigour-labs/core';
+import { durationBucket, flushDailyUsage, trackUsage, useEnvProxy } from '@rigour-labs/core';
 import { exportTrainingSitesCommand } from './commands/export-training-sites.js';
 import { scanRulesCommand } from './commands/scan-rules.js';
 import { exportReviewContextCommand } from './commands/export-review-context.js';
@@ -55,6 +55,8 @@ import chalk from 'chalk';
 
 const CLI_VERSION = getCliVersion();
 process.env.RIGOUR_CLI_VERSION ??= CLI_VERSION;
+// Rigour's own calls (update check, downloads, the API judge, telemetry) go through HTTPS_PROXY where Node can (env-proxy.ts).
+useEnvProxy();
 
 const program = new Command();
 
