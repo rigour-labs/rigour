@@ -12,6 +12,7 @@ import { GateRunner, gateOf } from '../gates/runner.js';
 import type { Config, DeepOptions, Failure, Report } from '../types/index.js';
 import { changedLinesByFile, parseDiff, removedByFile } from '../utils/diff.js';
 import { normalizeScopePatterns } from '../utils/scope.js';
+import { diffInScope } from './scoped-diff.js';
 import { deepAnalysisError } from '../utils/deep-status.js';
 import { splitByChangedLines } from './changed-lines.js';
 import { changedFunctionSpans } from './changed-function-spans.js';
@@ -28,7 +29,8 @@ import { unusedExportFailures } from './unused-exports.js';
 import { queryPatternFailures } from './query-patterns.js';
 import { optionalParamFailures } from './optional-params.js';
 import { duplicateFunctionFailures } from './duplicate-functions.js';
-import { typedChecks, TYPED_CHECKS, type Redundancy } from './typed/redundancy.js';
+import { TYPED_CHECKS, type Redundancy } from './typed/redundancy.js';
+import { boundedTypedChecks } from './typed/bounded.js';
 import { loopCopyFailures } from './loop-copies.js';
 import { partialFixFailures } from './partial-fixes.js';
 import { partialWiringFailures } from './partial-wiring.js';
@@ -42,7 +44,7 @@ import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
-import { compareTestDefinitions, testChangeTitle, type TestComparison } from './verification-integrity.js';
+import { compareTestDefinitions, testChangeSeverity, testChangeTitle, type TestComparison } from './verification-integrity.js';
 
 export interface ReviewInput {
     cwd: string;
@@ -62,6 +64,12 @@ export interface ReviewInput {
     deep?: Omit<DeepOptions, 'focusLines' | 'removedLines' | 'diff'>;
     /** Read dismissals and check outcomes at this commit (the base), not as the change left them. */
     trustedRef?: string;
+    /**
+     * false: keep nothing of this review in the person's own Rigour database (~/.rigour: scans, findings, pattern
+     * strengths and their decay), nor in the checkout's `.rigour/reported-findings.json`. An independent review of
+     * someone else's checkout is not the person's history; an untrusted one (a trustedRef, or CI) never records either.
+     */
+    record?: boolean;
     /** Run the typed checks (review/typed): the project's TypeScript program takes seconds, so at push, in `rigour review` and in a backtest, not at every stop. */
     typed?: boolean;
     /**
@@ -69,6 +77,8 @@ export interface ReviewInput {
      * never load its `typescript` nor run its `svelte-kit`. A trustedRef or CI implies false whatever is passed.
      */
     projectCode?: boolean;
+    /** The typed checks' time limit, in ms: shorter at push, where a person waits, than in a review or in CI (typed/bounded.ts). */
+    typedTimeoutMs?: number;
     /** The pull request's description, when the goal check is on (switches.ts): the change is checked against the goal it declares. */
     goalDescription?: string;
 }
@@ -140,14 +150,17 @@ export interface ReviewFinding {
 }
 
 export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
-    const diff = input.diff ?? diffFromGit(input.cwd, input.source);
+    const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
+    // --files narrows the change itself: another file's lines are not reviewed, counted or reported.
+    const whole = input.diff ?? diffFromGit(input.cwd, input.source);
+    const diff = scopes ? diffInScope(whole, scopes) : whole;
+    // What steers Rigour (its config, hooks) and which file names exist are about the whole change, whatever --files reviews.
     const changedLines = withoutGenerated(input.cwd, parseDiff(diff));
     const targets = input.files?.length ? input.files : Object.keys(changedLines);
-    const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
     const renameBase = input.diff === undefined || input.diffIsFromGit ? () => baseCommit(input.cwd, input.source ?? { mode: 'working' }) : undefined;
     const testChanges = input.compareTests !== false && input.config.gates.verification_integrity.enabled ? compareTestDefinitions(input.cwd, diff, scopes, input.config.ignore, renameBase) : undefined;
     if (targets.length === 0 && !testChanges) {
-        return { status: 'PASS', findings: [], fileFindings: [], contextFindings: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {}, unlocated: 0, excludedOutsideChangedLines: 0, preexisting: 0, preexistingByCheck: {}, outsideChangeByCheck: {}, changedLines, report: null, gateErrors: [], controlFilesChanged: controlFiles(diff), hints: [], covered: [], blockingByCheck: {} };
+        return { status: 'PASS', findings: [], fileFindings: [], contextFindings: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {}, unlocated: 0, excludedOutsideChangedLines: 0, preexisting: 0, preexistingByCheck: {}, outsideChangeByCheck: {}, changedLines, report: null, gateErrors: [], controlFilesChanged: controlFiles(whole), hints: [], covered: [], blockingByCheck: {} };
     }
     // The team's compiled checks run before the deep review, so it is told what they found and which lessons they covered.
     const compiled = compiledChecksOn(input.cwd, changedLines, input.config);
@@ -159,13 +172,13 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // when the config itself was read at a trusted ref. A base was asked for with --base or --since, and always in CI:
     // there one that cannot be found refuses the address. A local review of uncommitted changes compares with HEAD.
     const configBase = isOffline() && !input.trustedRef ? offlineConfigBase(input) : undefined;
-    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}) });
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}), record: input.record !== false && !untrusted });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
     const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
     report.unjudged = inChange.unjudged;
     report.inapplicable = inChange.inapplicable;
-    const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, diff)) : undefined;
+    const goal = input.goalDescription !== undefined ? parseGoal(input.goalDescription, fileNames(input.cwd, whole)) : undefined;
     // The change's own test runner never runs in CI or an independent review, as run_code does not (reviewer/run-code.ts).
     const diffTestsRefused = input.diffTests && deep ? diffTestsRefusal({ ci: isCi(undefined), independent: !!input.trustedRef }) : undefined;
     if (diffTestsRefused) report.summary['diff-tests'] = 'SKIP';
@@ -197,7 +210,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     report.failures.push(...fileSizeFailures(input.cwd, changedLines, baseCommit(input.cwd, input.source ?? (input.diff ? undefined : { mode: 'working' })), input.config));
     // An independent review or one in CI never runs the checkout's own typescript or svelte-kit (typed/program.ts).
     const projectCode = input.projectCode !== false && !input.trustedRef && !isCi(undefined);
-    const typed: Redundancy = input.typed ? typedChecks(input.cwd, changedLines, input.config, { projectCode }) : { failures: [], hints: [] };
+    // In a process of their own, within a memory and a time limit: past either, never a crashed review. Locally the typed
+    // checks are then not judged; in an independent or CI review, which enforces, they could not run (a gate error).
+    const typedRun = { untrusted, ...(input.typedTimeoutMs ? { limits: { timeoutMs: input.typedTimeoutMs } } : {}) };
+    const typed: Redundancy = input.typed ? boundedTypedChecks(input.cwd, changedLines, input.config, { projectCode }, typedRun) : { failures: [], hints: [] };
     // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
     // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
     if (typed.error || typed.notRun) report.summary[TYPED_CHECKS] = 'ERROR';
@@ -210,7 +226,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const deepError = deepAnalysisError(report);
     // The goal's findings are about the change as a whole (a file it should not touch, an item it never did), not a line, so they skip the changed-line split.
     const checkedGoal = goal && hasCheckableGoal(goal) ? goal : undefined;
-    const goalFindings = checkedGoal ? goalFailures(checkedGoal, changedLines, diff, file => isGeneratedFile(input.cwd, file)) : [];
+    const goalFindings = checkedGoal ? goalFailures(checkedGoal, changedLines, diff, file => isGeneratedFile(input.cwd, file), whole) : [];
     for (const f of goalFindings) owner.set(f, 'goal');
     if (checkedGoal) report.summary.goal = goalFindings.length ? 'FAIL' : 'PASS';
     const quiet = quietSplit(input.cwd, [...split.findings, ...goalFindings], input.config.review?.include_heuristics, input.trustedRef);
@@ -222,7 +238,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
             const declaration = suite ? suite + ' > ' + at.declaration : at.declaration;
             return { id: 'verification-integrity', title: testChangeTitle(change),
                 details: change.kind + ' ' + change.change + ': ' + declaration, files: [at.file], line: at.line,
-                provenance: 'traditional', severity: 'low' };
+                provenance: 'traditional', severity: testChangeSeverity(change) };
         });
         if (notes.length) {
             const visible = quietSplit(input.cwd, notes, false, input.trustedRef);
@@ -237,7 +253,8 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         for (const file of testChanges.files) changedLines[file] ??= new Set();
         report.summary['verification-integrity'] = testChanges.changes.length || mutedTestChanges ? 'NOTE' : testChanges.incomplete.length ? 'SKIP' : 'PASS';
     }
-    rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
+    // What this checkout's reviews reported, for its own dismissals: never written into a checkout a review keeps nothing of.
+    if (input.record !== false && !untrusted) rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
     const gateErrors = crashedGates(report);
     // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
     const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));
@@ -260,7 +277,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         changedLines,
         report,
         gateErrors,
-        controlFilesChanged: controlFiles(diff),
+        controlFilesChanged: controlFiles(whole),
         hints: typed.hints,
         covered: compiled.covered,
         blockingByCheck: blockingByCheck(quiet.speaking, [...report.failures, ...goalFindings], owner),

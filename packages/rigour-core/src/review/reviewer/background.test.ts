@@ -33,7 +33,7 @@ const exec: Exec = async (command, args, options) => {
         if (args[0] === 'pr') return { exitCode: 0, stdout: JSON.stringify(PR), stderr: '' };
         return { exitCode: 0, stdout: '[]', stderr: '' };
     }
-    if (args[0] === '--version') return { exitCode: 0, stdout: '1.0.0\n', stderr: '' };
+    if (args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
     return { exitCode: 0, stdout: JSON.stringify({ result: VERDICT }), stderr: '' };
 };
 

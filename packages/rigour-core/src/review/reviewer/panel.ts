@@ -39,8 +39,11 @@ export interface PanelInput {
     previousDisputed: OpenItem[];
     touched: Set<string>;
     maxItems: number;
-    /** Asks `judge` about items other judges raised; resolves to its answers (a missing one counts as unsure). */
-    ask: (judge: string, items: OpenItem[]) => Promise<Answer[]>;
+    /**
+     * Asks `judge` about items other judges raised; resolves to its answers (a missing one counts as unsure), or to why it
+     * made no call at all (it stopped at its share of the cost cap): then it was not asked, and the reason is kept.
+     */
+    ask: (judge: string, items: OpenItem[]) => Promise<Answer[] | { noCall: string }>;
     /** Why no more agent runs may start today (a daily cap), checked before each judge's cross-examination. */
     capped?: () => string | undefined;
     /** Whether an answer's evidence quotes real code: a `file:line` the checkout has. */
@@ -85,7 +88,15 @@ export async function runPanel(input: PanelInput): Promise<PanelItem[]> {
         }
         let answers: Answer[] = [];
         try {
-            answers = await input.ask(judge, mine.map(d => d.item));
+            const got = await input.ask(judge, mine.map(d => d.item));
+            if (!Array.isArray(got)) {
+                for (const d of mine) {
+                    d.calls[judge] = 'not asked';
+                    d.note = got.noCall;
+                }
+                return;
+            }
+            answers = got;
         } catch {
             answers = [];
         }

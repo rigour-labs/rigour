@@ -156,24 +156,24 @@ describe.runIf(ON_MACOS)(`run_code: codex keeps the person's model ${MACOS_ONLY}
             'model = "acme-large"', 'model_provider = "acme"', '', '[model_providers.acme]', 'base_url = "https://llm.example.com/v1"', 'request_max_retries = 4', 'wire_api = "responses"',
             `http_headers = { "${secretHeader}" = "1" }`, '',
         ].join('\n'));
+        // Read-only too, codex runs without its config.toml (a trusted repository's own .codex config would load with it),
+        // and those credentials are not put on a command line: the codex judge does not run at all.
         const result = await review();
-        const [run] = h.judges.runs();
-        expect(run.argv).toEqual(expect.arrayContaining(['--sandbox', 'read-only']));
-        expect(run.argv.join(' ')).not.toContain('s3cr3t');
-        expect(result.mode?.caveats).toContain("run_code: codex's provider config carries credentials Rigour won't put on a command line; codex stays read-only");
+        expect(h.judges.runs()).toEqual([]);
+        expect(result.mode?.skipped?.join('\n')).toContain("codex judge refused: codex's provider config carries credentials Rigour won't put on a command line");
         fs.writeFileSync(path.join(h.homes, 'codex', 'config.toml'), ['model = "acme-large"', 'model_provider = "acme"', '', '[model_providers.acme]', 'base_url = "https://llm.example.com/v1"', 'request_max_retries = 4', 'wire_api = "responses"', ''].join('\n'));
         await review();
-        const overrides = h.judges.runs()[1].argv.flatMap((arg, i, all) => (arg === '-c' ? [all[i + 1]] : [])).filter(value => /^model_provider/.test(value));
+        const overrides = h.judges.runs()[0].argv.flatMap((arg, i, all) => (arg === '-c' ? [all[i + 1]] : [])).filter(value => /^model_provider/.test(value));
         expect(overrides).toEqual(['model_provider="acme"', 'model_providers.acme.base_url="https://llm.example.com/v1"', 'model_providers.acme.wire_api="responses"']);
     });
 
     for (const url of ['https://dev-a:pw@llm.example.com/v1', 'https://llm.example.com/v1?api-key=k', 'https://llm.example.com/v1?sig=abc&x=1']) {
-        it(`keeps codex read-only when its provider's base_url carries a credential: ${url.replace(/\/\/.*@/, '//…@')}`, async () => {
+        it(`does not run codex when its provider's base_url carries a credential: ${url.replace(/\/\/.*@/, '//…@')}`, async () => {
             fs.writeFileSync(path.join(h.homes, 'codex', 'config.toml'), ['model_provider = "acme"', '[model_providers.acme]', `base_url = "${url}"`, ''].join('\n'));
             const result = await review();
-            expect(h.judges.runs()[0].argv).toEqual(expect.arrayContaining(['--sandbox', 'read-only']));
-            expect(h.judges.runs()[0].argv.join(' ')).not.toContain(url);
-            expect(result.mode?.caveats).toContain("run_code: codex's provider config carries credentials Rigour won't put on a command line; codex stays read-only");
+            expect(h.judges.runs()).toEqual([]);
+            expect(JSON.stringify(result)).not.toContain(url);
+            expect(result.mode?.skipped?.join('\n')).toContain("codex judge refused: codex's provider config carries credentials");
         });
     }
 
@@ -256,7 +256,8 @@ describe('run_code read from the base', () => {
     it('a branch that turns it off is reviewed read-only, without a word: off is the default', async () => {
         const result = await reviewIn(h.repo, { run_code: 'off' });
         expect(h.judges.runs().at(-1)!.argv).toEqual(expect.arrayContaining(['--sandbox', 'read-only']));
-        expect(result.mode?.caveats ?? []).toEqual([]);
+        // The fake judge reports no usage: only its cost caveat (judge-cost.ts) may be there.
+        expect((result.mode?.caveats ?? []).filter(c => !c.startsWith('cost not counted'))).toEqual([]);
     });
 });
 
@@ -275,7 +276,7 @@ describe('run_code refused', () => {
                 const result = await reviewIn(h.repo, { reviewers: [judge] });
                 const run = h.judges.runs().at(-1)!;
                 expect(fs.realpathSync(run.cwd)).toBe(fs.realpathSync(h.repo)); // in the checkout: no copy is made
-                expect(run.argv).toEqual(expect.arrayContaining(judge === 'codex' ? ['--sandbox', 'read-only'] : ['--setting-sources', 'project']));
+                expect(run.argv).toEqual(expect.arrayContaining(judge === 'codex' ? ['--sandbox', 'read-only'] : ['--setting-sources', '']));
                 expect(result.mode?.ranCode).toBeUndefined();
                 expect(result.mode?.caveats).toContain(`run_code: its sandbox is verified on macOS only, and this is ${offMacos}; ${judge} stays read-only`);
             }

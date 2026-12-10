@@ -226,6 +226,17 @@ from typing import Dict, List, Optional
         expect(failures.length).toBeGreaterThanOrEqual(1);
     });
 
+    it('names the typing generics the line imports, never a list it does not', async () => {
+        // A line importing only Sequence was reported as "typing generics (Dict, List, etc.)".
+        mockFindFiles.mockResolvedValue(['flows/api.py']);
+        mockReadFile.mockResolvedValue('from typing import Sequence\nfrom typing import Dict, Optional, Callable as Fn\n');
+        const details = (await gate.run({ cwd: '/project' })).map(f => f.details).join('\n');
+        expect(details).toContain('L1: typing.Sequence —');
+        expect(details).toContain('L2: typing.Dict, typing.Callable —');
+        expect(details).not.toContain('Dict, List, etc.');
+        expect(details).toContain('collections.abc');
+    });
+
     it('should not flag when disabled', async () => {
         const disabled = new DeprecatedApisGate({ enabled: false });
         const failures = await disabled.run({ cwd: '/project' });

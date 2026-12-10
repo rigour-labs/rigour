@@ -1,3 +1,4 @@
+import path from 'path';
 import { describe, it, expect, vi } from 'vitest';
 import { FileScanner } from './scanner.js';
 import { globby } from 'globby';
@@ -9,7 +10,9 @@ vi.mock('globby', async (importOriginal) => ({
 
 describe('FileScanner', () => {
     it('returns files in a fixed order, whatever order the walk found them in', async () => {
-        vi.mocked(globby).mockResolvedValueOnce(['src/z.ts', 'scripts/a.ts', 'src/a.ts']);
+        // The walk lists entries with their kind (walkFiles): files here.
+        const file = (p: string) => ({ path: p, name: path.basename(p), dirent: { isFile: () => true, isSymbolicLink: () => false } });
+        vi.mocked(globby).mockResolvedValueOnce(['src/z.ts', 'scripts/a.ts', 'src/a.ts'].map(file) as never);
         expect(await FileScanner.findFiles({ cwd: '/test' })).toEqual(['scripts/a.ts', 'src/a.ts', 'src/z.ts']);
     });
 

@@ -18,6 +18,8 @@ let repo: string;
 // Coverage (reviewer/coverage.ts) is tested on its own below: these judges answer a fixed verdict with no functions list.
 const config = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'] } } });
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+/** The Claude Code the fakes report: one whose isolation is verified (an older one is never run). */
+const CURRENT_CLAUDE = '2.1.332 (Claude Code)';
 
 const PR = { number: 42, state: 'OPEN', isDraft: false, author: { login: 'author' }, body: 'Every read is bounded at both ends.' };
 const REVIEWS = [
@@ -51,7 +53,7 @@ function fakes(answer: (reviewer: string) => string | { exitCode: number; stdout
             return { exitCode: 1, stdout: '', stderr: 'unexpected gh call' };
         }
         const binary = path.basename(command).replace(/\.(cmd|exe)$/, '');
-        if (args[0] === '--version') return (seen.installed ?? ['claude', 'cursor-agent']).includes(binary) ? { exitCode: 0, stdout: `${seen.versions?.[command] ?? '1.0.0'}\n`, stderr: '' } : { exitCode: 127, stdout: '', stderr: 'not found' };
+        if (args[0] === '--version') return (seen.installed ?? ['claude', 'cursor-agent']).includes(binary) ? { exitCode: 0, stdout: `${seen.versions ? seen.versions[command] ?? '1.0.0' : binary === 'claude' ? CURRENT_CLAUDE : '1.0.0'}\n`, stderr: '' } : { exitCode: 127, stdout: '', stderr: 'not found' };
         seen.ran.push(command);
         (seen.args ??= []).push(args);
         (seen.unset ??= []).push(options.unset);
@@ -403,6 +405,197 @@ describe('the reviewer', () => {
         expect(result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining("no other judge asked: this review's cost cap is reached: $3.00 of $2.00 spent by this review (review.reviewer.max_usd_per_review)") });
     });
 
+    it("gives each claude run what is left of the review's cost cap, so it stops itself there instead of overspending", async () => {
+        const seen = seenNow();
+        const capped = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 2 } } });
+        const current: Exec = async (command, args, options) => path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude' && args[0] === '--version'
+            ? { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' }
+            : fakes(() => 'not json', seen)(command, args, options);
+        await runReviewer(repo, 'main', capped, current, () => undefined, { force: true });
+        const budgets = (seen.args ?? []).filter(a => a.includes('-p')).map(a => a[a.indexOf('--max-budget-usd') + 1]);
+        expect(budgets).toEqual(['2', '0.5']); // $1.50 spent by the first run: the retry may spend the rest, and no more
+    });
+
+    it("counts a codex run's tokens at its model's list price against the caps, and says when a judge's cost cannot be counted", async () => {
+        installFake(bins[0], 'codex');
+        const codexOnly = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, reviewers: ['codex'], ...reviewer } } });
+        // A million fresh input tokens and 100k output on gpt-5.4: $2.50 + $1.50. Codex reports tokens, never dollars.
+        const withTokens = (seen: Seen): Exec => async (command, args, options) => {
+            const out = await fakes(() => 'not json', seen)(command, args, options);
+            if (path.basename(command).replace(/\.(cmd|exe)$/, '') !== 'codex' || args[0] === '--version') return out;
+            return { ...out, stdout: `${out.stdout}\n${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0 } })}` };
+        };
+        const seen = { ...seenNow(), installed: ['codex'] };
+        const priced = await runReviewer(repo, 'main', codexOnly({ models: { codex: 'gpt-5.4' }, max_usd_per_review: 3 }), withTokens(seen), () => undefined, { force: true });
+        expect(seen.prompts).toHaveLength(1); // $4.00 spent: no retry inside a $3 cap
+        expect(priced.reason).toContain("this review's cost cap is reached: $4.00 of $3.00");
+        const cursorSeen = { ...seenNow(), installed: ['cursor-agent'] };
+        const cursorOnly = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, reviewers: ['cursor'] } } });
+        const cursor = await runReviewer(repo, 'main', cursorOnly, fakes(() => JSON.stringify(EMPTY), cursorSeen), () => undefined, { force: true });
+        expect(cursor.mode?.caveats).toContain('cost not counted toward max_usd_per_review or max_usd_per_day: cursor reports no usage');
+        // A review that gives no verdict says it too: its runs were not counted either.
+        const failed = await runReviewer(repo, 'main', cursorOnly, fakes(() => 'not json', { ...seenNow(), installed: ['cursor-agent'] }), () => undefined, { force: true });
+        expect(failed.outcome).toBe('unavailable');
+        expect(failed.mode?.caveats).toContain('cost not counted toward max_usd_per_review or max_usd_per_day: cursor reports no usage');
+    });
+
+    /** A fake Claude Code that holds --max-budget-usd as the real one does: at its own price ($1.50 a run here), never Rigour's. */
+    const enforcing = (seen: Seen, reply: string): Exec => async (command, args, options) => {
+        const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+        if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+        const out = await fakes(() => reply, seen)(command, args, options);
+        if (!claude || args[0] === '--version') return out;
+        const budget = args.includes('--max-budget-usd') ? Number(args[args.indexOf('--max-budget-usd') + 1]) : Infinity;
+        return budget < 1.5 ? { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.5 }), stderr: '' } : out;
+    };
+
+    it('stops at the cap once, says the cap is why, and asks no retry and no other judge', async () => {
+        // $1.50 a run against a $1 cap: the run is stopped by its budget. It is not a slip to retry, nor a reason to ask cursor.
+        const seen = seenNow();
+        const capped = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 1 } } });
+        const result = await runReviewer(repo, 'main', capped, enforcing(seen, JSON.stringify(EMPTY)), () => undefined, { force: true });
+        expect(seen.prompts).toHaveLength(1);
+        expect(result.outcome).toBe('unavailable');
+        expect(result.reason).toContain("claude stopped at this review's cost cap: $1.50 spent of $1.00 (review.reviewer.max_usd_per_review)");
+        // The cap's words once: the spare judge's refusal does not repeat them.
+        expect(result.reason!.split("stopped at this review's cost cap").length - 1).toBe(1);
+    });
+
+    for (const cursorMs of [0, 300]) {
+        it(`never asks a judge again that stopped at its share of the cap, and says its share was the reason, not the review's cap (other judge done after ${cursorMs} ms)`, async () => {
+            // Two judges share a $2 cap ($1 each). Claude's run costs $1.50, over its share but not the cap: it gives no
+            // verdict and is not asked again (a retry from what is left was given out twice beside another judge's retry).
+            const seen = seenNow();
+            const budgets: number[] = [];
+            const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2 } } });
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const cursor = /^cursor/.test(path.basename(command));
+                if (cursor && args[0] !== '--version') await new Promise(resolve => setTimeout(resolve, cursorMs));
+                const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+                if (!claude || args[0] === '--version') return out;
+                budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+                if (budgets.length === 1) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.5 }), stderr: '' };
+                return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.3 }) };
+            };
+            const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
+            expect(budgets).toEqual([1]); // its share, once
+            expect(JSON.stringify(result)).toContain('claude: no verdict: stopped at its share of the cost cap ($1.50 spent of its $1.00 share)');
+            expect(JSON.stringify(result)).not.toContain("stopped at this review's cost cap");
+            // The panel asks for two judges and one answered, with no other judge installed: unavailable, as for any judge that gives none.
+            expect(result.outcome).toBe('unavailable');
+            expect([...result.reviewers].sort()).toEqual(['claude', 'cursor']);
+        });
+    }
+
+    it('names the share as the reason when one of three judges stops at it, and keeps the panel unavailable rather than a quieter one', async () => {
+        const seen = seenNow();
+        const budgets: number[] = [];
+        const panel = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'api'], mode: 'full', judges: 3, max_usd_per_review: 3, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
+        const fetchImpl = (async () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(EMPTY) } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.1 } }), { status: 200 })) as unknown as typeof fetch;
+        const exec: Exec = async (command, args, options) => {
+            const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+            if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+            const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+            if (!claude || args[0] === '--version') return out;
+            budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+            return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.2 }), stderr: '' };
+        };
+        process.env.TEST_JUDGE_KEY = 'secret';
+        try {
+            const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { fetch: fetchImpl, force: true });
+            expect([...result.reviewers].sort()).toEqual(['api', 'claude', 'cursor']);
+            expect(budgets).toEqual([1]);
+            expect(result.outcome).toBe('unavailable');
+            expect(result.reason).toContain('claude: no verdict: stopped at its share of the cost cap ($1.20 spent of its $1.00 share)');
+            expect(result.reason).not.toContain("this review's cost cap");
+        } finally {
+            delete process.env.TEST_JUDGE_KEY;
+        }
+    });
+
+    it('keeps a review that a judge, a retry and a share stop run under two judges within the cap plus one turn', async () => {
+        // Round 4: with claude and the API judge under $2, claude stopped at its share and the API judge's malformed answer
+        // was retried, both from the same leftover: $2.80 was spent, every run inside the budget it was given.
+        const seen = seenNow();
+        let apiCalls = 0;
+        const fetchImpl = (async () => {
+            apiCalls++;
+            const content = apiCalls === 1 ? 'not a verdict' : JSON.stringify(EMPTY);
+            return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.4 } }), { status: 200 });
+        }) as unknown as typeof fetch;
+        const pair = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'api'], mode: 'full', judges: 2, max_usd_per_review: 2, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
+        const exec: Exec = async (command, args, options) => {
+            const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+            if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+            const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+            if (!claude || args[0] === '--version') return out;
+            return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.4 }), stderr: '' };
+        };
+        process.env.TEST_JUDGE_KEY = 'secret';
+        try {
+            const result = await runReviewer(repo, 'main', pair, exec, () => undefined, { fetch: fetchImpl, force: true });
+            expect(apiCalls).toBe(2); // the malformed answer, asked once more
+            expect(result.spentUsd ?? result.costUsd).toBeLessThanOrEqual(2 + 0.4); // the cap, plus at most one turn
+            expect(JSON.stringify(result)).toContain('claude: no verdict: stopped at its share of the cost cap');
+        } finally {
+            delete process.env.TEST_JUDGE_KEY;
+        }
+    });
+
+    for (const daily of [{ max_runs_per_day: 2 }, { max_usd_per_day: 1 }]) {
+        it(`starts no run past the daily cap (${Object.keys(daily)[0]}): a judge stopped at its share is not asked again, and a malformed answer only inside the cap`, async () => {
+            // Round 4: share retries skipped the daily caps; three runs under max_runs_per_day: 2, $2 under max_usd_per_day: 1.
+            const seen = seenNow();
+            let runs = 0;
+            let spentToday = 0;
+            const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2, ...daily } } });
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const judge = /^(claude|cursor)/.test(path.basename(command)) && args[0] !== '--version';
+                if (judge) runs++;
+                const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+                if (!claude || args[0] === '--version') return out;
+                spentToday += 1;
+                return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1 }), stderr: '' };
+            };
+            const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
+            expect(runs).toBe(2); // one run each: claude, stopped at its share, is not asked again
+            expect(spentToday).toBe(1);
+            expect(result.outcome).toBe('unavailable');
+            expect(result.reason).toMatch(daily.max_usd_per_day ? /claude stopped at today's cost cap: \$1\.00 spent today of \$1\.00/ : /claude: no verdict: stopped at its share of the cost cap \(\$1\.00 spent of its \$1\.00 share\)/);
+        });
+    }
+
+    it("ends at the review's cap, saying what was spent, when a judge stopped at its share leaves less than a cent", async () => {
+        const seen = seenNow();
+        const budgets: number[] = [];
+        const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2 } } });
+        const exec: Exec = async (command, args, options) => {
+            const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+            if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+            const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+            if (!claude || args[0] === '--version') return out;
+            budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+            return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.995 }), stderr: '' };
+        };
+        const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
+        expect(result.outcome).toBe('unavailable');
+        expect(budgets).toEqual([1]); // never started again on less than a cent
+        expect(result.reason).toContain("claude stopped at this review's cost cap: $2.00 spent of $2.00");
+    });
+
+    it("never gives a gateway model's run a budget Claude Code would hold at another model's price", async () => {
+        // Claude Code prices `anthropic/claude-haiku-5.5` at its default model's rates: with the flag, the run would stop after cents.
+        const seen = seenNow();
+        const gateway = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 1, models: { claude: 'anthropic/claude-haiku-5.5' } } } });
+        const result = await runReviewer(repo, 'main', gateway, enforcing(seen, JSON.stringify(EMPTY)), () => undefined, { force: true });
+        expect(seen.args?.find(a => a.includes('-p'))).not.toContain('--max-budget-usd');
+        expect(result.outcome).toBe('passed');
+    });
+
     it("counts a gateway model's runs at Rigour's price for their tokens, not the figure Claude Code guessed for an id it did not know", async () => {
         const seen = seenNow();
         const capped = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 2 } } });
@@ -534,6 +727,36 @@ describe('the orchestrator', () => {
         const needs = Number(/^over the judge's limit; needs (\d+) parts > 3: one pass$/.exec(result.mode?.specialists?.plan ?? '')?.[1]);
         expect(needs).toBeGreaterThan(3);
     });
+
+    for (const othersMs of [0, 300]) {
+        it(`never asks a pass again that stopped at its share: it is a part not reviewed, and the others' verdicts stand (others done after ${othersMs} ms)`, async () => {
+            bigChange();
+            await credit(10_000_000);
+            const seen = seenNow();
+            const budgets: Record<string, number[]> = {};
+            const base = fakes(judge(seen, {}), seen);
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const out = await base(command, args, options);
+                if (!claude) return out;
+                const pass = passOf(args.find(a => a.includes('Your part of the diff is in')) ?? '');
+                const budget = Number(args[args.indexOf('--max-budget-usd') + 1]);
+                (budgets[pass] ??= []).push(budget);
+                if (pass === 'part-1.diff' && budgets[pass].length === 1) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: budget + 0.2 }), stderr: '' };
+                if (pass !== 'part-1.diff') await new Promise(resolve => setTimeout(resolve, othersMs));
+                return { exitCode: 0, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.1 }), stderr: '' };
+            };
+            const result = await runReviewer(repo, 'main', orch({ max_usd_per_review: 3 }), exec, () => undefined, { orchestrator: true, force: true });
+            const passes = Object.keys(budgets).length;
+            expect(passes).toBeGreaterThan(1);
+            expect(budgets['part-1.diff']).toHaveLength(1); // its share, once
+            // More than half of the parts came back: the review stands on them, and says which part was not reviewed.
+            expect(result.outcome).toBe('passed');
+            expect(result.mode?.specialists?.missing).toHaveLength(1);
+            expect(result.mode?.degraded).toContain('not reviewed');
+        }, 60_000);
+    }
 
     it('records whether each pass read beyond its slice: true outside it, false inside it, null without a trace', async () => {
         fs.writeFileSync(path.join(repo, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n'); // changed, and in no slice: no model reviews a lockfile
@@ -1081,6 +1304,59 @@ describe('a panel of judges', () => {
         expect(runs.filter(r => r.unset.includes('OPENAI_API_KEY')).map(r => r.judge)).toEqual(['codex']);
     });
 
+    for (const order of [['claude', 'cursor', 'codex'], ['cursor', 'claude', 'codex']]) {
+        it(`gives each cross-examination its equal share, fixed before any starts, and records one stopped there as no call (${order.join(', ')})`, async () => {
+            // Round 5: the first cross-examination to start took all that was left; the next got $0.01, stopped, and its
+            // missing answer read as unsure, which turned a blocking finding into a disputed one by start order alone.
+            installFake(bins[0], 'codex');
+            const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
+            const budgets: number[] = [];
+            const reply = (name: string) => {
+                const prompt = seen.prompts.at(-1) ?? '';
+                if (prompt.includes('The other\nreviewer raised')) {
+                    const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
+                    return JSON.stringify({ answers: ids.map(id => ({ id, call: 'confirm', evidence: `src/job.ts:1 ${name}: job is exported and never called` })) });
+                }
+                return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
+            };
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const out = await fakes(reply, seen)(command, args, options);
+                if (!claude || args[0] === '--version') return out;
+                const cross = args.some(a => a.includes('The other\nreviewer raised'));
+                if (cross) budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+                if (cross) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.1 }), stderr: '' };
+                return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.parse(out.stdout).result ?? out.stdout, total_cost_usd: 0 }) };
+            };
+            const result = await runReviewer(repo, 'main', panelConfig({ judges: 3, reviewers: order, max_usd_per_review: 3 }), exec, () => undefined);
+            expect(budgets).toEqual([1]); // $3 left among three judges, whichever starts first
+            const said = JSON.stringify(result);
+            expect(said).toContain('no call: claude stopped at its share of the cost cap ($1.10 spent of its $1.00 share)');
+        });
+    }
+
+    it("prices a cross-examination at the model it ran (review.reviewer.cross_models), not the judge's own", async () => {
+        installFake(bins[0], 'codex');
+        const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
+        const reply = (name: string) => {
+            const prompt = seen.prompts.at(-1) ?? '';
+            if (prompt.includes('The other\nreviewer raised')) {
+                const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
+                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner` })) });
+            }
+            return JSON.stringify({ ...EMPTY, findings: name === 'claude' ? [LONE] : [] });
+        };
+        // Codex reports tokens only: a million fresh input and 100k output, $4.00 at gpt-5.4, its cross-examination model.
+        const withTokens: Exec = async (command, args, options) => {
+            const out = await fakes(reply, seen)(command, args, options);
+            if (path.basename(command).replace(/\.(cmd|exe)$/, '') !== 'codex' || args[0] === '--version') return out;
+            return { ...out, stdout: `${out.stdout}\n${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0 } })}` };
+        };
+        const result = await runReviewer(repo, 'main', panelConfig({ judges: 3, cross_models: { codex: 'gpt-5.4' }, max_usd_per_review: 100 }), withTokens, () => undefined);
+        expect(result.record?.judges.find(j => j.reviewer === 'codex cross-exam')?.cost_usd).toBeCloseTo(4);
+    });
+
     it('confirms what a majority raised, drops what the others refute with evidence, and never blocks on an opinion', async () => {
         installFake(bins[0], 'codex');
         const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
@@ -1354,23 +1630,31 @@ describe("the reviewer's own severity label", () => {
 });
 
 describe('the judge Rigour launches', () => {
-    it('runs claude with every memory file switched off, and records the isolation as unverified below the version it was verified in', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { trigger: 'review' });
-        expect(result.outcome).toBe('passed');
-        const claude = seen.ran.findIndex(command => path.basename(command).startsWith('claude'));
-        expect(seen.env?.[claude]).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
-        // The fake reports version 1.0.0, older than the one the switches were verified in: the record says so.
-        expect(result.record?.judges.map(j => j.outside_repo)).toEqual(['claude 1.0.0: memory isolation unverified and every built-in tool loaded (needs 2.1.285 or later)']);
-        expect(recordLines(result.record!).join('\n')).toContain('[claude 1.0.0: memory isolation unverified and every built-in tool loaded (needs 2.1.285 or later)]');
-        expect(seen.args?.[claude]).not.toContain('--tools'); // an older CLI keeps the arguments it accepts
-        const current = seenNow();
+    it('runs claude with every memory file switched off and no shell, and never a claude older than its isolation was verified in', async () => {
+        const reviewer = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } });
+        const old = seenNow();
         // The installed fake is claude on Unix and claude.cmd on Windows: name both.
-        current.versions = { [path.join(bins[0], 'claude')]: '2.1.285 (Claude Code)', [path.join(bins[0], 'claude.cmd')]: '2.1.285 (Claude Code)' };
-        const verified = await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), current, null), () => undefined, { trigger: 'review', force: true });
+        old.versions = { [path.join(bins[0], 'claude')]: '2.1.284 (Claude Code)', [path.join(bins[0], 'claude.cmd')]: '2.1.284 (Claude Code)' };
+        const refused = await runReviewer(repo, 'main', reviewer, fakes(() => JSON.stringify(EMPTY), old, null), () => undefined, { trigger: 'review' });
+        expect(old.ran.filter(command => path.basename(command).startsWith('claude'))).toEqual([]); // below it, the repository's settings might load
+        expect(refused.mode?.skipped).toContain("claude 2.1.284 (Claude Code) skipped: its isolation from the reviewed repository's own settings is verified on Claude Code 2.1.285 or later; update Claude Code");
+        const current = seenNow();
+        const verified = await runReviewer(repo, 'main', reviewer, fakes(() => JSON.stringify(EMPTY), current, null), () => undefined, { trigger: 'review', force: true });
+        expect(verified.outcome).toBe('passed');
+        const claude = current.ran.findIndex(command => path.basename(command).startsWith('claude'));
+        expect(current.env?.[claude]).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
         expect(verified.record?.judges.map(j => j.outside_repo)).toEqual([undefined]);
-        const args = current.args?.[current.ran.findIndex(command => path.basename(command).startsWith('claude'))] ?? [];
-        expect(args.slice(args.indexOf('--tools') + 1, args.indexOf('--allowedTools'))).toEqual(['Read', 'Grep', 'Glob', 'Bash']);
+        const args = current.args?.[claude] ?? [];
+        expect(args.slice(args.indexOf('--tools') + 1, args.indexOf('--allowedTools'))).toEqual(['Read', 'Grep', 'Glob']);
+        expect(args.slice(args.indexOf('--disallowedTools') + 1)).toContain('Bash');
+    });
+
+    it('never runs cursor on an independent or CI review, where it would trust a workspace someone else wrote', async () => {
+        const seen = { ...seenNow(), installed: ['cursor-agent'] };
+        const cursorOnly = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['cursor'] } } });
+        const result = await runReviewer(repo, 'main', cursorOnly, fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { trigger: 'review', independent: true });
+        expect(seen.ran).toEqual([]);
+        expect(result.mode?.skipped?.join('\n')).toContain("cursor skipped: it trusts the workspace it reviews (--trust)");
     });
 });
 
@@ -1484,7 +1768,27 @@ describe('judges under a profile', () => {
         expect(single.mode?.skipped).toEqual([expect.stringMatching(/^cursor skipped under profile synthetic-co: .*--cursor-shared/), expect.stringMatching(/^codex skipped under profile synthetic-co: /)]);
         const required = await runReviewer(repo, 'main', configWith({ reviewers: ['claude', 'codex'], mode: 'full', panel: 'required' }), fakes(clean, { ...seenNow(), installed: ['claude', 'codex'] }), () => undefined);
         expect(required.outcome).toBe('unavailable');
-        expect(required.reason).toContain('skipped under this profile: codex');
+        expect(required.reason).toContain('codex skipped under profile synthetic-co: ');
+    });
+
+    it('names each judge that did not run with its own reason, never "not installed" or "under this profile" for another', async () => {
+        // A codex refused for its config and a cursor refused on an independent review were summed up as "not installed".
+        installFake(bins[0], 'codex');
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        fs.writeFileSync(path.join(home, 'config.toml'), 'model_provider = "acme"\n[model_providers.acme]\nbase_url = "https://llm.example.test/v1"\nexperimental_bearer_token = "abc"\n');
+        const saved = process.env.CODEX_HOME;
+        process.env.CODEX_HOME = home;
+        try {
+            const result = await runReviewer(repo, 'main', configWith({ reviewers: ['claude', 'cursor', 'codex'], mode: 'full', judges: 3 }), fakes(clean, { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] }), () => undefined, { independent: true });
+            const degraded = result.mode?.degraded ?? '';
+            expect(degraded).toContain('cursor skipped: it trusts the workspace it reviews');
+            expect(degraded).toContain("codex judge refused: codex's provider config carries credentials");
+            expect(degraded).not.toMatch(/not installed|under this profile/);
+        } finally {
+            if (saved === undefined) delete process.env.CODEX_HOME;
+            else process.env.CODEX_HOME = saved;
+            fs.rmSync(home, { recursive: true, force: true });
+        }
     });
 
     it('runs cursor under a profile that allows it, and codex as before without a profile', async () => {
@@ -1495,7 +1799,9 @@ describe('judges under a profile', () => {
         const plain = { ...seenNow(), installed: ['codex'] };
         const result = await runReviewer(repo, 'main', configWith({ reviewers: ['codex'] }), fakes(clean, plain), () => undefined);
         expect(result.reviewers).toEqual(['codex']);
-        expect(result.record?.judges[0]).toMatchObject({ reviewer: 'codex', outside_repo: `codex also reads ${path.join(shared, 'config.toml')}` });
+        // Its config.toml is not read at all now (--ignore-user-config: a trusted repository's own config would load with it).
+        expect(result.record?.judges[0]).toMatchObject({ reviewer: 'codex' });
+        expect(result.record?.judges[0].outside_repo).toBeUndefined();
     });
 });
 

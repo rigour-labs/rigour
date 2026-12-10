@@ -11,6 +11,7 @@ import { ADAPTERS, isReviewerName, resolveAdapter } from './adapters.js';
 import type { Exec } from './exec.js';
 import { judgeUnset } from './judge-env.js';
 import { judgeIsolation } from './judge-isolation.js';
+import { judgeRefusal, readOnlyConfig } from './codex-model.js';
 import { redactRun } from './redact.js';
 import { appliedProfile } from '../../utils/profile.js';
 import { resolveReviewer } from './settings.js';
@@ -25,7 +26,10 @@ export async function ruleWriterFor(cwd: string, config: Config, exec: Exec, pro
     for (const name of settings.reviewers.filter(isReviewerName)) {
         const found = await resolveAdapter(ADAPTERS[name], cwd, exec);
         const isolated = found ? judgeIsolation(name, profile) : undefined;
-        if (found && isolated && !isolated.skip) {
+        // The person's own repository: a judge is refused only when it cannot be kept from its config (codex-model.ts).
+        const refused = found && isolated ? judgeRefusal(name, found.version, false, isolated.env) : undefined;
+        if (refused) progress(`rules from reviews: ${refused}`);
+        if (found && isolated && !isolated.skip && !refused) {
             chosen = { name, binary: found.binary, version: found.version, env: { ...ADAPTERS[name].env, ...isolated.env } };
             break;
         }
@@ -41,7 +45,7 @@ export async function ruleWriterFor(cwd: string, config: Config, exec: Exec, pro
             progress(`rules from reviews: ${capped}; the rest stay as people wrote them`);
             return undefined;
         }
-        const run = redactRun(await exec(binary, ADAPTERS[name].args(prompt, model, { version }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...(Object.keys(env).length ? { env } : {}) }));
+        const run = redactRun(await exec(binary, ADAPTERS[name].args(prompt, model, { version, ...readOnlyConfig(name, env) }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...(Object.keys(env).length ? { env } : {}) }));
         const answer = ADAPTERS[name].answer(run.stdout);
         store.addSpend(1, answer.costUsd);
         spent += answer.costUsd ?? 0;

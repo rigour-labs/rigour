@@ -11,6 +11,7 @@ import fs from 'fs';
 import path from 'path';
 import { GH_TIMEOUT_MS, parseJsonArrays, type Exec } from './exec.js';
 import { ghChildEnv } from '../../utils/github-offline.js';
+import { ruleSource } from '../../review-learning/rule-source.js';
 import type { Approval, LabelledPoint } from './verdict.js';
 
 export interface PullRequest {
@@ -162,15 +163,12 @@ function severityLabels(body: string, login: string, at: string): LabelledPoint[
     return out;
 }
 
-/** The repository's rules as the reviewer must read them. */
-export function rulesText(cwd: string): string {
-    return ['AGENTS.md', 'CLAUDE.md'].map(name => {
-        try {
-            return fs.readFileSync(path.join(cwd, name), 'utf8');
-        } catch {
-            return '';
-        }
-    }).join('\n');
+/** The repository's root rules files as the reviewer reads them (at `ref` for an independent review): part of its cache key. */
+export function rulesText(cwd: string, ref?: string): string {
+    const source = ruleSource(cwd, ref);
+    // REVIEW.md only when there is one: a repository without it keeps the key it had, and its cached verdicts.
+    const review = source.read('REVIEW.md');
+    return [...['AGENTS.md', 'CLAUDE.md'].map(name => source.read(name) ?? ''), ...(review === undefined ? [] : [review])].join('\n');
 }
 
 export function sha(parts: string[]): string {

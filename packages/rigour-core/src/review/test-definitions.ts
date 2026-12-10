@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { PLATFORM_CONDITION } from './skip-condition.js';
 
 export interface TestLocation {
     file: string;
@@ -13,6 +14,8 @@ export interface Definition extends TestLocation {
     mode: 'normal' | 'skip' | 'only';
     runnable: boolean;
     body?: string;
+    /** Skipped only by a `skipIf`/`runIf` whose condition is the platform, runtime version or environment (skip-condition.ts). */
+    conditional?: boolean;
 }
 
 const names = new Map(Object.entries({
@@ -73,6 +76,33 @@ function bindingsOf(source: ts.SourceFile) {
     };
 }
 
+const MODIFIERS = ['skip', 'todo', 'only', 'concurrent', 'sequential'];
+/** Calls that return the runner: a table (`each`, vitest's `for`), or a condition (vitest's `skipIf`, `runIf`). */
+const WRAPPERS = ['each', 'for', 'skipIf', 'runIf'];
+const EACH_MODIFIERS = [...MODIFIERS, ...WRAPPERS];
+
+/** The runner expression of a call that returns the runner (`it.each(table)`, `it.each\`table\``, `it.skipIf(cond)`), or undefined for any other. */
+function eachTable(callee: ts.Expression): ts.LeftHandSideExpression | undefined {
+    const inner = ts.isCallExpression(callee) ? callee.expression : ts.isTaggedTemplateExpression(callee) ? callee.tag : undefined;
+    return inner && ts.isPropertyAccessExpression(inner) && WRAPPERS.includes(inner.name.text) ? inner : undefined;
+}
+
+/** A title written as a string, or as a name the file binds to one with `const`. */
+function titleText(title: ts.Expression | undefined, source: ts.SourceFile): string | undefined {
+    if (!title) return undefined;
+    if (ts.isStringLiteralLike(title)) return title.text;
+    if (!ts.isIdentifier(title)) return undefined;
+    let found: string | undefined;
+    const visit = (node: ts.Node): void => {
+        if (found !== undefined) return;
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === title.text && node.initializer && ts.isStringLiteralLike(node.initializer)
+            && ts.isVariableDeclarationList(node.parent) && node.parent.flags & ts.NodeFlags.Const) found = node.initializer.text;
+        else ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
+}
+
 export function testDefinitions(file: string, text: string): { definitions: Definition[]; partial: boolean } {
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const resolve = bindingsOf(source);
@@ -80,7 +110,9 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
     let partial = !!(source as ts.SourceFile & { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics?.length;
     function visit(node: ts.Node, parents: string[], active: boolean): void {
         if (ts.isCallExpression(node)) {
-            let expr = node.expression;
+            // `it.each(table)('title %s', fn)` and `it.each\`table\`('title', fn)`: the table call names the runner.
+            const table = eachTable(node.expression);
+            let expr = table ?? node.expression;
             const modifiers: string[] = [];
             while (ts.isPropertyAccessExpression(expr)) {
                 modifiers.unshift(expr.name.text);
@@ -90,22 +122,29 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
             if (builtin === '*') builtin = names.get(modifiers.shift() ?? '');
             if (builtin) {
                 const [type, aliasMode] = builtin.split('.');
-                const title = node.arguments[0];
-                if (!title || !ts.isStringLiteralLike(title) || modifiers.some(m => !['skip', 'todo', 'only', 'concurrent', 'sequential'].includes(m))) {
+                const name = titleText(node.arguments[0], source);
+                const allowed = table ? EACH_MODIFIERS : MODIFIERS;
+                if (name === undefined || modifiers.some(m => !allowed.includes(m))) {
                     partial = true;
                     return;
                 }
-                const mode = aliasMode ?? modifiers.find(m => ['skip', 'todo', 'only'].includes(m));
+                // `skipIf` and `runIf` leave the test out when their condition says so: skipped, as far as a review can tell.
+                const mode = aliasMode ?? modifiers.find(m => ['skip', 'todo', 'only'].includes(m)) ?? (modifiers.some(m => m === 'skipIf' || m === 'runIf') ? 'skip' : undefined);
                 const callback = node.arguments[1];
                 const runnable = active && mode !== 'skip' && mode !== 'todo';
+                // Skipped only where its condition holds (`it.skipIf(process.platform === 'win32')`): a note, as for Python.
+                const wrapper = table && ts.isPropertyAccessExpression(table) && ts.isCallExpression(node.expression) ? table.name.text : undefined;
+                const condition = (wrapper === 'skipIf' || wrapper === 'runIf') ? (node.expression as ts.CallExpression).arguments[0]?.getText(source) : undefined;
+                const conditional = !aliasMode && !modifiers.includes('skip') && condition !== undefined && PLATFORM_CONDITION.test(condition);
                 definitions.push({
-                    kind: type === 'suite' ? 'suite' : 'test', name: title.text, group: JSON.stringify(parents),
+                    kind: type === 'suite' ? 'suite' : 'test', name, group: JSON.stringify(parents),
                     mode: mode === 'only' ? 'only' : mode ? 'skip' : 'normal', runnable, file,
                     line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
-                    declaration: node.expression.getText(source) + '(' + JSON.stringify(title.text) + ', …)',
+                    declaration: (table ? table.getText(source) + '(…)' : node.expression.getText(source)) + '(' + JSON.stringify(name) + ', …)',
                     body: callback?.getText(source),
+                    ...(conditional ? { conditional } : {}),
                 });
-                if (type === 'suite' && callback) visit(callback, [...parents, title.text], runnable);
+                if (type === 'suite' && callback) visit(callback, [...parents, name], runnable);
                 return;
             }
         }

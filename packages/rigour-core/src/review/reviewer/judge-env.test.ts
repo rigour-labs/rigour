@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { insideAgentSession, judgeUnset, loginVariableRefusal, ownLoginValues, secretVariables } from './judge-env.js';
-import { codexModel } from './codex-model.js';
+import { codexModel, judgeRefusal, readOnlyConfig } from './codex-model.js';
 import { runCodeUnset } from './run-code.js';
 import { ADAPTERS } from './adapters.js';
 import { defaultExec } from './exec.js';
@@ -88,6 +88,87 @@ describe('a codex provider env_key that is not a model login', () => {
         try {
             fs.writeFileSync(path.join(home, 'config.toml'), 'model_provider = "gateway"\n[model_providers.gateway]\nbase_url = "https://llm-gateway.internal/v1"\nenv_key = "AWS_SECRET_ACCESS_KEY"\n');
             expect(codexModel(home).refused).toBe("codex's provider env_key is not kept for a judge that runs code: AWS_SECRET_ACCESS_KEY is a cloud, GitHub or system credential, not a model login");
+            // A read-only judge keeps its environment: it still gets the provider, as overrides.
+            expect(readOnlyConfig('codex', { CODEX_HOME: home })).toEqual({ codexConfig: ['-c', 'model_provider="gateway"', '-c', 'model_providers.gateway.base_url="https://llm-gateway.internal/v1"', '-c', 'model_providers.gateway.env_key="AWS_SECRET_ACCESS_KEY"'] });
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home })).toBeUndefined();
+        } finally {
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    });
+
+    it("passes an Azure provider's api-version, env_http_headers, requires_openai_auth and the login settings through, and refuses only literal secrets", () => {
+        // Judged by key names, these ordinary setups were refused for every review (query_params, env_http_headers, auth).
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        try {
+            fs.writeFileSync(path.join(home, 'config.toml'), [
+                'model = "gpt-5.4"', 'model_provider = "azure"', 'cli_auth_credentials_store = "keyring"', 'forced_login_method = "api"', '',
+                '[model_providers.azure]', 'base_url = "https://example-resource.openai.azure.example/openai"', 'env_key = "AZURE_OPENAI_API_KEY"',
+                'query_params = { "api-version" = "2025-04-01-preview" }', 'requires_openai_auth = false', 'env_http_headers = { "X-Team-Token" = "TEAM_TOKEN_VAR" }', '',
+            ].join('\n'));
+            const overrides = readOnlyConfig('codex', { CODEX_HOME: home }).codexConfig ?? [];
+            expect(overrides).toEqual(expect.arrayContaining([
+                'model_providers.azure.query_params={ "api-version" = "2025-04-01-preview" }', 'model_providers.azure.requires_openai_auth=false',
+                'model_providers.azure.env_http_headers={ "X-Team-Token" = "TEAM_TOKEN_VAR" }', 'cli_auth_credentials_store="keyring"', 'forced_login_method="api"',
+            ]));
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home })).toBeUndefined();
+            for (const secret of ['query_params = { "api-key" = "abc123" }', 'http_headers = { "Authorization" = "Bearer abc" }', 'http_headers = { "x-team" = "sk-live-0123456789abcdef" }', 'experimental_bearer_token = "abc"']) {
+                fs.writeFileSync(path.join(home, 'config.toml'), ['model_provider = "azure"', '[model_providers.azure]', 'base_url = "https://example-resource.openai.azure.example/openai"', secret, ''].join('\n'));
+                expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home }), secret).toContain('codex judge refused');
+            }
+        } finally {
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    });
+
+    it('refuses any literal http_headers and any query parameter but api-version, whatever its shape', () => {
+        // Judged by name or value pattern, these headers were passed back on the command line.
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        const provider = ['model_provider = "azure"', '[model_providers.azure]', 'base_url = "https://example-resource.openai.azure.example/openai"'];
+        try {
+            const leaks = [
+                ['http_headers = { "X-Team" = "q7Zt" }'],
+                ['http_headers = { "X-Team" = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl" }'],
+                ['http_headers = { "X-Team" = "aGVsbG8+d29ybGQ/Zm9v=" }'],
+                ['http_headers = { X-Team = "q7Zt" }'],
+                ["http_headers = { 'X-Team' = 'q7Zt' }"],
+                ['[model_providers.azure.http_headers]', '"X-Team" = "q7Zt"'],
+                ['[model_providers.azure.http_headers]', 'X-Team = "q7Zt"'],
+                ['query_params = { "deployment" = "q7Zt" }'],
+                ['query_params = { "api-version" = "2025-04-01", "code" = "q7Zt" }'],
+                ['query_params = { "api-version" = "sk-live-0123456789abcdef" }'],
+                ['[model_providers.azure.query_params]', '"code" = "q7Zt"'],
+            ];
+            for (const leak of leaks) {
+                fs.writeFileSync(path.join(home, 'config.toml'), [...provider, ...leak, ''].join('\n'));
+                expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home }), leak.join(' ')).toContain('codex judge refused');
+                expect(JSON.stringify(readOnlyConfig('codex', { CODEX_HOME: home })), leak.join(' ')).not.toContain('q7Zt');
+            }
+            fs.writeFileSync(path.join(home, 'config.toml'), [...provider, '[model_providers.azure.query_params]', '"api-version" = "2025-04-01-preview"', ''].join('\n'));
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home })).toBeUndefined();
+            // A key in the base_url's path is a credential too.
+            fs.writeFileSync(path.join(home, 'config.toml'), ['model_provider = "azure"', '[model_providers.azure]', 'base_url = "https://llm.example.test/v1/sk-live-0123456789abcdef/openai"', ''].join('\n'));
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home })).toContain('codex judge refused');
+            // The dotted form of api-version is passed back, as the inline table codex reads from -c; the table form too.
+            for (const form of [['query_params."api-version" = "2025-04-01-preview"'], ['[model_providers.azure.query_params]', '"api-version" = "2025-04-01-preview"']]) {
+                fs.writeFileSync(path.join(home, 'config.toml'), [...provider, ...form, ''].join('\n'));
+                expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home }), form.join(' ')).toBeUndefined();
+                expect(readOnlyConfig('codex', { CODEX_HOME: home }).codexConfig, form.join(' ')).toContain('model_providers.azure.query_params={ "api-version" = "2025-04-01-preview" }');
+            }
+        } finally {
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    });
+
+    it('refuses a read-only codex judge whose provider carries credentials: it can run neither with its config.toml nor without', () => {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        try {
+            fs.writeFileSync(path.join(home, 'config.toml'), 'model_provider = "acme"\n[model_providers.acme]\nbase_url = "https://llm.example.com/v1"\nhttp_headers = { "x-example-auth" = "1" }\n');
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home })).toBe("codex judge refused: codex's provider config carries credentials Rigour won't put on a command line, and with its config.toml a trusted repository's .codex/config.toml would run its commands on this machine");
+            expect(readOnlyConfig('codex', { CODEX_HOME: home })).toEqual({});
+            fs.writeFileSync(path.join(home, 'config.toml'), 'model = "gpt-5.4"\n');
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home })).toBeUndefined();
+            expect(readOnlyConfig('codex', { CODEX_HOME: home })).toEqual({ codexConfig: ['-c', 'model="gpt-5.4"'] });
+            expect(readOnlyConfig('claude', { CODEX_HOME: home })).toEqual({});
         } finally {
             fs.rmSync(home, { recursive: true, force: true });
         }

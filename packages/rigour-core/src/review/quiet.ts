@@ -60,7 +60,7 @@ export function shownSeverity(failure: Failure): NonNullable<Failure['severity']
 
 /** The same finding across runs and pushes: gate, file and message, never the line (lines move). */
 export function findingKey(failure: Failure): string {
-    return crypto.createHash('sha256').update(`${failure.id}\u0000${failure.files?.[0] ?? ''}\u0000${failure.details}`).digest('hex').slice(0, 16);
+    return crypto.createHash('sha256').update(`${failure.id}\u0000${failure.files?.[0] ?? ''}\u0000${failure.keyDetails ?? failure.details}`).digest('hex').slice(0, 16);
 }
 
 export interface QuietSplit {

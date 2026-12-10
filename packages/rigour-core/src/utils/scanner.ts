@@ -1,4 +1,4 @@
-import { globby } from 'globby';
+import { globby, type Options as GlobbyOptions } from 'globby';
 import micromatch from 'micromatch';
 import fs from 'fs-extra';
 import path from 'path';
@@ -20,6 +20,26 @@ export interface ScannerOptions {
 function toGlobSeparators(pattern: string): string {
     if (process.platform !== 'win32') return pattern;
     return pattern.replace(/\\(?![!()+@[\]{}])/g, '/');
+}
+
+/**
+ * The files a glob matches, never walking into a linked folder: through a link (a workspace package, a linked
+ * node_modules, a loop back up the tree) one repository was listed again under every link, 65 copies of one file for
+ * a single loop and more for every further link, until the walk ran out of memory. A linked file is still listed (a
+ * migration kept elsewhere, or one whose target cannot be read, which the checks that read it must see to fail closed).
+ */
+export async function walkFiles(patterns: string[], options: Omit<GlobbyOptions, 'followSymbolicLinks' | 'onlyFiles' | 'objectMode'>): Promise<string[]> {
+    const entries = await globby(patterns, { ...options, followSymbolicLinks: false, onlyFiles: false, objectMode: true });
+    return entries.filter(entry => entry.dirent.isFile() || (entry.dirent.isSymbolicLink() && !linksToFolder(entry.path, options.cwd))).map(entry => entry.path);
+}
+
+function linksToFolder(entry: string, cwd: GlobbyOptions['cwd']): boolean {
+    const base = typeof cwd === 'string' ? cwd : cwd ? cwd.pathname : process.cwd();
+    try {
+        return fs.statSync(path.isAbsolute(entry) ? entry : path.join(base, entry)).isDirectory();
+    } catch {
+        return false; // a broken or unreadable link: listed, for a check to say it cannot be read
+    }
 }
 
 export class FileScanner {
@@ -46,11 +66,7 @@ export class FileScanner {
         const normalizedCwd = options.cwd.replace(/\\/g, '/');
 
         // Sorted: the walk's order varies run to run, and a check that names "the first file" must name the same one.
-        const files = await globby(directoriesAsGlobs(normalizedCwd, patterns), {
-            cwd: normalizedCwd,
-            ignore: withDirectoryForms(ignore),
-            expandDirectories: false,
-        });
+        const files = await walkFiles(directoriesAsGlobs(normalizedCwd, patterns), { cwd: normalizedCwd, ignore: withDirectoryForms(ignore), expandDirectories: false });
         return files.sort();
     }
 
