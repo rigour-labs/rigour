@@ -131,8 +131,9 @@ export function splitRules(source: string, text: string): RepoRule[] {
             if (closesFence(line, fence)) fence = undefined;
             return;
         }
+        // Four spaces in, outside a list item, a ``` line is indented code, not a fence: it must not swallow what follows.
         const opened = opensFence(line);
-        if (opened) {
+        if (opened && (item || opened.indent < 4)) {
             // Indented under a list item, it is that rule's example: the rule goes on after it. Otherwise it ends the rule before it.
             if (!(item && opened.indent >= 2)) {
                 flush();

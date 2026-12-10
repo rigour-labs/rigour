@@ -422,7 +422,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         cwd, stateRoot, dismissals, diff: fullDiff, router: config.gates.deep?.router, lessons: config.gates.deep?.review_lessons, ...(pr ? { pr: pr.number } : {}), touched: sincePrevious, checks: options.checks ?? [], covered: options.covered ?? [],
         noDescription: !!options.blind || !pr,
         ...(options.trustedRef ? { trustedRef: options.trustedRef } : {}),
-        ...(settings.instructions ? { instructionsFile: settings.instructions } : {}),
+        // Only when the instructions are served: a file that could not be read keeps serving its rules as rules.
+        ...(settings.instructions && instructions?.text ? { instructionsFile: settings.instructions } : {}),
         previousPanel: previousIsAncestor ? store.readJson<Verdict>(previous!.verdict)?.panel?.items : undefined,
         docs: await relatedDocs(cwd, changedFiles, exec),
     });
@@ -613,8 +614,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         }
     };
     /** The error for a run the cap stopped, recorded so nothing else is asked: undefined for any other run. */
-    const stoppedByCap = (name: ReviewerName, answer: Spend) => {
+    // A run stopped at its own share (judges started together share the cap) has not reached the review's cap: it is a
+    // slip, asked again with what is left. Only spend at or over the cap, finished runs and runs still going together,
+    // is the review's cap.
+    const stoppedByCap = (name: ReviewerName, answer: Spend): { error: string } | undefined => {
         if (!answer.stoppedAtCap) return undefined;
+        if (tally.usd + inFlightUsd < (caps.max_usd_per_review ?? Infinity)) return { error: `${name} stopped at its share of the review's cost cap ($${spentUsd().toFixed(2)} spent of $${caps.max_usd_per_review!.toFixed(2)})` };
         capStop = `${name} stopped at this review's cost cap: $${spentUsd().toFixed(2)} spent of $${caps.max_usd_per_review!.toFixed(2)} (review.reviewer.max_usd_per_review); no verdict, and nothing else asked`;
         return { error: capStop };
     };
@@ -749,10 +754,11 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                         // An answer of 0 output tokens is nothing at all (a login the CLI could not use), whatever its exit code says.
                         const empty = emptyAnswer(name, answer);
                         const stopped = stoppedByCap(name, answer);
-                        return { run, answer, stopped: !!stopped, verdict: stopped ?? (empty ? { error: `${name}: ${empty}` } : run.exitCode === 0 || answer.text.trim() ? hinted(name, run, parseVerdict(answer.text, needsPriorPoints, name, answer)) : undefined) };
+                        return { run, answer, stopped: !!stopped && stopped.error === capStop, verdict: stopped ?? (empty ? { error: `${name}: ${empty}` } : run.exitCode === 0 || answer.text.trim() ? hinted(name, run, parseVerdict(answer.text, needsPriorPoints, name, answer)) : undefined) };
                     };
                     let first = await ask(judgeShare);
-                    // A run the cap stopped is not a slip: the cap is reached, nothing is asked again.
+                    // A run the review's cap stopped is not a slip: the cap is reached, nothing is asked again. One stopped at its
+                    // share only is a slip, asked again below with what is left of the cap.
                     if (first.stopped) return first.verdict!;
                     // No verdict, whether a malformed answer or a run that died, is a slip, not a decision: asked once more, inside the caps.
                     const slipped = !first.verdict || 'error' in first.verdict;
@@ -791,7 +797,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                         const got = answerOf(next, run.stdout);
                         spent(got.costUsd, projectedSingle);
                         const empty = emptyAnswer(next, got);
-                        answer = empty ? { error: `${next}: ${empty}` } : hinted(next, run, run.exitCode === 0 || got.text.trim() ? parseVerdict(got.text, needsPriorPoints, next, got) : { error: `${next}: no answer (exit ${run.exitCode}): ${run.stderr.trim().slice(-200)}${insideAgentNote()}` });
+                        const stopped = stoppedByCap(next, got);
+                        answer = stopped ?? (empty ? { error: `${next}: ${empty}` } : hinted(next, run, run.exitCode === 0 || got.text.trim() ? parseVerdict(got.text, needsPriorPoints, next, got) : { error: `${next}: no answer (exit ${run.exitCode}): ${run.stderr.trim().slice(-200)}${insideAgentNote()}` }));
                         if ('error' in answer && earlier) answer = { error: `${answer.error}${earlier}` };
                     }
                     answers[i] = answer;

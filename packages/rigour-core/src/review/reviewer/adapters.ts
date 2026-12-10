@@ -90,7 +90,8 @@ const JUDGE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 
 /** A model Claude Code prices at its own rates: its default (no model named) or a bare Anthropic id, never a gateway's. */
 function pricedByClaudeCode(model: string | undefined): boolean {
-    return model === undefined || /^claude-[\w.-]+$/.test(model.trim());
+    // Its own aliases (sonnet, opus, haiku, with a [1m] context suffix) too: Claude Code resolves and prices them itself.
+    return model === undefined || /^claude-[\w.-]+$/.test(model.trim()) || /^(?:sonnet|opus|haiku|default|opusplan)(?:\[1m\])?$/i.test(model.trim());
 }
 
 /** A dollar budget as Claude Code reads it: never below a cent, so a run whose cap is all but spent still starts and stops at once. */

@@ -21,6 +21,9 @@ describe("a review's cost cap, held inside each run", () => {
         expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.332' })).not.toContain('--max-budget-usd');
         expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.200', budgetUsd: 0.15 })).not.toContain('--max-budget-usd');
         expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.332', budgetUsd: 0.15, runCode: true })).toContain('--max-budget-usd');
+        // Claude Code's own aliases are priced by Claude Code too; a gateway's id is not.
+        for (const alias of ['sonnet', 'opus', 'haiku', 'sonnet[1m]']) expect(ADAPTERS.claude.args('p', alias, { version: '2.1.332', budgetUsd: 0.15 }), alias).toContain('--max-budget-usd');
+        expect(ADAPTERS.claude.args('p', 'anthropic/claude-haiku-5.5', { version: '2.1.332', budgetUsd: 0.15 })).not.toContain('--max-budget-usd');
     });
 });
 

@@ -457,6 +457,27 @@ describe('the reviewer', () => {
         expect(result.reason).toContain("claude stopped at this review's cost cap: $1.50 spent of $1.00 (review.reviewer.max_usd_per_review)");
     });
 
+    it("asks a judge again that stopped at its share of the cap, not the review's cap, and keeps the other judge's verdict", async () => {
+        // Two judges share a $2 cap ($1 each). Claude's first run costs $1.50, over its share but not the cap: that was
+        // treated as the review's cap, and the review ended unavailable with cursor's verdict thrown away.
+        const seen = seenNow();
+        let claudeRuns = 0;
+        const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2 } } });
+        const exec: Exec = async (command, args, options) => {
+            const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+            if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+            const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+            if (!claude || args[0] === '--version') return out;
+            const budget = Number(args[args.indexOf('--max-budget-usd') + 1]);
+            if (++claudeRuns === 1 && budget < 1.5) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.5 }), stderr: '' };
+            return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.3 }) };
+        };
+        const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
+        expect(result.outcome).toBe('passed');
+        expect(claudeRuns).toBe(2); // asked again, with what was left of the cap
+        expect([...result.reviewers].sort()).toEqual(['claude', 'cursor']);
+    });
+
     it("never gives a gateway model's run a budget Claude Code would hold at another model's price", async () => {
         // Claude Code prices `anthropic/claude-haiku-5.5` at its default model's rates: with the flag, the run would stop after cents.
         const seen = seenNow();

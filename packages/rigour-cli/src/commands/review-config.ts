@@ -36,20 +36,24 @@ export async function loadConfig(cwd: string, options: { config?: string }, trus
  * folder can be /var on one side and /private/var on the other); `..x.yml` is a name, not a step out.
  */
 function repositoryPath(cwd: string, file: string): string | undefined {
-    const rel = path.relative(realPath(cwd), realPath(file));
+    const rel = path.relative(realFolder(cwd), realPath(file));
     return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? undefined : rel;
 }
 
-/** The real path of `file`, or of its folder with its name for a file that does not exist. */
+/**
+ * `file` with its folder's real path and its own name, never following the file's own link: under `--independent`
+ * a change that turns rigour.yml into a link to a looser file would otherwise be judged by that file, read at the base.
+ */
 function realPath(file: string): string {
+    return path.join(realFolder(path.dirname(file)), path.basename(file));
+}
+
+/** A folder's real path (the repository's own, or the folder a config file sits in). */
+function realFolder(folder: string): string {
     try {
-        return fs.realpathSync(file);
+        return fs.realpathSync(folder);
     } catch {
-        try {
-            return path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
-        } catch {
-            return path.resolve(file);
-        }
+        return path.resolve(folder);
     }
 }
 

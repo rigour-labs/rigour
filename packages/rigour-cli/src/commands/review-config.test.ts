@@ -49,4 +49,16 @@ describe('-c with --independent --base', () => {
         fs.symlinkSync(repo, link, 'dir');
         expect((await loadConfig(repo, { config: path.join(link, 'rigour.yml') }, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
     });
+
+    it("never follows a rigour.yml the change turned into a link to a looser file: the base's rigour.yml is read", async () => {
+        fs.mkdirSync(path.join(repo, 'examples'));
+        fs.writeFileSync(path.join(repo, 'examples/loose.yml'), 'review:\n  reviewer:\n    max_usd_per_review: 99\n');
+        git('add', '-A'); git('commit', '-qm', 'example');
+        const base = git('rev-parse', 'HEAD');
+        // The pull request replaces rigour.yml with a link to the example.
+        fs.rmSync(path.join(repo, 'rigour.yml'));
+        fs.symlinkSync('examples/loose.yml', path.join(repo, 'rigour.yml'));
+        expect((await loadConfig(repo, {}, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
+        expect((await loadConfig(repo, { config: 'rigour.yml' }, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
+    });
 });

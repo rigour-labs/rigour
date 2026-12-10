@@ -74,8 +74,8 @@ describe('rules about the pull request description, when no description was read
         const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'context-blind-'));
         try {
             fs.writeFileSync(path.join(repo, 'AGENTS.md'), [
-                '- When writing a PR body, treat the comments inside `.github/PULL_REQUEST_TEMPLATE/general.md` as rules to follow for every proxy auth change.',
-                "- Before editing an existing PR's description, fetch its live body and edit that, never a copy saved earlier for a proxy auth fix.",
+                '- Every PR body for a proxy auth change must follow `.github/PULL_REQUEST_TEMPLATE/general.md` to the letter.',
+                "- The PR description of every proxy auth fix must link the incident it closes.",
                 '- Never commit a literal that looks like a credential in proxy code, tests, docs, PR titles or PR descriptions.',
             ].join('\n'));
             const diff = 'diff --git a/proxy/auth.py b/proxy/auth.py\n--- a/proxy/auth.py\n+++ b/proxy/auth.py\n@@ -0,0 +1,1 @@\n+token = load_proxy_credential()\n';
@@ -94,13 +94,20 @@ describe('rules about the pull request description, when no description was read
     it('keeps a rule that also covers code, and drops only those the description or title alone can break, before the top 15', () => {
         const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'context-blind-mixed-'));
         try {
+            // Every rule a reviewer found dropped: each names the description AND something the code can break.
             const kept = [
                 'Never include secrets or tokens in PR titles, commit messages or any source file for the proxy auth flow.',
                 'Commit messages and PR titles must use the imperative mood for every proxy auth change.',
+                'Never put secrets in PR descriptions or in any file of the proxy auth flow.',
+                'Never put a proxy auth token in PR descriptions, logs or error messages.',
+                'Never paste API keys into the PR body or config files of the proxy auth flow.',
+                'PR titles and package.json versions must follow semver for every proxy auth release.',
+                'Each PR body: list breaking changes. Every exported proxy auth API must have JSDoc.',
+                'Use the PR template, and never use console.log in the proxy auth flow.',
             ];
             // Sixteen rules only the description can break, each naming the changed file so it ranks first: filtered after
             // the cut, they would fill all fifteen slots and push the rules above out.
-            const descriptionOnly = Array.from({ length: 16 }, (_, i) => `Every PR description for \`proxy/auth.py\` must link ticket number ${i} and the proxy auth design.`);
+            const descriptionOnly = Array.from({ length: 16 }, (_, i) => `Every PR description for \`proxy/auth.py\` must link ticket number ${i} of the proxy auth design.`);
             fs.writeFileSync(path.join(repo, 'AGENTS.md'), [...kept, ...descriptionOnly, 'Fill in each section of `.github/PULL_REQUEST_TEMPLATE.md` for every proxy auth change.'].map(rule => `- ${rule}`).join('\n'));
             const diff = 'diff --git a/proxy/auth.py b/proxy/auth.py\n--- a/proxy/auth.py\n+++ b/proxy/auth.py\n@@ -0,0 +1,1 @@\n+token = load_proxy_credential()\n';
             const blind = buildContext({ cwd: repo, stateRoot: repo, dismissals: [], diff, router: undefined, previousPanel: undefined, touched: new Set(), docs: [], checks: [], noDescription: true });
@@ -142,6 +149,9 @@ describe('the rules an independent review serves', () => {
             const context = (instructionsFile?: string) => buildContext({ cwd: repo, stateRoot: repo, dismissals: [], diff, router: undefined, previousPanel: undefined, touched: new Set(), docs: [], checks: [], ...(instructionsFile ? { instructionsFile } : {}) });
             expect(context().rules).toHaveLength(1);
             expect(context('REVIEW.md').rules).toEqual([]);
+            // However review.reviewer.instructions spells the path.
+            expect(context('./REVIEW.md').rules).toEqual([]);
+            expect(context('docs/../REVIEW.md').rules).toEqual([]);
         } finally {
             fs.rmSync(repo, { recursive: true, force: true });
         }
