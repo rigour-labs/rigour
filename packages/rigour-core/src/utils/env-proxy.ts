@@ -3,8 +3,9 @@
  * `HTTP_PROXY` and `NO_PROXY` unless Node started with `NODE_USE_ENV_PROXY=1`. Node 24 and later can turn them on from
  * inside the process (`http.setGlobalProxyFromEnv`), which routes both through the proxy; Rigour does that when a proxy
  * variable is set, always bypassing this machine (localhost, 127.0.0.1, ::1), so a local API judge, Ollama or LM
- * Studio keeps working behind a proxy. Node 22 cannot, so there Rigour's own calls go direct and `rigour doctor` says
- * so (docs/GATEWAY.md).
+ * Studio keeps working behind a proxy. Node 22 has no such call: from 22.21 a Node started with NODE_USE_ENV_PROXY=1
+ * proxies by itself, and then only NO_PROXY, set before it started, keeps this machine direct; an earlier 22 goes
+ * direct. `rigour doctor` says which (docs/GATEWAY.md).
  */
 import http from 'http';
 
@@ -14,8 +15,12 @@ const PROXY_VARIABLES = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy
 /** This machine, never sent through a proxy. Node 24's fetch matches IPv6 only in brackets, so both forms. */
 const LOOPBACK = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
-/** Whether proxy variables are honoured: none set, on, unsupported by this Node, or set to something unusable. */
-export type EnvProxy = 'none' | 'on' | 'unsupported' | 'invalid';
+/**
+ * Whether proxy variables are honoured: none set; on; on but with calls to this machine sent through the proxy too
+ * (Node 22.21+ started with NODE_USE_ENV_PROXY=1 and no loopback in NO_PROXY); unsupported by this Node; or set to
+ * something unusable.
+ */
+export type EnvProxy = 'none' | 'on' | 'on-loopback-proxied' | 'unsupported' | 'invalid';
 
 /** The first proxy variable set in `env`, by name. */
 export function proxyVariable(env: Env = process.env): string | undefined {
@@ -40,9 +45,21 @@ function withLoopbackBypass(env: Env): Env {
     return { ...env, NO_PROXY: bypass, no_proxy: bypass };
 }
 
-/** The major version of the Node running, or of `version`. */
-function nodeMajor(version: string = process.versions.node): number {
-    return Number(version.split('.')[0]) || 0;
+/**
+ * Whether this Node honours NODE_USE_ENV_PROXY=1 for both fetch and http: 22.21 and later on the 22 line, 24.5 and
+ * later (Node's own documentation; 22.19 verified to ignore it). Earlier 24 releases honour it for fetch only, so not.
+ */
+function honoursEnvProxy(version: string): boolean {
+    const [major, minor] = version.split('.').map(Number);
+    if (major === 22) return minor >= 21;
+    if (major === 24) return minor >= 5;
+    return major > 24;
+}
+
+/** Whether NO_PROXY (either spelling) already sends this machine direct. */
+function loopbackBypassed(env: Env): boolean {
+    const given = (env.NO_PROXY ?? env.no_proxy ?? '').split(',').map(entry => entry.trim().toLowerCase());
+    return given.includes('*') || ['localhost', '127.0.0.1'].every(host => given.includes(host)) && (given.includes('::1') || given.includes('[::1]'));
 }
 
 /** What Rigour can do with the proxy variables on this Node, without changing anything. */
@@ -50,8 +67,9 @@ export function envProxyState(env: Env = process.env, api: ProxyApi = http as Pr
     if (!proxyVariable(env)) return 'none';
     if (!proxiesValid(env)) return 'invalid';
     if (typeof api.setGlobalProxyFromEnv === 'function') return 'on';
-    // NODE_USE_ENV_PROXY is honoured from Node 24 on; an earlier Node ignores it (verified on 22.19).
-    return env.NODE_USE_ENV_PROXY === '1' && nodeMajor(node) >= 24 ? 'on' : 'unsupported';
+    if (env.NODE_USE_ENV_PROXY !== '1' || !honoursEnvProxy(node)) return 'unsupported';
+    // Node applied the proxy when it started, and this Node has no way to add this machine to the bypass afterwards.
+    return loopbackBypassed(env) ? 'on' : 'on-loopback-proxied';
 }
 
 /** Routes Rigour's own HTTP calls through the proxy the environment names, where this Node can, never for this machine. */

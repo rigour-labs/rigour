@@ -33,8 +33,15 @@ describe("Rigour's own calls through the environment's proxy", () => {
         expect(useEnvProxy({ HTTPS_PROXY: 'not a url' }, { setGlobalProxyFromEnv: vi.fn() })).toBe('invalid');
         expect(envProxyState(PROXY, {}, '22.19.0')).toBe('unsupported');
         expect(envProxyState({ ...PROXY, NODE_USE_ENV_PROXY: '1' }, {}, '22.19.0')).toBe('unsupported');
-        expect(envProxyState({ ...PROXY, NODE_USE_ENV_PROXY: '1' }, {}, '24.3.0')).toBe('on');
-        expect(useEnvProxy({ ...PROXY, NODE_USE_ENV_PROXY: '1' }, {}, '24.3.0')).toBe('on');
+        // Honoured for fetch and http from 22.21 and 24.5; 24.3 honours it for fetch only.
+        expect(envProxyState({ ...PROXY, NODE_USE_ENV_PROXY: '1' }, {}, '24.3.0')).toBe('unsupported');
+        const loopback = { NO_PROXY: 'localhost,127.0.0.1,::1' };
+        for (const node of ['22.21.0', '22.22.1', '24.5.0', '24.13.0']) {
+            // No setter on these: this machine stays direct only when NO_PROXY, set before Node started, says so.
+            expect(envProxyState({ ...PROXY, NODE_USE_ENV_PROXY: '1' }, {}, node), node).toBe('on-loopback-proxied');
+            expect(envProxyState({ ...PROXY, NODE_USE_ENV_PROXY: '1', ...loopback }, {}, node), node).toBe('on');
+            expect(useEnvProxy({ ...PROXY, NODE_USE_ENV_PROXY: '1', ...loopback }, {}, node), node).toBe('on');
+        }
         expect(envProxyState({}, {})).toBe('none');
     });
 

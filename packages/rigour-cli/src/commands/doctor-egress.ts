@@ -15,7 +15,8 @@ const GROUPS: Array<[EgressLine['group'], string]> = [
 const PROXY: Record<EgressPlan['proxy'], string> = {
     none: 'no proxy variable set',
     on: 'HTTPS_PROXY / HTTP_PROXY honoured',
-    unsupported: 'proxy variables set, but this Node cannot apply them; use Node 24 or later',
+    'on-loopback-proxied': 'HTTPS_PROXY / HTTP_PROXY honoured (NODE_USE_ENV_PROXY=1), but calls to this machine go through the proxy too: add localhost,127.0.0.1,::1 to NO_PROXY, or use Node 24.14 or later',
+    unsupported: 'proxy variables set, but this Node does not apply them: start it with NODE_USE_ENV_PROXY=1 (Node 22.21 or later), or use Node 24.14 or later',
     invalid: 'proxy variables set, but not a URL Node accepts',
 };
 
