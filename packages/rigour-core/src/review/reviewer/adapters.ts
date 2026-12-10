@@ -11,6 +11,7 @@ import os from 'os';
 import path from 'path';
 import { defaultExec, type Exec } from './exec.js';
 import { claudeRunCost } from './claude-cost.js';
+import { MIN_RUN_USD } from './caps.js';
 import { claudeSandbox, CODEX_RUN_CODE, codexWritable, runCodePlatformRefusal, type SandboxPlace } from './judge-sandbox.js';
 
 export type ReviewerName = 'claude' | 'cursor' | 'codex' | 'api';
@@ -91,12 +92,12 @@ const JUDGE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 /** A model Claude Code prices at its own rates: its default (no model named) or a bare Anthropic id, never a gateway's. */
 function pricedByClaudeCode(model: string | undefined): boolean {
     // Its own aliases (sonnet, opus, haiku, with a [1m] context suffix) too: Claude Code resolves and prices them itself.
-    return model === undefined || /^claude-[\w.-]+$/.test(model.trim()) || /^(?:sonnet|opus|haiku|default|opusplan)(?:\[1m\])?$/i.test(model.trim());
+    return model === undefined || /^claude-[\w.-]+(?:\[1m\])?$/.test(model.trim()) ||/^(?:sonnet|opus|haiku|default|opusplan)(?:\[1m\])?$/i.test(model.trim());
 }
 
-/** A dollar budget as Claude Code reads it: never below a cent, so a run whose cap is all but spent still starts and stops at once. */
+/** A dollar budget as Claude Code reads it, never below a cent (the reviewer starts no run on less: caps.ts MIN_RUN_USD). */
 function budgetArg(usd: number): string {
-    return Math.max(0.01, Math.floor(usd * 10_000) / 10_000).toString();
+    return Math.max(MIN_RUN_USD, Math.floor(usd * 10_000) / 10_000).toString();
 }
 
 /** `version` (a CLI's `--version` line) is the floor or later; an unreadable one is not. */

@@ -32,28 +32,33 @@ export async function loadConfig(cwd: string, options: { config?: string }, trus
 }
 
 /**
- * `file` relative to the repository at `cwd`, or undefined when it is outside it. Compared by real path (a temporary
- * folder can be /var on one side and /private/var on the other); `..x.yml` is a name, not a step out.
+ * `file` relative to the repository at `cwd`, by its text, or undefined when it is outside it. No link below the
+ * repository's root is ever followed: under `--independent` a change that turns rigour.yml, or a folder holding the
+ * named file, into a link to a looser file would otherwise be judged by that file, read at the base. Only the path
+ * down to the root is compared by real path (a temporary folder can be /var on one side and /private/var on the
+ * other, and the repository may be named through a link to it): the shallowest folder on the path that is the root,
+ * then the rest as written. `..x.yml` is a name, not a step out.
  */
 function repositoryPath(cwd: string, file: string): string | undefined {
-    const rel = path.relative(realFolder(cwd), realPath(file));
-    return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? undefined : rel;
+    const root = realOf(cwd) ?? path.resolve(cwd);
+    const folders: string[] = [];
+    for (let at = path.resolve(file); ; at = path.dirname(at)) {
+        folders.unshift(at);
+        if (path.dirname(at) === at) break;
+    }
+    const target = folders[folders.length - 1];
+    for (const folder of folders.slice(0, -1)) {
+        if (folder === path.resolve(cwd) || realOf(folder) === root) return path.relative(folder, target);
+    }
+    return undefined;
 }
 
-/**
- * `file` with its folder's real path and its own name, never following the file's own link: under `--independent`
- * a change that turns rigour.yml into a link to a looser file would otherwise be judged by that file, read at the base.
- */
-function realPath(file: string): string {
-    return path.join(realFolder(path.dirname(file)), path.basename(file));
-}
-
-/** A folder's real path (the repository's own, or the folder a config file sits in). */
-function realFolder(folder: string): string {
+/** A path's real path, or undefined when it does not exist. */
+function realOf(p: string): string | undefined {
     try {
-        return fs.realpathSync(folder);
+        return fs.realpathSync(p);
     } catch {
-        return path.resolve(folder);
+        return undefined;
     }
 }
 
@@ -63,7 +68,8 @@ function baseConfigMissing(file: string, ref: string): string {
 
 /** Which settings loadConfig read, for a report that must say what was checked: a path, `<path> at <ref>`, or `defaults`. */
 export function configSource(cwd: string, options: { config?: string }, trustedRef?: string): string {
-    const rel = path.relative(cwd, configFile(cwd, options)).split(path.sep).join('/');
-    if (trustedRef) return readStateFile(cwd, rel, trustedRef) === null ? 'defaults' : `${rel} at ${trustedRef}`;
+    const inRepository = repositoryPath(cwd, configFile(cwd, options));
+    const rel = (inRepository ?? path.relative(cwd, configFile(cwd, options))).split(path.sep).join('/');
+    if (trustedRef) return inRepository === undefined || readStateFile(cwd, inRepository, trustedRef) === null ? 'defaults' : `${rel} at ${trustedRef}`;
     return fs.existsSync(configFile(cwd, options)) ? rel : 'defaults';
 }

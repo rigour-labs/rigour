@@ -91,7 +91,14 @@ interface OpenFence { marker: string; indent: number }
 function opensFence(line: string): OpenFence | undefined {
     const m = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
     if (!m || (m[2][0] === '`' && m[3].includes('`'))) return undefined;
-    return { marker: m[2], indent: m[1].length };
+    return { marker: m[2], indent: columns(m[1]) };
+}
+
+/** How many columns leading whitespace takes, as Markdown counts them: a tab to the next multiple of four. */
+function columns(whitespace: string): number {
+    let width = 0;
+    for (const ch of whitespace) width = ch === '\t' ? width + 4 - (width % 4) : width + 1;
+    return width;
 }
 
 /** A line that closes `fence`: the same character, at least as many, and nothing after it (a ~~~ never closes a ``` fence). */

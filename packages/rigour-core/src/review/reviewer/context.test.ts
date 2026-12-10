@@ -104,6 +104,11 @@ describe('rules about the pull request description, when no description was read
                 'PR titles and package.json versions must follow semver for every proxy auth release.',
                 'Each PR body: list breaking changes. Every exported proxy auth API must have JSDoc.',
                 'Use the PR template, and never use console.log in the proxy auth flow.',
+                // Joined by a slash, "&", "+" or "as well as": each names something the code can break too.
+                'Never put a proxy auth token in PR titles/source comments.',
+                'Never put a proxy auth token in PR descriptions & logs.',
+                'Never put a proxy auth token in PR descriptions + logs.',
+                'Never put a proxy auth token in PR descriptions as well as logs.',
             ];
             // Sixteen rules only the description can break, each naming the changed file so it ranks first: filtered after
             // the cut, they would fill all fifteen slots and push the rules above out.
@@ -144,14 +149,19 @@ describe('the rules an independent review serves', () => {
     it("serves no rule from the team's review instructions file, which the judges get whole as instructions", () => {
         const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'context-instructions-'));
         try {
-            fs.writeFileSync(path.join(repo, 'REVIEW.md'), '- Every refund in `billing/charge.ts` must be logged to the audit table.\n');
+            const text = '- Every refund in `billing/charge.ts` must be logged to the audit table.\n';
+            fs.writeFileSync(path.join(repo, 'REVIEW.md'), text);
             const diff = 'diff --git a/billing/charge.ts b/billing/charge.ts\n--- a/billing/charge.ts\n+++ b/billing/charge.ts\n@@ -0,0 +1,1 @@\n+export const refund = 1;\n';
-            const context = (instructionsFile?: string) => buildContext({ cwd: repo, stateRoot: repo, dismissals: [], diff, router: undefined, previousPanel: undefined, touched: new Set(), docs: [], checks: [], ...(instructionsFile ? { instructionsFile } : {}) });
+            const context = (file?: string, served = text) => buildContext({ cwd: repo, stateRoot: repo, dismissals: [], diff, router: undefined, previousPanel: undefined, touched: new Set(), docs: [], checks: [], ...(file ? { instructions: { file, text: served } } : {}) });
             expect(context().rules).toHaveLength(1);
             expect(context('REVIEW.md').rules).toEqual([]);
             // However review.reviewer.instructions spells the path.
             expect(context('./REVIEW.md').rules).toEqual([]);
             expect(context('docs/../REVIEW.md').rules).toEqual([]);
+            // On a file system that ignores case, review.md is the same file.
+            if (process.platform === 'darwin' || process.platform === 'win32') expect(context('review.md').rules).toEqual([]);
+            // Instructions cut before the rule: the rule was never served as an instruction, so it is served as a rule.
+            expect(context('REVIEW.md', '- Every refund in').rules).toHaveLength(1);
         } finally {
             fs.rmSync(repo, { recursive: true, force: true });
         }

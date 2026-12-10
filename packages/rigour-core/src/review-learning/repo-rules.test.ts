@@ -196,6 +196,11 @@ describe('rules a review missed on pull requests written by coding agents', () =
         // Four spaces in, after a paragraph, a ``` line is indented code: the rules after it are still read.
         const indented = ['Run the migrations with this command before every release of the billing service:', '', '    ```', '', '- Every migration in `migrations/` must be append-only; never edit one already applied.'].join('\n');
         expect(splitRules('AGENTS.md', indented).map(r => r.text)).toContain('Every migration in `migrations/` must be append-only; never edit one already applied.');
+        // A tab is four columns: the same line indented by a tab, or two spaces and a tab, is indented code too.
+        for (const lead of ['\t', '  \t']) {
+            const tabbed = indented.replace('    ```', `${lead}\`\`\``);
+            expect(splitRules('AGENTS.md', tabbed).map(r => r.text), JSON.stringify(lead)).toContain('Every migration in `migrations/` must be append-only; never edit one already applied.');
+        }
         expect(splitRules('AGENTS.md', text).map(r => r.text)).toEqual([
             'Wrap every database write in ```withLock()``` before the first read of the same rows.',
             'Never call `stripe.charges.create` directly; go through `ledgerClient`, for example and pass the order id as its idempotency key.',

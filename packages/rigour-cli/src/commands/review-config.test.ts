@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadConfig, UsageError } from './review-config.js';
+import { configSource, loadConfig, UsageError } from './review-config.js';
 
 let repo: string;
 let scratch: string;
@@ -60,5 +60,21 @@ describe('-c with --independent --base', () => {
         fs.symlinkSync('examples/loose.yml', path.join(repo, 'rigour.yml'));
         expect((await loadConfig(repo, {}, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
         expect((await loadConfig(repo, { config: 'rigour.yml' }, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
+    });
+
+    it.skipIf(process.platform === 'win32')('never follows a config folder the change turned into a link: -c config/review.yml is read at the base as named', async () => {
+        fs.mkdirSync(path.join(repo, 'config'));
+        fs.writeFileSync(path.join(repo, 'config/review.yml'), 'review:\n  reviewer:\n    max_usd_per_review: 0.5\n');
+        fs.mkdirSync(path.join(repo, 'examples'));
+        fs.writeFileSync(path.join(repo, 'examples/review.yml'), 'review:\n  reviewer:\n    max_usd_per_review: 99\n');
+        git('add', '-A'); git('commit', '-qm', 'config and example');
+        const base = git('rev-parse', 'HEAD');
+        // The pull request replaces config/ with a link to examples/.
+        fs.rmSync(path.join(repo, 'config'), { recursive: true });
+        fs.symlinkSync('examples', path.join(repo, 'config'));
+        expect((await loadConfig(repo, { config: 'config/review.yml' }, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
+        expect(configSource(repo, { config: 'config/review.yml' }, base)).toBe(`config/review.yml at ${base}`);
+        // The repository root's own real path still counts as inside (a temporary folder is /var and /private/var).
+        expect((await loadConfig(repo, { config: path.join(fs.realpathSync(repo), 'config/review.yml') }, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
     });
 });

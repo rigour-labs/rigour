@@ -22,7 +22,7 @@ describe("a review's cost cap, held inside each run", () => {
         expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.200', budgetUsd: 0.15 })).not.toContain('--max-budget-usd');
         expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.332', budgetUsd: 0.15, runCode: true })).toContain('--max-budget-usd');
         // Claude Code's own aliases are priced by Claude Code too; a gateway's id is not.
-        for (const alias of ['sonnet', 'opus', 'haiku', 'sonnet[1m]']) expect(ADAPTERS.claude.args('p', alias, { version: '2.1.332', budgetUsd: 0.15 }), alias).toContain('--max-budget-usd');
+        for (const alias of ['sonnet', 'opus', 'haiku', 'sonnet[1m]', 'claude-sonnet-5-5[1m]']) expect(ADAPTERS.claude.args('p', alias, { version: '2.1.332', budgetUsd: 0.15 }), alias).toContain('--max-budget-usd');
         expect(ADAPTERS.claude.args('p', 'anthropic/claude-haiku-5.5', { version: '2.1.332', budgetUsd: 0.15 })).not.toContain('--max-budget-usd');
     });
 });
@@ -33,6 +33,9 @@ describe('the spending caps', () => {
     it('leaves room while every cap does, and names the one that is reached, with its key', () => {
         expect(overBudget({ runs: 3, usd: 1 }, caps, 1, 0.5)).toBeUndefined();
         expect(overBudget({ runs: 3, usd: 1 }, caps, 1, 2)).toBe("this review's cost cap is reached: $2.00 of $2.00 spent by this review (review.reviewer.max_usd_per_review)");
+        // Less than a cent left starts no run: a budget below a cent buys no turn.
+        expect(overBudget({ runs: 3, usd: 1 }, caps, 1, 1.995)).toContain("this review's cost cap is reached");
+        expect(overBudget({ runs: 3, usd: 1 }, caps, 1, 1.99)).toBeUndefined();
         expect(overBudget({ runs: 40, usd: 1 }, caps, 1)).toContain('(review.reviewer.max_runs_per_day)');
         expect(overBudget({ runs: 3, usd: 10 }, caps, 1)).toContain('(review.reviewer.max_usd_per_day)');
     });

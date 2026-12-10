@@ -457,25 +457,47 @@ describe('the reviewer', () => {
         expect(result.reason).toContain("claude stopped at this review's cost cap: $1.50 spent of $1.00 (review.reviewer.max_usd_per_review)");
     });
 
-    it("asks a judge again that stopped at its share of the cap, not the review's cap, and keeps the other judge's verdict", async () => {
-        // Two judges share a $2 cap ($1 each). Claude's first run costs $1.50, over its share but not the cap: that was
-        // treated as the review's cap, and the review ended unavailable with cursor's verdict thrown away.
+    for (const cursorMs of [0, 300]) {
+        it(`asks a judge again that stopped at its share of the cap, not the review's cap, and keeps the other judge's verdict (other judge done after ${cursorMs} ms)`, async () => {
+            // Two judges share a $2 cap ($1 each). Claude's first run costs $1.50, over its share but not the cap: that was
+            // treated as the review's cap while cursor still ran, and the review ended unavailable with cursor's verdict thrown away.
+            const seen = seenNow();
+            const budgets: number[] = [];
+            const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2 } } });
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const cursor = /^cursor/.test(path.basename(command));
+                if (cursor && args[0] !== '--version') await new Promise(resolve => setTimeout(resolve, cursorMs));
+                const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+                if (!claude || args[0] === '--version') return out;
+                budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+                if (budgets.length === 1) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.5 }), stderr: '' };
+                return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.3 }) };
+            };
+            const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
+            expect(result.outcome).toBe('passed');
+            expect(budgets).toEqual([1, 0.5]); // its share, then what was left of the cap once cursor was done
+            expect([...result.reviewers].sort()).toEqual(['claude', 'cursor']);
+        });
+    }
+
+    it("ends at the review's cap, saying what was spent, when a judge stopped at its share leaves less than a cent", async () => {
         const seen = seenNow();
-        let claudeRuns = 0;
+        const budgets: number[] = [];
         const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2 } } });
         const exec: Exec = async (command, args, options) => {
             const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
             if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
             const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
             if (!claude || args[0] === '--version') return out;
-            const budget = Number(args[args.indexOf('--max-budget-usd') + 1]);
-            if (++claudeRuns === 1 && budget < 1.5) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.5 }), stderr: '' };
-            return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.3 }) };
+            budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+            return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.995 }), stderr: '' };
         };
         const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
-        expect(result.outcome).toBe('passed');
-        expect(claudeRuns).toBe(2); // asked again, with what was left of the cap
-        expect([...result.reviewers].sort()).toEqual(['claude', 'cursor']);
+        expect(result.outcome).toBe('unavailable');
+        expect(budgets).toEqual([1]); // never started again on less than a cent
+        expect(result.reason).toContain("claude stopped at this review's cost cap: $2.00 spent of $2.00");
     });
 
     it("never gives a gateway model's run a budget Claude Code would hold at another model's price", async () => {
@@ -618,6 +640,37 @@ describe('the orchestrator', () => {
         const needs = Number(/^over the judge's limit; needs (\d+) parts > 3: one pass$/.exec(result.mode?.specialists?.plan ?? '')?.[1]);
         expect(needs).toBeGreaterThan(3);
     });
+
+    for (const othersMs of [0, 300]) {
+        it(`asks a pass again that stopped at its share of the cap once the other passes are done, with what is left (others done after ${othersMs} ms)`, async () => {
+            bigChange();
+            await credit(10_000_000);
+            const seen = seenNow();
+            const budgets: Record<string, number[]> = {};
+            const base = fakes(judge(seen, {}), seen);
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const out = await base(command, args, options);
+                if (!claude) return out;
+                const pass = passOf(args.find(a => a.includes('Your part of the diff is in')) ?? '');
+                const budget = Number(args[args.indexOf('--max-budget-usd') + 1]);
+                (budgets[pass] ??= []).push(budget);
+                if (pass === 'part-1.diff' && budgets[pass].length === 1) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: budget + 0.2 }), stderr: '' };
+                if (pass !== 'part-1.diff') await new Promise(resolve => setTimeout(resolve, othersMs));
+                return { exitCode: 0, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.1 }), stderr: '' };
+            };
+            const result = await runReviewer(repo, 'main', orch({ max_usd_per_review: 3 }), exec, () => undefined, { orchestrator: true, force: true });
+            const passes = Object.keys(budgets).length;
+            expect(passes).toBeGreaterThan(1);
+            expect(result.outcome).toBe('passed');
+            expect(result.mode?.specialists?.missing).toEqual([]);
+            const share = budgets['part-1.diff'][0];
+            const left = 3 - (share + 0.2) - 0.1 * (passes - 1);
+            expect(budgets['part-1.diff']).toHaveLength(2);
+            expect(budgets['part-1.diff'][1]).toBeCloseTo(left, 2); // what was left once every other pass was done
+        }, 60_000);
+    }
 
     it('records whether each pass read beyond its slice: true outside it, false inside it, null without a trace', async () => {
         fs.writeFileSync(path.join(repo, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n'); // changed, and in no slice: no model reviews a lockfile

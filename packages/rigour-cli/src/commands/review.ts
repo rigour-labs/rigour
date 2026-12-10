@@ -16,10 +16,11 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, reviewerBlocks } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
+import { reviewStatus } from './review-status.js';
 import { testChangeLines, testChangeSummary } from './review-test-changes.js';
 import { reviewRevision, whatWasChecked, type Checked } from './review-checked.js';
 import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } from './review-reviewer.js';
@@ -122,7 +123,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
             hintReviewTask(cwd, diff ?? diffFromGit(cwd, source), config.gates.deep?.router);
         }
         await reportUsage(result, isDeep, options, Date.now() - started, cwd, config);
-        process.exit(reviewer && reviewerBlocks(reviewer) ? Math.max(exitCodeFor(result), EXIT_FAIL) : exitCodeFor(result));
+        process.exit(exitCodeFor(reviewStatus(result, reviewer)));
     } catch (error: any) {
         fail(error, options);
     }
@@ -270,7 +271,7 @@ function changeDiff(cwd: string, source: DiffSource): string | undefined {
 function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome, summary: ReturnType<typeof buildCiReviewSummary>): Promise<void> {
     const stats = result.report?.stats;
     const json = JSON.stringify({
-        status: result.status,
+        status: reviewStatus(result, reviewer),
         readiness: readinessJson(ready),
         ...(result.testChanges ? { test_changes: result.testChanges } : {}),
         ...(checked ? { checked } : {}),
@@ -352,9 +353,9 @@ async function reportUsage(result: ReviewResult, isDeep: boolean, options: Revie
 }
 
 /** A deep run that did not happen overrides the changed-line verdict. */
-function exitCodeFor(result: ReviewResult): number {
-    if (result.status === 'ERROR') return EXIT_INTERNAL_ERROR;
-    return result.status === 'PASS' ? EXIT_PASS : EXIT_FAIL;
+function exitCodeFor(status: ReviewResult['status']): number {
+    if (status === 'ERROR') return EXIT_INTERNAL_ERROR;
+    return status === 'PASS' ? EXIT_PASS : EXIT_FAIL;
 }
 
 function fail(error: any, options: ReviewOptions): never {
