@@ -198,7 +198,9 @@ installed (an import of a package the lockfile installs is not reported missing;
 blocks), and the typed checks, which read types from `node_modules`, do not run: `redundancy` reads SKIP with the
 reason (`typed_not_judged` in `--json`), and readiness shows them as not verified. They do not block: the verdict is
 decided without them. Typed checks that do run and go over their memory or time limit are different: in CI or with
-`--independent` that is `typed-checks-unavailable`, which blocks, never a pass. If something needs the dependencies,
+`--independent` that is `typed-checks-unavailable`, which blocks, never a pass. A very large repository can reach
+the limit on every pull request; a team that would rather go without these checks sets `gates.redundancy.enabled:
+false` in the base branch's `rigour.yml`. If something needs the dependencies,
 install them in a separate job with no secrets. `CODEOWNERS` on those files gates what merges, not what a pull
 request's own run reads.
 

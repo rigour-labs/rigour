@@ -12,14 +12,15 @@ type Finished = Pick<SpawnSyncReturns<string>, 'status' | 'signal' | 'stdout' | 
 
 export function workerOutcome(child: Finished, limits: WorkerLimits, untrusted: boolean): Redundancy {
     const code = (child.error as NodeJS.ErrnoException | undefined)?.code;
-    const overLimit = (why: string): Redundancy => (untrusted ? { failures: [], hints: [], notRun: why } : { failures: [], hints: [], notJudged: why });
+    // Said as what it is: not judged where the review goes on without them, could not run where that is a gate error.
+    const overLimit = (why: string): Redundancy => (untrusted ? { failures: [], hints: [], notRun: `${why}, so they could not run` } : { failures: [], hints: [], notJudged: `${why}: not judged` });
     if (code === 'ENOBUFS') return { failures: [], hints: [], error: 'the typed checks gave more output than a review reads (64 MB)' };
     if (code === 'ETIMEDOUT' || (child.signal === 'SIGTERM' && child.status === null)) {
-        return overLimit(`the typed checks took longer than their ${readable(limits.timeoutMs)} limit on this project: not judged`);
+        return overLimit(`the typed checks took longer than their ${readable(limits.timeoutMs)} limit on this project`);
     }
     if (child.status !== 0) {
         if (/heap out of memory|Reached heap limit|Allocation failed/i.test(child.stderr ?? '') || child.signal === 'SIGABRT' || child.status === 134) {
-            return overLimit(`the typed checks needed more than their ${limits.heapMb} MB memory limit to build this project's TypeScript program: not judged`);
+            return overLimit(`the typed checks needed more than their ${limits.heapMb} MB memory limit to build this project's TypeScript program`);
         }
         return { failures: [], hints: [], error: `the typed checks stopped (exit ${child.status ?? child.signal}): ${(child.stderr ?? '').trim().split('\n').slice(-3).join(' ').slice(0, 300)}` };
     }

@@ -14,8 +14,8 @@ describe('what a finished typed-checks worker means for the review', () => {
     });
 
     it('could not run past either limit in an independent or CI review, which enforces: a gate error, never a pass', () => {
-        expect(workerOutcome(finished({ status: 134, stderr: OOM }), limits, true)).toEqual({ failures: [], hints: [], notRun: "the typed checks needed more than their 16 MB memory limit to build this project's TypeScript program: not judged" });
-        expect(workerOutcome(finished({ status: null, signal: 'SIGTERM' }), { ...limits, timeoutMs: 500 }, true)).toEqual({ failures: [], hints: [], notRun: 'the typed checks took longer than their 500 ms limit on this project: not judged' });
+        expect(workerOutcome(finished({ status: 134, stderr: OOM }), limits, true)).toEqual({ failures: [], hints: [], notRun: "the typed checks needed more than their 16 MB memory limit to build this project's TypeScript program, so they could not run" });
+        expect(workerOutcome(finished({ status: null, signal: 'SIGTERM' }), { ...limits, timeoutMs: 500 }, true)).toEqual({ failures: [], hints: [], notRun: 'the typed checks took longer than their 500 ms limit on this project, so they could not run' });
     });
 
     it('says too much output, not a timeout, and gives any other stop or an unreadable result as an error', () => {
