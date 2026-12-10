@@ -1,0 +1,100 @@
+/**
+ * Test-quality false alarms seen on pull requests written by coding agents: real tests reported as having no assertion.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const mockFindFiles = vi.hoisted(() => vi.fn());
+const mockReadFile = vi.hoisted(() => vi.fn());
+
+vi.mock('../utils/scanner.js', () => ({ FileScanner: { findFiles: mockFindFiles } }));
+vi.mock('fs-extra', () => ({
+    default: {
+        readFile: mockReadFile,
+        pathExists: vi.fn().mockResolvedValue(false),
+        pathExistsSync: vi.fn().mockReturnValue(false),
+        readFileSync: vi.fn().mockReturnValue(''),
+        readJson: vi.fn().mockResolvedValue(null),
+        readdirSync: vi.fn().mockReturnValue([]),
+    },
+}));
+
+import { TestQualityGate } from './test-quality.js';
+
+async function issuesIn(file: string, content: string) {
+    mockFindFiles.mockResolvedValue([file]);
+    mockReadFile.mockImplementation(async (p: string) => (p.endsWith(file) ? content : Promise.reject(new Error('ENOENT'))));
+    return new TestQualityGate().run({ cwd: '/project' });
+}
+
+describe('test-quality on tests written by coding agents', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('reads a Python test whose multi-line signature closes at column 0 (Black) to the end of its body', async () => {
+        const failures = await issuesIn('tests/test_budget.py', `from pathlib import Path
+
+
+def test_budget_rollover_keeps_remaining_spend(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    result = rollover(tmp_path, limit=3)
+    assert result == 3
+
+
+async def test_budget_reset(
+    client,
+) -> None:
+    response = await client.post("/budget/reset")
+    assert response.status_code == 200
+`);
+        expect(failures).toHaveLength(0);
+    });
+
+    it('still flags a Python test with a multi-line signature and no assertion', async () => {
+        const failures = await issuesIn('tests/test_budget.py', `def test_budget_rollover(
+    tmp_path,
+) -> None:
+    rollover(tmp_path, limit=3)
+`);
+        expect(failures).toHaveLength(1);
+        expect(failures[0].details).toContain('no-assertion');
+    });
+
+    it('counts the functions imported by name from node:assert/strict as assertions', async () => {
+        const failures = await issuesIn('src/reflog.test.ts', `import { describe, it } from "node:test";
+import { deepEqual, equal, match } from "node:assert/strict";
+import { ok as isOk } from "assert";
+import { parseReflog } from "./reflog.ts";
+
+describe("parseReflog", () => {
+  it("returns the branches in order", () => {
+    deepEqual(parseReflog("a"), ["main"]);
+  });
+
+  it("counts the entries", () => {
+    equal(parseReflog("a").length, 1);
+  });
+
+  it("names the branch", () => {
+    match(parseReflog("a")[0], /main/);
+  });
+
+  it("parses at all", () => {
+    isOk(parseReflog("a"));
+  });
+});
+`);
+        expect(failures).toHaveLength(0);
+    });
+
+    it('does not count a name imported from another module that merely shares an assert function name', async () => {
+        const failures = await issuesIn('src/math.test.ts', `import { equal } from "./math";
+
+it("compares", () => {
+  equal(1, 1);
+});
+`);
+        expect(failures).toHaveLength(1);
+        expect(failures[0].details).toContain('no-assertion');
+    });
+});

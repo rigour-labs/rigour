@@ -58,3 +58,55 @@ describe('PromiseSafetyGate unsafe parse in tests', () => {
         expect(parsed).toEqual(['app/api.py']);
     });
 });
+
+describe('PromiseSafetyGate on Python an agent wrote', () => {
+    let cwd: string;
+    beforeEach(() => { cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'promise-safety-py-')); });
+    afterEach(() => { fs.rmSync(cwd, { recursive: true, force: true }); });
+
+    async function findings(file: string, code: string): Promise<string> {
+        fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+        fs.writeFileSync(path.join(cwd, file), code);
+        return (await new PromiseSafetyGate().run({ cwd })).map(f => f.details).join('\n');
+    }
+
+    it('does not call an async generator that reads another with `async for` an async def that never awaits', async () => {
+        const code = [
+            'async def stream_review_events(source):',
+            '    async for event in source.events():',
+            '        if event.kind == "comment":',
+            '            yield event.body',
+            '        elif event.kind == "done":',
+            '            return',
+            '',
+            'async def open_and_read(client):',
+            '    async with client.session() as session:',
+            '        rows = session.rows()',
+            '        return list(rows)',
+        ].join('\n');
+        expect(await findings('hooks/review_api.py', code)).not.toContain('async-no-await');
+    });
+
+    it('still flags an async def that awaits nothing', async () => {
+        const code = ['async def total(items):', '    count = 0', '    for item in items:', '        count += item', '    return count'].join('\n');
+        expect(await findings('hooks/totals.py', code)).toContain('async-no-await');
+    });
+
+    it('does not read a requests.get written inside a string as an HTTP call', async () => {
+        const code = [
+            'SECRET_SNIPPETS = [',
+            '    "token = requests.get(url, headers={\'Authorization\': key})",',
+            "    'requests.post(\"https://api.example.test\", data=payload)',",
+            ']',
+            '',
+            'def test_detects_secret_paths():',
+            '    assert len(SECRET_SNIPPETS) == 2',
+        ].join('\n');
+        expect(await findings('tests/test_secretpaths.py', code)).not.toContain('unsafe-fetch');
+    });
+
+    it('still flags a real requests.get with no status check', async () => {
+        const code = ['import requests', '', 'def fetch(url):', '    response = requests.get(url)', '    return response.json()'].join('\n');
+        expect(await findings('client/fetch.py', code)).toContain('unsafe-fetch');
+    });
+});

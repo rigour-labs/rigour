@@ -42,8 +42,8 @@ describe('splitByChangedLines', () => {
         const split = splitByChangedLines([grouped, { ...failure('a.ts', 5), lines: [5, 6] } as Failure], { 'a.ts': new Set([40]) });
         expect(split.findings).toEqual([expect.objectContaining({ line: 2, anchorLine: 40 })]);
         expect(split.outside).toBe(1);
-        // When the first one is the changed one, it is kept as it is.
-        expect(splitByChangedLines([grouped], { 'a.ts': new Set([2]) }).findings).toEqual([grouped]);
+        // When the first one is the changed one, it is kept on its line, with only the changed violations.
+        expect(splitByChangedLines([grouped], { 'a.ts': new Set([2]) }).findings).toEqual([{ ...grouped, lines: [2] }]);
     });
 
     it('keeps a deep finding inside a changed function, anchored on the nearest changed line', () => {

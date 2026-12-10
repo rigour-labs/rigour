@@ -12,6 +12,8 @@ import path from 'path';
 const HELPER_NAME = /^(?:expect|assert|should)[A-Z0-9_$]/;
 const ASSERTS = /\bexpect\s*[(.]|\bassert\s*[.(]/;
 const IMPORT = /import\s+(?:type\s+)?([\w$]+\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*['"]([^'"]+)['"]/g;
+const NODE_ASSERT = /^(?:node:)?assert(?:\/strict)?$/;
+const NOT_ASSERTING = new Set(['AssertionError', 'CallTracker', 'strict']);
 const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.js'];
 
 /** Names this test file can call that assert. `read` reads a module once per run (cached by the caller). */
@@ -19,7 +21,7 @@ export async function assertionHelpers(cwd: string, file: string, content: strin
     const helpers = new Set(definedAsserting(content));
     for (const m of content.matchAll(IMPORT)) {
         const names = importedNames(m[1], m[2]);
-        for (const [local, exported] of names) if (HELPER_NAME.test(local) || HELPER_NAME.test(exported)) helpers.add(local);
+        for (const [local, exported] of names) if (assertsByName(local, exported, m[3])) helpers.add(local);
         if (!m[3].startsWith('.')) continue;
         const source = await moduleSource(path.join(cwd, path.dirname(file), m[3]), read);
         if (!source) continue;
@@ -27,6 +29,11 @@ export async function assertionHelpers(cwd: string, file: string, content: strin
         for (const [local, exported] of names) if (asserting.has(exported)) helpers.add(local);
     }
     return helpers;
+}
+
+/** An import that asserts by its name (`expectValidOrder`), or any function of Node's own assert module (`equal`, `match`…). */
+function assertsByName(local: string, exported: string, module: string): boolean {
+    return HELPER_NAME.test(local) || HELPER_NAME.test(exported) || (NODE_ASSERT.test(module) && !NOT_ASSERTING.has(exported));
 }
 
 /** A call to one of the names on this line; `member` also counts `self.name(` (a Python method). */

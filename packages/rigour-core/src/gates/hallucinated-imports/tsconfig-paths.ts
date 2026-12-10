@@ -11,6 +11,7 @@ import fs from 'fs-extra';
 import type { RepoReader } from './repo-reader.js';
 import path from 'path';
 import { Logger } from '../../utils/logger.js';
+import { parseJsonc } from './jsonc.js';
 
 export interface TsPathRule {
     key: string;
@@ -96,7 +97,7 @@ export function unreadPackageExtends(cwd: string, read: ConfigReader, nodeModule
     const walk = (rel: string, text: string): string | undefined => {
         if (seen.has(rel)) return undefined;
         seen.add(rel);
-        for (const extendsPath of extendsList(parseLoose(text)?.extends)) {
+        for (const extendsPath of extendsList(parseJsonc(text)?.extends)) {
             if (extendsPath.startsWith('.') || path.isAbsolute(extendsPath)) {
                 const base = path.posix.normalize(path.posix.join(path.posix.dirname(rel), extendsPath));
                 const target = [base, `${base}.json`, `${base}/tsconfig.json`].map(candidate => ({ candidate, text: read(candidate) })).find(c => c.text !== undefined);
@@ -121,19 +122,6 @@ function readInstalled(cwd: string, extendsPath: string): string | undefined {
         try { if (fs.statSync(candidate).isFile()) return fs.readFileSync(candidate, 'utf8'); } catch { /* next */ }
     }
     return undefined;
-}
-
-function parseLoose(text: string): any | null {
-    try {
-        return JSON.parse(text);
-    } catch {
-        try {
-            const noBlockComments = text.replace(/\/\*[\s\S]*?\*\//g, '');
-            return JSON.parse(noBlockComments.replace(/(^|\s)\/\/.*$/gm, '$1').replace(/,\s*([}\]])/g, '$1'));
-        } catch {
-            return null;
-        }
-    }
 }
 
 function extendsList(value: unknown): string[] {
@@ -184,14 +172,7 @@ function warnMissingExtends(configPath: string, extendsPath: string): void {
 /** JSON with comments and trailing commas, as tsconfig files allow. */
 async function readLooseJson(filePath: string): Promise<any | null> {
     try {
-        const text = await fs.readFile(filePath, 'utf-8');
-        try {
-            return JSON.parse(text);
-        } catch {
-            const noBlockComments = text.replace(/\/\*[\s\S]*?\*\//g, '');
-            const noLineComments = noBlockComments.replace(/(^|\s)\/\/.*$/gm, '$1');
-            return JSON.parse(noLineComments.replace(/,\s*([}\]])/g, '$1'));
-        }
+        return parseJsonc(await fs.readFile(filePath, 'utf-8'));
     } catch {
         return null;
     }

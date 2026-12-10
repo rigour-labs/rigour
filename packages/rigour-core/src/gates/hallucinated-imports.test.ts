@@ -438,6 +438,45 @@ import { cfg } from '~shared/config';
         expect(failures).toHaveLength(0);
     });
 
+    it('should NOT flag aliases of a tsconfig with comments whose strings hold /* and */', async () => {
+        // The shape that failed a pull request: // comments make it JSONC, and the /* in "@acme/telemetry/*" up to the
+        // */ in "src/**/*.ts" was cut as a block comment, so the parse failed and every "@/" import was "missing".
+        const jsContent = `import { WorkflowService } from '@/services/workflow.service';\n`;
+        const tsconfigContent = `{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // aliases used by the CLI package
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@acme/telemetry/*": ["../telemetry/src/*"],
+    },
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+}`;
+
+        (FileScanner.findFiles as any).mockResolvedValue([
+            'packages/cli/src/main.ts',
+            'packages/cli/src/services/workflow.service.ts',
+        ]);
+        mockReadFile.mockImplementation(async (p: string) => {
+            const normalized = normalizePath(p);
+            if (normalized.endsWith('/packages/cli/tsconfig.json')) return tsconfigContent;
+            if (normalized.endsWith('/packages/cli/src/main.ts')) return jsContent;
+            return 'export const ok = true;';
+        });
+        mockPathExists.mockImplementation(async (p: string) => {
+            const normalized = normalizePath(p);
+            return normalized === `${testCwdNormalized}/packages/cli/tsconfig.json`
+                || normalized === `${testCwdNormalized}/package.json`;
+        });
+        mockStat.mockResolvedValue({ isFile: () => true });
+        mockReadJson.mockResolvedValue({ dependencies: {}, devDependencies: {}, peerDependencies: {}, optionalDependencies: {} });
+
+        const failures = await gate.run(context);
+        expect(failures).toHaveLength(0);
+    });
+
     it('should flag tsconfig path aliases when target does not resolve', async () => {
         const jsContent = `import { logger } from '@/utils/missing';`;
         const tsconfigContent = `{

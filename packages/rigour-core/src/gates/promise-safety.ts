@@ -10,6 +10,7 @@ import { Gate, GateContext } from './base.js';
 import { Failure, Provenance } from '../types/index.js';
 import { FileScanner } from '../utils/scanner.js';
 import { Logger } from '../utils/logger.js';
+import { codeColumns } from '../utils/code-mask.js';
 import { LANG_EXTENSIONS, LANG_GLOBS, Lang } from './promise-safety-rules.js';
 import { PromiseViolation, extractBraceBody, extractIndentedBody, isInsideTryBlock, isInsidePythonTry, isInsideRubyRescue, hasCatchAhead, hasStatusCheckAhead } from './promise-safety-helpers.js';
 import fs from 'fs-extra';
@@ -192,7 +193,8 @@ export class PromiseSafetyGate extends Gate {
         while ((match = pattern.exec(content)) !== null) {
             const funcName = match[1];
             const body = extractIndentedBody(content, match.index + match[0].length);
-            if (body && !/\bawait\b/.test(body) && body.trim().split('\n').length > 2) {
+            // `async for` and `async with` await too (an async generator reading another one awaits nothing else).
+            if (body && !/\bawait\b|\basync\s+(?:for|with)\b/.test(body) && body.trim().split('\n').length > 2) {
                 // Check for framework decorators that require async def without await.
                 // FastAPI, Starlette, Django, pytest, and other frameworks use async handlers
                 // that legitimately don't need await (e.g. exception handlers, simple endpoints).
@@ -227,9 +229,12 @@ export class PromiseSafetyGate extends Gate {
     }
 
     private detectUnsafeFetchPython(lines: string[], file: string, violations: PromiseViolation[]) {
-        const httpPatterns = /\b(?:requests|httpx|aiohttp|urllib)\.(?:get|post|ClientSession|urlopen)\s*\(/;
+        const httpPatterns = /\b(?:requests|httpx|aiohttp|urllib)\.(?:get|post|ClientSession|urlopen)\s*\(/g;
         for (let i = 0; i < lines.length; i++) {
-            if (!httpPatterns.test(lines[i]) || isInsidePythonTry(lines, i)) continue;
+            // A call written inside a string (test data, a message) is not a call.
+            const code = codeColumns(lines[i], 'py');
+            const calls = [...lines[i].matchAll(httpPatterns)].some(m => code(m.index!));
+            if (!calls || isInsidePythonTry(lines, i)) continue;
             let hasCheck = false;
             for (let j = i; j < Math.min(i + 50, lines.length); j++) {
                 if (/raise_for_status|status_code/.test(lines[j])) { hasCheck = true; break; }
