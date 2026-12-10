@@ -177,10 +177,11 @@ The mirror needs the same paths as Hugging Face: `rigour-labs/rigour-<tier>-v<ve
 
 Node's `fetch` and `https.get` ignore `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` by default. When one of those is
 set, the `rigour` CLI and the MCP server turn them on for Rigour's own calls with Node's
-`http.setGlobalProxyFromEnv()` (Node 24 and later; verified on Node 24.18 and 26). On Node 22 there is no such call,
-so Rigour's own calls go direct; use Node 24 or later, or start Node with `NODE_USE_ENV_PROXY=1` on a Node version
-that supports it. The team database connects over PostgreSQL, not HTTP, and is not proxied. `rigour doctor` says
-whether proxy variables are honoured.
+`http.setGlobalProxyFromEnv()` (Node 24 and later; verified on Node 24.18 and 26). This machine always bypasses the
+proxy (`localhost`, `127.0.0.1` and `::1` are added to `NO_PROXY`), so a local API judge, Ollama or LM Studio keeps
+working behind one. On Node 22 there is no such call and `NODE_USE_ENV_PROXY` is ignored (verified on 22.19), so
+Rigour's own calls go direct: use Node 24 or later. The team database connects over PostgreSQL, not HTTP, and is not
+proxied. `rigour doctor` says whether proxy variables are honoured, and when one is not a URL Node accepts.
 
 The agent CLIs, npm and git read proxy settings their own way.
 
