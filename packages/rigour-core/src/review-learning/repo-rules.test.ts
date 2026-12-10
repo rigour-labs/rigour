@@ -173,4 +173,30 @@ describe('rules a review missed on pull requests written by coding agents', () =
             'Full type hints on all test functions and fixtures (`dict[str, str]` style)',
         ]);
     });
+
+    it('reads a fence the way Markdown does: inline ```code``` opens nothing, ~~~ closes no ``` fence, and an example under a rule stays in it', () => {
+        const text = [
+            'Wrap every database write in ```withLock()``` before the first read of the same rows.',
+            '',
+            '- Never call `stripe.charges.create` directly; go through `ledgerClient`, for example',
+            '  ```ts',
+            '  await ledgerClient.charge(order);',
+            '  ```',
+            '  and pass the order id as its idempotency key.',
+            '',
+            '````md',
+            'A rule quoted inside an example must never be read as a rule of its own.',
+            '~~~',
+            '```',
+            'Still inside the four-backtick example, so this line is not a rule either.',
+            '````',
+            '',
+            '- Every migration in `migrations/` must be append-only; never edit one already applied.',
+        ].join('\n');
+        expect(splitRules('AGENTS.md', text).map(r => r.text)).toEqual([
+            'Wrap every database write in ```withLock()``` before the first read of the same rows.',
+            'Never call `stripe.charges.create` directly; go through `ledgerClient`, for example and pass the order id as its idempotency key.',
+            'Every migration in `migrations/` must be append-only; never edit one already applied.',
+        ]);
+    });
 });

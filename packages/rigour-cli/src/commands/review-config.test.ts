@@ -38,4 +38,15 @@ describe('-c with --independent --base', () => {
         expect((await loadConfig(repo, { config: 'rigour.yml' }, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
         expect((await loadConfig(repo, {}, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
     });
+
+    it('reads a file whose name starts with "..", and the same file named through another path to the repository', async () => {
+        fs.writeFileSync(path.join(repo, '..review.yml'), 'review:\n  reviewer:\n    max_usd_per_review: 0.25\n');
+        git('add', '-A'); git('commit', '-qm', 'dotted');
+        const base = git('rev-parse', 'HEAD');
+        expect((await loadConfig(repo, { config: '..review.yml' }, base)).review?.reviewer?.max_usd_per_review).toBe(0.25);
+        // The repository reached through a link (as /var is /private/var on macOS): the file is still inside it.
+        const link = path.join(scratch, 'repo-link');
+        fs.symlinkSync(repo, link, 'dir');
+        expect((await loadConfig(repo, { config: path.join(link, 'rigour.yml') }, base)).review?.reviewer?.max_usd_per_review).toBe(0.5);
+    });
 });

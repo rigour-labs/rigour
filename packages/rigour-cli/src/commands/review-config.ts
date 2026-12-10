@@ -18,8 +18,8 @@ function configFile(cwd: string, options: { config?: string }): string {
  */
 export async function loadConfig(cwd: string, options: { config?: string }, trustedRef?: string): Promise<Config> {
     if (trustedRef) {
-        const rel = path.relative(cwd, configFile(cwd, options));
-        const content = rel.startsWith('..') || path.isAbsolute(rel) ? null : readStateFile(cwd, rel, trustedRef);
+        const rel = repositoryPath(cwd, configFile(cwd, options));
+        const content = rel === undefined ? null : readStateFile(cwd, rel, trustedRef);
         // A named file is read as of the base too, so a change cannot choose its own settings. One the base does not
         // hold (or one outside the repository) is refused, never silently replaced by the defaults.
         if (content === null && options.config) throw new UsageError(baseConfigMissing(options.config, trustedRef));
@@ -29,6 +29,28 @@ export async function loadConfig(cwd: string, options: { config?: string }, trus
     if (await fs.pathExists(configPath)) return ConfigSchema.parse(yaml.parse(await fs.readFile(configPath, 'utf-8')));
     if (options.config) throw new UsageError(`Config file not found: ${configPath}`);
     return ConfigSchema.parse({});
+}
+
+/**
+ * `file` relative to the repository at `cwd`, or undefined when it is outside it. Compared by real path (a temporary
+ * folder can be /var on one side and /private/var on the other); `..x.yml` is a name, not a step out.
+ */
+function repositoryPath(cwd: string, file: string): string | undefined {
+    const rel = path.relative(realPath(cwd), realPath(file));
+    return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? undefined : rel;
+}
+
+/** The real path of `file`, or of its folder with its name for a file that does not exist. */
+function realPath(file: string): string {
+    try {
+        return fs.realpathSync(file);
+    } catch {
+        try {
+            return path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
+        } catch {
+            return path.resolve(file);
+        }
+    }
 }
 
 function baseConfigMissing(file: string, ref: string): string {

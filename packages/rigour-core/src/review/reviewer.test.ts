@@ -428,8 +428,42 @@ describe('the reviewer', () => {
         expect(seen.prompts).toHaveLength(1); // $4.00 spent: no retry inside a $3 cap
         expect(priced.reason).toContain("this review's cost cap is reached: $4.00 of $3.00");
         const cursorSeen = { ...seenNow(), installed: ['cursor-agent'] };
-        const cursor = await runReviewer(repo, 'main', ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, reviewers: ['cursor'] } } }), fakes(() => JSON.stringify(EMPTY), cursorSeen), () => undefined, { force: true });
+        const cursorOnly = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, reviewers: ['cursor'] } } });
+        const cursor = await runReviewer(repo, 'main', cursorOnly, fakes(() => JSON.stringify(EMPTY), cursorSeen), () => undefined, { force: true });
         expect(cursor.mode?.caveats).toContain('cost not counted toward max_usd_per_review or max_usd_per_day: cursor reports no usage');
+        // A review that gives no verdict says it too: its runs were not counted either.
+        const failed = await runReviewer(repo, 'main', cursorOnly, fakes(() => 'not json', { ...seenNow(), installed: ['cursor-agent'] }), () => undefined, { force: true });
+        expect(failed.outcome).toBe('unavailable');
+        expect(failed.mode?.caveats).toContain('cost not counted toward max_usd_per_review or max_usd_per_day: cursor reports no usage');
+    });
+
+    /** A fake Claude Code that holds --max-budget-usd as the real one does: at its own price ($1.50 a run here), never Rigour's. */
+    const enforcing = (seen: Seen, reply: string): Exec => async (command, args, options) => {
+        const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+        if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+        const out = await fakes(() => reply, seen)(command, args, options);
+        if (!claude || args[0] === '--version') return out;
+        const budget = args.includes('--max-budget-usd') ? Number(args[args.indexOf('--max-budget-usd') + 1]) : Infinity;
+        return budget < 1.5 ? { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.5 }), stderr: '' } : out;
+    };
+
+    it('stops at the cap once, says the cap is why, and asks no retry and no other judge', async () => {
+        // $1.50 a run against a $1 cap: the run is stopped by its budget. It is not a slip to retry, nor a reason to ask cursor.
+        const seen = seenNow();
+        const capped = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 1 } } });
+        const result = await runReviewer(repo, 'main', capped, enforcing(seen, JSON.stringify(EMPTY)), () => undefined, { force: true });
+        expect(seen.prompts).toHaveLength(1);
+        expect(result.outcome).toBe('unavailable');
+        expect(result.reason).toContain("claude stopped at this review's cost cap: $1.50 spent of $1.00 (review.reviewer.max_usd_per_review)");
+    });
+
+    it("never gives a gateway model's run a budget Claude Code would hold at another model's price", async () => {
+        // Claude Code prices `anthropic/claude-haiku-5.5` at its default model's rates: with the flag, the run would stop after cents.
+        const seen = seenNow();
+        const gateway = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 1, models: { claude: 'anthropic/claude-haiku-5.5' } } } });
+        const result = await runReviewer(repo, 'main', gateway, enforcing(seen, JSON.stringify(EMPTY)), () => undefined, { force: true });
+        expect(seen.args?.find(a => a.includes('-p'))).not.toContain('--max-budget-usd');
+        expect(result.outcome).toBe('passed');
     });
 
     it("counts a gateway model's runs at Rigour's price for their tokens, not the figure Claude Code guessed for an id it did not know", async () => {
@@ -1108,6 +1142,27 @@ describe('a panel of judges', () => {
         expect(runs.length).toBe(5); // three reviews and two cross-examinations
         for (const run of runs) expect(run.unset).toContain('RIGOUR_API_KEY');
         expect(runs.filter(r => r.unset.includes('OPENAI_API_KEY')).map(r => r.judge)).toEqual(['codex']);
+    });
+
+    it("prices a cross-examination at the model it ran (review.reviewer.cross_models), not the judge's own", async () => {
+        installFake(bins[0], 'codex');
+        const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
+        const reply = (name: string) => {
+            const prompt = seen.prompts.at(-1) ?? '';
+            if (prompt.includes('The other\nreviewer raised')) {
+                const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
+                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner` })) });
+            }
+            return JSON.stringify({ ...EMPTY, findings: name === 'claude' ? [LONE] : [] });
+        };
+        // Codex reports tokens only: a million fresh input and 100k output, $4.00 at gpt-5.4, its cross-examination model.
+        const withTokens: Exec = async (command, args, options) => {
+            const out = await fakes(reply, seen)(command, args, options);
+            if (path.basename(command).replace(/\.(cmd|exe)$/, '') !== 'codex' || args[0] === '--version') return out;
+            return { ...out, stdout: `${out.stdout}\n${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0 } })}` };
+        };
+        const result = await runReviewer(repo, 'main', panelConfig({ judges: 3, cross_models: { codex: 'gpt-5.4' }, max_usd_per_review: 100 }), withTokens, () => undefined);
+        expect(result.record?.judges.find(j => j.reviewer === 'codex cross-exam')?.cost_usd).toBeCloseTo(4);
     });
 
     it('confirms what a majority raised, drops what the others refute with evidence, and never blocks on an opinion', async () => {

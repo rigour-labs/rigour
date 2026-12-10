@@ -8,13 +8,14 @@
  * is better served by the few rules that name a file or identifier the
  * change actually touches.
  */
-import { spawnSync } from 'child_process';
-import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { isSpecific, meaningfulWords } from './lessons.js';
+import { ruleSource } from './rule-source.js';
 
 const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'REVIEW.md', '.github/copilot-instructions.md'];
+/** The rules files a folder below the root may hold: its rules apply to that folder. */
+const NESTED_RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'REVIEW.md'];
 const RULE_DIRS = ['.cursor/rules'];
 const MAX_RULES = 5;
 /** A paragraph that continues the rule before it (its reason, how to apply it, an example) rather than a rule of its own. */
@@ -52,11 +53,12 @@ const VENDORED = /(^|\/)(vendor|vendors|third_party|third-party|node_modules|bow
  * importing file, inside the repository). A judge does not load these by itself; this is how the repository's rules
  * reach it. A nested file's rules apply to its own folder only, and so do the rules of the files it imports.
  */
-export function readRepoRules(cwd: string): RepoRule[] {
+export function readRepoRules(cwd: string, ref?: string): RepoRule[] {
+    const source = ruleSource(cwd, ref);
     const queue: Array<{ file: string; scope?: string }> = [
-        ...RULE_FILES.filter(f => fs.existsSync(path.join(cwd, f))).map(file => ({ file })),
-        ...nestedRuleFiles(cwd).map(file => ({ file, scope: `${path.posix.dirname(file)}/` })),
-        ...RULE_DIRS.flatMap(dir => listRuleFiles(cwd, dir)).map(file => ({ file })),
+        ...RULE_FILES.filter(f => source.read(f) !== undefined).map(file => ({ file })),
+        ...source.nested(NESTED_RULE_FILES).filter(f => !VENDORED.test(f)).map(file => ({ file, scope: `${path.posix.dirname(file)}/` })),
+        ...RULE_DIRS.flatMap(dir => source.list(dir)).map(file => ({ file })),
     ];
     const read = new Set<string>();
     const rules: RepoRule[] = [];
@@ -65,16 +67,12 @@ export function readRepoRules(cwd: string): RepoRule[] {
         // The same file imported from two places is read once, with the scope it was first reached with: a root import first.
         if (read.has(file)) continue;
         read.add(file);
-        let text: string;
-        try {
-            text = fs.readFileSync(path.join(cwd, file), 'utf8');
-        } catch {
-            continue;
-        }
+        const text = source.read(file);
+        if (text === undefined) continue;
         rules.push(...splitRules(file, text).map(rule => (scope ? { ...rule, scope } : rule)));
         for (const m of text.matchAll(/^@(\S+)\s*$/gm)) {
             const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), m[1].replace(/^\.\//, '')));
-            if (target.startsWith('..') || path.isAbsolute(m[1]) || m[1].startsWith('~') || !fs.existsSync(path.join(cwd, target))) continue;
+            if (target.startsWith('..') || path.isAbsolute(m[1]) || m[1].startsWith('~') || source.read(target) === undefined) continue;
             // Root imports go to the front, so a file both a root and a nested file import keeps the repository-wide scope.
             if (scope) queue.push({ file: target, scope });
             else queue.unshift({ file: target });
@@ -83,10 +81,23 @@ export function readRepoRules(cwd: string): RepoRule[] {
     return rules;
 }
 
-/** AGENTS.md, CLAUDE.md and REVIEW.md in folders below the root, as git tracks them, outside vendored folders. */
-function nestedRuleFiles(cwd: string): string[] {
-    const listed = spawnSync('git', ['ls-files', '-z', '--', '*/AGENTS.md', '*/CLAUDE.md', '*/REVIEW.md'], { cwd, encoding: 'utf8', timeout: 5000 });
-    return listed.status === 0 ? listed.stdout.split('\0').filter(f => f && !VENDORED.test(f)) : [];
+/** An open fenced code block: its marker (``` or ~~~, three or more) and how far it is indented. */
+interface OpenFence { marker: string; indent: number }
+
+/**
+ * A line that opens a fence: three or more backticks or tildes followed by nothing but an info string, which for a
+ * backtick fence holds no backtick (so a paragraph's inline ```code``` opens nothing).
+ */
+function opensFence(line: string): OpenFence | undefined {
+    const m = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!m || (m[2][0] === '`' && m[3].includes('`'))) return undefined;
+    return { marker: m[2], indent: m[1].length };
+}
+
+/** A line that closes `fence`: the same character, at least as many, and nothing after it (a ~~~ never closes a ``` fence). */
+function closesFence(line: string, fence: OpenFence): boolean {
+    const m = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
+    return !!m && m[1][0] === fence.marker[0] && m[1].length >= fence.marker.length;
 }
 
 /** A top-level list item: a bullet or a numbered item (`1.`, `2)`). Each is a rule of its own. */
@@ -108,17 +119,30 @@ export function splitRules(source: string, text: string): RepoRule[] {
     let current: string[] = [];
     let start = 0;
     let item = false;
-    let fenced = false;
+    let fence: OpenFence | undefined;
     const flush = () => {
         const block = current.join(' ').replace(/\s+/g, ' ').trim();
         if (block) parts.push({ text: block, item, line: start });
         current = [];
     };
     text.split('\n').forEach((line, i) => {
-        // A fenced code block is an example and a table row is reference, not a rule: both end the rule before them.
-        const fence = /^\s*(```|~~~)/.test(line);
-        if (fence) fenced = !fenced;
-        if (fence || fenced || /^\s*\|/.test(line) || /^\s*$/.test(line) || /^#{1,6}\s/.test(line) || /^@\S+$/.test(line.trim())) {
+        // A fenced code block is an example, never a rule: its lines are skipped until the fence that closes it.
+        if (fence) {
+            if (closesFence(line, fence)) fence = undefined;
+            return;
+        }
+        const opened = opensFence(line);
+        if (opened) {
+            // Indented under a list item, it is that rule's example: the rule goes on after it. Otherwise it ends the rule before it.
+            if (!(item && opened.indent >= 2)) {
+                flush();
+                item = false;
+            }
+            fence = opened;
+            return;
+        }
+        // A table row is reference, not a rule.
+        if (/^\s*\|/.test(line) || /^\s*$/.test(line) || /^#{1,6}\s/.test(line) || /^@\S+$/.test(line.trim())) {
             flush();
             item = false;
         } else if (ITEM.test(line)) {
@@ -194,22 +218,18 @@ export function rulesSection(rules: RepoRule[]): string {
     return `REPOSITORY RULES THAT APPLY (from this repository's own rules files; check the change follows each):\n${rules.map(r => `- [${r.source}] ${r.text}`).join('\n')}`;
 }
 
-function listRuleFiles(cwd: string, dir: string): string[] {
-    try {
-        return fs.readdirSync(path.join(cwd, dir)).filter(f => /\.(md|mdc)$/.test(f)).map(f => `${dir}/${f}`);
-    } catch {
-        return [];
-    }
-}
+/** Which rules a reader serves: read at `ref` (an independent review's trusted base), and only those `keep` keeps. */
+export interface RuleChoice { ref?: string; keep?: (rule: RepoRule) => boolean }
 
 /**
  * The rules that apply to a diff's changed files and added identifiers, the top `limit`. `namedOnly`: only rules that
  * name a path or identifier the change touches (a briefing has no code to judge applicability against, so a rule that
- * merely shares words with a large change is noise there).
+ * merely shares words with a large change is noise there). `choice.keep` filters before the top `limit` is taken.
  */
-export function rulesForDiff(cwd: string, diff: string, enabled = false, limit = MAX_RULES, namedOnly = false): RepoRule[] {
+export function rulesForDiff(cwd: string, diff: string, enabled = false, limit = MAX_RULES, namedOnly = false, choice: RuleChoice = {}): RepoRule[] {
     if (!enabled) return [];
     const files = [...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map(m => m[1].trim());
     const added = diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).join('\n');
-    return rulesForChange(readRepoRules(cwd), files, new Set(added.match(/[A-Za-z_$][\w$]*/g) ?? []), limit, namedOnly);
+    const rules = readRepoRules(cwd, choice.ref).filter(rule => !choice.keep || choice.keep(rule));
+    return rulesForChange(rules, files, new Set(added.match(/[A-Za-z_$][\w$]*/g) ?? []), limit, namedOnly);
 }

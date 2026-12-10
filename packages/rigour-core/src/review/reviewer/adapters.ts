@@ -46,7 +46,11 @@ export interface Adapter {
 }
 
 /** What a run used: dollars when the CLI reports them (Claude Code, repriced by Rigour where it can), tokens otherwise (Codex reports only tokens). */
-export interface Spend { costUsd?: number; tokens?: Tokens; trace?: RunTrace }
+export interface Spend {
+    costUsd?: number; tokens?: Tokens; trace?: RunTrace;
+    /** The run was stopped by the review's cost cap (--max-budget-usd, or the API judge's own stop): not asked again. */
+    stoppedAtCap?: boolean;
+}
 
 /**
  * Where a run's tokens went, turn by turn, and what each tool call read: measurement only, never a
@@ -84,6 +88,11 @@ const RUN_CODE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 /** The tools the judge loads at all: Bash only for the git commands READ_ONLY_TOOLS allows. */
 const JUDGE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 
+/** A model Claude Code prices at its own rates: its default (no model named) or a bare Anthropic id, never a gateway's. */
+function pricedByClaudeCode(model: string | undefined): boolean {
+    return model === undefined || /^claude-[\w.-]+$/.test(model.trim());
+}
+
 /** A dollar budget as Claude Code reads it: never below a cent, so a run whose cap is all but spent still starts and stops at once. */
 function budgetArg(usd: number): string {
     return Math.max(0.01, Math.floor(usd * 10_000) / 10_000).toString();
@@ -111,7 +120,9 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             '--output-format', 'stream-json', '--verbose', // every turn's usage and tool calls, for the run's trace
             '--max-turns', '80',
             // The review's cost cap, held inside the run: Claude Code stops once it has spent this much.
-            ...(options?.budgetUsd !== undefined && atLeast(options.version, CLAUDE_MEMORY_ISOLATION) ? ['--max-budget-usd', budgetArg(options.budgetUsd)] : []),
+            // Only for a model Claude Code prices itself: a gateway's id (`anthropic/claude-haiku-5.5`) is priced at another
+            // model's rates, many times the bill (claude-cost.ts), and the run would stop after cents.
+            ...(options?.budgetUsd !== undefined && atLeast(options.version, CLAUDE_MEMORY_ISOLATION) && pricedByClaudeCode(model) ? ['--max-budget-usd', budgetArg(options.budgetUsd)] : []),
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
             // Running code: --restricted reads no settings file (a committed .claude/settings.json is never loaded) and
             // confines the file tools to the working directory; --settings, with the sandbox, still applies. No session
@@ -204,6 +215,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
                     ...(typeof parsed.cost_usd === 'number' ? { costUsd: parsed.cost_usd } : {}),
                     tokens: withCache(u.input, u.cacheRead, u.cacheWrite, u.output),
                     ...(parsed.trace ? { trace: parsed.trace } : {}),
+                    ...(parsed.stopped_at_cap === true ? { stoppedAtCap: true } : {}),
                 };
             } catch {
                 return { text: stdout };
@@ -338,6 +350,7 @@ function claudeAnswer(stdout: string): { text: string } & Spend {
         ...(costUsd !== undefined ? { costUsd } : {}),
         ...(usage ? { tokens: withCache(usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens, usage.output_tokens) } : {}),
         ...(trace ? { trace } : {}),
+        ...(result.subtype === 'error_max_budget_usd' ? { stoppedAtCap: true } : {}),
     };
 }
 

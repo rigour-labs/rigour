@@ -8,7 +8,7 @@ import { priceRun } from '../../inference/pricing.js';
 import type { ReviewerName, Spend } from './adapters.js';
 
 /** The answer with its cost: as reported, else its tokens at `model`'s list price (Codex, an API that reports none), else none. */
-export function pricedAnswer<T extends Spend>(answer: T, model: string | undefined): T {
+export function pricedAnswer<T extends { text: string } & Spend>(answer: T, model: string | undefined): T & Spend {
     if (answer.costUsd !== undefined || !answer.tokens || !model) return answer;
     const cacheRead = answer.tokens.cacheRead ?? 0;
     const cost = priceRun(model, { fresh: Math.max(0, answer.tokens.input - cacheRead), cacheRead, cacheWrite: 0, output: answer.tokens.output });

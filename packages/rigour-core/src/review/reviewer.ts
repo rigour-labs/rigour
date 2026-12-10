@@ -23,7 +23,7 @@ import os from 'os';
 import path from 'path';
 import type { Config } from '../types/index.js';
 import { runApiJudge } from './reviewer/api-judge.js';
-import { ADAPTERS, apiVendor, isReviewerName, resolveAdapter, selectReviewers, vendorsOf, type Installed, type ReviewMode, type ReviewerName, type RunTrace, type Tokens } from './reviewer/adapters.js';
+import { ADAPTERS, apiVendor, isReviewerName, resolveAdapter, selectReviewers, vendorsOf, type Installed, type ReviewMode, type ReviewerName, type RunTrace, type Spend, type Tokens } from './reviewer/adapters.js';
 import { defaultExec, GH_TIMEOUT_MS, githubEnv, type Exec, type Progress } from './reviewer/exec.js';
 import { bodyAsOf, findPullRequest, ghFor, humanReviews, linesChanged, mergesBaseIn, rulesText, sha, type HumanReviews, type PullRequest } from './reviewer/inputs.js';
 import { mergeImpact } from './reviewer/merge-impact.js';
@@ -279,9 +279,13 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // What was asked, from the first line: every verdict, a review that never ran included, says what was asked and what ran.
     let modeRecord: ModeRecord = askedOnly(settings);
     // A review that ends without a verdict says why where the person looks (status, Studio, MCP), not only in a log.
+    // Judges whose runs no dollar cap could count (judge-cost.ts): said on every outcome, a failed or unavailable one too.
+    const unpriced = new Map<ReviewerName, string | undefined>();
     const none = (outcome: 'unavailable' | 'skipped', reason: string, extra: Partial<ReviewerResult> = {}): ReviewerResult => {
         if (attempts && branch !== 'HEAD') attempts.recordAttempt(branch, { head, outcome, reason, at: new Date().toISOString() });
-        return { outcome, items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [], reason, reviewers: [], cached: false, ...extra, mode: { ...modeRecord, ...extra.mode, ran: 'none' } };
+        const mode = { ...modeRecord, ...extra.mode, ran: 'none' as const };
+        const uncounted = unpricedCaveat(unpriced);
+        return { outcome, items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [], reason, reviewers: [], cached: false, ...extra, mode: uncounted ? { ...mode, caveats: [...(mode.caveats ?? []), uncounted] } : mode };
     };
     if (!head || !baseSha) return none('unavailable', `not a repository, or ${base} is unknown`);
     const store = await VerdictStore.open(cwd, exec);
@@ -374,7 +378,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const body = gh && pr && options.reviewsBefore
         ? (await bodyAsOf(gh, pr.number, options.reviewsBefore)) ?? '(the description as of this review could not be recovered: judge claims against the code and its comments only)\n'
         : pr?.body || '(no pull request description)\n';
-    const rules = rulesText(cwd);
+    const rules = rulesText(cwd, options.trustedRef);
     // The team's review instructions, read where the reviewer reads its settings: the base for an independent review.
     const instructions = settings.instructions ? readInstructions(repoRoot, settings.instructions, options.trustedRef) : undefined;
     const teamBlock = instructions?.text ? instructionsBlock(instructions.path, instructions.text) : undefined;
@@ -417,6 +421,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const context = buildContext({
         cwd, stateRoot, dismissals, diff: fullDiff, router: config.gates.deep?.router, lessons: config.gates.deep?.review_lessons, ...(pr ? { pr: pr.number } : {}), touched: sincePrevious, checks: options.checks ?? [], covered: options.covered ?? [],
         noDescription: !!options.blind || !pr,
+        ...(options.trustedRef ? { trustedRef: options.trustedRef } : {}),
+        ...(settings.instructions ? { instructionsFile: settings.instructions } : {}),
         previousPanel: previousIsAncestor ? store.readJson<Verdict>(previous!.verdict)?.panel?.items : undefined,
         docs: await relatedDocs(cwd, changedFiles, exec),
     });
@@ -568,9 +574,9 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     };
     const spentUsd = () => Math.round(tally.usd * 10_000) / 10_000;
     // A run's answer with its cost (judge-cost.ts): Codex's tokens priced at its model; what stays unpriced is said on the record.
-    const unpriced = new Map<ReviewerName, string | undefined>();
-    const answerOf = (name: ReviewerName, stdout: string) => {
-        const model = name === 'api' ? settings.api?.model : runCodeModel({ name, model: modelFor(name), env: isolation.get(name)?.env });
+    // `ran`: the model the run used when it is not the judge's own (a cross-examination's review.reviewer.cross_models).
+    const answerOf = (name: ReviewerName, stdout: string, ran: string | undefined = modelFor(name)) => {
+        const model = name === 'api' ? settings.api?.model : runCodeModel({ name, model: ran, env: isolation.get(name)?.env });
         const answer = pricedAnswer(ADAPTERS[name].answer(stdout), model);
         if (answer.costUsd === undefined) unpriced.set(name, model);
         return answer;
@@ -588,14 +594,29 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // One judge run, by CLI or by API: the same prompt, the same cost accounting, the same trace.
     let inlineInputs: Array<{ path: string; text: string }> = [];
     // The raw answer: its quotes are checked against the checkout as the judge gave them; what is stored is redacted (redact.ts).
-    // `together`: runs started at once, which share what is left of the review's cost cap (review.reviewer.max_usd_per_review).
-    const runJudge = (name: ReviewerName, prompt: string, model: string | undefined, together = 1) => {
-        const budget = reviewBudget(caps.max_usd_per_review, tally.usd, together);
+    // What a run may spend of the review's cost cap (review.reviewer.max_usd_per_review): what is left of it once what the
+    // finished runs spent and the budgets of runs still going are taken off, shared by `together` runs started at once.
+    let inFlightUsd = 0;
+    const shareOfCap = (together = 1) => reviewBudget(caps.max_usd_per_review, tally.usd + inFlightUsd, together);
+    // A run the cap stopped (stoppedAtCap): the review asks no other run, and says the cap is why.
+    let capStop: string | undefined;
+    const runJudge = async (name: ReviewerName, prompt: string, model: string | undefined, budget = shareOfCap()) => {
         const capped = budget !== undefined ? { budgetUsd: budget } : {};
-        return name === 'api'
-            ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
-            : runsCode(name) ? codeRun(name, prompt, model, budget)
-                : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
+        inFlightUsd += budget ?? 0;
+        try {
+            return await (name === 'api'
+                ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
+                : runsCode(name) ? codeRun(name, prompt, model, budget)
+                    : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) }));
+        } finally {
+            inFlightUsd -= budget ?? 0;
+        }
+    };
+    /** The error for a run the cap stopped, recorded so nothing else is asked: undefined for any other run. */
+    const stoppedByCap = (name: ReviewerName, answer: Spend) => {
+        if (!answer.stoppedAtCap) return undefined;
+        capStop = `${name} stopped at this review's cost cap: $${spentUsd().toFixed(2)} spent of $${caps.max_usd_per_review!.toFixed(2)} (review.reviewer.max_usd_per_review); no verdict, and nothing else asked`;
+        return { error: capStop };
     };
     // run_code: each run in a copy of the review's pool (at most two, reset between passes), removed when the review ends.
     let pool: CopyPool | undefined;
@@ -652,7 +673,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         prior.units = units;
         const unitsFile = units.length ? file('changed-units.txt', unitsText(units, offered!.total - units.length)) : undefined;
         if (unitsFile) inlineInputs.push({ path: unitsFile, text: unitsText(units, offered!.total - units.length) });
-        const rendered = renderPrompt({ repoRoot, branch, head: head.slice(0, 9), base, baseSha, mode: scope, reviewsFile, humanCount: reviews.count, prBodyFile, diffstatFile, diffFile, hintsFile, contextFile, deltaBlock: delta, mergeBlock: merge, ...(goalFile ? { goalBlock: goalStep(goalFile) } : {}), ...(unitsFile ? { coverageBlock: coverageStep(unitsFile) } : {}), reviewPoints: reviewPointsOn, dataAccess: touchesData(deltaDiff ? parseHunks(deltaDiff) : hunks) });
+        const rendered = renderPrompt({ repoRoot, branch, head: head.slice(0, 9), base, baseSha, mode: scope, reviewsFile, humanCount: reviews.count, prBodyFile, diffstatFile, diffFile, hintsFile, contextFile, deltaBlock: delta, mergeBlock: merge, ...(goalFile ? { goalBlock: goalStep(goalFile) } : {}), ...(unitsFile ? { coverageBlock: coverageStep(unitsFile) } : {}), reviewPoints: reviewPointsOn, dataAccess: touchesData(deltaDiff ? parseHunks(deltaDiff) : hunks), ...(options.trustedRef ? { rulesAtBase: true } : {}) });
         const prompt = teamBlock ? beforeAnswerFormat(rendered, teamBlock) : rendered;
         progress(`Rigour reviewer: reviewing ${head.slice(0, 9)} against ${base} (${scope}: ${why}; ${reviews.count} human review(s), written by ${[...authors].join(', ') || 'a person'}) with ${reviewers.join(', ')}`);
         const started = Date.now();
@@ -669,18 +690,19 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 const judge = reviewers[0];
                 const ran: NonNullable<ModeRecord['specialists']>['passes'] = [];
                 let everyPass = true;
+                const passShare = shareOfCap(passes.length); // the passes run at once: each its share, decided before any starts
                 const run = await runPasses(judge, passes.map((pass, i) => ({ ...pass, file: file(`part-${i + 1}.diff`, pass.diff) })), async pass => {
                     const assigned = pass.specialists.map(id => SPECIALISTS.find(s => s.id === id)!);
                     const passPrompt = `${prompt}${focusBlock(assigned, pass.file, !!teamBlock)}`;
                     everyPass &&= !teamBlock || passPrompt.includes(teamBlock);
-                    const result = await runJudge(judge, passPrompt, modelFor(judge), passes.length);
+                    const result = await runJudge(judge, passPrompt, modelFor(judge), passShare);
                     const answer = answerOf(judge, result.stdout);
                     spent(answer.costUsd, shared + pass.diff.length); // every pass counts against the caps and the ledger, an answer or not
                     progress(`Rigour reviewer: ${judge} (${pass.specialists.join(', ')}) finished in ${Math.round((Date.now() - started) / 1000)}s (exit ${result.exitCode})`);
                     const empty = emptyAnswer(judge, answer);
-                    const verdict = empty ? { error: `${judge} (${pass.specialists.join(', ')}): ${empty}` } : hinted(judge, result, result.exitCode === 0 || answer.text.trim()
+                    const verdict = stoppedByCap(judge, answer) ?? (empty ? { error: `${judge} (${pass.specialists.join(', ')}): ${empty}` } : hinted(judge, result, result.exitCode === 0 || answer.text.trim()
                         ? parseVerdict(answer.text, needsPriorPoints && pass.specialists.includes('prior-points'), judge, answer)
-                        : { error: `${judge} (${pass.specialists.join(', ')}): no answer (exit ${result.exitCode})${insideAgentNote()}` });
+                        : { error: `${judge} (${pass.specialists.join(', ')}): no answer (exit ${result.exitCode})${insideAgentNote()}` }));
                     // Whether slicing held: a pass that read the full diff, or read, searched or printed a changed file outside its slice.
                     const sliceFiles = new Set(pass.sliced.map(i => hunks[i].file));
                     const outside = changedFiles.filter(f => !sliceFiles.has(f));
@@ -704,7 +726,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     modeRecord = { ...modeRecord, specialists, ...(run.missing.length ? { degraded: `${modeRecord.degraded ? `${modeRecord.degraded}; ` : ''}not reviewed: ${run.missing.join('; ')} (no verdict)` } : {}) };
                 } else {
                     // Fewer than half of the passes came back: one judge instead, once, only if the caps still allow a run; it counts too.
-                    const short = overBudget(store.spend(), caps, 1, tally.usd);
+                    const short = capStop ?? overBudget(store.spend(), caps, 1, tally.usd);
                     const fallback = `${run.returned.length} of ${passes.length} passes returned`;
                     if (short) {
                         recordReviewCost();
@@ -716,20 +738,25 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 }
             }
             if (!parts) {
+                // The judges run at once: each its share of the cap, decided before any starts; a retry gets what is left then.
+                const judgeShare = shareOfCap(reviewers.length);
                 const answers = await Promise.all(reviewers.map(async name => {
-                    const ask = async () => {
-                        const run = await runJudge(name, prompt, modelFor(name), reviewers.length);
+                    const ask = async (budget?: number) => {
+                        const run = await runJudge(name, prompt, modelFor(name), budget);
                         progress(`Rigour reviewer: ${name} finished in ${Math.round((Date.now() - started) / 1000)}s (exit ${run.exitCode})`);
                         const answer = answerOf(name, run.stdout);
                         spent(answer.costUsd, projectedSingle); // every run counts against the caps, an answer or not
                         // An answer of 0 output tokens is nothing at all (a login the CLI could not use), whatever its exit code says.
                         const empty = emptyAnswer(name, answer);
-                        return { run, answer, verdict: empty ? { error: `${name}: ${empty}` } : run.exitCode === 0 || answer.text.trim() ? hinted(name, run, parseVerdict(answer.text, needsPriorPoints, name, answer)) : undefined };
+                        const stopped = stoppedByCap(name, answer);
+                        return { run, answer, stopped: !!stopped, verdict: stopped ?? (empty ? { error: `${name}: ${empty}` } : run.exitCode === 0 || answer.text.trim() ? hinted(name, run, parseVerdict(answer.text, needsPriorPoints, name, answer)) : undefined) };
                     };
-                    let first = await ask();
+                    let first = await ask(judgeShare);
+                    // A run the cap stopped is not a slip: the cap is reached, nothing is asked again.
+                    if (first.stopped) return first.verdict!;
                     // No verdict, whether a malformed answer or a run that died, is a slip, not a decision: asked once more, inside the caps.
                     const slipped = !first.verdict || 'error' in first.verdict;
-                    const noRetry = !once && slipped ? overBudget(store.spend(), caps, 1, tally.usd) : undefined;
+                    const noRetry = !once && slipped ? capStop ?? overBudget(store.spend(), caps, 1, tally.usd + inFlightUsd) : undefined;
                     if (noRetry) return hinted(name, first.run, { error: `${name}: no valid verdict, and not asked again: ${noRetry}` });
                     if (!once && slipped) {
                         progress(`Rigour reviewer: ${name} gave no ${first.verdict ? 'valid verdict' : 'answer'}; asking once more`);
@@ -748,7 +775,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     let answer = answers[i];
                     while (!once && 'error' in answer && spare.length) {
                         // A cap that leaves no run for the spare judge is the reason the review ends here: said, not hidden.
-                        const capped = overBudget(store.spend(), caps, 1, tally.usd);
+                        const capped = capStop ?? overBudget(store.spend(), caps, 1, tally.usd);
                         if (capped) {
                             answer = { error: `${answer.error}; no other judge asked: ${capped}` };
                             break;
@@ -791,7 +818,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const survivors = (v: Verdict) => { const a = account(v, previousOpen, verify, prior); return [...a.open, ...a.advisory, ...a.notes, ...(a.reviewPoints ?? [])].filter(i => i.kind === 'finding'); };
         if (units.length) merged.coverage = await accountForUnits(merged, units, offered!.total - units.length, survivors, async missing => {
             // One follow-up run for the units the answer left out, inside the caps; what it finds counts like any finding.
-            if (overBudget(store.spend(), caps, 1, tally.usd)) return undefined;
+            if (capStop || overBudget(store.spend(), caps, 1, tally.usd)) return undefined;
             const judge = reviewers[0];
             const ask = followUpPrompt(repoRoot, head.slice(0, 9), diffFile, missing);
             progress(`Rigour reviewer: ${missing.length} changed unit(s) not accounted for; asking ${judge} about them`);
@@ -827,8 +854,9 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 ask: async (judge, asked) => {
                     const name = judge as ReviewerName;
                     const examPrompt = crossExamPrompt(repoRoot, head.slice(0, 9), diffFile, asked);
-                    const run = await runJudge(name, examPrompt, settings.cross_models[name] ?? modelFor(name));
-                    const answer = answerOf(name, run.stdout);
+                    const crossModel = settings.cross_models[name] ?? modelFor(name);
+                    const run = await runJudge(name, examPrompt, crossModel);
+                    const answer = answerOf(name, run.stdout, crossModel);
                     spent(answer.costUsd, examPrompt.length);
                     reserved--;
                     cross.push({ reviewer: `${name} cross-exam`, ...(answer.costUsd !== undefined ? { cost_usd: answer.costUsd } : {}), ...(answer.tokens ? { tokens: answer.tokens } : {}) });

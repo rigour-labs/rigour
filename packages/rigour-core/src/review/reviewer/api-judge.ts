@@ -114,7 +114,7 @@ export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<A
         const choice = body.choices?.[0];
         // At the cap, no more turns: the run fails, and what it spent is still reported so the caps count it.
         if (overCap(o.maxUsd, cost) && Array.isArray(choice?.message?.tool_calls) && choice.message.tool_calls.length) {
-            return { exitCode: 1, stdout: JSON.stringify({ result: '', usage, cost_usd: cost, trace: { turns: turn, usage, calls } }), stderr: `api judge (${o.model}): stopped at the review's cost cap ($${cost!.toFixed(4)} of $${o.maxUsd!.toFixed(4)}, review.reviewer.max_usd_per_review)` };
+            return { exitCode: 1, stdout: JSON.stringify({ result: '', usage, cost_usd: cost, trace: { turns: turn, usage, calls }, stopped_at_cap: true }), stderr: `api judge (${o.model}): stopped at the review's cost cap ($${cost!.toFixed(4)} of $${o.maxUsd!.toFixed(4)}, review.reviewer.max_usd_per_review)` };
         }
         // A gateway reports a provider's failure inside the choice, with the choice's finish_reason "error": say what it said.
         if (choice?.error || body.error) return fail(`the API reported an error: ${JSON.stringify(choice?.error ?? body.error).slice(0, 300)}`);
