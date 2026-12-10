@@ -114,7 +114,11 @@ export function ownPythonCode(body: string): string {
     return kept.join('\n');
 }
 
-/** Python source with every string's and comment's characters blanked; newlines are kept, so lines keep their indentation. */
+/**
+ * Python source with every string's and comment's characters blanked; newlines are kept, so lines keep their
+ * indentation. An f-string keeps the code in its `{…}` fields (`f"{await lookup(id)}"` awaits); its text and `{{`/`}}`
+ * are blanked.
+ */
 function withoutPythonText(text: string): string {
     let out = '';
     let i = 0;
@@ -126,16 +130,68 @@ function withoutPythonText(text: string): string {
             continue;
         }
         if (c === '"' || c === "'") {
-            const quote = text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
-            let j = i + quote.length;
-            while (j < text.length && !text.startsWith(quote, j) && (quote.length === 3 || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
-            const end = Math.min(text.length, j + quote.length);
-            out += text.slice(i, end).replace(/[^\n]/g, ' ');
-            i = end;
+            const literal = pythonString(text, i, /[fF]/.test(stringPrefix(text, i)));
+            out += literal.text;
+            i = literal.end;
             continue;
         }
         out += c;
         i++;
     }
     return out;
+}
+
+/** The letters before a quote that make it a prefixed string (`f`, `rb`, `Rf`…), or '' when they are part of a name. */
+function stringPrefix(text: string, quote: number): string {
+    let k = quote;
+    while (k > 0 && quote - k < 2 && /[rRbBuUfF]/.test(text[k - 1])) k--;
+    return k > 0 && /[\w$]/.test(text[k - 1]) ? '' : text.slice(k, quote);
+}
+
+/** The string starting at `start` (its quote), blanked, with an f-string's fields kept; `end` is just past it. */
+function pythonString(text: string, start: number, formatted: boolean): { text: string; end: number } {
+    const quote = text.startsWith(text[start].repeat(3), start) ? text[start].repeat(3) : text[start];
+    const blank = (part: string) => part.replace(/[^\n]/g, ' ');
+    let out = blank(quote);
+    let j = start + quote.length;
+    while (j < text.length && !text.startsWith(quote, j) && (quote.length === 3 || text[j] !== '\n')) {
+        if (text[j] === '\\') {
+            out += blank(text.slice(j, j + 2));
+            j += 2;
+        } else if (formatted && (text.startsWith('{{', j) || text.startsWith('}}', j))) {
+            out += '  ';
+            j += 2;
+        } else if (formatted && text[j] === '{') {
+            const field = formatField(text, j + 1);
+            out += ' ' + field.code + (field.end > j + 1 + field.code.length ? ' ' : '');
+            j = field.end;
+        } else {
+            out += blank(text[j]);
+            j++;
+        }
+    }
+    const end = Math.min(text.length, j + quote.length);
+    return { text: out + blank(text.slice(j, end)), end };
+}
+
+/** An f-string field's code from `start` to its closing `}` at depth 0, strings inside it blanked; `end` is past the `}`. */
+function formatField(text: string, start: number): { code: string; end: number } {
+    let code = '';
+    let depth = 0;
+    let j = start;
+    while (j < text.length) {
+        const c = text[j];
+        if (c === '"' || c === "'") {
+            const inner = pythonString(text, j, /[fF]/.test(stringPrefix(text, j)));
+            code += inner.text;
+            j = inner.end;
+            continue;
+        }
+        if (c === '}' && depth === 0) return { code, end: j + 1 };
+        if (c === '{' || c === '(' || c === '[') depth++;
+        if (c === '}' || c === ')' || c === ']') depth--;
+        code += c;
+        j++;
+    }
+    return { code, end: j };
 }

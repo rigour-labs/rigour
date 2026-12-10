@@ -115,6 +115,20 @@ describe('PromiseSafetyGate on Python an agent wrote', () => {
         }
     });
 
+    it('reads an await inside an f-string field as an await, and the f-string\'s own text as text', async () => {
+        const awaits = [
+            'async def label(self, user_id):',
+            '    prefix = "user"',
+            '    name = self.names.get(user_id)',
+            '    return f"{prefix}{await self.lookup(user_id)}"',
+        ].join('\n');
+        expect(await findings('hooks/label.py', awaits)).not.toContain('async-no-await');
+        const nested = ['async def tag(self, row):', '    kind = row.kind', '    size = len(row)', '    return f\'{kind}: {(await self.meta(row))["name"]!r:>10}\''].join('\n');
+        expect(await findings('hooks/tag.py', nested)).not.toContain('async-no-await');
+        const text = ['async def note(row):', '    kind = row.kind', '    size = len(row)', '    return f"{{await}} {kind} await {size}"'].join('\n');
+        expect(await findings('hooks/note.py', text)).toContain('async-no-await');
+    });
+
     it('reads the code after a nested function as the outer function\'s own', async () => {
         const code = [
             'async def flush(queue):',
