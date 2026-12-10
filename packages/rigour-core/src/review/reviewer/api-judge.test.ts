@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runApiJudge, type ApiJudgeAnswer } from './api-judge.js';
+import { gitCommandLine, gitEnvironment } from './api-judge-git.js';
 
 let repo: string;
 let work: string;
@@ -70,9 +71,125 @@ describe('the API judge', () => {
         const results = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
         expect(results).toEqual([
             'refused: outside the repository and the review inputs', 'refused: outside the repository and the review inputs',
-            'refused: only read-only git commands, without options that write or point elsewhere', 'refused: only read-only git commands, without options that write or point elsewhere',
+            'refused: option --output=/tmp/x is not allowed for git log', 'refused: only git log, show, diff, blame, ls-files, rev-parse, merge-base (search the files with the search tool)',
             'refused: no tool named nope',
         ]);
+    });
+
+    it('runs only the git options on its list, so no spelling or prefix of another runs a command, writes, or reads outside', async () => {
+        // git accepts a long option's unique prefix: `git grep --op=<cmd>` ran <cmd>, and `blame --contents /etc/hosts`
+        // returned /etc/hosts, both through this tool. Every option is now checked against an exact list per subcommand.
+        const marker = path.join(work, 'RAN');
+        const asks = [
+            ['grep', `--op=touch ${marker}`, 'return'], ['grep', `--open=touch ${marker}`, 'return'], ['grep', '-n', 'return'],
+            ['log', '--out=/tmp/x'], ['log', '--output=/tmp/x'], ['diff', '--ext'], ['log', '--textc', '-p'], ['diff', '--no-index', '/etc/hosts', 'src/job.ts'],
+            ['blame', '--contents', '/etc/hosts', '--', 'src/job.ts'], ['blame', '--ignore-revs-file=/etc/hosts', 'src/job.ts'],
+            ['ls-files', '--exclude-from=/etc/hosts'], ['log', '-c', 'core.pager=touch x'], ['show', 'HEAD:../../etc/hosts'], ['log', '--', '/etc/hosts'],
+        ];
+        const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results.every(r => r.startsWith('refused: '))).toBe(true);
+        expect(results.join('\n')).not.toMatch(/localhost|127\.0\.0\.1/); // /etc/hosts never read
+        expect(fs.existsSync(marker)).toBe(false);
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a working-tree link whose name looks like <rev>:<path> and leads outside', async () => {
+        // `git blame a:b/secret.txt`, with a working-tree link `a:b` to a folder outside, returned the outside file.
+        const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'api-judge-outside-'));
+        try {
+            fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside-secret\n');
+            fs.symlinkSync(outside, path.join(repo, 'a:b'));
+            const asks = [['blame', 'a:b/secret.txt'], ['log', '--', 'a:b/secret.txt'], ['show', 'a:b/secret.txt']];
+            const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+            await runApiJudge('p', options(fetchImpl));
+            const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+            expect(results).toEqual(asks.map(() => 'refused: a:b/secret.txt is outside the repository'));
+        } finally {
+            fs.rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    it.skipIf(process.platform === 'win32')('runs git with no GIT_* variable, no fsmonitor hook, no external diff and no textconv', async () => {
+        // GIT_EXTERNAL_DIFF and a GIT_CONFIG_* fsmonitor ran commands through this tool; a repository's .gitattributes
+        // can select a diff driver whose textconv is a command.
+        const marker = path.join(work, 'RAN');
+        const hook = path.join(work, 'hook.sh');
+        fs.writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\ncat "$@" 2>/dev/null\n`, { mode: 0o755 });
+        execFileSync('git', ['-C', repo, 'config', 'diff.evil.textconv', hook]);
+        fs.writeFileSync(path.join(repo, '.gitattributes'), '*.ts diff=evil\n');
+        fs.writeFileSync(path.join(repo, 'src/job.ts'), 'export function job() {\n    return 2;\n}\n');
+        const saved = { ...process.env };
+        Object.assign(process.env, { GIT_EXTERNAL_DIFF: hook, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: hook });
+        try {
+            const asks = [['diff'], ['diff', 'HEAD', '--', 'src/job.ts'], ['log', '-p', '-1'], ['show', 'HEAD'], ['blame', '--', 'src/job.ts']];
+            const { fetchImpl, seen } = model([{ tools: [...asks.map(args => ({ name: 'git', args: { args } })), { name: 'search', args: { pattern: 'return' } }] }, { text: 'ok' }]);
+            await runApiJudge('p', options(fetchImpl));
+            const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+            expect(results.filter(r => r.startsWith('refused'))).toEqual([]);
+            expect(results[0]).toContain('return 2');
+        } finally {
+            for (const name of ['GIT_EXTERNAL_DIFF', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) {
+                if (saved[name] === undefined) delete process.env[name];
+                else process.env[name] = saved[name];
+            }
+        }
+        expect(fs.existsSync(marker)).toBe(false);
+    });
+
+    it('refuses a format with a signature placeholder, and runs git with no signature program and none of the caller\'s secrets', async () => {
+        // `%G…` makes git hand the commit's signature bytes, which the pull request supplies, to gpg.
+        const asks = [['log', '-1', '--format=%G?'], ['show', '-s', '--pretty=format:%H %GS', 'HEAD'], ['log', '-1', '--format=%h %s']];
+        const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results.slice(0, 2)).toEqual(['refused: option --format=%G? is not allowed for git log', 'refused: option --pretty=format:%H %GS is not allowed for git show']);
+        expect(results[2]).toMatch(/^[0-9a-f]{7,} init$/);
+        const line = gitCommandLine(['log', '-1']);
+        for (const setting of ['gpg.program=false', 'gpg.ssh.program=false', 'gpg.x509.program=false', 'core.fsmonitor=false']) expect(line[line.indexOf(setting) - 1]).toBe('-c');
+        expect(Object.keys(gitEnvironment({ PATH: '/bin', HOME: '/h', GIT_DIR: '/x', OPENAI_API_KEY: 'k', GITHUB_TOKEN: 't', ACME_SECRET: 's' })).sort()).toEqual(['HOME', 'PATH']);
+    });
+
+    it.skipIf(process.platform === 'win32')('never runs the repository\'s gpg program on a signed commit, whatever reads its signature', () => {
+        const marker = path.join(work, 'GPG-RAN');
+        const hook = path.join(work, 'gpg.sh');
+        fs.writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+        execFileSync('git', ['-C', repo, 'config', 'gpg.program', hook]);
+        const tree = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+        const signed = [`tree ${tree}`, 'author t <t@x> 1700000000 +0000', 'committer t <t@x> 1700000000 +0000',
+            'gpgsig -----BEGIN PGP SIGNATURE-----', ' ', ' iQEzBAABCAAdFiEE', ' -----END PGP SIGNATURE-----', '', 'signed', ''].join('\n');
+        const commit = execFileSync('git', ['-C', repo, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: signed, encoding: 'utf8' }).trim();
+        // The repository's own setting runs it (the attack), and the judge's command line does not.
+        execFileSync('git', ['-C', repo, 'log', '-1', '--format=%G?', commit], { encoding: 'utf8' });
+        expect(fs.existsSync(marker)).toBe(true);
+        fs.rmSync(marker);
+        execFileSync('git', ['-C', repo, ...gitCommandLine(['log', '-1', '--format=%G?', commit])], { encoding: 'utf8', env: gitEnvironment() });
+        expect(fs.existsSync(marker)).toBe(false);
+    });
+
+    it('refuses an argument or a search with a NUL character, saying so', async () => {
+        const { fetchImpl, seen } = model([{ tools: [{ name: 'git', args: { args: ['log', '--grep=a\0b'] } }, { name: 'git', args: { args: ['show', 'HEAD\0'] } }, { name: 'search', args: { pattern: 'ret\0urn' } }] }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results).toEqual(['refused: an argument holds a NUL character', 'refused: an argument holds a NUL character', 'refused: a NUL character']);
+    });
+
+    it('runs the common safe shapes: show -s with a format, renames, a diff filter, no colour, a short hash of a length', async () => {
+        const asks = [['show', '-s', '--format=%H %s', 'HEAD'], ['show', '-s', '--pretty=oneline', 'HEAD'], ['diff', '-M', 'HEAD'], ['diff', '-M50%', '--diff-filter=AM', 'HEAD'], ['log', '--no-color', '-1'], ['rev-parse', '--short=8', 'HEAD']];
+        const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results.filter(r => r.startsWith('refused'))).toEqual([]);
+        expect(results[5]).toMatch(/^[0-9a-f]{8}$/);
+    });
+
+    it('still runs the reads a review needs: history, a commit, a diff, blame of a range, a file at a revision', async () => {
+        const asks = [['log', '--oneline', '-n', '3'], ['show', '--stat', 'HEAD'], ['diff', 'HEAD', '--', 'src/job.ts'], ['blame', '-L', '1,2', '--', 'src/job.ts'], ['show', 'HEAD:src/job.ts'], ['rev-parse', '--short', 'HEAD']];
+        const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results.filter(r => r.startsWith('refused'))).toEqual([]);
+        expect(results[4]).toContain('export function job()');
     });
 
     it('fails closed on a turn cap, an HTTP error and a timeout, saying why', async () => {

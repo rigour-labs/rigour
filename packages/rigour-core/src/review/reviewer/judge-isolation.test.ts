@@ -55,7 +55,7 @@ describe('the codex judge under a profile', () => {
     it('changes nothing without a profile: the record notes what codex reads', () => {
         codexHome(path.join(home, '.codex'), ['config.toml', 'AGENTS.md']);
         expect(judgeIsolation('codex', undefined, home, {})).toEqual({});
-        expect(ADAPTERS.codex.outsideRepo!(home, '1.0.0', { CODEX_HOME: path.join(home, '.codex') })).toContain(path.join(home, '.codex', 'config.toml'));
+        expect(ADAPTERS.codex.outsideRepo!(home, '1.0.0', { CODEX_HOME: path.join(home, '.codex') })).toBe(`codex also reads ${path.join(home, '.codex', 'AGENTS.md')}`);
     });
 
     it("says on the record what codex reads from the profile's own Codex home", () => {
@@ -80,7 +80,9 @@ describe("doctor's view of the judges under a profile", () => {
         expect(lines[0].detail).toContain('isolated');
         expect(lines[1].detail).toContain('--codex-home');
         const own = judgesUnderProfile(['codex', 'cursor'], { ...profile, codexHome: '/synthetic/codex', cursorShared: true }, home, {});
-        expect(own.map(line => line.detail)).toEqual(["isolated: this profile's Codex home /synthetic/codex", expect.stringContaining('not isolated')]);
+        expect(own.map(line => line.detail)).toEqual(["isolated: this profile's Codex home /synthetic/codex, without its config.toml", expect.stringContaining('never runs on an independent or CI review')]);
+        expect(lines[0].detail).toContain('no settings file');
+        expect(lines[0].detail).not.toContain('project settings only');
     });
 });
 

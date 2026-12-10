@@ -25,6 +25,7 @@ and only on what the change itself introduced.
 | A second opinion from your agents' own CLIs, from one judge up to a panel | [The reviewer](./REVIEWER.md) |
 | A model review with an API key, or a local model | [Model review](./MODEL_REVIEW.md) |
 | Measuring Rigour against your team's own past reviews | [Backtest](./BACKTEST.md) |
+| What changed in 7.4.2: the reviewer no longer loads a reviewed repository's Claude Code settings | [Release notes](./releases/7.4.2.md) |
 | What changed in 7.4.1: offline CI and a company's GitHub server | [Release notes](./releases/7.4.1.md) |
 | What changed in 6.9.0 | [Release notes](./releases/6.9.0.md) |
 | What changed in 6.8.1 | [Release notes](./releases/6.8.1.md) |
