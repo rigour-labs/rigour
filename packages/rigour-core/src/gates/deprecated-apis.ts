@@ -257,7 +257,7 @@ export class DeprecatedApisGate extends Gate {
                 if (callIn(line, rule.pattern, file)) {
                     deprecated.push({
                         file, line: i + 1,
-                        api: rule.api,
+                        api: rule.named?.(line) ?? rule.api,
                         reason: rule.reason,
                         replacement: rule.replacement,
                         category: rule.category,

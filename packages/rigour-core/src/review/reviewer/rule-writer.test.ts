@@ -28,7 +28,7 @@ function fake(calls: Array<{ args: string[]; unset?: string[] }>, result = '{"ru
     return async (command, args, options) => {
         if (command === 'git') return { exitCode: 0, stdout: execFileSync('git', args, { cwd: options.cwd, encoding: 'utf8' }), stderr: '' };
         if (!command.startsWith(bin)) return { exitCode: 127, stdout: '', stderr: 'not found' };
-        if (args[0] === '--version') return { exitCode: 0, stdout: '2.1.0 (Claude Code)\n', stderr: '' };
+        if (args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
         calls.push({ args, unset: options.unset });
         return { exitCode: 0, stdout: JSON.stringify({ result, total_cost_usd: 0.6 }), stderr: '' };
     };

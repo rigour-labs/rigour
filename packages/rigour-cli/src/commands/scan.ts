@@ -2,7 +2,6 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import yaml from 'yaml';
-import { globby } from 'globby';
 import {
     GateRunner,
     ConfigSchema,
@@ -17,6 +16,7 @@ import {
     type RenderOptions,
 } from '@rigour-labs/core';
 import { buildDeepOpts, renderDeepScanResults } from './scan-deep.js';
+import { detectStackSignals, type StackSignals } from './scan-stack.js';
 
 // Exit codes per spec
 const EXIT_PASS = 0;
@@ -49,39 +49,7 @@ interface ScanContext {
     detectedParadigm?: string;
 }
 
-export interface StackSignals {
-    languages: string[];
-    hasDocker: boolean;
-    hasTerraform: boolean;
-    hasSql: boolean;
-}
-
-const LANGUAGE_PATTERNS: Record<string, string[]> = {
-    'TypeScript': ['**/*.ts', '**/*.tsx'],
-    'JavaScript': ['**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
-    'Python': ['**/*.py'],
-    'Go': ['**/*.go'],
-    'Java': ['**/*.java'],
-    'Kotlin': ['**/*.kt'],
-    'C#': ['**/*.cs'],
-    'Ruby': ['**/*.rb', '**/*.rake'],
-    'Rust': ['**/*.rs'],
-};
-
-const COMMON_IGNORE = [
-    '**/node_modules/**',
-    '**/.git/**',
-    '**/dist/**',
-    '**/build/**',
-    '**/.next/**',
-    '**/coverage/**',
-    '**/vendor/**',
-    '**/.venv/**',
-    '**/venv/**',
-    '**/target/**',
-    '**/.terraform/**',
-    '**/*.min.js',
-];
+export type { StackSignals };
 
 const HEADLINE_GATE_SUPPORT: Record<string, string[]> = {
     'hallucinated-imports': ['TypeScript', 'JavaScript', 'Python', 'Go', 'Ruby', 'C#', 'Rust', 'Java', 'Kotlin'],
@@ -199,30 +167,6 @@ async function resolveScanConfig(cwd: string, options: ScanOptions): Promise<Sca
         config: ConfigSchema.parse(discovered.config),
         detectedPreset: discovered.matches.preset?.name,
         detectedParadigm: discovered.matches.paradigm?.name,
-    };
-}
-
-async function detectStackSignals(cwd: string): Promise<StackSignals> {
-    const languageChecks = await Promise.all(
-        Object.entries(LANGUAGE_PATTERNS).map(async ([language, patterns]) => {
-            const matches = await globby(patterns, { cwd, gitignore: true, ignore: COMMON_IGNORE });
-            return { language, found: matches.length > 0 };
-        })
-    );
-
-    const languages = languageChecks.filter(item => item.found).map(item => item.language);
-
-    const [dockerMatches, terraformMatches, sqlMatches] = await Promise.all([
-        globby(['**/Dockerfile', '**/docker-compose*.yml', '**/*.dockerfile'], { cwd, gitignore: true, ignore: COMMON_IGNORE }),
-        globby(['**/*.tf', '**/*.tfvars', '**/*.hcl'], { cwd, gitignore: true, ignore: COMMON_IGNORE }),
-        globby(['**/*.sql'], { cwd, gitignore: true, ignore: COMMON_IGNORE }),
-    ]);
-
-    return {
-        languages,
-        hasDocker: dockerMatches.length > 0,
-        hasTerraform: terraformMatches.length > 0,
-        hasSql: sqlMatches.length > 0,
     };
 }
 

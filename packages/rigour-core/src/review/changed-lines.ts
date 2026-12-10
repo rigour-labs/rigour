@@ -1,7 +1,8 @@
 /**
  * Which findings belong to a change.
  *
- * - findings: on a changed line; these decide PASS/FAIL. A deep finding on an
+ * - findings: on a changed line; these decide PASS/FAIL. A finding that groups a file's violations keeps only the
+ *   ones on changed lines (its `lines` and its `  L<n>:` detail lines). A deep finding on an
  *   unchanged line inside a changed function also belongs here, with
  *   `anchorLine` set to the nearest changed line (where a PR comment can go).
  * - fileFindings: about a changed file as a whole (no line); shown as context.
@@ -39,7 +40,8 @@ export function splitByChangedLines(
         } else if (failure.lines?.length && changedLineOf(failure, files, changedLines) !== undefined) {
             // A finding that groups a file's violations is in the change when any of them is: anchored on the first changed one.
             const at = changedLineOf(failure, files, changedLines)!;
-            split.findings.push(at === failure.line ? failure : { ...failure, anchorLine: at });
+            const own = narrowed(failure, files, changedLines);
+            split.findings.push(at === failure.line ? own : { ...own, anchorLine: at });
         } else if (failure.line === undefined) {
             if (files.some(file => changedLines[file])) split.fileFindings.push(failure);
             else leftOutside(split, failure);
@@ -86,4 +88,19 @@ function removedInside(failure: Failure, blocks: RemovedBlock[] | undefined): bo
 /** The first of a grouped finding's lines the change touched, in any of its files. */
 function changedLineOf(failure: Failure, files: string[], changedLines: Record<string, Set<number>>): number | undefined {
     return [...failure.lines!].sort((a, b) => a - b).find(line => files.some(file => changedLines[file]?.has(line)));
+}
+
+const DETAIL_LINE = /^\s*L(\d+):/;
+
+/** A grouped finding cut to the violations on changed lines: its other `lines` and their `  L<n>:` details are left out. */
+function narrowed(failure: Failure, files: string[], changedLines: Record<string, Set<number>>): Failure {
+    const changed = (line: number) => files.some(file => changedLines[file]?.has(line));
+    const lines = failure.lines!.filter(changed);
+    if (lines.length === failure.lines!.length) return failure;
+    const details = failure.details.split('\n').filter(text => {
+        const at = DETAIL_LINE.exec(text);
+        return !at || changed(Number(at[1]));
+    }).join('\n');
+    // Keyed on the details as the check wrote them: narrowed ones differ with each change, and a dismissal must hold.
+    return details === failure.details ? { ...failure, lines } : { ...failure, lines, details, keyDetails: failure.keyDetails ?? failure.details };
 }

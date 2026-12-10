@@ -38,10 +38,12 @@ export function printHuman(result: ReviewResult, context: HumanContext): void {
     console.log(`\nRigour reviewed ${context.scope}: ${commits}${files} file${files === 1 ? '' : 's'}, ${seconds(context.ms)}.\n`);
 
     const unfinished = notFinished(result, context.cwd);
+    const shouldFix = testsTurnedOff(result);
     if (result.findings.length) printFindings(result, !!context.all);
     if (unfinished) console.log(chalk.yellow.bold(`${result.findings.length ? '⚠ Also not finished' : '⚠ Not finished'}: ${unfinished.why}`) + `\n  ${unfinished.fix}${result.findings.length ? '' : ' Everything else found nothing.'}\n`);
-    else if (!result.findings.length) console.log(chalk.green.bold('✔ Nothing to fix in what this changed.\n'));
+    else if (!result.findings.length) console.log(chalk.green.bold(shouldFix.length ? '✔ Nothing blocks this change.\n' : '✔ Nothing to fix in what this changed.\n'));
 
+    printShouldFix(shouldFix);
     printQuietLines(result, !!context.notes);
     const reviewedByAgents = !!context.receipt && (context.receipt.reviewed > 0 || context.receipt.changedSinceReview > 0);
     if (context.receipt && (context.showReceipt || reviewedByAgents)) printReceipt(context.receipt);
@@ -61,6 +63,22 @@ function printFindings(result: ReviewResult, all: boolean): void {
     }
     if (!all && count > SHOWN) console.log(chalk.dim(`\n  …and ${count - SHOWN} more: rigour review --all`));
     console.log(chalk.dim('\n  Wrong? Dismiss it once and it never comes back.\n'));
+}
+
+/** Tests the change removed or turned off: points to fix, never blocking (verification-integrity's medium notes). */
+function testsTurnedOff(result: ReviewResult): ReviewResult['advisory'] {
+    return result.advisory.filter(f => f.id === 'verification-integrity' && f.severity === 'medium');
+}
+
+/** Removed or skipped tests are shown by default, not folded into the notes: a change that deletes tests is worth a look. */
+function printShouldFix(items: ReviewResult['advisory']): void {
+    if (!items.length) return;
+    // A line of CI or runner config that turns tests off is a setting, not a test: the count says so when there is one.
+    const what = items.some(f => f.details.startsWith('setting ')) ? 'tests or test settings' : `test${items.length === 1 ? '' : 's'}`;
+    console.log(chalk.yellow(`Should fix, never blocks: ${items.length} ${what} removed or turned off by this change`));
+    for (const f of items.slice(0, SHOWN)) console.log(chalk.yellow(`    ${f.files?.[0] || '?'}:${f.line ?? '?'}  ${f.details}`));
+    if (items.length > SHOWN) console.log(chalk.dim(`    …and ${items.length - SHOWN} more (rigour review --json lists them all)`));
+    console.log('');
 }
 
 /** Findings left out of the verdict, by check, most first (`: ast-analysis 12, file-size 1`), as `checked.preexisting` or `checked.outsideChange` gives them in JSON. */

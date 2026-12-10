@@ -43,7 +43,8 @@ describe("the team's review instructions", () => {
         }
         expect(result.mode?.instructions).toEqual({ path: RUBRIC, from: 'the working tree', hash: expect.stringMatching(/^[0-9a-f]{16}$/), served: true });
         expect(result.record?.instructions).toEqual(result.mode?.instructions);
-        expect(result.mode?.caveats).toBeUndefined();
+        // The fake judges report no usage: only their cost caveat (judge-cost.ts) may be there.
+        expect((result.mode?.caveats ?? []).filter(c => !c.startsWith('cost not counted'))).toEqual([]);
     });
 
     it('come from the base under an independent review, so a pull request cannot rewrite its own rubric', async () => {

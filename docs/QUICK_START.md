@@ -26,7 +26,7 @@ Not shown: 12 issues the code already had before this change: ast-analysis 9, fi
 Not shown: 3 issues on lines this change did not touch: style-drift 2, logic-drift 1.
 ```
 
-The verdict is one of three: things to fix (at most five shown, `--all` for the rest), nothing to fix in what the branch changed, or not finished, with the one command that finishes it (usually installing your dependencies so the type checks can run). Problems the code already had before the branch, and problems on lines it did not touch, are counted by check, never listed. It writes nothing to your project except Rigour's own state folder, `.rigour/`. If what it shows is not worth your time, stop here.
+The verdict is one of three: things to fix (at most five shown, `--all` for the rest), nothing to fix in what the branch changed ("nothing blocks" when it removed or turned off tests, which are listed below it and never block), or not finished, with the one command that finishes it (usually installing your dependencies so the type checks can run). Problems the code already had before the branch, and problems on lines it did not touch, are counted by check, never listed. It writes nothing to your project except Rigour's own state folder, `.rigour/`. If what it shows is not worth your time, stop here.
 
 ## 2. Set it up
 

@@ -113,6 +113,9 @@ points at the JSON report (the job's report artifact) for the rest. `--json` and
 row under `readiness.coverage`, beside `readiness.technical`, `readiness.product` and the printed
 `readiness.line`.
 
+In `--json`, `total_failures` also counts advisory findings and findings on lines the change did not touch: to count
+what must be fixed, use `filtered_failures` (or `failures.length`).
+
 `rigour review-post` then posts (and, when the report includes the reviewer's record, the summary carries it: blocking items, up to five should-fixes, the counts and the integrity hash):
 
 - **Inline comments**, at most two by default (`--max-comments`). The most severe go first, and among
@@ -194,7 +197,10 @@ PASS. So the enforcing job has no install step. Without `node_modules` the revie
 installed (an import of a package the lockfile installs is not reported missing; one declared and locked nowhere still
 blocks), and the typed checks, which read types from `node_modules`, do not run: `redundancy` reads SKIP with the
 reason (`typed_not_judged` in `--json`), and readiness shows them as not verified. They do not block: the verdict is
-decided without them. If something needs the dependencies,
+decided without them. Typed checks that do run and go over their memory or time limit are different: in an enforcing
+review (CI, or `--independent --base`) that is `typed-checks-unavailable`, which blocks, never a pass. A very large repository can reach
+the limit on every pull request; a team that would rather go without these checks sets `gates.redundancy.enabled:
+false` in the base branch's `rigour.yml`. If something needs the dependencies,
 install them in a separate job with no secrets. `CODEOWNERS` on those files gates what merges, not what a pull
 request's own run reads.
 
@@ -519,7 +525,12 @@ With `--independent` the review trusts nothing the pull request wrote:
   were set aside.
 - `.rigour/dismissed.json`, the check outcomes and `rigour.yml` are read as of the merge base, not as
   the pull request left them. A pull request cannot dismiss its own finding or switch a check off. A
-  dismissal made in the pull request takes effect once it is merged.
+  dismissal made in the pull request takes effect once it is merged. A file named with `-c` is read as of the merge
+  base too: one the base does not hold (a file outside the repository, or one only the pull request adds) is refused,
+  never replaced by the defaults without a word.
+- Nothing of the review is kept in your own Rigour database (`~/.rigour`, or `RIGOUR_HOME`): no scans, findings or
+  pattern strengths, and no decay of the patterns your own repositories taught it. Reviewing someone else's checkout
+  is not your history. A review in CI, or one that trusts only its base, keeps nothing there either.
 - The typed checks build the TypeScript program with Rigour's own bundled compiler, never the checkout's
   `node_modules/typescript` (a fork can commit one), and never run its `svelte-kit sync`. The same holds for any
   review in CI. An enforcing review installs no dependencies, so for a project that declares any the typed checks
@@ -670,7 +681,7 @@ change" step's log prints it, from the report's `gate_errors`, `typed_error`, `t
 - *Could not run: typed-checks-unavailable.* The project has a `tsconfig.json` Rigour could not load,
   usually because dependencies are not installed. Install them before the review step in an advisory job
   (an enforcing job installs nothing: there, for a project that declares dependencies, the typed checks are
-  reported as not judged, `typed_not_judged`, instead). In CI or with `--independent`, Rigour builds the program with its own
+  reported as not judged, `typed_not_judged`, instead). In CI or with `--independent --base`, Rigour builds the program with its own
   bundled TypeScript and never runs the checkout's code: a `tsconfig.json` that extends a generated one
   (`.svelte-kit/tsconfig.json`) cannot be loaded, so the check cannot run (`typed_not_run` says so) and
   blocks. Never run the sync before an enforcing review; instead set `gates.redundancy.enabled: false` in the base branch's rigour.yml, or run `svelte-kit sync` in a separate job with no secrets and pass `.svelte-kit/` to the enforcing job as an artifact.
