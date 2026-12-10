@@ -34,6 +34,7 @@ import { partialFixFailures } from './partial-fixes.js';
 import { partialWiringFailures } from './partial-wiring.js';
 import { isControlFile } from './trusted-state.js';
 import { baseCommit, baseFindings, splitIntroduced } from './baseline.js';
+import { isOffline } from '../utils/offline.js';
 import { fileSizeFailures } from './file-size.js';
 import { isCi } from './reviewer/run-code.js';
 import { blockingByCheck } from './blocking-checks.js';
@@ -153,7 +154,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // An independent or CI review: the checkout is the change's own, not trusted (GateContext.untrusted).
     const untrusted = !!input.trustedRef || isCi(undefined);
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
-    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted });
+    // Offline, an address from this checkout's rigour.yml is checked against the base's (config-at-base.ts); not needed
+    // when the config itself was read at a trusted ref.
+    const configBase = isOffline() && !input.trustedRef ? baseCommit(input.cwd, input.source ?? { mode: 'working' }) : undefined;
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}) });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
     const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);

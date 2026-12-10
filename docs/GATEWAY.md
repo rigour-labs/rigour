@@ -30,6 +30,13 @@ rigour doctor                                            # the Network section l
 - `HF_ENDPOINT`;
 - a GitHub Enterprise host in `GH_HOST` or `GITHUB_API_URL` (public `github.com` is never a configured address).
 
+An address that comes from `rigour.yml` (the `registry`, the API judge's `url` and its `key_env`) is the checkout's,
+and a branch can change it. So under offline, a review uses it only when `rigour.yml` at the review's base (the
+merge-base with `--base`, or `HEAD` for uncommitted changes) has the same value; otherwise it is refused with that
+reason. A review that already reads its config at a trusted ref (`--independent`) uses it as read. A run with no base
+to compare against (a plain `rigour check`) uses the checkout's value as it is, and `rigour doctor` says, for every
+address, where it came from.
+
 With it on:
 
 - The update check and telemetry are off, whatever was chosen.
@@ -232,5 +239,6 @@ version.
 `rigour doctor` has a **Network** section: whether offline mode is on and proxy variables are honoured, then every
 address with its state (`●` on, `○` off, `✕` refused under offline), grouped as Rigour's own calls, each reviewer
 CLI's endpoint, the team database's host, and the programs Rigour starts that use their own network settings (npm,
-`npx`, `git clone`). With offline off, it names what offline would refuse. URLs are shown
+`npx`, `git clone`). Each line says where its address came from: Rigour's default, a variable, Rigour's settings, or
+this checkout's `rigour.yml`. With offline off, it names what offline would refuse. URLs are shown
 without a user, a password or a query, and the database as its host and port.

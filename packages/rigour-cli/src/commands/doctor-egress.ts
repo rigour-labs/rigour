@@ -24,7 +24,7 @@ function egressLines(plan: EgressPlan): string[] {
     const out = [`  Offline mode: ${plan.offline ? chalk.yellow('on (RIGOUR_OFFLINE=1)') : 'off'}    Proxy: ${PROXY[plan.proxy]}`];
     for (const [group, title] of GROUPS) {
         out.push(chalk.dim(`  ${title}`));
-        for (const l of plan.lines.filter(x => x.group === group)) out.push(`  ${MARK[l.state]} ${l.what}: ${l.address} ${chalk.dim(`(${l.note})`)}`);
+        for (const l of plan.lines.filter(x => x.group === group)) out.push(`  ${MARK[l.state]} ${l.what}: ${l.address} ${chalk.dim(`(${l.note}; from ${l.source})`)}`);
     }
     if (!plan.offline && plan.refusedOffline.length) {
         out.push(chalk.dim(`  RIGOUR_OFFLINE=1 would refuse: ${plan.refusedOffline.map(l => l.what).join('; ')}`));

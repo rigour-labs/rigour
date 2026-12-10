@@ -14,6 +14,8 @@ export interface GateContext {
     skip?: (reason: string) => void;
     /** An independent review reads what the pull request could steer (a tsconfig) at this commit, the base. */
     trustedRef?: string;
+    /** The commit a review compares this checkout's rigour.yml with, under RIGOUR_OFFLINE=1 (review/config-at-base.ts). */
+    configBase?: string;
     /**
      * An independent or CI review: what the checkout holds is the change's own (a committed node_modules, …), so a gate
      * reads only inside the repository and fails closed on what it may not read (the write contract).

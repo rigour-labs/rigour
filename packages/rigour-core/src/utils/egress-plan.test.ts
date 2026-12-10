@@ -15,7 +15,9 @@ describe("rigour doctor's egress plan", () => {
         expect(byWhat(plan.lines, 'claude')).toMatchObject({ group: 'reviewer', address: 'api.anthropic.com', state: 'on' });
         expect(byWhat(plan.lines, 'Team PostgreSQL')).toMatchObject({ state: 'off', address: '(not configured)' });
         // What offline would refuse, said while it is off.
-        expect(plan.refusedOffline.map(l => l.what)).toEqual(expect.arrayContaining(['llama.cpp engine download', 'claude (Claude Code default)']));
+        expect(plan.refusedOffline.map(l => l.what)).toEqual(expect.arrayContaining(['llama.cpp engine download', 'claude']));
+        expect(byWhat(plan.lines, 'claude')).toMatchObject({ source: "claude's own settings: Claude Code default" });
+        expect(byWhat(plan.lines, 'Update check')).toMatchObject({ source: "Rigour's default" });
     });
 
     it('offline: the update check and telemetry off, unconfigured addresses refused with the setting that allows them, configured ones on', () => {
@@ -32,7 +34,8 @@ describe("rigour doctor's egress plan", () => {
         expect(byWhat(plan.lines, 'Hugging Face')).toMatchObject({ address: 'https://hf-mirror.internal', state: 'on' });
         expect(byWhat(plan.lines, 'Deprecated-dependencies')).toMatchObject({ state: 'refused', note: expect.stringContaining('set gates.deprecated_dependencies.registry') });
         expect(byWhat(plan.lines, '--deep')).toMatchObject({ state: 'refused', note: expect.stringContaining('--api-base-url') });
-        expect(byWhat(plan.lines, 'API judge')).toMatchObject({ address: 'https://llm-gateway.internal/v1', state: 'on' });
+        expect(byWhat(plan.lines, 'API judge')).toMatchObject({ address: 'https://llm-gateway.internal/v1', state: 'on', source: expect.stringContaining("this checkout's rigour.yml; offline, a review uses it only when the base's rigour.yml has the same value") });
+        expect(byWhat(plan.lines, 'Hugging Face')).toMatchObject({ source: 'HF_ENDPOINT' });
         expect(byWhat(plan.lines, 'GitHub API')).toMatchObject({ state: 'refused' });
         expect(byWhat(plan.lines, 'gh (')).toMatchObject({ address: 'github.com', state: 'refused', note: expect.stringContaining('go on without pull request context') });
         for (const tool of ['`rigour setup`', 'Agent hooks and the MCP server', '`rigour demo --repo']) {
