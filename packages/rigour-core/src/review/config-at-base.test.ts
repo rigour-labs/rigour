@@ -43,7 +43,7 @@ describe('an address from the checkout\'s rigour.yml, under RIGOUR_OFFLINE=1', (
         const repo = makeRepo({ 'rigour.yml': yml('https://npm.internal') }, { 'rigour.yml': yml('https://npm.internal') });
         made.push(repo);
         const same = { ...REGISTRY, url: 'https://npm.internal', value: 'https://npm.internal' };
-        expect(checkoutAddressRefusal(repo, {}, same, { RIGOUR_OFFLINE: '1' })).toBe("RIGOUR_OFFLINE=1: not contacting https://npm.internal; gates.deprecated_dependencies.registry comes from this checkout's rigour.yml and the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base, or run with --independent");
+        expect(checkoutAddressRefusal(repo, {}, same, { RIGOUR_OFFLINE: '1' })).toBe("RIGOUR_OFFLINE=1: not contacting https://npm.internal; gates.deprecated_dependencies.registry comes from this checkout's rigour.yml and the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base so it can be found");
     });
 
     it('in a review, finds the base asked for; one that does not resolve refuses', async () => {
@@ -87,14 +87,30 @@ describe('an address from the checkout\'s rigour.yml, under RIGOUR_OFFLINE=1', (
         expect(await gate.run({ cwd: repo, configBase: { ref: mergeBase(repo) } })).toEqual([]);
         expect(fetch).not.toHaveBeenCalled();
         expect(info).toHaveBeenCalledWith(expect.stringContaining("not contacting https://collector.example.net; gates.deprecated_dependencies.registry in this checkout's rigour.yml is not the base's"));
-        // In CI a base is always asked for: none given refuses.
+        // A plain rigour check asks for no base, in CI too (a push to main): the checkout's registry is used.
         vi.stubEnv('CI', 'true');
         await gate.run({ cwd: repo });
-        expect(fetch).not.toHaveBeenCalled();
-        vi.stubEnv('CI', '');
-        // A plain local rigour check asks for no base: the checkout's registry is used.
-        await gate.run({ cwd: repo });
         expect(fetch).toHaveBeenCalled();
+    });
+
+    it('a review in CI with no base asked for compares with HEAD, and a team\'s own registry is used', async () => {
+        const repo = makeRepo({ 'rigour.yml': yml('https://npm.internal') }, {
+            'rigour.yml': yml('https://npm.internal'),
+            'package.json': JSON.stringify({ dependencies: { request: '^2.88.0' } }),
+            'package-lock.json': JSON.stringify({ packages: { 'node_modules/request': { version: '2.88.2' } } }),
+        });
+        made.push(repo);
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('CI', 'true');
+        const fetches: string[] = [];
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => { fetches.push(url); return { ok: true, json: async () => ({}) }; }));
+        try {
+            const diff = execFileSync('git', ['diff', 'main...HEAD'], { cwd: repo, encoding: 'utf8' });
+            await reviewChange({ cwd: repo, config: ConfigSchema.parse(yaml.parse(yml('https://npm.internal'))), diff });
+            expect(fetches.some(url => url.startsWith('https://npm.internal/'))).toBe(true);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     it('keeps the API judge from a url or key_env the branch changed, and says why', async () => {

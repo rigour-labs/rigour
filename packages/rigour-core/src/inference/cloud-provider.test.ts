@@ -78,7 +78,7 @@ describe('CloudProvider offline', () => {
     it('refuses a provider\'s public API, naming it and the fix, and allows a gateway URL or this machine', async () => {
         vi.stubEnv('RIGOUR_OFFLINE', '1');
         try {
-            await expect(new CloudProvider('claude', 'k').setup()).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting api.anthropic.com; pass --api-base-url <your gateway>');
+            await expect(new CloudProvider('claude', 'k').setup()).rejects.toThrow("RIGOUR_OFFLINE=1: not contacting api.anthropic.com; give your gateway as the API base URL (deep.apiBaseUrl in Rigour's settings");
             await expect(new CloudProvider('openai', 'k').setup()).rejects.toThrow('not contacting api.openai.com');
             await expect(new CloudProvider('custom', 'k', { modelName: 'm' }).setup()).rejects.toThrow('not contacting api.openai.com');
             await new CloudProvider('claude', 'k', { baseUrl: 'https://llm-gateway.internal/anthropic' }).setup();

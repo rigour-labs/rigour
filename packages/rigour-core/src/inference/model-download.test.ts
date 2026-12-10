@@ -71,7 +71,7 @@ describe('downloadModel', () => {
         try {
             const requested: string[] = [];
             const get: HttpGet = (url) => { requested.push(url); return ok(PAYLOAD, PAYLOAD_SHA); };
-            await expect(downloadModel('lite', undefined, get)).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting huggingface.co; set HF_ENDPOINT to an https mirror, or pass --model-path <file.gguf>');
+            await expect(downloadModel('lite', undefined, get)).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting huggingface.co; set HF_ENDPOINT to an https mirror, or use a model file you supply (--model-path where the command takes it)');
             expect(requested).toEqual([]);
             vi.stubEnv('RIGOUR_OFFLINE', '0');
             const stockPath = await downloadModel('lite', undefined, (url) => (url.includes('rigour-labs/') ? unauthorized : ok(PAYLOAD, PAYLOAD_SHA)));

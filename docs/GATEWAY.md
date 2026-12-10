@@ -36,14 +36,14 @@ rigour doctor                                            # the Network section l
 An address that comes from `rigour.yml` (the `registry`, the API judge's `url` and its `key_env`) is the checkout's,
 and a branch can change it. So under offline, a review uses it only when `rigour.yml` at the review's base (the
 merge-base with `--base`, or `HEAD` for uncommitted changes) has the same value; otherwise it is refused with that
-reason. When a base was asked for (`--base`, `--since`, the reviewer's base, or any run in CI) and cannot be found
-(a shallow clone, a missing ref, unrelated history), the address is refused too. A review that already reads its
-config at a trusted ref (`--independent`) uses it as read.
+reason. When a base was asked for (`--base`, `--since`, or the reviewer's base) and cannot be found (a shallow clone,
+a missing ref, unrelated history), the address is refused too. A review that already reads its config at a trusted
+ref (`--independent`) uses it as read.
 
-A run that asks for no base uses the checkout's `rigour.yml` as it is: a plain local `rigour check`, the MCP
-`rigour_check` tool and the agent hooks use the checkout's `registry` even under offline. In CI, run reviews with
-`--independent`, so the config itself is read from the base. `rigour doctor` says, for every address, where it came
-from.
+A run that asks for no base uses the checkout's `rigour.yml` as it is: `rigour check` (in CI too, such as a push to
+main), the MCP `rigour_check` tool and the agent hooks use the checkout's `registry` even under offline. For pull
+requests in CI, run `rigour review --base <ref> --independent`, so the config itself is read from the base.
+`rigour doctor` says, for every address, where it came from.
 
 With it on:
 

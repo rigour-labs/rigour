@@ -50,7 +50,7 @@ export interface ConfigBase { ref?: string }
 export function checkoutAddressRefusal(cwd: string, base: ConfigBase | undefined, address: CheckoutAddress, env: Env = process.env): string | undefined {
     if (!isOffline(env) || !base) return undefined;
     if (!base.ref) {
-        return offlineRefusal(safeAddress(address.url), `${address.setting} comes from this checkout's rigour.yml and the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base, or run with --independent`);
+        return offlineRefusal(safeAddress(address.url), `${address.setting} comes from this checkout's rigour.yml and the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base so it can be found`);
     }
     const atBase = configAt(cwd, base.ref);
     if (atBase && address.pick(atBase) === address.value) return undefined;

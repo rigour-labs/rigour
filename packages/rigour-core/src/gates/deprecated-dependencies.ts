@@ -19,7 +19,6 @@ import type { Failure } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
 import { isOffline, offlineRefusal } from '../utils/offline.js';
 import { checkoutAddressRefusal, type ConfigBase } from '../review/config-at-base.js';
-import { isCi } from '../utils/ci.js';
 import { withoutTrailingSlashes } from '../utils/url-display.js';
 
 export interface DeprecatedDependenciesConfig {
@@ -50,8 +49,9 @@ export class DeprecatedDependenciesGate extends Gate {
         const manifest = JSON.parse(manifestText);
         const names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).slice(0, MAX_PACKAGES);
         const installed = await installedVersions(context.cwd, names);
-        // In CI a base is always asked for: one the run was not given counts as not found (config-at-base.ts).
-        const answers = await this.deprecations(context.cwd, installed, context.configBase ?? (isCi(undefined) ? {} : undefined));
+        // A base is compared only when the run asked for one (a review with --base or --since); a plain rigour check,
+        // in CI or not, uses the checkout's registry (config-at-base.ts).
+        const answers = await this.deprecations(context.cwd, installed, context.configBase);
         return [...answers].flatMap(([name, message]) => [this.createFailure(
             `${name}@${installed.get(name)} is deprecated on npm: ${message}`,
             ['package.json'],

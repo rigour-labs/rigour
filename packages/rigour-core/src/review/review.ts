@@ -334,11 +334,15 @@ function controlFiles(diff: string): string[] {
 }
 
 /** The team set this gate's `block: true` (`write-contract` is `gates.write_contract`). */
-/** The base this review compares rigour.yml with offline: asked for with --base or --since, or in CI (config-at-base.ts). */
+/**
+ * The base this review compares rigour.yml with offline (config-at-base.ts): asked for only with a base or a commit
+ * to review since, where one that is not found refuses the address. Uncommitted work is compared with HEAD when there
+ * is one; CI by itself asks for no base.
+ */
 function offlineConfigBase(input: ReviewInput): ConfigBase | undefined {
     const source = input.source ?? { mode: 'working' as const };
     const ref = baseCommit(input.cwd, source);
-    const asked = source.mode !== 'working' || isCi(undefined);
+    const asked = source.mode !== 'working';
     return asked || ref ? { ...(ref ? { ref } : {}) } : undefined;
 }
 

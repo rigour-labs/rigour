@@ -80,7 +80,7 @@ export class CloudProvider implements InferenceProvider {
     async setup(onProgress?: (message: string) => void): Promise<void> {
         // Offline: only a gateway the person gave (--api-base-url), never a provider's own API, or this machine's own.
         if (isOffline() && !isLoopbackHost(this.endpoint() || 'https://api.openai.com') && (!this.baseUrl || this.isProviderApi(this.baseUrl))) {
-            throw new OfflineRefused(this.vendorHost(), 'pass --api-base-url <your gateway>, or use --provider ollama or lmstudio');
+            throw new OfflineRefused(this.vendorHost(), "give your gateway as the API base URL (deep.apiBaseUrl in Rigour's settings, or --api-base-url where the command takes it), or use the ollama or lmstudio provider");
         }
         if (this.isClaude) {
             try {

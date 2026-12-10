@@ -310,7 +310,7 @@ export async function downloadModel(
     // Offline with no mirror: a cached model is used as it is, and a download is refused, said in one line.
     if (hfOffline()) {
         if (cached) return cached.path;
-        throw new OfflineRefused(new URL(MODELS[tier].url).host, `${hfOfflineAllow()}, or pass --model-path <file.gguf>`);
+        throw new OfflineRefused(new URL(MODELS[tier].url).host, `${hfOfflineAllow()}, or use a model file you supply (--model-path where the command takes it)`);
     }
     // Only the stock fallback is cached: try the fine-tuned model again, at most once a day,
     // so one failed download does not pin a user to the stock model forever.
