@@ -15,11 +15,12 @@ import type { Config } from '../../types/index.js';
 import type { LoadOptions } from './program.js';
 import { typedChecks, type Redundancy } from './redundancy.js';
 import { workerEnv } from './worker-env.js';
+import { workerOutcome, type WorkerLimits } from './worker-outcome.js';
 
 /** What the worker is given: changed lines as arrays, since a Set does not survive JSON. */
 export interface TypedJob { cwd: string; changedLines: Record<string, number[]>; config: Config; options: LoadOptions }
 
-export interface TypedLimits { heapMb: number; timeoutMs: number }
+type TypedLimits = WorkerLimits;
 
 /** At most 3 GB of heap, and never more than 40% of the machine's memory; three minutes. */
 const TYPED_LIMITS: TypedLimits = {
@@ -39,28 +40,7 @@ export function boundedTypedChecks(cwd: string, changedLines: Record<string, Set
     const child = spawnSync(process.execPath, [`--max-old-space-size=${limits.heapMb}`, ...worker], {
         input: JSON.stringify(job), encoding: 'utf8', timeout: limits.timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: workerEnv(),
     });
-    const code = (child.error as NodeJS.ErrnoException | undefined)?.code;
-    const overLimit = (why: string): Redundancy => (run.untrusted ? { failures: [], hints: [], notRun: why } : { failures: [], hints: [], notJudged: why });
-    if (code === 'ENOBUFS') return { failures: [], hints: [], error: 'the typed checks gave more output than a review reads (64 MB)' };
-    if (code === 'ETIMEDOUT' || (child.signal === 'SIGTERM' && child.status === null)) {
-        return overLimit(`the typed checks took longer than their ${seconds(limits.timeoutMs)} limit on this project: not judged`);
-    }
-    if (child.status !== 0) {
-        if (/heap out of memory|Reached heap limit|Allocation failed/i.test(child.stderr ?? '') || child.signal === 'SIGABRT' || child.status === 134) {
-            return overLimit(`the typed checks needed more than their ${limits.heapMb} MB memory limit to build this project's TypeScript program: not judged`);
-        }
-        return { failures: [], hints: [], error: `the typed checks stopped (exit ${child.status ?? child.signal}): ${(child.stderr ?? '').trim().split('\n').slice(-3).join(' ').slice(0, 300)}` };
-    }
-    try {
-        return JSON.parse(child.stdout) as Redundancy;
-    } catch {
-        return { failures: [], hints: [], error: 'the typed checks gave no readable result' };
-    }
-}
-
-/** A limit as people read it: whole seconds, or milliseconds under one second. */
-function seconds(ms: number): string {
-    return ms < 1000 ? `${ms} ms` : `${Math.round(ms / 1000)} s`;
+    return workerOutcome(child, limits, !!run.untrusted);
 }
 
 /**

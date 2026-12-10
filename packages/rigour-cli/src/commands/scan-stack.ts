@@ -1,7 +1,7 @@
 /**
  * The stack `rigour scan` detects in a repository: its languages, and whether it has Docker, Terraform or SQL files.
  */
-import { globby } from 'globby';
+import { repositoryFiles } from '@rigour-labs/core';
 
 export interface StackSignals {
     languages: string[];
@@ -38,27 +38,20 @@ const COMMON_IGNORE = [
 ];
 
 export async function detectStackSignals(cwd: string): Promise<StackSignals> {
-    // A linked folder (a workspace link, a loop back up the tree) is never walked: its files would be listed again.
-    const walk = { cwd, gitignore: true, followSymbolicLinks: false, ignore: COMMON_IGNORE };
-    const languageChecks = await Promise.all(
-        Object.entries(LANGUAGE_PATTERNS).map(async ([language, patterns]) => {
-            const matches = await globby(patterns, walk);
-            return { language, found: matches.length > 0 };
-        })
-    );
-
-    const languages = languageChecks.filter(item => item.found).map(item => item.language);
-
-    const [dockerMatches, terraformMatches, sqlMatches] = await Promise.all([
-        globby(['**/Dockerfile', '**/docker-compose*.yml', '**/*.dockerfile'], walk),
-        globby(['**/*.tf', '**/*.tfvars', '**/*.hcl'], walk),
-        globby(['**/*.sql'], walk),
+    // The repository's files, its .gitignore respected; a linked folder (a workspace link, a loop back up the tree) is
+    // never walked, so its files are not listed again.
+    const any = async (patterns: string[]) => (await repositoryFiles(cwd, patterns, COMMON_IGNORE)).length > 0;
+    const found = await Promise.all(Object.entries(LANGUAGE_PATTERNS).map(async ([language, patterns]) => (await any(patterns) ? language : undefined)));
+    const [hasDocker, hasTerraform, hasSql] = await Promise.all([
+        any(['**/Dockerfile', '**/docker-compose*.yml', '**/*.dockerfile']),
+        any(['**/*.tf', '**/*.tfvars', '**/*.hcl']),
+        any(['**/*.sql']),
     ]);
 
     return {
-        languages,
-        hasDocker: dockerMatches.length > 0,
-        hasTerraform: terraformMatches.length > 0,
-        hasSql: sqlMatches.length > 0,
+        languages: found.filter((language): language is string => !!language),
+        hasDocker,
+        hasTerraform,
+        hasSql,
     };
 }

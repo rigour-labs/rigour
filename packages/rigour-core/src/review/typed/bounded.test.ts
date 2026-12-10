@@ -70,17 +70,15 @@ describe('the typed checks on a large project', () => {
         expect(Object.keys(env).sort()).toEqual(['HOME', 'NODE_OPTIONS', 'PATH', 'SystemRoot', 'TEMP', 'TMPDIR']);
     });
 
-    it('are a gate error past their limits in an independent or CI review, which enforces, and not judged on a person\'s machine', () => {
-        const memory = { limits: { heapMb: 16, timeoutMs: 60_000 } };
-        expect(boundedTypedChecks(repo, changed, config, { projectCode: false }, { ...memory, untrusted: true })).toEqual({ failures: [], hints: [], notRun: "the typed checks needed more than their 16 MB memory limit to build this project's TypeScript program: not judged" });
+    it('are a gate error past their time limit in an independent or CI review, which enforces, and not judged on a person\'s machine', () => {
         const time = boundedTypedChecks(repo, changed, config, { projectCode: false }, { limits: { heapMb: 512, timeoutMs: 50 }, untrusted: true });
         expect(time.notRun).toBe('the typed checks took longer than their 50 ms limit on this project: not judged');
         expect(time.notJudged).toBeUndefined();
     }, 120_000);
 
-    it('are not judged, never a crash, past their memory or their time limit', async () => {
-        const memory = boundedTypedChecks(repo, changed, config, { projectCode: false }, { limits: { heapMb: 16, timeoutMs: 60_000 } });
-        expect(memory).toEqual({ failures: [], hints: [], notJudged: "the typed checks needed more than their 16 MB memory limit to build this project's TypeScript program: not judged" });
+    it('are not judged, never a crash, past their time limit', async () => {
+        // The memory limit is checked on the worker's own outcome (worker-outcome.test.ts): how fast a process with a
+        // tiny heap gives up depends on the machine, so a real one here would test the machine.
         const time = boundedTypedChecks(repo, changed, config, { projectCode: false }, { limits: { heapMb: 512, timeoutMs: 50 } });
         expect(time.notJudged).toBe('the typed checks took longer than their 50 ms limit on this project: not judged');
         // A whole review, with the typed checks in their own process at the default limits: it completes and judges them.
