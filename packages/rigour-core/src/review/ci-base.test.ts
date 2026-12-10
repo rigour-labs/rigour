@@ -13,6 +13,7 @@ import { ciConfigBase } from './ci-base.js';
 const CI_VARIABLES = [
     'GITHUB_BASE_REF', 'CI_MERGE_REQUEST_TARGET_BRANCH_NAME', 'BITBUCKET_PR_DESTINATION_BRANCH', 'SYSTEM_PULLREQUEST_TARGETBRANCH', 'CHANGE_TARGET', 'BUILDKITE_PULL_REQUEST_BASE_BRANCH',
     'GITHUB_REF_NAME', 'CI_COMMIT_BRANCH', 'BITBUCKET_BRANCH', 'BUILD_SOURCEBRANCHNAME', 'BRANCH_NAME', 'BUILDKITE_BRANCH', 'GITHUB_EVENT_PATH', 'CI_DEFAULT_BRANCH',
+    'GITHUB_EVENT_NAME', 'GITHUB_SHA',
 ];
 const yml = (registry: string) => `version: 1\ngates:\n  deprecated_dependencies:\n    enabled: true\n    registry: ${registry}\n`;
 const DEPS = {
@@ -79,7 +80,7 @@ describe('a plain rigour check in CI under RIGOUR_OFFLINE=1 finds its own base',
         const repo = pullRequest('https://npm.internal', 'https://npm.internal');
         expect(await asked(repo, 'https://npm.internal')).toEqual([]);
         const said = info.mock.calls.map((call: unknown[]) => String(call[0])).find((line: string) => line.includes('RIGOUR_OFFLINE=1')) ?? '';
-        expect(said).toContain('the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base before the run: check out with full history (actions/checkout with fetch-depth: 0) or run git fetch origin release-9');
+        expect(said).toContain("gates.deprecated_dependencies.registry comes from this checkout's rigour.yml and the pull request's target branch release-9 was not fetched (a shallow clone); fetch it before the run: check out with full history (actions/checkout with fetch-depth: 0) or run git fetch origin release-9");
         expect(said).not.toMatch(/--base|--independent|--since/);
     });
 
@@ -110,6 +111,24 @@ describe('a plain rigour check in CI under RIGOUR_OFFLINE=1 finds its own base',
 });
 
 describe('the base a CI run implies', () => {
+    it("is the checkout itself for pull_request_target's default checkout of the base branch, but not for a pull request's head", () => {
+        const repo = pullRequest('https://npm.internal', 'https://npm.internal');
+        execFileSync('git', ['checkout', '-q', 'main'], { cwd: repo });
+        const main = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+        expect(ciConfigBase(repo, { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_SHA: main, GITHUB_BASE_REF: 'release-9' })).toEqual({ ref: main });
+        // The workflow checked out the pull request instead: compared with the target branch, as any pull request.
+        execFileSync('git', ['checkout', '-q', 'feature'], { cwd: repo });
+        expect(ciConfigBase(repo, { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_SHA: main, GITHUB_BASE_REF: 'release-9' }).hint).toContain("the pull request's target branch release-9 was not fetched");
+    });
+
+    it('says, for each case, what is missing and how to fetch it', () => {
+        const repo = pullRequest('https://npm.internal', 'https://npm.internal');
+        expect(ciConfigBase(repo, { GITHUB_BASE_REF: 'release-9' }).hint).toBe("the pull request's target branch release-9 was not fetched (a shallow clone); fetch it before the run: check out with full history (actions/checkout with fetch-depth: 0) or run git fetch origin release-9");
+        expect(ciConfigBase(repo, { CI_DEFAULT_BRANCH: 'trunk' }).hint).toBe('the default branch trunk was not fetched (a shallow clone); fetch it before the run: check out with full history (actions/checkout with fetch-depth: 0) or run git fetch origin trunk');
+        expect(ciConfigBase(repo, {}).hint).toBe("the repository's default branch is not known here (no origin/HEAD, CI event or CI_DEFAULT_BRANCH); fetch it and set origin's HEAD before the run: git fetch origin <branch> && git remote set-head origin <branch>");
+        expect(ciConfigBase(repo, { CI_DEFAULT_BRANCH: 'main' }).ref).toMatch(/^[0-9a-f]{40}$/);
+    });
+
     it('reads only branch names git cannot take as an option or a range', () => {
         const repo = pullRequest('https://npm.internal', 'https://npm.internal');
         for (const hostile of ['--upload-pack=x', 'main..feature', 'a b']) {

@@ -1,11 +1,13 @@
 /**
  * The base a CI run compares this checkout's rigour.yml with under RIGOUR_OFFLINE=1, when the command was given none
- * (a plain `rigour check`, MCP rigour_check, the hooks): in CI the checkout can be a pull request's, so its own
- * addresses are not trusted on their word (config-at-base.ts).
- * - A pull request: its target branch, from the CI's own variable, at origin; the base is the merge-base with HEAD.
- * - Otherwise: the repository's default branch (origin/HEAD, else the CI's event or variable). A run on that branch
- *   itself (a push to main) is its own base: what is committed there is the team's.
- * When none can be found (a shallow clone, the ref not fetched), the run gets no ref, and the refusal names the fix.
+ * (a plain `rigour check`, MCP rigour_check, the hooks). An address in rigour.yml is used when the base names the same
+ * one (config-at-base.ts):
+ * - a checkout of the base branch's own commit (GitHub's pull_request_target, whose checkout is the base unless the
+ *   workflow checks out the pull request) is its own base;
+ * - a pull request: its target branch, from the CI's own variable, at origin; the base is the merge-base with HEAD;
+ * - otherwise the repository's default branch (origin/HEAD, else the CI's event or variable): a run on that branch
+ *   itself (a push to it) is its own base, any other branch is compared at the merge-base.
+ * When the base cannot be found, the run gets no ref and a reason that names what is missing and how to fetch it.
  */
 import fs from 'fs';
 import { spawnSync } from 'child_process';
@@ -48,26 +50,32 @@ function defaultBranch(cwd: string, env: Env): string | undefined {
     return branchName(env.CI_DEFAULT_BRANCH);
 }
 
-/** What to do when the base cannot be found: fetch it, as the command itself takes no base. */
-function fetchHint(branch: string | undefined): string {
-    const ref = branch ?? '<default branch>';
-    return `fetch the base before the run: check out with full history (actions/checkout with fetch-depth: 0) or run git fetch origin ${ref}`;
+/** Why the base is missing and how to fetch it, for a branch Rigour knows but whose commits are not here. */
+function notFetched(what: string, branch: string): string {
+    return `${what} ${branch} was not fetched (a shallow clone); fetch it before the run: check out with full history (actions/checkout with fetch-depth: 0) or run git fetch origin ${branch}`;
 }
 
-/** The base for a CI run given none: the merge-base with the pull request's target or the default branch. */
+/** The commit HEAD and `branch` share, or a reason the base is missing (`what` names the branch's role). */
+function mergeBaseWith(cwd: string, branch: string, what: string): ConfigBase {
+    const commit = branchCommit(cwd, branch);
+    if (!commit) return { hint: notFetched(what, branch) };
+    const base = git(cwd, ['merge-base', 'HEAD', commit]);
+    return base ? { ref: base } : { hint: `HEAD shares no history with ${what} ${branch} (a shallow clone or unrelated history); check out with full history (actions/checkout with fetch-depth: 0)` };
+}
+
+/** The base for a CI run given none: the base branch's own commit, or the merge-base with the target or default branch. */
 export function ciConfigBase(cwd: string, env: Env = process.env): ConfigBase {
+    const head = git(cwd, ['rev-parse', 'HEAD']);
+    // pull_request_target checks out the base branch's commit (GITHUB_SHA) unless told otherwise: then it is the base.
+    if (head && env.GITHUB_EVENT_NAME === 'pull_request_target' && env.GITHUB_SHA?.trim() === head) return { ref: head };
     const target = PR_TARGET.map(name => branchName(env[name])).find(Boolean);
-    if (target) {
-        const commit = branchCommit(cwd, target);
-        const base = commit ? git(cwd, ['merge-base', 'HEAD', commit]) : undefined;
-        return base ? { ref: base } : { hint: fetchHint(target) };
-    }
+    if (target) return mergeBaseWith(cwd, target, "the pull request's target branch");
     const main = defaultBranch(cwd, env);
+    if (!main) {
+        return { hint: "the repository's default branch is not known here (no origin/HEAD, CI event or CI_DEFAULT_BRANCH); fetch it and set origin's HEAD before the run: git fetch origin <branch> && git remote set-head origin <branch>" };
+    }
+    // A run on the default branch itself (a push to it): its committed rigour.yml is the team's.
     const built = BUILT_BRANCH.map(name => branchName(env[name])).find(Boolean);
-    // A run on the default branch itself: its committed rigour.yml is the team's.
-    const head = main && built === main ? git(cwd, ['rev-parse', 'HEAD']) : undefined;
-    if (head) return { ref: head };
-    const commit = main ? branchCommit(cwd, main) : undefined;
-    const base = commit ? git(cwd, ['merge-base', 'HEAD', commit]) : undefined;
-    return base ? { ref: base } : { hint: fetchHint(main) };
+    if (head && built === main) return { ref: head };
+    return mergeBaseWith(cwd, main, 'the default branch');
 }
