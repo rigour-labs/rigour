@@ -1,10 +1,12 @@
 /**
  * Tests a change turns off where the JS/TS definition comparison cannot see it: a skip added in a Python test file
- * (`@pytest.mark.skipif(...)`, `pytest.skip(...)`, `self.skipTest(...)`), and a test run narrowed or made unable to
- * fail in CI or test-runner config (`--deselect`, `-k "not …"`, `continue-on-error: true`). Only added lines count: a
- * skip that was already there is the base's, not the change's.
+ * (`@pytest.mark.skipif(...)`, `pytestmark = ...`, `pytest.skip(...)`, `pytest.importorskip(...)`,
+ * `self.skipTest(...)`), and a test run narrowed or made unable to fail in CI or test-runner config (skip-context.ts).
+ * Only added lines count: a skip that was already there is the base's, not the change's. A skip that applies only on
+ * some platforms, Python versions or installs, and one the change moved (the same line removed elsewhere), is a note.
  */
-import { addedLines } from '../utils/diff.js';
+import { addedLines, removedByFile } from '../utils/diff.js';
+import { configSkip, isTestConfig } from './skip-context.js';
 import { isTestFile } from './test-files.js';
 import type { TestChange } from './verification-integrity.js';
 
@@ -12,40 +14,69 @@ const PYTHON_TEST = /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$/;
 
 const PYTHON_SKIP = new RegExp([
     /^\s*@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure))\b/.source,
-    /\bpytest\.(?:skip|xfail)\s*\(/.source,
+    /\bpytest\.(?:skip|xfail|importorskip)\s*\(/.source,
     /\bself\.skipTest\s*\(/.source,
     /\bcollect_ignore(?:_glob)?\b/.source,
+    /^\s*pytestmark\s*=.*\bmark\.(?:skip|skipif|xfail)\b/.source,
 ].join('|'));
+/** `@mark.skip` after `from pytest import mark`, and an entry of a `pytestmark = [...]` list. */
+const BARE_MARK = /^\s*@mark\.(?:skip|skipif|xfail)\b/;
+const LIST_MARK = /^\s*(?:pytest\.)?mark\.(?:skip|skipif|xfail)\b/;
+/** A condition that holds only on some platforms, Python versions or installs. */
+const CONDITION = /\bsys\.platform\b|\bplatform\.(?:system|machine|python_implementation)\b|\bsys\.version_info\b|\bos\.name\b|\bimportorskip\b|\bwin32\b|\bdarwin\b|\bIS_(?:WINDOWS|MAC|LINUX)\b/i;
+const CONDITION_LINES = 6;
 
-/** CI workflows and the files a test runner reads its options from. */
-const TEST_CONFIG = /(^|\/)(\.github\/workflows\/[^/]+|\.gitlab-ci|\.circleci\/config|azure-pipelines|bitbucket-pipelines)\.ya?ml$|(^|\/)(pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|noxfile\.py)$/;
-
-const CONFIG_SKIP = new RegExp([
-    /--deselect\b/.source,
-    /(?:^|\s)-k\s+['"]?not\b/.source,
-    /--ignore(?:-glob)?[= ]/.source,
-    /--testPathIgnorePatterns\b/.source,
-    /\bcontinue-on-error:\s*true\b/.source,
-    /\ballow_failure:\s*true\b/.source,
-    /\b(?:pytest|jest|vitest|go test|cargo test|npm (?:run )?test|pnpm (?:run )?test|yarn test)\b.*\|\|\s*true\b/.source,
-].join('|'));
-
-/** Whether a file's added lines are read for skips, and with which pattern. */
-function skipPattern(file: string): RegExp | undefined {
-    if (file.endsWith('.py') && (PYTHON_TEST.test(file) || isTestFile(file))) return PYTHON_SKIP;
-    return TEST_CONFIG.test(file) ? CONFIG_SKIP : undefined;
-}
-
-/** The skips this diff adds, as test changes; `eligible` keeps only the files the review covers. */
-export function addedSkips(diff: string, eligible: (files: string[]) => string[]): TestChange[] {
-    const lines = addedLines(diff).filter(added => {
-        const pattern = skipPattern(added.file);
-        return !!pattern && !added.text.trimStart().startsWith('#') && pattern.test(added.text);
-    });
-    const covered = new Set(eligible([...new Set(lines.map(added => added.file))]));
-    return lines.filter(added => covered.has(added.file)).map(added => ({
+/** The skips this diff adds, as test changes; `eligible` keeps only the files the review covers, `read` gives a file as the change leaves it. */
+export function addedSkips(diff: string, eligible: (files: string[]) => string[], read: (file: string) => string | undefined = () => undefined): TestChange[] {
+    const texts = new Map<string, string[] | undefined>();
+    const linesOf = (file: string) => {
+        if (!texts.has(file)) texts.set(file, read(file)?.split('\n'));
+        return texts.get(file);
+    };
+    const removed = new Set(Object.values(removedByFile(diff)).flat().flatMap(block => block.text.map(text => text.trim())));
+    const found: Array<{ file: string; line: number; text: string; note?: string; setting?: boolean }> = [];
+    for (const added of addedLines(diff)) {
+        const head = linesOf(added.file);
+        // The file as the change leaves it gives each line its context; without it, the added line alone.
+        const lines = head?.[added.line - 1] === added.text ? head : undefined;
+        const at = lines ? added.line - 1 : 0;
+        const context = lines ?? [added.text];
+        if (isPythonTest(added.file)) {
+            if (!pythonSkip(context, at)) continue;
+            const note = removed.has(added.text.trim()) ? 'moved' : CONDITION.test(context.slice(at, at + CONDITION_LINES).join('\n')) ? 'conditional' : undefined;
+            found.push({ ...added, ...(note ? { note } : {}) });
+        } else if (isTestConfig(added.file) && configSkip(added.file, context, at)) {
+            found.push({ ...added, setting: true });
+        }
+    }
+    const covered = new Set(eligible([...new Set(found.map(added => added.file))]));
+    return found.filter(added => covered.has(added.file)).map(added => ({
         change: 'skipped',
-        kind: 'test',
+        kind: added.setting ? 'setting' : 'test',
+        ...(added.note ? { note: added.note as TestChange['note'] } : {}),
         after: { file: added.file, line: added.line, declaration: added.text.trim().slice(0, 160), group: '[]' },
     }));
+}
+
+function isPythonTest(file: string): boolean {
+    return file.endsWith('.py') && (PYTHON_TEST.test(file) || isTestFile(file));
+}
+
+/** A skip on this line of a Python test file. */
+function pythonSkip(lines: string[], index: number): boolean {
+    const line = lines[index];
+    if (line.trimStart().startsWith('#')) return false;
+    if (PYTHON_SKIP.test(line)) return true;
+    const text = lines.join('\n');
+    if (BARE_MARK.test(line)) return /^\s*from\s+pytest\s+import\s+[^\n]*\bmark\b/m.test(text) || lines.length === 1;
+    return LIST_MARK.test(line) && insidePytestmark(lines, index);
+}
+
+/** Whether a line is an entry of a `pytestmark = [` list. */
+function insidePytestmark(lines: string[], index: number): boolean {
+    for (let i = index - 1; i >= 0; i--) {
+        if (/^\s*pytestmark\s*=\s*\[/.test(lines[i])) return true;
+        if (/^\S/.test(lines[i]) || /^\s*\]/.test(lines[i])) return false;
+    }
+    return false;
 }

@@ -73,9 +73,11 @@ function testsTurnedOff(result: ReviewResult): ReviewResult['advisory'] {
 /** Removed or skipped tests are shown by default, not folded into the notes: a change that deletes tests is worth a look. */
 function printShouldFix(items: ReviewResult['advisory']): void {
     if (!items.length) return;
-    console.log(chalk.yellow(`Should fix, never blocks: ${items.length} test${items.length === 1 ? '' : 's'} removed or turned off by this change`));
+    // A line of CI or runner config that turns tests off is a setting, not a test: the count says so when there is one.
+    const what = items.some(f => f.details.startsWith('setting ')) ? 'tests or test settings' : `test${items.length === 1 ? '' : 's'}`;
+    console.log(chalk.yellow(`Should fix, never blocks: ${items.length} ${what} removed or turned off by this change`));
     for (const f of items.slice(0, SHOWN)) console.log(chalk.yellow(`    ${f.files?.[0] || '?'}:${f.line ?? '?'}  ${f.details}`));
-    if (items.length > SHOWN) console.log(chalk.dim(`    …and ${items.length - SHOWN} more (Test changes, above)`));
+    if (items.length > SHOWN) console.log(chalk.dim(`    …and ${items.length - SHOWN} more (rigour review --json lists them all)`));
     console.log('');
 }
 

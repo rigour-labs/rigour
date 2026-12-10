@@ -133,6 +133,24 @@ describe('git-backed review', () => {
         expect(files(whole.findings).sort()).toEqual(['src/a.ts', 'src/b.ts']);
     }, 30_000);
 
+    it('with --files, still says which control files the whole change touched, and knows the names of files outside the scope', async () => {
+        write('src/a.ts', 'export const a = 1;\n');
+        write('gone.json', '{}\n');
+        git('add', '-A');
+        git('commit', '-qm', 'init');
+        git('checkout', '-q', '-b', 'feature');
+        write('src/a.ts', 'export const a = 2;\n');
+        write('rigour.yml', 'version: 1\n');
+        fs.rmSync(path.join(repo, 'gone.json'));
+        git('add', '-A');
+        git('commit', '-qm', 'feature');
+        const config = ConfigSchema.parse({ version: 1, gates: NO_DEAD_CODE });
+        const scoped = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, files: ['src/a.ts'], goalDescription: '## Done when\n- `gone.json` is deleted' });
+        expect(scoped.controlFilesChanged).toEqual(['rigour.yml']);
+        // `gone.json` is a file the change deleted, outside --files: a file name, not a symbol to look for.
+        expect([...scoped.findings, ...scoped.advisory].filter(f => f.id === 'goal-done-when' && f.title.includes('gone.json'))).toEqual([]);
+    }, 30_000);
+
     it('works in a repository with no commits yet', () => {
         write('src/new.ts', 'export const a = 1;\n');
         expect(parseDiff(diffFromGit(repo))).toEqual({ 'src/new.ts': new Set([1]) });

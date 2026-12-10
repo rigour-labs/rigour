@@ -20,7 +20,7 @@ import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJs
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
-import { testChangeLines, testChangeSummary } from './review-test-changes.js';
+import { testChangeLines, testChangesBlock, testChangeSummary } from './review-test-changes.js';
 import { reviewRevision, whatWasChecked, type Checked } from './review-checked.js';
 import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } from './review-reviewer.js';
 import { printHuman, type HumanContext } from './review-human.js';
@@ -226,8 +226,8 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
     if (options.json) return writeJson(outcome, summary);
     if (goal?.refused.length && !options.githubSummary) console.error(chalk.yellow(`Goal check: ${goal.refused.join('; ')}`));
     if (result.diffTestsRefused) console.error(chalk.yellow(result.diffTestsRefused));
-    const testLines = testChangeLines(result.testChanges);
-    if (testLines.length) console.log(['Test changes (advisory)', ...testLines.map(line => '    ' + line)].join('\n'));
+    const testLines = testChangesBlock(result.testChanges, !!(options.githubSummary || options.ci));
+    if (testLines.length) console.log(testLines.join('\n'));
     if (options.githubSummary || options.ci) {
         // The machine-read outputs say why a review is not a pass on stderr; the human one says it in its verdict.
         if (result.deepError) console.error(chalk.red(`Deep analysis did not run: ${result.deepError}`));

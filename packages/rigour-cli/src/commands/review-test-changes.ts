@@ -10,6 +10,15 @@ export function testChangeLines(result?: TestComparison): string[] {
     return lines;
 }
 
+/**
+ * The test-change block before a review's output. CI and the GitHub summary list every change; a person's view lists
+ * them once, as points to fix or notes (review-human.ts), so here it says only that the comparison was incomplete.
+ */
+export function testChangesBlock(result: TestComparison | undefined, machine: boolean): string[] {
+    const lines = testChangeLines(result).filter(line => machine || line.startsWith('Incomplete comparison'));
+    return lines.length ? [machine ? 'Test changes (advisory)' : 'Test changes', ...lines.map(line => '    ' + line)] : [];
+}
+
 export function testChangeSummary(result?: TestComparison): string {
     if (!result) return 'No supported test files in this comparison';
     const counts = { skipped: 0, focused: 0, removed: 0, 'possibly-moved': 0 };

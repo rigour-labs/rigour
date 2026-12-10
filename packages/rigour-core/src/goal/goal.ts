@@ -132,11 +132,16 @@ const EXEMPT = [/(^|\/)(__tests__|tests?|spec|__snapshots__)\//, /\.(test|spec)\
  * already left out); a deleted file has none and is read from the diff's headers, left out too when `isGenerated` says
  * so. A named symbol must appear on an added or removed line.
  */
-export function goalFailures(goal: Goal, changedLines: Record<string, Set<number>>, diff: string, isGenerated: (file: string) => boolean = () => false): Failure[] {
+/**
+ * `whole` is the change's whole diff when a review was narrowed to some files (--files): Scope is judged on the
+ * reviewed files, "Done when" on everything the change touches.
+ */
+export function goalFailures(goal: Goal, changedLines: Record<string, Set<number>>, diff: string, isGenerated: (file: string) => boolean = () => false, whole: string = diff): Failure[] {
     const changed: Record<string, number | undefined> = {};
     for (const [file, lines] of Object.entries(changedLines)) changed[file] = lines.size ? Math.min(...lines) : undefined;
     for (const m of diff.matchAll(/^--- a\/(.+)\n\+\+\+ \/dev\/null$/gm)) if (!(m[1] in changed) && !isGenerated(m[1])) changed[m[1]] = undefined;
-    const touched = diff.split('\n').filter(line => /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line)).map(line => line.slice(1)).join('\n');
+    const touched = whole.split('\n').filter(line => /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line)).map(line => line.slice(1)).join('\n');
+    const touchedFiles = [...new Set([...Object.keys(changed), ...[...whole.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)].flatMap(m => [m[1], m[2]])])];
     const failures: Failure[] = [];
     const files = Object.keys(changed).sort();
     // A file a "Done when" item names is part of the goal, whatever Scope lists.
@@ -160,7 +165,7 @@ export function goalFailures(goal: Goal, changedLines: Record<string, Set<number
         });
     }
     for (const item of goal.doneWhen) {
-        const missingPaths = item.paths.filter(p => !files.some(file => covers(p.replace(/^\.\//, ''), file) || file.endsWith(`/${p}`)));
+        const missingPaths = item.paths.filter(p => !touchedFiles.some(file => covers(p.replace(/^\.\//, ''), file) || file.endsWith(`/${p}`)));
         const missingSymbols = item.symbols.filter(symbol => !new RegExp(`(^|[^\\w$])${symbol.replace(/[.$]/g, m => `\\${m}`)}([^\\w$]|$)`, 'm').test(touched));
         // A file the change never touches is proof the item is not done; a symbol is not: an item can name one it keeps as is ("still the only check").
         if (missingPaths.length) failures.push({

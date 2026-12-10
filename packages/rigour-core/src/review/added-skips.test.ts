@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { addedSkips } from './added-skips.js';
+
+/** A diff that adds `lines` as the whole of a new file, and the file as the change leaves it. */
+function newFiles(files: Record<string, string[]>) {
+    const diff = Object.entries(files).map(([file, lines]) =>
+        `diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join('\n')}\n`).join('');
+    return { diff, read: (file: string) => files[file]?.join('\n') };
+}
+const skipped = (files: Record<string, string[]>) => {
+    const { diff, read } = newFiles(files);
+    return addedSkips(diff, paths => paths, read).map(c => `${c.after!.file}:${c.after!.line}${c.note ? ` ${c.note}` : ''}`);
+};
+
+describe('skips in CI and runner settings', () => {
+    it('counts continue-on-error, allow_failure, --ignore and if: false only where tests run', () => {
+        expect(skipped({
+            '.github/workflows/ci.yml': [
+                'jobs:',
+                '  lint:',
+                '    steps:',
+                '      - run: ruff check --ignore E501 .',
+                '      - uses: codecov/codecov-action@v4',
+                '        continue-on-error: true',
+                '      - run: eslint . --ignore-pattern dist',
+                '  test:',
+                '    steps:',
+                '      - run: pytest tests --ignore=tests/slow',
+                '        continue-on-error: true',
+                '      - run: npm test',
+                '        if: false',
+                '      - run: ruff check --ignore E501 .',
+            ],
+            '.gitlab-ci.yml': ['lint:', '  script: flake8 .', '  allow_failure: true', 'unit:', '  script: go test ./...', '  allow_failure: true'],
+        })).toEqual(['.github/workflows/ci.yml:10', '.github/workflows/ci.yml:11', '.github/workflows/ci.yml:13', '.gitlab-ci.yml:6']);
+    });
+
+    it('counts -k with not anywhere, a swallowed test failure, vitest --exclude and jest --testPathIgnorePatterns', () => {
+        expect(skipped({
+            '.github/workflows/test.yml': [
+                'jobs:',
+                '  test:',
+                '    steps:',
+                '      - run: pytest -k "api and not retry"',
+                '      - run: pytest tests || true',
+                '      - run: npm test || exit 0',
+                '      - run: npx vitest run --exclude "tests/e2e/**"',
+                '      - run: npx jest --testPathIgnorePatterns flaky',
+                '      - run: ./deploy.sh || true',
+            ],
+        })).toEqual([4, 5, 6, 7, 8].map(line => `.github/workflows/test.yml:${line}`));
+    });
+
+    it('reads a composite action like a workflow', () => {
+        expect(skipped({ '.github/actions/test/action.yml': ['runs:', '  using: composite', '  steps:', '    - run: pytest', '      continue-on-error: true', '      shell: bash'] }))
+            .toEqual(['.github/actions/test/action.yml:5']);
+    });
+
+    it('counts a test ignore in a JS runner\'s config and in package.json, not a coverage exclude or another tool\'s', () => {
+        expect(skipped({
+            'vitest.config.ts': [
+                'export default defineConfig({',
+                '  test: {',
+                "    exclude: [...configDefaults.exclude, 'tests/flaky/**'],",
+                '    coverage: {',
+                "      exclude: ['scripts/**'],",
+                '    },',
+                '  },',
+                '});',
+            ],
+            'jest.config.js': ['module.exports = {', '  testPathIgnorePatterns: [', "    '/flaky/',", '  ],', '  modulePathIgnorePatterns: ["<rootDir>/dist"],', '};'],
+            'package.json': [
+                '{',
+                '  "scripts": {',
+                '    "test": "vitest run --exclude tests/slow",',
+                '    "lint": "eslint . --ignore-pattern dist"',
+                '  },',
+                '  "jest": {',
+                '    "testPathIgnorePatterns": ["/e2e/"]',
+                '  },',
+                '  "exclude": ["dist"]',
+                '}',
+            ],
+            'tsconfig.json': ['{', '  "exclude": ["tests"]', '}'],
+        })).toEqual(['vitest.config.ts:3', 'jest.config.js:2', 'jest.config.js:3', 'jest.config.js:5', 'package.json:3', 'package.json:7']);
+    });
+
+    it('reads --ignore in a Python tool\'s config only in its test section', () => {
+        expect(skipped({
+            'setup.cfg': ['[flake8]', 'extend-ignore = E501', 'addopts = --ignore=build', '[tool:pytest]', 'addopts = --ignore=tests/slow'],
+        })).toEqual(['setup.cfg:5']);
+    });
+});
+
+describe('skips in Python tests', () => {
+    it('counts pytestmark, its list form, importorskip and a bare @mark.skip after from pytest import mark', () => {
+        expect(skipped({
+            'tests/test_a.py': ['import pytest', 'pytestmark = pytest.mark.skip(reason="broken")', 'def test_a():', '    assert True'],
+            'tests/test_b.py': ['import pytest', 'pytestmark = [', '    pytest.mark.asyncio,', '    pytest.mark.skipif(True, reason="x"),', ']'],
+            'tests/test_c.py': ['import pytest', 'np = pytest.importorskip("numpy")'],
+            'tests/test_d.py': ['from pytest import fixture, mark', '', '@mark.skip(reason="later")', 'def test_d():', '    assert True'],
+        })).toEqual(['tests/test_a.py:2', 'tests/test_b.py:4', 'tests/test_c.py:2 conditional', 'tests/test_d.py:3']);
+    });
+
+    it('keeps a platform or version skip as a note', () => {
+        expect(skipped({
+            'tests/test_e.py': ['import sys', 'import pytest', '', '@pytest.mark.skipif(', '    sys.platform == "win32",', '    reason="no fork",', ')', 'def test_e():', '    assert True'],
+        })).toEqual(['tests/test_e.py:4 conditional']);
+    });
+
+    it('keeps a skip the change moved as a note', () => {
+        const diff = [
+            'diff --git a/tests/test_f.py b/tests/test_f.py',
+            '--- a/tests/test_f.py',
+            '+++ b/tests/test_f.py',
+            '@@ -1,4 +1,4 @@',
+            '-@pytest.mark.skip(reason="flaky")',
+            ' def test_one():',
+            '     assert True',
+            '+@pytest.mark.skip(reason="flaky")',
+            ' def test_two():',
+            '',
+        ].join('\n');
+        const after = ['def test_one():', '    assert True', '@pytest.mark.skip(reason="flaky")', 'def test_two():'];
+        expect(addedSkips(diff, paths => paths, () => after.join('\n')).map(c => [c.after!.line, c.note])).toEqual([[3, 'moved']]);
+    });
+});

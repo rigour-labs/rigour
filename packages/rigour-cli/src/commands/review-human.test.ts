@@ -112,6 +112,13 @@ describe('rigour review, as a person reads it', () => {
         expect(show(result({ advisory: [moved] }))).toContain('✔ Nothing to fix in what this changed.');
     });
 
+    it('says "tests or test settings" when a line of CI or runner config is among the tests turned off', () => {
+        const setting = finding(4, { id: 'verification-integrity', title: 'setting skipped', severity: 'medium', files: ['.github/workflows/ci.yml'], details: 'setting skipped: continue-on-error: true' });
+        const test = finding(2, { id: 'verification-integrity', title: 'test skipped', severity: 'medium', files: ['tests/test_a.py'], details: 'test skipped: @pytest.mark.skip' });
+        expect(show(result({ advisory: [setting, test] }))).toContain('Should fix, never blocks: 2 tests or test settings removed or turned off by this change');
+        expect(show(result({ advisory: [test] }))).toContain('Should fix, never blocks: 1 test removed or turned off by this change');
+    });
+
     it('lists each note under its own line with --notes, never under a "Not shown" line', () => {
         const hint = 'nested-scan src/a.ts:9: confirm the sizes';
         show(result({ advisory: [finding(1)], fileFindings: [finding(0, { id: 'style-drift', line: undefined, title: 'naming drifts' })], hints: [hint], preexisting: 12, excludedOutsideChangedLines: 3 }), { notes: true });
