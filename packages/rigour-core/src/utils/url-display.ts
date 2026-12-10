@@ -37,8 +37,18 @@ export function isLoopbackHost(raw: string): boolean {
 export function safeAddress(raw: string): string {
     try {
         const url = new URL(raw);
-        return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`;
+        return `${url.protocol}//${url.host}${withoutTrailingSlashes(url.pathname)}`;
     } catch {
         return '(not a URL)';
     }
+}
+
+/**
+ * `text` without its trailing slashes, in one pass from the end: a regex such as `/\/+$/` retries from every slash in a
+ * long run, and a URL here can come from a branch's rigour.yml.
+ */
+export function withoutTrailingSlashes(text: string): string {
+    let end = text.length;
+    while (end > 0 && text[end - 1] === '/') end--;
+    return text.slice(0, end);
 }

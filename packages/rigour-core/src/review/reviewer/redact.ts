@@ -41,11 +41,27 @@ function viewOf(text: string, drop: (i: number) => boolean): View {
     return { text: kept, at };
 }
 
+const HEX_DIGITS = /^[0-9a-f]+$/i;
 /**
- * An `xxd` dump line: its offset, its hex (grouped), then the same bytes as text after two spaces (more on a short last
- * line, padded: the padding is not text).
+ * The hex column: groups of 2 to 16 hex digits (`xxd -g1` to `-g8`), each separated by exactly one space. A space ends
+ * every group, so no run of digits can be read two ways: matching is linear in the line.
  */
-const XXD_LINE = /^[0-9a-f]{6,}: ((?:[0-9a-f]{2,4} ?)+?) {2,}(\S.*)$/gim;
+const HEX_GROUPS = /^[0-9a-f]{2,16}(?: [0-9a-f]{2,16})*$/i;
+
+/**
+ * Where an `xxd` dump line keeps its hex and its text: after a hex offset and `: `, the hex groups, two spaces (more on
+ * a short last line, whose padding is not text), then the text. Read by hand, in one pass over the line: a judge's text
+ * must never make redaction slow.
+ */
+function xxdColumns(line: string): { hex: [number, number]; text: [number, number] } | undefined {
+    const colon = line.indexOf(': ');
+    if (colon < 6 || !HEX_DIGITS.test(line.slice(0, colon))) return undefined;
+    const gap = line.indexOf('  ', colon + 2);
+    if (gap < 0 || !HEX_GROUPS.test(line.slice(colon + 2, gap))) return undefined;
+    let text = gap;
+    while (line[text] === ' ') text++;
+    return text < line.length ? { hex: [colon + 2, gap], text: [text, line.length] } : undefined;
+}
 
 /**
  * The views a kept value is looked for in: the text as it is; without whitespace, so a value wrapped across lines
@@ -57,11 +73,14 @@ function views(text: string): View[] {
     const space = viewOf(text, i => /\s/.test(text[i]));
     const hexColumn = new Uint8Array(text.length);
     const textColumn = new Uint8Array(text.length);
-    for (const line of text.matchAll(XXD_LINE)) {
-        const hexStart = line.index! + line[0].indexOf(line[1]);
-        hexColumn.fill(1, hexStart, hexStart + line[1].length);
-        const textStart = line.index! + line[0].length - line[2].length;
-        textColumn.fill(1, textStart, textStart + line[2].length);
+    for (let start = 0; start <= text.length;) {
+        const end = text.indexOf('\n', start) === -1 ? text.length : text.indexOf('\n', start);
+        const columns = xxdColumns(text.slice(start, end));
+        if (columns) {
+            hexColumn.fill(1, start + columns.hex[0], start + columns.hex[1]);
+            textColumn.fill(1, start + columns.text[0], start + columns.text[1]);
+        }
+        start = end + 1;
     }
     const xxd = hexColumn.includes(1) ? [viewOf(text, i => !hexColumn[i] || /\s/.test(text[i])), viewOf(text, i => !textColumn[i])] : [];
     return [all, space, ...xxd];

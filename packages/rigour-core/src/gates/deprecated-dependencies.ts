@@ -20,6 +20,7 @@ import { Logger } from '../utils/logger.js';
 import { isOffline, offlineRefusal } from '../utils/offline.js';
 import { checkoutAddressRefusal, type ConfigBase } from '../review/config-at-base.js';
 import { isCi } from '../utils/ci.js';
+import { withoutTrailingSlashes } from '../utils/url-display.js';
 
 export interface DeprecatedDependenciesConfig {
     enabled?: boolean;
@@ -102,7 +103,7 @@ export class DeprecatedDependenciesGate extends Gate {
 
     /** The version's deprecation message, null when it is not deprecated, undefined when the registry did not answer. */
     private async lookup(name: string, version: string): Promise<string | null | undefined> {
-        const registry = (this.config.registry ?? 'https://registry.npmjs.org').replace(/\/+$/, '');
+        const registry = withoutTrailingSlashes(this.config.registry ?? 'https://registry.npmjs.org');
         try {
             const response = await this.fetchImpl(`${registry}/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
             if (!response.ok) return undefined;

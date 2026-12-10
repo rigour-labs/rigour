@@ -113,12 +113,36 @@ describe('a kept login key, wrapped or grouped across lines', () => {
 
     it("finds an xxd dump's hex column and its text column across lines, its offsets left out", () => {
         vi.stubEnv('ANTHROPIC_AUTH_TOKEN', key);
-        for (const group of [1, 2, 4]) {
+        for (const group of [1, 2, 4, 8]) {
             const out = redacts(xxd(Buffer.from(`prefix:${key}\n`), group));
             expect(out).not.toContain(Buffer.from(key).toString('hex').slice(8, 24));
             // Nor any of the key in the text column, its padded last line included.
             for (const piece of ['synthetic', 'klmnop', 'ABCDEFGHIJ']) expect(out, `${group}: ${piece}`).not.toContain(piece);
         }
+    });
+});
+
+describe('redaction time, whatever a judge writes', () => {
+    afterEach(() => vi.unstubAllEnvs());
+    /** How long redacting `text` takes, in ms, with a login variable set (so the value views and xxd parsing run). */
+    const timed = (text: string) => {
+        const started = performance.now();
+        redactRun({ stdout: text, stderr: '' });
+        return performance.now() - started;
+    };
+
+    it('stays under 50 ms on lines that look almost like an xxd dump, and on long runs of whitespace or hex', () => {
+        vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'gateway-synthetic-key-0123456789');
+        const hex = (n: number) => 'deadbeef'.repeat(Math.ceil(n / 8)).slice(0, n);
+        const inputs = {
+            'offset then 64 hex, no text column': `deadbeef: ${hex(64)}`,
+            'offset then 200 hex, no text column': `deadbeef: ${hex(200)}`,
+            'offset then 200 hex grouped by 2 to 5, no text column': `deadbeef: ${(hex(200).match(/.{1,5}/g) ?? []).join(' ')}`,
+            'long whitespace run': `deadbeef: ${' '.repeat(20_000)}x`,
+            'near-match lines': Array.from({ length: 2_000 }, () => `deadbeef: ${hex(64)} `).join('\n'),
+        };
+        timed('warm up');
+        for (const [name, text] of Object.entries(inputs)) expect(timed(text), name).toBeLessThan(50);
     });
 });
 

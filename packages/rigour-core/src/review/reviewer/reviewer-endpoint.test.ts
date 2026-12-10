@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { offlineReviewerRefusal, reviewerEndpoint } from './reviewer-endpoint.js';
-import { safeAddress } from '../../utils/url-display.js';
+import { safeAddress, withoutTrailingSlashes } from '../../utils/url-display.js';
 import { codexEndpoint } from './codex-endpoint.js';
 import { codexModel } from './codex-model.js';
 
@@ -86,6 +86,13 @@ describe("each reviewer CLI's endpoint", () => {
         const plain = codexHome('model = "gpt-5"\n');
         expect(codexEndpoint(plain, {}).url).toBeUndefined();
         expect(overridesOf(plain).some(o => o.startsWith('model_provider'))).toBe(false);
+    });
+
+    it('drops trailing slashes in one pass: a URL from a branch\'s rigour.yml cannot make it slow', () => {
+        const started = performance.now();
+        expect(safeAddress(`https://llm-gateway.internal/${'/'.repeat(200_000)}x${'/'.repeat(200_000)}`)).toMatch(/^https:\/\/llm-gateway\.internal\/+x$/);
+        expect(withoutTrailingSlashes(`a${'/'.repeat(200_000)}b${'/'.repeat(200_000)}`).endsWith('b')).toBe(true);
+        expect(performance.now() - started).toBeLessThan(50);
     });
 
     it('never shows a user, a password or a query', () => {

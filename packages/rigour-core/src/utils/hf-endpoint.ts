@@ -8,6 +8,7 @@
  */
 import { Logger } from './logger.js';
 import { isOffline, offlineRefusal } from './offline.js';
+import { withoutTrailingSlashes } from './url-display.js';
 
 export const HF_DEFAULT = 'https://huggingface.co';
 
@@ -38,7 +39,7 @@ export function hfEndpoint(env: Env = process.env): HfEndpoint {
         return { base: HF_DEFAULT, configured: false, invalid: `HF_ENDPOINT must be an https URL (downloads are https only); using ${HF_DEFAULT}` };
     }
     const dropped = [url.username || url.password ? 'a user and password' : '', url.search ? 'a query' : '', url.hash ? 'a fragment' : ''].filter(Boolean);
-    return { base: `${url.origin}${url.pathname}`.replace(/\/+$/, ''), configured: true, ...(dropped.length ? { dropped: `HF_ENDPOINT's ${dropped.join(', ')} ${dropped.length === 1 ? 'is' : 'are'} not used` } : {}) };
+    return { base: withoutTrailingSlashes(`${url.origin}${url.pathname}`), configured: true, ...(dropped.length ? { dropped: `HF_ENDPOINT's ${dropped.join(', ')} ${dropped.length === 1 ? 'is' : 'are'} not used` } : {}) };
 }
 
 const warned = new Set<string>();
