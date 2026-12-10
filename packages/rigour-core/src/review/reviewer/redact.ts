@@ -7,9 +7,26 @@
  * the kinds leave this file, never a value. JSON is redacted string by string, so it still parses.
  */
 import { scanInputForCredentials } from '../../hooks/input-validator.js';
-import { secretName } from './judge-env.js';
+import { ownLoginValues, secretName } from './judge-env.js';
+import { codexModel } from './codex-model.js';
+import { codexHomeOf } from './cli-leftovers.js';
 import { shapeMatches } from './secret-shapes.js';
 import type { Verify } from './verdict.js';
+
+/** The judges' kept login values (judge-env.ts) and the person's codex provider key: redacted wherever they appear. */
+function loginValues(): string[] {
+    const keyVariable = codexModel(codexHomeOf(undefined)).keyVariable;
+    return ownLoginValues(process.env, keyVariable ? [keyVariable] : []);
+}
+
+/** Every place a kept login value appears in `text`, as it is: no name or shape around it is needed. */
+function loginMatches(text: string, logins: string[]): Array<{ type: string; start: number; end: number }> {
+    const found: Array<{ type: string; start: number; end: number }> = [];
+    for (const value of logins) {
+        for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) found.push({ type: 'reviewer_login', start: at, end: at + value.length });
+    }
+    return found;
+}
 
 export interface Redaction { text: string; count: number }
 
@@ -22,11 +39,11 @@ function secretEnvLine(match: string): boolean {
 }
 
 /** Every span to redact in `text` (already normalized), overlapping ones merged into the first. */
-function spans(text: string): Array<{ type: string; start: number; end: number }> {
+function spans(text: string, logins: string[]): Array<{ type: string; start: number; end: number }> {
     const scanned = scanInputForCredentials(text, { use_learned_feedback: false }).detections
         .filter(d => d.position && !NOT_SECRETS.has(d.type) && (d.type !== 'env_variable' || secretEnvLine(text.slice(d.position.start, d.position.end))))
         .map(d => ({ type: d.type, start: d.position!.start, end: blockEnd(text, d.type, d.position!.end) }));
-    const all = [...scanned, ...shapeMatches(text)].map(span => ({ ...span, end: valueEnd(text, span.end) })).sort((x, y) => x.start - y.start || y.end - x.end);
+    const all = [...scanned, ...shapeMatches(text), ...loginMatches(text, logins)].map(span => ({ ...span, end: valueEnd(text, span.end) })).sort((x, y) => x.start - y.start || y.end - x.end);
     const kept: typeof all = [];
     for (const span of all) if (!kept.length || span.start >= kept[kept.length - 1].end) kept.push(span);
     return kept;
@@ -60,9 +77,9 @@ function scannable(text: string): { scanned: string; at?: number[] } {
  * `text` with every secret replaced, and how many there were. Invisible characters are removed only inside what is
  * redacted; the rest of the text stays as it was (when NFC would change it, the scanner's text is what is returned).
  */
-function redactText(text: string): Redaction {
+function redactText(text: string, logins: string[]): Redaction {
     const { scanned, at } = scannable(text);
-    const found = spans(scanned);
+    const found = spans(scanned, logins);
     if (found.length === 0) return { text, count: 0 };
     let out = at ? text : scanned;
     for (const d of [...found].reverse()) {
@@ -79,18 +96,21 @@ function blockEnd(text: string, type: string, end: number): number {
     return footer ? end + footer.index + footer[0].length : text.length;
 }
 
+/** How many values were redacted so far, and the login values to redact (read once per call from outside). */
+interface Tally { count: number; logins: string[] }
+
 /** A parsed JSON value with every string redacted; a string that is itself JSON is redacted inside. */
-function redactValue(value: unknown, tally: { count: number }): unknown {
+function redactValue(value: unknown, tally: Tally): unknown {
     if (typeof value === 'string') {
         const nested = jsonOf(value);
         if (nested !== undefined) {
             // Re-written only when something inside was redacted: a quote that merely looks like JSON stays byte for byte.
-            const inner = { count: 0 };
+            const inner = { count: 0, logins: tally.logins };
             const done = redactValue(nested, inner);
             tally.count += inner.count;
             return inner.count ? JSON.stringify(done) : value;
         }
-        const done = redactText(value);
+        const done = redactText(value, tally.logins);
         tally.count += done.count;
         return done.text;
     }
@@ -110,13 +130,13 @@ function jsonOf(text: string): unknown {
 }
 
 /** A CLI's output: a JSON line is redacted value by value, and each run of other lines as one text (a key spans lines). */
-function redactOutput(output: string): Redaction {
-    const tally = { count: 0 };
+function redactOutput(output: string, logins: string[]): Redaction {
+    const tally = { count: 0, logins };
     const out: string[] = [];
     let plain: string[] = [];
     const flush = () => {
         if (plain.length === 0) return;
-        const done = redactText(plain.join('\n'));
+        const done = redactText(plain.join('\n'), logins);
         tally.count += done.count;
         out.push(done.text);
         plain = [];
@@ -128,7 +148,7 @@ function redactOutput(output: string): Redaction {
             continue;
         }
         flush();
-        const inner = { count: 0 };
+        const inner = { count: 0, logins };
         const done = redactValue(parsed, inner);
         tally.count += inner.count;
         out.push(inner.count ? JSON.stringify(done) : line);
@@ -139,8 +159,9 @@ function redactOutput(output: string): Redaction {
 
 /** A judge's run with its output and errors redacted, and how many values were. */
 export function redactRun<T extends { stdout: string; stderr: string }>(run: T): T & { redacted: number } {
-    const stdout = redactOutput(run.stdout);
-    const stderr = redactOutput(run.stderr);
+    const logins = loginValues();
+    const stdout = redactOutput(run.stdout, logins);
+    const stderr = redactOutput(run.stderr, logins);
     return { ...run, stdout: stdout.text, stderr: stderr.text, redacted: stdout.count + stderr.count };
 }
 
@@ -151,7 +172,7 @@ export function redactionCaveat(count: number): string | undefined {
 
 /** Any value (a verdict, an accounting, a result) with every string in it redacted, and how many values were. */
 export function redactDeep<T>(value: T): { value: T; count: number } {
-    const tally = { count: 0 };
+    const tally = { count: 0, logins: loginValues() };
     const done = redactValue(value, tally) as T;
     return { value: tally.count ? done : value, count: tally.count };
 }

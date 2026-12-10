@@ -570,7 +570,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
     };
     // A failed run's own output can say why (a refused API key): the reason carries it.
-    const hinted = <T extends object>(name: ReviewerName, run: { stdout: string; stderr: string }, answer: T | { error: string }) => withFailureHint(answer, name === 'api' ? undefined : judgeFailureHint(name, run, runsCode(name) ? runCodeUnset(name, judgeUnset(name, settings.judge_env)) : judgeUnset(name, settings.judge_env), process.env, runsCode(name)));
+    const hinted = <T extends object>(name: ReviewerName, run: { stdout: string; stderr: string }, answer: T | { error: string }) => withFailureHint(answer, name === 'api' ? undefined : judgeFailureHint(name, run, runsCode(name) ? runCodeUnset(name, judgeUnset(name, settings.judge_env)) : judgeUnset(name, settings.judge_env)));
     // What a killed run_code review left behind (its copies, what the CLIs kept under them) goes before this one starts.
     if (reviewers.some(runsCode)) {
         sweepStaleCopies();

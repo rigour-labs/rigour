@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../../types/index.js';
@@ -27,6 +28,23 @@ describe("redacting a judge's output", () => {
         expect(out.text.split('\n').slice(1)).toEqual(['plain', '[redacted: private_key]', 'after']);
         const clean = '{"a": 1}\nno secrets here';
         expect(redactRun({ stdout: clean, stderr: '' })).toEqual({ stdout: clean, stderr: '', redacted: 0 });
+    });
+});
+
+describe("a judge's own login key, printed bare", () => {
+    it('is redacted by its value: a kept login variable, and the codex provider env_key its config names', () => {
+        const saved = { ...process.env };
+        const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        fs.writeFileSync(path.join(codexHome, 'config.toml'), 'model_provider = "gateway"\n[model_providers.gateway]\nbase_url = "https://llm-gateway.internal/v1"\nenv_key = "GATEWAY_KEY"\n');
+        Object.assign(process.env, { ANTHROPIC_AUTH_TOKEN: 'plain-gateway-value-1', GATEWAY_KEY: 'provider-value-22', CODEX_HOME: codexHome });
+        try {
+            const run = redactRun({ stdout: 'saw plain-gateway-value-1 and provider-value-22', stderr: '' });
+            expect(run.stdout).toBe('saw [redacted: reviewer_login] and [redacted: reviewer_login]');
+            expect(redactDeep({ quote: 'x provider-value-22' }).value).toEqual({ quote: 'x [redacted: reviewer_login]' });
+        } finally {
+            for (const name of ['ANTHROPIC_AUTH_TOKEN', 'GATEWAY_KEY', 'CODEX_HOME']) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+            fs.rmSync(codexHome, { recursive: true, force: true });
+        }
     });
 });
 

@@ -1,6 +1,7 @@
 import os from 'os';
 import { describe, expect, it } from 'vitest';
-import { insideAgentSession, judgeUnset, secretVariables } from './judge-env.js';
+import { insideAgentSession, judgeUnset, ownLoginValues, secretVariables } from './judge-env.js';
+import { runCodeUnset } from './run-code.js';
 import { ADAPTERS } from './adapters.js';
 import { defaultExec } from './exec.js';
 
@@ -42,12 +43,13 @@ describe('the variables a judge that runs code runs without', () => {
     const removed = [
         'EXAMPLE_API_KEY', 'SIGNING_KEYS', 'DEPLOY_TOKEN', 'APP_SECRET', 'APP_SECRETS', 'DB_PASSWORD', 'SMTP_PASSWD', 'FTP_PASS', 'MYSQL_PWD', 'CLOUD_CREDENTIAL', 'CLOUD_CREDENTIALS', 'ACME_PAT',
         'AZURE_STORAGE_CONNECTION_STRING', 'MONGO_URI', 'SENTRY_DSN', 'SLACK_WEBHOOK', 'SLACK_WEBHOOK_URL', 'NPM_CONFIG__AUTH', 'npm_config__authToken', 'KUBECONFIG', 'DOCKER_HOST',
-        'GOOGLE_APPLICATION_CREDENTIALS', 'DATABASE_URL', 'GITHUB_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN', 'AWS_REGION', 'AWS_PROFILE', 'GH_HOST', 'SSH_AUTH_SOCK', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY',
+        'GOOGLE_APPLICATION_CREDENTIALS', 'DATABASE_URL', 'GITHUB_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN', 'AWS_REGION', 'AWS_PROFILE', 'GH_HOST', 'SSH_AUTH_SOCK', 'ANTHROPIC_API_KEY',
         // The words anywhere in the name, any case: not only at its end.
         'LANGFUSE_SECRET_KEY_PR', 'EXAMPLE_TOKEN_FILE', 'DB_PASSWORD_PRIMARY', 'SMTP_PASSWD_2', 'API_KEY_ID', 'CREDENTIAL_PROCESS', 'acme_secret_value', 'PubKeyPath',
     ];
-    // Lookalikes the toolchain reads, kept: Hugging Face's tokenizers switch and zsh's key timeout name a setting, not a secret.
-    const kept = ['PATH', 'HOME', 'PWD', 'OLDPWD', 'TMPDIR', 'LANG', 'SHELL', 'DOCS_URL', 'CODEX_HOME', 'NODE_ENV', 'BYPASS', 'TERM_PROGRAM_VERSION', 'TOKENIZERS_PARALLELISM', 'KEYTIMEOUT'];
+    // Lookalikes the toolchain reads, kept: Hugging Face's tokenizers switch and zsh's key timeout name a setting, not a
+    // secret. And codex's own login key (here the judge is codex).
+    const kept = ['PATH', 'HOME', 'PWD', 'OLDPWD', 'TMPDIR', 'LANG', 'SHELL', 'DOCS_URL', 'CODEX_HOME', 'NODE_ENV', 'BYPASS', 'TERM_PROGRAM_VERSION', 'TOKENIZERS_PARALLELISM', 'KEYTIMEOUT', 'OPENAI_API_KEY'];
 
     it('removes every secret-looking name, a URL holding a password, and keeps the rest', () => {
         const env = Object.fromEntries([...removed, ...kept].map(name => [name, 'x']));
@@ -55,9 +57,34 @@ describe('the variables a judge that runs code runs without', () => {
         expect(secretVariables('codex', env)).toEqual([...removed, 'CACHE_URL'].sort());
     });
 
-    it('keeps the judge\'s own login variable: CLAUDE_CODE_OAUTH_TOKEN for claude, never for another judge', () => {
-        const env = { CLAUDE_CODE_OAUTH_TOKEN: 'x', CODEX_HOME: '/h' };
-        expect(secretVariables('claude', env)).toEqual([]);
-        expect(secretVariables('codex', env)).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
+    it("keeps the judge's own login variables, never another judge's", () => {
+        const env = { CLAUDE_CODE_OAUTH_TOKEN: 'x', ANTHROPIC_API_KEY: 'x', ANTHROPIC_AUTH_TOKEN: 'x', OPENAI_API_KEY: 'x', CODEX_API_KEY: 'x', CODEX_HOME: '/h', AWS_SECRET_ACCESS_KEY: 'x' };
+        expect(secretVariables('claude', env)).toEqual(['AWS_SECRET_ACCESS_KEY', 'CODEX_API_KEY', 'OPENAI_API_KEY']);
+        expect(secretVariables('codex', env)).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']);
+    });
+
+    it("keeps a codex provider's env_key, but never Rigour's own key, even when named as one", () => {
+        const env = { GATEWAY_KEY: 'x', RIGOUR_API_KEY: 'x' };
+        expect(secretVariables('codex', env, ['GATEWAY_KEY'])).toEqual(['RIGOUR_API_KEY']);
+        expect(secretVariables('codex', env, ['RIGOUR_API_KEY'])).toEqual(['GATEWAY_KEY', 'RIGOUR_API_KEY']);
+    });
+});
+
+describe('what run_code unsets', () => {
+    it("keeps the judge's unset list whole: Rigour's own key never reaches codex, even named as its provider's env_key", () => {
+        const env = { RIGOUR_API_KEY: 'x', OPENAI_API_KEY: 'x', AWS_PROFILE: 'p', ANTHROPIC_AUTH_TOKEN: 'x' };
+        const unset = runCodeUnset('codex', judgeUnset('codex', {}), ['RIGOUR_API_KEY'], env);
+        expect(unset).toEqual(expect.arrayContaining(['RIGOUR_API_KEY', 'AWS_PROFILE', 'ANTHROPIC_AUTH_TOKEN']));
+        expect(unset).not.toContain('OPENAI_API_KEY');
+        // What the team unsets for a judge stays unset, its own login included.
+        expect(runCodeUnset('codex', judgeUnset('codex', { codex: { unset: ['OPENAI_API_KEY'] } }), [], env)).toContain('OPENAI_API_KEY');
+    });
+});
+
+describe('the login values redacted wherever they appear', () => {
+    it("lists every judge's kept login value and the extra key, longest first, never a place or a value too short to be a key", () => {
+        const env = { ANTHROPIC_AUTH_TOKEN: 'gateway-token-1234', OPENAI_API_KEY: 'openai-key-12', GATEWAY_KEY: 'provider-key-123456789', CODEX_HOME: '/Users/someone/.codex', CODEX_API_KEY: 'short', RIGOUR_API_KEY: 'rigour-key-12345' };
+        expect(ownLoginValues(env, ['GATEWAY_KEY'])).toEqual(['provider-key-123456789', 'gateway-token-1234', 'openai-key-12']);
+        expect(ownLoginValues({})).toEqual([]);
     });
 });

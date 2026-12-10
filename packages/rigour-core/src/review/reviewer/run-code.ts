@@ -50,9 +50,12 @@ export function ranCodeLabel(name: string): string {
 
 export interface CodeRun { binary: string; name: ReviewerName; version: string; prompt: string; model: string | undefined; reasoning?: 'low' | 'medium' | 'high'; timeoutMs: number; unset: string[]; env?: Record<string, string>; work?: string }
 
-/** The variables a judge that runs code runs without: what run-code removes on top of the judge's own unset list. */
-export function runCodeUnset(name: ReviewerName, unset: string[], keep: string[] = []): string[] {
-    return [...new Set([...unset, ...secretVariables(name)])].filter(variable => !keep.includes(variable));
+/**
+ * The variables a judge that runs code runs without: the judge's own unset list (Rigour's key, what the team named),
+ * always, and every secret-looking variable but the judge's own login (`keep`: a codex provider's `env_key`).
+ */
+export function runCodeUnset(name: ReviewerName, unset: string[], keep: string[] = [], env: NodeJS.ProcessEnv = process.env): string[] {
+    return [...new Set([...unset, ...secretVariables(name, env, keep)])];
 }
 
 /** The model a codex judge that runs code uses: Rigour's choice, else the person's own (codex-model.ts). */

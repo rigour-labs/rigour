@@ -40,16 +40,37 @@ const SECRET_PREFIX = /^(AWS_|GH_)/i;
 const SECRET_NAMES = new Set(['DATABASE_URL', 'GITHUB_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN', 'KUBECONFIG', 'DOCKER_HOST', 'GOOGLE_APPLICATION_CREDENTIALS', 'SSH_AUTH_SOCK']);
 /** A URL with a user (and usually a password) in it: `postgres://user:pass@host`. */
 const URL_WITH_CREDENTIALS = /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i;
-/** What each judge's own login needs, kept: removing it would sign the judge out. Its answer is redacted like any other (redact.ts). */
-const OWN_LOGIN: Record<string, string[]> = { claude: ['CLAUDE_CODE_OAUTH_TOKEN'], codex: ['CODEX_HOME'] };
+/**
+ * What each judge's own login needs, kept: removing it would sign the judge out, and a judge behind a company's model
+ * gateway logs in with a key (ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY). Safe because the run-code sandbox has no network
+ * (judge-sandbox.ts); a kept value the judge prints is redacted by value (ownLoginValues, redact.ts).
+ */
+const OWN_LOGIN: Record<string, string[]> = {
+    claude: ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+    codex: ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'],
+};
+/** Kept login variables that name a place, not a secret: never redacted by value. */
+const LOGIN_PLACES = new Set(['CODEX_HOME']);
+/** A value shorter than this is too common to redact wherever it appears. */
+const MIN_REDACTED_VALUE = 8;
 
 /**
  * The variables a judge that runs code must not see: whatever a scratch script could read and print. Its own login
- * variable stays (`CLAUDE_CODE_OAUTH_TOKEN`, the Codex home); an API key does not, so a key-only login fails with a hint.
+ * stays (OWN_LOGIN, and `extra`: a codex provider's `env_key`); the other judge's, and Rigour's own key, never do.
  */
-export function secretVariables(judge: string, env: NodeJS.ProcessEnv = process.env): string[] {
-    const keep = new Set(['CODEX_HOME', ...(OWN_LOGIN[judge] ?? [])]);
+export function secretVariables(judge: string, env: NodeJS.ProcessEnv = process.env, extra: string[] = []): string[] {
+    const keep = new Set(['CODEX_HOME', ...(OWN_LOGIN[judge] ?? []), ...extra].filter(name => !NEVER_TO_JUDGES.includes(name)));
     return Object.keys(env).filter(name => !keep.has(name) && (secretName(name) || (/_URL$/i.test(name) && URL_WITH_CREDENTIALS.test(env[name] ?? '')))).sort();
+}
+
+/**
+ * The values of every judge's kept login (and of `extra`, a codex provider's `env_key`) set in `env`, longest first:
+ * a judge that prints one bare, with no name or known shape around it, still has it redacted.
+ */
+export function ownLoginValues(env: NodeJS.ProcessEnv = process.env, extra: string[] = []): string[] {
+    const names = new Set([...Object.values(OWN_LOGIN).flat(), ...extra].filter(name => !LOGIN_PLACES.has(name)));
+    const values = [...names].map(name => env[name]?.trim() ?? '').filter(value => value.length >= MIN_REDACTED_VALUE);
+    return [...new Set(values)].sort((a, b) => b.length - a.length);
 }
 
 /** Whether a variable's name says it holds a secret (also what the redaction of an env-style line asks, redact.ts). */
