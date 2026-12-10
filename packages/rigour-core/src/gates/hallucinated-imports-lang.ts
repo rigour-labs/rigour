@@ -7,6 +7,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import { HallucinatedImport } from './hallucinated-imports/index.js';
 import { isGoStdlib, isRubyStdlib, isDotNetFramework, isRustStdCrate, isJavaStdlib, isKotlinStdlib } from './hallucinated-imports-stdlib.js';
+import { declaredByGroup, versionCatalogGroups } from './hallucinated-imports/java-deps.js';
 
 export function checkGoImports(
     content: string, file: string, cwd: string,
@@ -628,7 +629,7 @@ export function checkJavaKotlinImports(
         const parts = importPath.split('.');
         const group2 = parts.slice(0, 2).join('.');
         const group3 = parts.slice(0, 3).join('.');
-        if (buildDeps.has(group2) || buildDeps.has(group3)) continue;
+        if (buildDeps.has(group2) || buildDeps.has(group3) || declaredByGroup(importPath, buildDeps)) continue;
 
         // Check if it resolves to a project file
         const javaPath = importPath.replace(/\./g, '/');
@@ -674,6 +675,9 @@ export function loadJavaDeps(cwd: string): Set<string> {
                 }
             }
         }
+
+        // Gradle version catalog: `implementation(libs.hibernate.core)` names its group only there.
+        for (const group of versionCatalogGroups(cwd)) deps.add(group);
 
         // Gradle settings.gradle(.kts) — find included modules
         for (const settingsFile of ['settings.gradle', 'settings.gradle.kts']) {

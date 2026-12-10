@@ -438,6 +438,45 @@ import { cfg } from '~shared/config';
         expect(failures).toHaveLength(0);
     });
 
+    it('should NOT flag aliases of a tsconfig with comments whose strings hold /* and */', async () => {
+        // The shape that failed a pull request: // comments make it JSONC, and the /* in "@acme/telemetry/*" up to the
+        // */ in "src/**/*.ts" was cut as a block comment, so the parse failed and every "@/" import was "missing".
+        const jsContent = `import { WorkflowService } from '@/services/workflow.service';\n`;
+        const tsconfigContent = `{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // aliases used by the CLI package
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@acme/telemetry/*": ["../telemetry/src/*"],
+    },
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+}`;
+
+        (FileScanner.findFiles as any).mockResolvedValue([
+            'packages/cli/src/main.ts',
+            'packages/cli/src/services/workflow.service.ts',
+        ]);
+        mockReadFile.mockImplementation(async (p: string) => {
+            const normalized = normalizePath(p);
+            if (normalized.endsWith('/packages/cli/tsconfig.json')) return tsconfigContent;
+            if (normalized.endsWith('/packages/cli/src/main.ts')) return jsContent;
+            return 'export const ok = true;';
+        });
+        mockPathExists.mockImplementation(async (p: string) => {
+            const normalized = normalizePath(p);
+            return normalized === `${testCwdNormalized}/packages/cli/tsconfig.json`
+                || normalized === `${testCwdNormalized}/package.json`;
+        });
+        mockStat.mockResolvedValue({ isFile: () => true });
+        mockReadJson.mockResolvedValue({ dependencies: {}, devDependencies: {}, peerDependencies: {}, optionalDependencies: {} });
+
+        const failures = await gate.run(context);
+        expect(failures).toHaveLength(0);
+    });
+
     it('should flag tsconfig path aliases when target does not resolve', async () => {
         const jsContent = `import { logger } from '@/utils/missing';`;
         const tsconfigContent = `{
@@ -1267,6 +1306,69 @@ import org.apache.commons.lang3.StringUtils;
         mockPathExistsSync.mockImplementation((p: string) => p.includes('pom.xml'));
         mockReadFileSync.mockReturnValue(pomXml);
         mockPathExists.mockResolvedValue(false);
+
+        const failures = await gate.run(context);
+        expect(failures).toHaveLength(0);
+    });
+
+    it('should NOT flag an import from a declared Maven dependency whose groupId is longer than its package root', async () => {
+        // A field report: `org.hibernate.annotations.ColumnDefault`, from the declared `org.hibernate.orm` dependency, was
+        // reported as hallucinated.
+        const javaContent = `
+import org.hibernate.annotations.ColumnDefault;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.hibernatez.fake.Invented;
+`;
+        const pomXml = `
+<project>
+  <groupId>com.example.billing</groupId>
+  <dependencies>
+    <dependency>
+      <groupId>org.hibernate.orm</groupId>
+      <artifactId>hibernate-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+  </dependencies>
+</project>
+`;
+        (FileScanner.findFiles as any).mockResolvedValue(['src/main/java/com/example/billing/Invoice.java']);
+        mockReadFile.mockResolvedValue(javaContent);
+        mockPathExistsSync.mockImplementation((p: string) => p.includes('pom.xml'));
+        mockReadFileSync.mockReturnValue(pomXml);
+        mockPathExists.mockResolvedValue(false);
+
+        const failures = await gate.run(context);
+        expect(failures).toHaveLength(1);
+        expect(failures[0].details).toContain('org.hibernatez.fake.Invented');
+        expect(failures[0].details).not.toContain('ColumnDefault');
+        expect(failures[0].details).not.toContain('ObjectMapper');
+    });
+
+    it('should NOT flag an import from a dependency declared in a Gradle version catalog', async () => {
+        const javaContent = `
+import org.hibernate.annotations.ColumnDefault;
+import io.micrometer.core.instrument.Counter;
+`;
+        const buildGradle = `
+dependencies {
+    implementation(libs.hibernate.core)
+    implementation(libs.micrometer.core)
+    implementation 'org.springframework:spring-core:6.0.0'
+}
+`;
+        const catalog = `
+[libraries]
+hibernate-core = { module = "org.hibernate.orm:hibernate-core", version.ref = "hibernate" }
+micrometer-core = "io.micrometer:micrometer-core:1.14.0"
+`;
+        (FileScanner.findFiles as any).mockResolvedValue(['src/main/java/App.java']);
+        mockReadFile.mockResolvedValue(javaContent);
+        mockPathExists.mockResolvedValue(false);
+        mockPathExistsSync.mockImplementation((p: string) => p.includes('build.gradle'));
+        mockReadFileSync.mockImplementation((p: string) => (normalizePath(p).endsWith('gradle/libs.versions.toml') ? catalog : buildGradle));
 
         const failures = await gate.run(context);
         expect(failures).toHaveLength(0);

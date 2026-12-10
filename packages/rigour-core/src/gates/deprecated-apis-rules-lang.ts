@@ -5,6 +5,19 @@
 
 import { DeprecatedRule } from './deprecated-apis-rules-node.js';
 
+/** typing's generic aliases that PEP 585 deprecated in favour of the built-in types and collections.abc. */
+const TYPING_GENERICS = ['Dict', 'List', 'Set', 'Tuple', 'FrozenSet', 'Type', 'Deque', 'DefaultDict', 'OrderedDict', 'Counter', 'ChainMap',
+    'Awaitable', 'Coroutine', 'AsyncIterable', 'AsyncIterator', 'AsyncGenerator', 'Iterable', 'Iterator', 'Generator', 'Reversible',
+    'Container', 'Collection', 'Callable', 'AbstractSet', 'MutableSet', 'Mapping', 'MutableMapping', 'Sequence', 'MutableSequence',
+    'ByteString', 'MappingView', 'KeysView', 'ItemsView', 'ValuesView', 'ContextManager', 'AsyncContextManager', 'Pattern', 'Match'];
+
+/** The deprecated generics a `from typing import …` line names: "typing.Sequence", never a list it does not import. */
+function typingGenericsOn(line: string): string {
+    const imported = (/\bfrom\s+typing\s+import\s+\(?([^)#]*)/.exec(line)?.[1] ?? '').split(',').map(part => part.trim().split(/\s+as\s+/)[0]);
+    const named = imported.filter(name => TYPING_GENERICS.includes(name));
+    return named.length ? named.map(name => `typing.${name}`).join(', ') : 'typing generics';
+}
+
 /**
  * Python deprecated APIs — sourced from Python 3.12+ deprecation notices
  */
@@ -104,10 +117,11 @@ export const PYTHON_DEPRECATED_RULES: DeprecatedRule[] = [
         category: 'superseded',
     },
     {
-        pattern: /\bfrom\s+typing\s+import\s+(?:Dict|List|Set|Tuple|FrozenSet|Type|Deque|DefaultDict|OrderedDict|Counter|ChainMap|Awaitable|Coroutine|AsyncIterable|AsyncIterator|AsyncGenerator|Iterable|Iterator|Generator|Reversible|Container|Collection|Callable|AbstractSet|MutableSet|Mapping|MutableMapping|Sequence|MutableSequence|ByteString|MappingView|KeysView|ItemsView|ValuesView|ContextManager|AsyncContextManager|Pattern|Match)\b/,
+        pattern: new RegExp(`\\bfrom\\s+typing\\s+import\\s+(?:${TYPING_GENERICS.join('|')})\\b`),
         api: 'typing generics (Dict, List, etc.)',
+        named: typingGenericsOn,
         reason: 'Deprecated since Python 3.9 — use built-in generics (PEP 585)',
-        replacement: 'dict[], list[], set[], tuple[] (lowercase built-in types)',
+        replacement: 'the built-in types (dict[], list[], set[], tuple[], type[]) and collections.abc (Sequence, Mapping, Iterable, Callable…)',
         category: 'superseded',
     },
     {

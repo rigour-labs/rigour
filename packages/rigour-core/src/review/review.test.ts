@@ -42,8 +42,8 @@ describe('splitByChangedLines', () => {
         const split = splitByChangedLines([grouped, { ...failure('a.ts', 5), lines: [5, 6] } as Failure], { 'a.ts': new Set([40]) });
         expect(split.findings).toEqual([expect.objectContaining({ line: 2, anchorLine: 40 })]);
         expect(split.outside).toBe(1);
-        // When the first one is the changed one, it is kept as it is.
-        expect(splitByChangedLines([grouped], { 'a.ts': new Set([2]) }).findings).toEqual([grouped]);
+        // When the first one is the changed one, it is kept on its line, with only the changed violations.
+        expect(splitByChangedLines([grouped], { 'a.ts': new Set([2]) }).findings).toEqual([{ ...grouped, lines: [2] }]);
     });
 
     it('keeps a deep finding inside a changed function, anchored on the nearest changed line', () => {
@@ -111,6 +111,44 @@ describe('git-backed review', () => {
         const deprecated = result.findings.filter(f => f.id === 'deprecated-apis');
         expect(deprecated).toEqual([expect.objectContaining({ line: 1, anchorLine: 4 })]);
         expect(result.status).toBe('FAIL');
+    }, 30_000);
+
+    it('reviews only the files --files names, with --base too: another changed file is not reviewed, counted or noted', async () => {
+        // A field report: `--files <one file> --base` still reviewed the whole branch.
+        write('src/a.ts', 'export const a = 1;\n');
+        write('src/b.ts', 'export const b = 1;\n');
+        git('add', '-A');
+        git('commit', '-qm', 'init');
+        git('checkout', '-q', '-b', 'feature');
+        write('src/a.ts', 'export const a = new Buffer(1);\n');
+        write('src/b.ts', 'export const b = new Buffer(2);\n');
+        git('add', '-A');
+        git('commit', '-qm', 'feature');
+        const config = ConfigSchema.parse({ version: 1, gates: { ...NO_DEAD_CODE, deprecated_apis: { block_security_deprecated: true } } });
+        const scoped = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, files: ['src/a.ts'] });
+        expect(Object.keys(scoped.changedLines)).toEqual(['src/a.ts']);
+        const files = (list: Array<{ files?: string[] }>) => [...new Set(list.flatMap(f => f.files ?? []))];
+        expect(files([...scoped.findings, ...scoped.advisory, ...scoped.fileFindings])).toEqual(['src/a.ts']);
+        const whole = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
+        expect(files(whole.findings).sort()).toEqual(['src/a.ts', 'src/b.ts']);
+    }, 30_000);
+
+    it('with --files, still says which control files the whole change touched, and knows the names of files outside the scope', async () => {
+        write('src/a.ts', 'export const a = 1;\n');
+        write('gone.json', '{}\n');
+        git('add', '-A');
+        git('commit', '-qm', 'init');
+        git('checkout', '-q', '-b', 'feature');
+        write('src/a.ts', 'export const a = 2;\n');
+        write('rigour.yml', 'version: 1\n');
+        fs.rmSync(path.join(repo, 'gone.json'));
+        git('add', '-A');
+        git('commit', '-qm', 'feature');
+        const config = ConfigSchema.parse({ version: 1, gates: NO_DEAD_CODE });
+        const scoped = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, files: ['src/a.ts'], goalDescription: '## Done when\n- `gone.json` is deleted' });
+        expect(scoped.controlFilesChanged).toEqual(['rigour.yml']);
+        // `gone.json` is a file the change deleted, outside --files: a file name, not a symbol to look for.
+        expect([...scoped.findings, ...scoped.advisory].filter(f => f.id === 'goal-done-when' && f.title.includes('gone.json'))).toEqual([]);
     }, 30_000);
 
     it('works in a repository with no commits yet', () => {

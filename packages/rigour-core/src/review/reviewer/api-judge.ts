@@ -10,6 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { execa } from 'execa';
 import type { RunTrace } from './adapters.js';
+import { GIT_SUBCOMMANDS, gitCommandLine, gitEnvironment, gitRefusal } from './api-judge-git.js';
 
 export type Reasoning = 'low' | 'medium' | 'high';
 
@@ -33,6 +34,8 @@ export interface ApiJudgeOptions {
      * from the cache. An API that refuses the field on the first turn is asked again without it, and never again.
      */
     cache?: boolean;
+    /** What the run may spend (review.reviewer.max_usd_per_review): it stops once the API's reported cost reaches it. */
+    maxUsd?: number;
 }
 
 export interface ApiJudgeRun { exitCode: number; stdout: string; stderr: string }
@@ -46,18 +49,18 @@ const MAX_RESULT_CHARS = 60_000;
 const MAX_OUTPUT_TOKENS = 32_000;
 /** Characters of the inputs given inline in the first message; the rest stays in the files, for the tools. */
 const MAX_INLINE_CHARS = 240_000;
-const GIT_ALLOWED = new Set(['log', 'show', 'diff', 'blame', 'grep', 'ls-files', 'rev-parse', 'merge-base']);
-/** Git options that write, or point git at another repository. */
-const GIT_REFUSED = /^(--output|-o$|--git-dir|--work-tree|-C$|--exec-path|-c$|--config-env)/;
 
 const TOOLS = [
     { type: 'function', function: { name: 'read_file', description: 'Read a file in the repository or the review inputs, or a line range of it.', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } } },
     { type: 'function', function: { name: 'search', description: 'Search the tracked files for a regular expression (git grep -n), optionally under one path.', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] } } },
     { type: 'function', function: { name: 'list_dir', description: 'List a directory in the repository or the review inputs.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
-    { type: 'function', function: { name: 'git', description: 'Run a read-only git command in the repository: log, show, diff, blame, grep, ls-files, rev-parse, merge-base.', parameters: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] } } },
+    { type: 'function', function: { name: 'git', description: `Run a read-only git command in the repository: ${GIT_SUBCOMMANDS.join(', ')}, with their common read options only (search the files with search).`, parameters: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] } } },
 ];
 
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** The run's reported cost has reached its cap (none when either is unknown). */
+const overCap = (cap: number | undefined, cost: number | undefined) => cap !== undefined && cost !== undefined && cost >= cap;
 
 export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<ApiJudgeRun> {
     const fetchImpl = o.fetchImpl ?? fetch;
@@ -107,6 +110,10 @@ export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<A
         usage.output += n(u.completion_tokens);
         if (typeof u.cost === 'number') cost = (cost ?? 0) + u.cost;
         const choice = body.choices?.[0];
+        // At the cap, no more turns: the run fails, and what it spent is still reported so the caps count it.
+        if (overCap(o.maxUsd, cost) && Array.isArray(choice?.message?.tool_calls) && choice.message.tool_calls.length) {
+            return { exitCode: 1, stdout: JSON.stringify({ result: '', usage, cost_usd: cost, trace: { turns: turn, usage, calls }, stopped_at_cap: true }), stderr: `api judge (${o.model}): stopped at the review's cost cap ($${cost!.toFixed(4)} of $${o.maxUsd!.toFixed(4)}, review.reviewer.max_usd_per_review)` };
+        }
         // A gateway reports a provider's failure inside the choice, with the choice's finish_reason "error": say what it said.
         if (choice?.error || body.error) return fail(`the API reported an error: ${JSON.stringify(choice?.error ?? body.error).slice(0, 300)}`);
         const message = choice?.message;
@@ -179,15 +186,18 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
     }
     if (name === 'search') {
         const pattern = String(args.pattern ?? '');
+        if (pattern.includes('\0') || String(args.path ?? '').includes('\0')) return { tool: 'Grep', target: pattern, result: 'refused: a NUL character' };
         const under = args.path ? inside(String(args.path), o) : undefined;
         if (args.path && !under) return { tool: 'Grep', target: pattern, result: 'refused: outside the repository' };
-        const run = await execa('git', ['grep', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])], { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024 });
+        const grep = gitCommandLine(['grep', '--no-textconv', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])]);
+        const run = await execa('git', grep, { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Grep', target: pattern, result: clip(run.stdout || (run.exitCode === 1 ? '(no match)' : run.stderr)) };
     }
     if (name === 'git') {
         const gitArgs: string[] = Array.isArray(args.args) ? args.args.map(String) : [];
-        if (!GIT_ALLOWED.has(gitArgs[0] ?? '') || gitArgs.some(a => GIT_REFUSED.test(a))) return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: 'refused: only read-only git commands, without options that write or point elsewhere' };
-        const run = await execa('git', ['--no-pager', ...gitArgs], { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024 });
+        const refused = gitRefusal(gitArgs, o.cwd, p => inside(p, o));
+        if (refused) return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: `refused: ${refused}` };
+        const run = await execa('git', gitCommandLine(gitArgs), { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: clip(run.stdout || run.stderr) };
     }
     return { tool: name, target: '', result: `refused: no tool named ${name}` };

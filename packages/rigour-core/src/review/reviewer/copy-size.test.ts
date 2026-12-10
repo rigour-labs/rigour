@@ -38,6 +38,7 @@ describe('a review whose copy would not fit', () => {
         h.made.push(repo);
         const result = await reviewIn(repo, { run_code_max_mb: 4096 }); // the branch's own cap is not the one that counts
         expect(h.judges.runs().at(-1)!.argv).toEqual(expect.arrayContaining(['--sandbox', 'read-only']));
-        expect(result.mode?.caveats).toEqual([expect.stringMatching(/^run_code refused: a copy of \w{9} takes 4 MB, over review\.reviewer\.run_code_max_mb \(1\); every judge stays read-only$/)]);
+        // The fake judge reports no usage, so its cost caveat is left aside here (judge-cost.ts has its own test).
+        expect(result.mode?.caveats?.filter(c => !c.startsWith('cost not counted'))).toEqual([expect.stringMatching(/^run_code refused: a copy of \w{9} takes 4 MB, over review\.reviewer\.run_code_max_mb \(1\); every judge stays read-only$/)]);
     });
 });

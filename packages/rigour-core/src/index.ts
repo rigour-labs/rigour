@@ -15,6 +15,7 @@ export { ghOfflineRefusal, githubApiOfflineRefusal, originOfflineRefusal } from 
 export { hfEndpoint, HF_DEFAULT } from './utils/hf-endpoint.js';
 export { egressPlan, type EgressLine, type EgressPlan } from './utils/egress-plan.js';
 export { normalizeScopePatterns, isScoped } from './utils/scope.js';
+export { diffInScope } from './review/scoped-diff.js';
 export { deepAnalysisError } from './utils/deep-status.js';
 export { homeFor, rigourUserDir, repoStateDir, legacyStateNote, planStateMerge, applyStateMerge, type StateMergeStep } from './utils/user-state.js';
 export { locateTransformers, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, semanticRuntimeInstalled, TRANSFORMERS_SPEC } from './pattern-index/semantic-runtime.js';
@@ -76,6 +77,7 @@ export { recordLessonsServed, recordPrCatches, recordReuseSuggested, type Lesson
 export { computeEffectiveness, readAgentEvents, appendAgentEvent, findingKeys, type AgentEvent, type ReviewEffectiveness } from './review/effectiveness.js';
 export { parseDiff, changedLinesByFile } from './utils/diff.js';
 export { FileScanner } from './utils/scanner.js';
+export { repositoryFiles } from './utils/repository-files.js';
 export * from './services/score-history.js';
 export * from './hooks/index.js';
 // Settings Module (Global user config at ~/.rigour/settings.json)

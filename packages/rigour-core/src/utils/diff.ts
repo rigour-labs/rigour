@@ -12,15 +12,28 @@ interface ParseState {
     newLine: number;
     oldLeft: number;
     newLeft: number;
+    /** Set to collect each added line's text as well. */
+    added?: AddedLine[];
 }
 
+/** One added line: its file, its new-side number and its text (without the `+`). */
+export interface AddedLine { file: string; line: number; text: string }
+
 export function parseDiff(diff: string): Record<string, Set<number>> {
-    const state: ParseState = { mapping: {}, file: '', newLine: 0, oldLeft: 0, newLeft: 0 };
+    return readDiff(diff, { mapping: {}, file: '', newLine: 0, oldLeft: 0, newLeft: 0 }).mapping;
+}
+
+/** Every added line of a unified diff with its text, read the same way as parseDiff. */
+export function addedLines(diff: string): AddedLine[] {
+    return readDiff(diff, { mapping: {}, file: '', newLine: 0, oldLeft: 0, newLeft: 0, added: [] }).added!;
+}
+
+function readDiff(diff: string, state: ParseState): ParseState {
     for (const line of diff.split('\n')) {
         if (state.oldLeft > 0 || state.newLeft > 0) readHunkLine(state, line);
         else readHeaderLine(state, line);
     }
-    return state.mapping;
+    return state;
 }
 
 function readHunkLine(state: ParseState, line: string): void {
@@ -30,7 +43,10 @@ function readHunkLine(state: ParseState, line: string): void {
         return;
     }
     if (line.startsWith('+')) {
-        if (state.file) state.mapping[state.file].add(state.newLine);
+        if (state.file) {
+            state.mapping[state.file].add(state.newLine);
+            state.added?.push({ file: state.file, line: state.newLine, text: line.slice(1) });
+        }
     } else {
         state.oldLeft--;
     }

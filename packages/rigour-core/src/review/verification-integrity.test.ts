@@ -164,3 +164,104 @@ it.each([['diff.noprefix'], ['diff.mnemonicPrefix']])('finds a new focused test 
         { change: 'focused', after: { file: 'new.test.ts' } },
     ]);
 });
+
+it('compares files that use it.each and test.each instead of giving up on them', async () => {
+    const base = [
+        "import { describe, it, test } from 'vitest';",
+        "describe('parseRow', () => {",
+        "  it.each([['a', 1], ['b', 2]])('parses %s', (input, n) => expect(parse(input)).toBe(n));",
+        "  test.each`input | n\n${'c'} | ${3}`('reads $input', ({ input, n }) => expect(parse(input)).toBe(n));",
+        "  it('rejects an empty row', () => expect(() => parse('')).toThrow());",
+        "  describe.each([[1]])('with %i columns', cols => { it('keeps them', () => expect(cols).toBe(1)); });",
+        '});',
+    ];
+    put('rows.test.ts', base.join('\n')); save();
+    put('rows.test.ts', base.filter(line => !line.includes('rejects an empty row')).map(line => line.replace("it.each([['a'", "it.skip.each([['a'")).join('\n'));
+    const result = compare();
+    expect(result?.incomplete).toEqual([]);
+    expect(result?.changes).toMatchObject([
+        { change: 'skipped', after: { file: 'rows.test.ts', line: 3 } },
+        { change: 'removed', before: { file: 'rows.test.ts', line: 6 } }, // the tagged table spans two lines
+    ]);
+    const review = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
+    expect(review.advisory.filter(f => f.id === 'verification-integrity').map(f => f.severity)).toEqual(['medium', 'medium']);
+    expect(review.status).toBe('PASS');
+});
+
+it('reports a skip added to a Python test, the shape of a test skipped to make CI pass', async () => {
+    fs.mkdirSync(path.join(repo, 'vectordb/test'), { recursive: true });
+    const test = ['import os', '', 'def test_delete_returns_count(client):', '    assert client.delete(ids=["a"]) == 1'];
+    put('vectordb/test/test_delete.py', test.join('\n'));
+    put('vectordb/test/test_get.py', ['import pytest', '', '@pytest.mark.skip(reason="flaky upstream")', 'def test_get(client):', '    assert client.get()'].join('\n'));
+    save();
+    put('vectordb/test/test_delete.py', [
+        'import os', 'import pytest', '',
+        '@pytest.mark.skipif(',
+        '    os.environ.get("VECTORDB_RUST_BINDINGS_TEST_ONLY") == "1"',
+        '    or os.environ.get("VECTORDB_INTEGRATION_TEST_ONLY") == "1",',
+        '    reason="delete count differs in the Rust bindings",',
+        ')',
+        'def test_delete_returns_count(client):',
+        '    assert client.delete(ids=["a"]) == 1',
+        '',
+        '# pytest.skip("not here"): a comment is not a skip',
+    ].join('\n'));
+    const result = compare();
+    expect(result?.changes).toEqual([{ change: 'skipped', kind: 'test', after: { file: 'vectordb/test/test_delete.py', line: 4, declaration: '@pytest.mark.skipif(', group: '[]' } }]);
+    const review = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
+    expect(review.advisory.find(f => f.id === 'verification-integrity')).toMatchObject({ title: 'test skipped', severity: 'medium', line: 4 });
+    expect(review.status).toBe('PASS');
+});
+
+it('takes a JS/TS skipIf or runIf on the platform or the runtime as a note, and any other skip, one on an environment variable included, as one to fix', async () => {
+    // As for a Python skipif on sys.platform: a test turned off where it cannot run is not a test turned off.
+    put('links.test.ts', ["import { describe, it } from 'vitest';", "it('moves', () => moved());"].join('\n'));
+    save();
+    put('links.test.ts', [
+        "import os from 'node:os';",
+        "import { describe, it } from 'vitest';",
+        "it.skipIf(process.platform === 'win32')('links a folder', () => {});",
+        "it.runIf(os.platform() !== 'win32')('runs a shell script', () => {});",
+        "it.skipIf(Number(process.versions.node.split('.')[0]) < 22)('uses node:sqlite', () => {});",
+        // An environment variable is how a failing test is hidden from CI: never a platform condition.
+        "it.skipIf(process.env.CI)('off in CI', () => {});",
+        "describe.skipIf(!process.env.DATABASE_URL)('with a database', () => { it('queries', () => {}); });",
+        "it.skipIf(true)('always off', () => {});",
+        "it.skip('turned off', () => {});",
+        "it.skipIf(flaky)('off when flaky', () => {});",
+        "it('moves', () => moved());",
+    ].join('\n'));
+    const changes = compare()?.changes ?? [];
+    expect(changes.map(c => [c.after?.declaration.split('(')[0], c.note ?? 'to fix'])).toEqual([
+        ['it.skipIf', 'conditional'],
+        ['it.runIf', 'conditional'],
+        ['it.skipIf', 'conditional'],
+        ['it.skipIf', 'to fix'],
+        ['describe.skipIf', 'to fix'],
+        ['it.skipIf', 'to fix'],
+        ['it.skip', 'to fix'],
+        ['it.skipIf', 'to fix'],
+    ]);
+    // A conditional skip the change only moved to another file is no change at all.
+    save();
+    const kept = fs.readFileSync(path.join(repo, 'links.test.ts'), 'utf8').split('\n').filter(line => !line.includes('links a folder')).join('\n');
+    fs.writeFileSync(path.join(repo, 'links.test.ts'), kept);
+    put('folders.test.ts', ["import { it } from 'vitest';", "it.skipIf(process.platform === 'win32')('links a folder', () => {});"].join('\n'));
+    expect(compare()?.changes ?? []).toEqual([]);
+    const review = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
+    expect(review.status).toBe('PASS');
+});
+
+it('reports a test run narrowed or made unable to fail in CI or pytest config', () => {
+    fs.mkdirSync(path.join(repo, '.github/workflows'), { recursive: true });
+    put('.github/workflows/test.yml', ['jobs:', '  test:', '    steps:', '      - run: pytest tests'].join('\n'));
+    put('pyproject.toml', ['[tool.pytest.ini_options]', 'addopts = "-q"'].join('\n'));
+    save();
+    put('.github/workflows/test.yml', ['jobs:', '  test:', '    steps:', '      - run: pytest tests --deselect tests/test_api.py::test_retry', '        continue-on-error: true'].join('\n'));
+    put('pyproject.toml', ['[tool.pytest.ini_options]', 'addopts = "-q -k \'not slow_upload\'"'].join('\n'));
+    expect(compare()?.changes.map(c => [c.change, c.after?.file, c.after?.line])).toEqual([
+        ['skipped', '.github/workflows/test.yml', 4],
+        ['skipped', '.github/workflows/test.yml', 5],
+        ['skipped', 'pyproject.toml', 2],
+    ]);
+});

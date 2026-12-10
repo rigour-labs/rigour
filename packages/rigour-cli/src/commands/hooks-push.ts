@@ -26,6 +26,9 @@ import { loadHookConfig } from './hooks-stop.js';
 import { recordToolStart, toolCallId } from './shell-writes.js';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 
+/** The typed checks' time limit at push: a minute, since a person waits on it. */
+const PUSH_TYPED_TIMEOUT_MS = 60_000;
+
 export interface PushGateResult {
     /** 0 lets the push run; 2 blocks it. */
     exitCode: 0 | 2;
@@ -96,7 +99,8 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
     const source = { mode: 'since' as const, commit: base };
     const diff = diffFromGit(repo, source);
     const goalDescription = await hookGoalDescription(repo, config);
-    const review = await reviewChange({ cwd: repo, config, compareTests: false, diff, source, typed: true, ...(goalDescription !== undefined ? { goalDescription } : {}) });
+    // A person waits on the push: the typed checks get a minute here, their full limit in a review or in CI.
+    const review = await reviewChange({ cwd: repo, config, compareTests: false, diff, source, typed: true, typedTimeoutMs: PUSH_TYPED_TIMEOUT_MS, ...(goalDescription !== undefined ? { goalDescription } : {}) });
     recordGoal(repo, 'push', goalDescription, review);
     // What the review reports is what must be fixed (quiet.ts `mustFix`); the stop hook uses the same set.
     const mustFix = [...review.findings, ...branchFailures(repo, base, mainRef, config)];

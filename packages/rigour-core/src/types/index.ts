@@ -634,6 +634,11 @@ export const FailureSchema = z.object({
     certainty: z.enum(['proven', 'likely', 'possible']).optional(),
     /** Every line a finding that groups a file's violations names: one on a changed line puts it in the change, anchored there (review/changed-lines.ts). */
     lines: z.array(z.number()).optional(),
+    /**
+     * A grouped finding narrowed to the change's lines: its details as the check wrote them, which its key is built
+     * from, so a dismissal holds whichever of its lines a later change touches (review/quiet.ts findingKey).
+     */
+    keyDetails: z.string().optional(),
 });
 export type Failure = z.infer<typeof FailureSchema>;
 

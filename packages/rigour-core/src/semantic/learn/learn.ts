@@ -11,8 +11,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { globby } from 'globby';
 import { analyzeFiles } from '../engine.js';
+import { NOT_SOURCE, sourceFiles } from './source-files.js';
 import { programBatches, loadProjectConfig } from '../program.js';
 import { compileLearnedRule, LEARNED_PREFIX } from './compile.js';
 import { extractEdits, type ProposedEdit, type TreeFile } from './extract.js';
@@ -44,7 +44,6 @@ export interface LearnReport {
 
 const DEFAULT_MAX_HITS = 3;
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
-const NOT_SOURCE = /\.d\.[cm]?ts$|(?:^|\/)(?:__tests__|__mocks__|tests?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 export async function learnFromFix(input: LearnInput): Promise<LearnReport> {
     const maxHits = input.maxHits ?? DEFAULT_MAX_HITS;
@@ -151,13 +150,6 @@ function failure(counts: Counts, maxHits: number): string | null {
     if (counts.after > 0) return `still fires ${counts.after} time(s) on the fixed code`;
     if (counts.hits.length > maxHits) return `fires on ${counts.hits.length} places in the repository (max ${maxHits})`;
     return null;
-}
-
-async function sourceFiles(cwd: string): Promise<string[]> {
-    const files = await globby('**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}', {
-        cwd, gitignore: true, ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**', '**/coverage/**'],
-    });
-    return files.filter(f => !NOT_SOURCE.test(f));
 }
 
 function toRule(edit: ProposedEdit, pattern: LearnedPattern, commit: string | undefined, maxHits: number): LearnedRule {
