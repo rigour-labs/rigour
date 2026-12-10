@@ -33,9 +33,36 @@ export function readOnlyConfig(name: ReviewerName, env: Record<string, string> |
 
 export interface CodexModel { overrides: string[]; model?: string; keyVariable?: string; refused?: string; credentials?: boolean }
 
-const PROVIDER_KEYS = new Set(['name', 'base_url', 'env_key', 'wire_api']);
-/** What carries a credential in a provider's table, or a way to one. */
-const CREDENTIAL_KEY = /header|bearer|token|query_params|secret|password|auth/i;
+/**
+ * The provider settings passed back: how to reach it and how it signs in by name. `query_params` (Azure's api-version),
+ * `requires_openai_auth` and `env_http_headers` (which names variables, never holds values) are ordinary settings; a
+ * table is refused only for a literal credential in it (credentialIn).
+ */
+const PROVIDER_KEYS = new Set(['name', 'base_url', 'env_key', 'wire_api', 'requires_openai_auth', 'env_http_headers', 'query_params', 'http_headers']);
+/** A name for a secret: a key, a token, a password, a signature, a cookie, an authorization. */
+const SECRET_NAME = /key|token|secret|sig|auth|pass|credential|cookie|bearer/i;
+/** A value that is a credential whatever its name: a bearer string or a provider key's shape. */
+const SECRET_VALUE = /^\s*bearer\s|^sk-[\w-]{8,}|^[A-Za-z0-9_-]{32,}$/i;
+/** Top-level settings that decide how codex signs in, passed back too since the judge runs without its config.toml. */
+const LOGIN_KEYS = ['cli_auth_credentials_store', 'forced_login_method'];
+
+/** The `name = value` pairs of an inline TOML table (`{ "api-version" = "2025-04-01" }`). */
+function inlinePairs(value: string): Array<[string, string]> {
+    // A quoted name may hold anything (`"x-example-auth: …"`); a bare one is a TOML bare key.
+    return [...value.matchAll(/(?:"([^"]*)"|'([^']*)'|([\w.-]+))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,}\s]+))/g)].map(m => [m[1] ?? m[2] ?? m[3], m[4] ?? m[5] ?? m[6]]);
+}
+
+/**
+ * Whether a provider setting holds a literal credential, judged by values: a literal bearer token, a query parameter
+ * or a header whose name or value is a secret. `env_key` and `env_http_headers` name variables, never hold values.
+ */
+function credentialIn(key: string, value: string): boolean {
+    if (key === 'env_key' || key === 'env_http_headers' || key.startsWith('env_http_headers.')) return false;
+    if (key === 'query_params' || key === 'http_headers') return inlinePairs(value).some(([name, v]) => SECRET_NAME.test(name) || SECRET_VALUE.test(v));
+    const sub = /^(query_params|http_headers)\.(.+)$/.exec(key);
+    if (sub) return SECRET_NAME.test(sub[2]) || SECRET_VALUE.test(unquote(value));
+    return /bearer|token|secret|password/i.test(key) || SECRET_VALUE.test(unquote(value));
+}
 
 /** A URL with a user or password in it, or a query parameter that names a key, a token, a secret or a signature. */
 function urlCarriesCredential(text: string): boolean {
@@ -136,13 +163,14 @@ export function codexModel(codexHome: string): CodexModel {
     const table = provider ? `model_providers.${unquote(provider)}.` : undefined;
     const ofProvider = [...settings].filter(([key]) => table && key.startsWith(table)).map(([key, value]) => [key.slice(table!.length), value] as const);
     const baseUrl = ofProvider.find(([key]) => key === 'base_url')?.[1];
-    if (ofProvider.some(([key]) => CREDENTIAL_KEY.test(key) && key !== 'env_key') || (baseUrl && urlCarriesCredential(unquote(baseUrl)))) {
+    if (ofProvider.some(([key, value]) => credentialIn(key, value)) || (baseUrl && urlCarriesCredential(unquote(baseUrl)))) {
         return { overrides: [], refused: "codex's provider config carries credentials Rigour won't put on a command line", credentials: true };
     }
     const pass: Array<[string, string]> = [
         ...(model ? [['model', model] as [string, string]] : []),
         ...(provider ? [['model_provider', provider] as [string, string]] : []),
-        ...ofProvider.filter(([key]) => PROVIDER_KEYS.has(key)).map(([key, value]) => [`${table}${key}`, value] as [string, string]),
+        ...ofProvider.filter(([key]) => PROVIDER_KEYS.has(key.split('.')[0])).map(([key, value]) => [`${table}${key}`, value] as [string, string]),
+        ...LOGIN_KEYS.flatMap(key => (config.has(key) ? [[key, JSON.stringify(config.get(key))] as [string, string]] : [])),
     ];
     const keyVariable = ofProvider.find(([key]) => key === 'env_key')?.[1];
     // A key variable that names something other than a model login is never kept for a judge that runs code (judge-env.ts).

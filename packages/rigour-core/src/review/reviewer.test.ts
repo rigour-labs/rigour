@@ -1494,7 +1494,27 @@ describe('judges under a profile', () => {
         expect(single.mode?.skipped).toEqual([expect.stringMatching(/^cursor skipped under profile synthetic-co: .*--cursor-shared/), expect.stringMatching(/^codex skipped under profile synthetic-co: /)]);
         const required = await runReviewer(repo, 'main', configWith({ reviewers: ['claude', 'codex'], mode: 'full', panel: 'required' }), fakes(clean, { ...seenNow(), installed: ['claude', 'codex'] }), () => undefined);
         expect(required.outcome).toBe('unavailable');
-        expect(required.reason).toContain('skipped under this profile: codex');
+        expect(required.reason).toContain('codex skipped under profile synthetic-co: ');
+    });
+
+    it('names each judge that did not run with its own reason, never "not installed" or "under this profile" for another', async () => {
+        // A codex refused for its config and a cursor refused on an independent review were summed up as "not installed".
+        installFake(bins[0], 'codex');
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        fs.writeFileSync(path.join(home, 'config.toml'), 'model_provider = "acme"\n[model_providers.acme]\nbase_url = "https://llm.example.test/v1"\nexperimental_bearer_token = "abc"\n');
+        const saved = process.env.CODEX_HOME;
+        process.env.CODEX_HOME = home;
+        try {
+            const result = await runReviewer(repo, 'main', configWith({ reviewers: ['claude', 'cursor', 'codex'], mode: 'full', judges: 3 }), fakes(clean, { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] }), () => undefined, { independent: true });
+            const degraded = result.mode?.degraded ?? '';
+            expect(degraded).toContain('cursor skipped: it trusts the workspace it reviews');
+            expect(degraded).toContain("codex judge refused: codex's provider config carries credentials");
+            expect(degraded).not.toMatch(/not installed|under this profile/);
+        } finally {
+            if (saved === undefined) delete process.env.CODEX_HOME;
+            else process.env.CODEX_HOME = saved;
+            fs.rmSync(home, { recursive: true, force: true });
+        }
     });
 
     it('runs cursor under a profile that allows it, and codex as before without a profile', async () => {

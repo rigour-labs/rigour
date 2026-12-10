@@ -96,6 +96,30 @@ describe('a codex provider env_key that is not a model login', () => {
         }
     });
 
+    it("passes an Azure provider's api-version, env_http_headers, requires_openai_auth and the login settings through, and refuses only literal secrets", () => {
+        // Judged by key names, these ordinary setups were refused for every review (query_params, env_http_headers, auth).
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        try {
+            fs.writeFileSync(path.join(home, 'config.toml'), [
+                'model = "gpt-5.4"', 'model_provider = "azure"', 'cli_auth_credentials_store = "keyring"', 'forced_login_method = "api"', '',
+                '[model_providers.azure]', 'base_url = "https://example-resource.openai.azure.example/openai"', 'env_key = "AZURE_OPENAI_API_KEY"',
+                'query_params = { "api-version" = "2025-04-01-preview" }', 'requires_openai_auth = false', 'env_http_headers = { "X-Team-Token" = "TEAM_TOKEN_VAR" }', '',
+            ].join('\n'));
+            const overrides = readOnlyConfig('codex', { CODEX_HOME: home }).codexConfig ?? [];
+            expect(overrides).toEqual(expect.arrayContaining([
+                'model_providers.azure.query_params={ "api-version" = "2025-04-01-preview" }', 'model_providers.azure.requires_openai_auth=false',
+                'model_providers.azure.env_http_headers={ "X-Team-Token" = "TEAM_TOKEN_VAR" }', 'cli_auth_credentials_store="keyring"', 'forced_login_method="api"',
+            ]));
+            expect(judgeRefusal('codex', 'codex-cli 0.173.0', true, { CODEX_HOME: home })).toBeUndefined();
+            for (const secret of ['query_params = { "api-key" = "abc123" }', 'http_headers = { "Authorization" = "Bearer abc" }', 'http_headers = { "x-team" = "sk-live-0123456789abcdef" }', 'experimental_bearer_token = "abc"']) {
+                fs.writeFileSync(path.join(home, 'config.toml'), ['model_provider = "azure"', '[model_providers.azure]', 'base_url = "https://example-resource.openai.azure.example/openai"', secret, ''].join('\n'));
+                expect(judgeRefusal('codex', 'codex-cli 0.173.0', false, { CODEX_HOME: home }), secret).toContain('codex judge refused');
+            }
+        } finally {
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    });
+
     it('refuses a read-only codex judge whose provider carries credentials: it can run neither with its config.toml nor without', () => {
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
         try {

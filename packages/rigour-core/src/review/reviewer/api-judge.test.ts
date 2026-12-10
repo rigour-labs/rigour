@@ -70,21 +70,36 @@ describe('the API judge', () => {
         const results = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
         expect(results).toEqual([
             'refused: outside the repository and the review inputs', 'refused: outside the repository and the review inputs',
-            'refused: only read-only git commands, without options that write or point elsewhere', 'refused: only read-only git commands, without options that write or point elsewhere',
+            'refused: option --output=/tmp/x is not allowed for git log', 'refused: only git log, show, diff, blame, ls-files, rev-parse, merge-base (search the files with the search tool)',
             'refused: no tool named nope',
         ]);
     });
 
-    it('refuses git options that run a command, write a file or read outside the repository, in any spelling', async () => {
-        // `git grep -O<cmd>` runs <cmd>; `--no-index` reads any two paths on the machine; external diffs and textconv run filters.
+    it('runs only the git options on its list, so no spelling or prefix of another runs a command, writes, or reads outside', async () => {
+        // git accepts a long option's unique prefix: `git grep --op=<cmd>` ran <cmd>, and `blame --contents /etc/hosts`
+        // returned /etc/hosts, both through this tool. Every option is now checked against an exact list per subcommand.
         const marker = path.join(work, 'RAN');
-        const asks = [['grep', `-Otouch ${marker}`, 'return'], ['grep', '-n', `--open-files-in-pager=touch ${marker}`, 'return'], ['grep', `-nOtouch ${marker}`, 'return'],
-            ['diff', '--no-index', '/etc/hosts', 'src/job.ts'], ['diff', '--ext-diff'], ['log', '--textconv', '-p'], ['show', '--output=/tmp/x']];
+        const asks = [
+            ['grep', `--op=touch ${marker}`, 'return'], ['grep', `--open=touch ${marker}`, 'return'], ['grep', '-n', 'return'],
+            ['log', '--out=/tmp/x'], ['log', '--output=/tmp/x'], ['diff', '--ext'], ['log', '--textc', '-p'], ['diff', '--no-index', '/etc/hosts', 'src/job.ts'],
+            ['blame', '--contents', '/etc/hosts', '--', 'src/job.ts'], ['blame', '--ignore-revs-file=/etc/hosts', 'src/job.ts'],
+            ['ls-files', '--exclude-from=/etc/hosts'], ['log', '-c', 'core.pager=touch x'], ['show', 'HEAD:../../etc/hosts'], ['log', '--', '/etc/hosts'],
+        ];
         const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
         await runApiJudge('p', options(fetchImpl));
-        const results = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
-        expect(results).toEqual(asks.map(() => 'refused: only read-only git commands, without options that write or point elsewhere'));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results.every(r => r.startsWith('refused: '))).toBe(true);
+        expect(results.join('\n')).not.toMatch(/localhost|127\.0\.0\.1/); // /etc/hosts never read
         expect(fs.existsSync(marker)).toBe(false);
+    });
+
+    it('still runs the reads a review needs: history, a commit, a diff, blame of a range, a file at a revision', async () => {
+        const asks = [['log', '--oneline', '-n', '3'], ['show', '--stat', 'HEAD'], ['diff', 'HEAD', '--', 'src/job.ts'], ['blame', '-L', '1,2', '--', 'src/job.ts'], ['show', 'HEAD:src/job.ts'], ['rev-parse', '--short', 'HEAD']];
+        const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results: string[] = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results.filter(r => r.startsWith('refused'))).toEqual([]);
+        expect(results[4]).toContain('export function job()');
     });
 
     it('fails closed on a turn cap, an HTTP error and a timeout, saying why', async () => {

@@ -10,6 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { execa } from 'execa';
 import type { RunTrace } from './adapters.js';
+import { GIT_SUBCOMMANDS, gitRefusal } from './api-judge-git.js';
 
 export type Reasoning = 'low' | 'medium' | 'high';
 
@@ -46,19 +47,12 @@ const MAX_RESULT_CHARS = 60_000;
 const MAX_OUTPUT_TOKENS = 32_000;
 /** Characters of the inputs given inline in the first message; the rest stays in the files, for the tools. */
 const MAX_INLINE_CHARS = 240_000;
-const GIT_ALLOWED = new Set(['log', 'show', 'diff', 'blame', 'grep', 'ls-files', 'rev-parse', 'merge-base']);
-/**
- * Git options that write, run a command, or point git at another repository or files outside it: `--output`, grep's
- * `-O<cmd>` / `--open-files-in-pager` (alone or in a cluster of short flags, `-nOcmd`), an external diff or textconv
- * filter, `--no-index` (any two paths on the machine), another git dir or work tree, `-c` and `--exec-path`.
- */
-const GIT_REFUSED = /^(--output|-o$|-[A-Za-z]*O|--open-files-in-pager|--ext-diff|--textconv|--no-index|--git-dir|--work-tree|-C$|--exec-path|-c$|--config-env)/;
 
 const TOOLS = [
     { type: 'function', function: { name: 'read_file', description: 'Read a file in the repository or the review inputs, or a line range of it.', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } } },
     { type: 'function', function: { name: 'search', description: 'Search the tracked files for a regular expression (git grep -n), optionally under one path.', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] } } },
     { type: 'function', function: { name: 'list_dir', description: 'List a directory in the repository or the review inputs.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
-    { type: 'function', function: { name: 'git', description: 'Run a read-only git command in the repository: log, show, diff, blame, grep, ls-files, rev-parse, merge-base.', parameters: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] } } },
+    { type: 'function', function: { name: 'git', description: `Run a read-only git command in the repository: ${GIT_SUBCOMMANDS.join(', ')}, with their common read options only (search the files with search).`, parameters: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] } } },
 ];
 
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -190,7 +184,8 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
     }
     if (name === 'git') {
         const gitArgs: string[] = Array.isArray(args.args) ? args.args.map(String) : [];
-        if (!GIT_ALLOWED.has(gitArgs[0] ?? '') || gitArgs.some(a => GIT_REFUSED.test(a))) return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: 'refused: only read-only git commands, without options that write or point elsewhere' };
+        const refused = gitRefusal(gitArgs, o.cwd, p => inside(p, o));
+        if (refused) return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: `refused: ${refused}` };
         const run = await execa('git', ['--no-pager', ...gitArgs], { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024 });
         return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: clip(run.stdout || run.stderr) };
     }

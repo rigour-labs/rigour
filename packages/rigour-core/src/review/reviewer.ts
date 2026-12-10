@@ -294,6 +294,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const profile = appliedProfile();
     const isolation = new Map<ReviewerName, JudgeIsolation>();
     const skipped: string[] = [];
+    // Each judge that was found but not run, with its own reason: the summary names it, never "not installed".
+    const skippedBy = new Map<ReviewerName, string>();
+    const skip = (name: ReviewerName, why: string) => {
+        skipped.push(why);
+        skippedBy.set(name, why);
+    };
     for (const name of candidates) {
         if (name === 'api') {
             // The API judge is installed when the team configured it and the key it names is set. Offline, its url and
@@ -303,7 +309,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 setting: 'review.reviewer.api.url and key_env', url: api.url, value: `${api.url} ${api.key_env}`,
                 pick: config => config.review?.reviewer?.api ? `${config.review.reviewer.api.url} ${config.review.reviewer.api.key_env}` : undefined,
             }) : undefined;
-            if (refused) skipped.push(`api: ${refused}`);
+            if (refused) skip(name, `api: ${refused}`);
             else if (api && process.env[api.key_env]) installed.set('api', { binary: 'api', version: api.model });
             continue;
         }
@@ -311,19 +317,19 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         if (!found) continue;
         const isolated = withJudgeHome(judgeIsolation(name, profile), options.judgeHomes?.[name]);
         if (isolated.skip) {
-            skipped.push(`${name} skipped under profile ${profile!.name}: ${isolated.skip}`);
+            skip(name, `${name} skipped under profile ${profile!.name}: ${isolated.skip}`);
             continue;
         }
         // RIGOUR_OFFLINE=1: a CLI that would call its vendor's public API is refused, said with the fix (reviewer-endpoint.ts).
         const offline = offlineReviewerRefusal(name, process.env, isolated.env);
         if (offline) {
-            skipped.push(offline);
+            skip(name, offline);
             continue;
         }
         // A judge that cannot be kept from the reviewed repository's own config does not review (adapters.ts, codex-model.ts).
         const unsafe = judgeRefusal(name, found.version, !!options.independent || !!options.trustedRef || isCi(options.ci), isolated.env);
         if (unsafe) {
-            skipped.push(unsafe);
+            skip(name, unsafe);
             continue;
         }
         installed.set(name, found);
@@ -338,7 +344,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const why = skipped.length ? skipped.join('; ') : `no reviewer installed: ${candidates.map(n => ADAPTERS[n].binary).join(', ') || 'review.reviewer.reviewers is empty'}`;
         return none('unavailable', why);
     }
-    modeRecord = { ...modeRan(settings, reviewers, candidates, installed, skipped), ...(skipped.length ? { skipped } : {}) };
+    modeRecord = { ...modeRan(settings, reviewers, candidates, installed, skippedBy), ...(skipped.length ? { skipped } : {}) };
     if (reviewers.length < 2 && mode === 'full' && (settings.required.panel || settings.required.mode)) {
         return none('unavailable', `rigour.yml requires two reviewers from different vendors, and ${modeRecord.degraded}`, { reviewers, mode: modeRecord });
     }
@@ -914,12 +920,12 @@ function askedOnly(settings: ResolvedReviewer): ModeRecord {
 }
 
 /** The mode asked for and the one the installed reviewers allow: a panel or full review needs two vendors. */
-function modeRan(settings: ResolvedReviewer, reviewers: ReviewerName[], candidates: ReviewerName[], installed: Map<ReviewerName, Installed>, skipped: string[] = []): ModeRecord {
+function modeRan(settings: ResolvedReviewer, reviewers: ReviewerName[], candidates: ReviewerName[], installed: Map<ReviewerName, Installed>, skippedBy: Map<ReviewerName, string> = new Map()): ModeRecord {
     const record = askedOnly(settings);
     if (settings.mode !== 'full' || reviewers.length >= settings.judges) return record;
-    const isSkipped = (name: ReviewerName) => skipped.some(line => line.startsWith(`${name} skipped`));
-    const missing = candidates.filter(name => !installed.has(name) && !isSkipped(name)).map(name => ADAPTERS[name].binary);
-    const notRun = [...(missing.length ? [`not installed: ${missing.join(', ')}`] : []), ...(skipped.length ? [`skipped under this profile: ${candidates.filter(isSkipped).join(', ')}`] : [])];
+    const missing = candidates.filter(name => !installed.has(name) && !skippedBy.has(name)).map(name => ADAPTERS[name].binary);
+    // Each skipped judge with its own reason: under a profile, offline, refused for its config, or too old.
+    const notRun = [...(missing.length ? [`not installed: ${missing.join(', ')}`] : []), ...candidates.flatMap(name => skippedBy.get(name) ?? [])];
     const degraded = `${settings.judges} judges asked, ${reviewers.join(' and ')} could run (${notRun.length ? notRun.join('; ') : 'no other vendor in review.reviewer.reviewers'})`;
     return { ...record, ran: reviewers.length > 1 ? record.asked : 'single', degraded };
 }
