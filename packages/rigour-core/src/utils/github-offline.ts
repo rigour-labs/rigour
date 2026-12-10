@@ -26,7 +26,7 @@ function hostOf(value: string | undefined): string | undefined {
 }
 
 /** The host of `cwd`'s `origin` remote, an SSH alias read as the host it names; undefined without one. */
-export function originHost(cwd: string): string | undefined {
+function originHost(cwd: string): string | undefined {
     const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8', timeout: 5000 });
     const url = remote.status === 0 ? canonicalRemote(remote.stdout.trim()) : undefined;
     return url ? hostOf(url) : undefined;
