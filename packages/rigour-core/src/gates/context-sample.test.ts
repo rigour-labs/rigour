@@ -2,7 +2,10 @@ import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ContextGate, PICTURE_SAMPLE, withSampledPicture } from './context.js';
+import { ContextGate } from './context.js';
+import { withSampledPicture } from './context-sample.js';
+
+const PICTURE_SAMPLE = 2000;
 
 /**
  * A nine-file change on a large repository spent most of its review in context-drift, which read every source file on
