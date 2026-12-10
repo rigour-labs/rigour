@@ -359,7 +359,8 @@ export class TestQualityGate extends Gate {
 
             if (inTestFunc) {
                 // Check if we've left the function (non-empty line at same or lower indent)
-                if (trimmed && !line.match(/^\s/) && testIndent === 0) {
+                // A multi-line signature's closing line (`) -> None:`, Black's style) sits at column 0 too: still the test.
+                if (trimmed && !line.match(/^\s/) && testIndent === 0 && !/^[)\]]/.test(trimmed)) {
                     this.analyzePythonTestBlock(testContent, file, testStartLine, hasAssertion, mockCount, issues);
                     inTestFunc = false;
                     continue;
