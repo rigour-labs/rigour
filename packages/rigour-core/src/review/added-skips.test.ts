@@ -144,6 +144,50 @@ describe('skip settings that are not skips (round 2)', () => {
     });
 });
 
+describe('a runner behind a launcher (round 3)', () => {
+    const step = (run: string, extra: string[] = []) => ({ '.github/workflows/ci.yml': ['jobs:', '  test:', '    steps:', `      - run: ${run}`, ...extra] });
+    it.each([
+        ["pnpm vitest run --exclude 'e2e/**'"],
+        ["pnpm exec vitest run --exclude 'e2e/**'"],
+        ["pnpm dlx vitest run --exclude 'e2e/**'"],
+        ['yarn jest || true'],
+        ['bun run vitest --exclude e2e'],
+        ['coverage run -m pytest -k "not slow"'],
+        ['CI=1 pytest --ignore=tests/slow'],
+        ['python3.11 -m pytest || true'],
+        ['uv run pytest -k "not slow"'],
+        ['hatch run pytest --ignore=tests/slow'],
+        ['tox -e py -- pytest -k "not slow"'],
+        ['time pytest || true'],
+        ['xvfb-run -a npx jest || true'],
+    ])('reads %s as a test command', run => {
+        expect(skipped(step(run))).toEqual(['.github/workflows/ci.yml:4']);
+    });
+
+    it('reads continue-on-error on a job whose step runs coverage run -m pytest', () => {
+        expect(skipped({ '.github/workflows/ci.yml': ['jobs:', '  test:', '    continue-on-error: true', '    steps:', '      - run: coverage run -m pytest'] }))
+            .toEqual(['.github/workflows/ci.yml:3']);
+    });
+
+    it('still reads no runner in a job name, a codecov flag, a step name or a comment', () => {
+        expect(skipped({
+            '.github/workflows/ci.yml': [
+                'jobs:',
+                '  pytest-lint:',
+                '    continue-on-error: true',
+                '    steps:',
+                '      - name: "pytest coverage upload"',
+                '        uses: codecov/codecov-action@v4',
+                '        continue-on-error: true',
+                '        with:',
+                '          flags: pytest',
+                '      # runs pytest later',
+                '      - run: ruff check .',
+            ],
+        })).toEqual([]);
+    });
+});
+
 describe('skips in Python tests', () => {
     it('counts pytestmark, its list form, importorskip and a bare @mark.skip after from pytest import mark', () => {
         expect(skipped({
@@ -172,6 +216,22 @@ describe('skips in Python tests', () => {
                 '    assert True',
             ],
         })).toEqual(['tests/test_g.py:2', 'tests/test_g.py:5 conditional']);
+    });
+
+    it('reads a bare mark as its line alone, and counts brackets outside strings only', () => {
+        expect(skipped({
+            'tests/test_p.py': [
+                'import pytest',
+                '@pytest.mark.skip',
+                "@pytest.mark.parametrize('plat', ['win32', 'linux'])",
+                'def test_p(plat):',
+                '    assert plat',
+                "@pytest.mark.skip(reason='flaky :(')",
+                "@pytest.mark.parametrize('plat', ['darwin'])",
+                'def test_q(plat):',
+                '    assert plat',
+            ],
+        })).toEqual(['tests/test_p.py:2', 'tests/test_p.py:6']);
     });
 
     it('pairs each removed skip with one added line at most: the rest are new skips', () => {

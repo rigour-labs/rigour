@@ -66,15 +66,25 @@ export function addedSkips(diff: string, eligible: (files: string[]) => string[]
     }));
 }
 
-/** The skip call's own text, from the line it starts on to its closing parenthesis: never the next test's. */
+/**
+ * The skip call's own text, from its name to its closing parenthesis (brackets inside strings not counted): never the
+ * next test's, nor a later decorator's. A mark with no call (`@pytest.mark.skip`) is its line alone.
+ */
 function skipCall(lines: string[], index: number): string {
+    const line = lines[index];
+    const name = /\b(?:mark\.(?:skip|skipif|xfail)|skip(?:If|Unless)?|skipTest|xfail|importorskip)\b/.exec(line);
+    if (!name || !/^\s*\(/.test(line.slice(name.index + name[0].length))) return line;
     const text = lines.slice(index, index + CALL_LINES).join('\n');
-    const open = text.indexOf('(');
-    if (open < 0) return lines[index];
     let depth = 0;
-    for (let i = open; i < text.length; i++) {
-        if (text[i] === '(') depth++;
-        else if (text[i] === ')' && --depth === 0) return text.slice(0, i + 1);
+    let quote = '';
+    for (let i = line.indexOf('(', name.index); i < text.length; i++) {
+        const c = text[i];
+        if (quote) {
+            if (c === '\\') i++;
+            else if (c === quote) quote = '';
+        } else if (c === '"' || c === "'") quote = c;
+        else if (c === '(') depth++;
+        else if (c === ')' && --depth === 0) return text.slice(0, i + 1);
     }
     return text;
 }

@@ -4,13 +4,16 @@
  * there and nothing elsewhere: a lint step that ignores a rule, or a coverage upload allowed to fail, is not.
  */
 
-const RUNNERS = String.raw`pytest|py\.test|tox|nox|jest|vitest|mocha|ava|go test|cargo (?:test|nextest)|(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w:-]+)?|bun test|rspec|phpunit|mvnw? [^\n]*\b(?:test|verify)|(?:\.\/)?gradlew? [^\n]*\btest|dotnet test|ctest|make test|python3? -m (?:pytest|unittest)`;
+const RUNNERS = String.raw`pytest|py\.test|unittest|tox|nox|jest|vitest|mocha|ava|go test|cargo (?:test|nextest)|(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w:-]+)?|bun test|rspec|phpunit|mvnw? [^\n]*\b(?:test|verify)|(?:\.\/)?gradlew? [^\n]*\btest|dotnet test|ctest|make test`;
+/** What may stand before a runner's name on its command: `CI=1`, `time`, `xvfb-run`, then `npx`, `pnpm exec`, `yarn`, `uv run`, `coverage run -m`, `python3.11 -m`, `tox -e py --`. */
+const LAUNCHER = String.raw`(?:\w+=\S*\s+)*(?:(?:time|xvfb-run(?:\s+-\S+)*)\s+)*(?:(?:npx|pnpx|bunx|exec)\s+|(?:pnpm|yarn|bun)(?:\s+(?:exec|dlx|run))?\s+|(?:uv|poetry|pipenv|hatch|pdm)\s+run\s+|coverage\s+run\s+(?:\S+\s+)*?-m\s+|python[\d.]*\s+-m\s+|tox\s+-e\s+\S+\s+(?:--\s+)?)?`;
 /**
  * A test runner invoked as a command: at the start of a command (a line, a `run:` or `script:` value, a YAML list
- * item, after `&&`, `;`, `|` or `=`, a quoted script) or after a launcher (`npx`, `uv run`…), and followed by its
- * arguments. A word that only names one (a job called `pytest-lint`, codecov's `flags: pytest`, a path) is not.
+ * item, after `&&`, `;`, `|` or tox's `commands =`, a package.json script) after any launcher, and followed by its
+ * arguments. A word that only names one (a job called `pytest-lint`, codecov's `flags: pytest`, a step's `name:`, a
+ * path, a comment) is not.
  */
-const TEST_RUNNER = new RegExp(String.raw`(?:^|[;&|(=]|\brun:|\bscript:|\bcommands\s*=|(?:^|\s)-\s|["'])\s*(?:(?:npx|pnpx|bunx|uv run|poetry run|pipenv run|hatch run|pdm run|exec|time)\s+)?(?:${RUNNERS})(?=\s|$|["';&|)])`, 'm');
+const TEST_RUNNER = new RegExp(String.raw`(?:^|[;&|(]|\brun:|\bscript:|\bcommands\s*=|(?:^|\s)-\s|"[\w:.-]+"\s*:)\s*["']?\s*${LAUNCHER}(?:${RUNNERS})(?=\s|$|["';&|)])`, 'm');
 
 /** Flags that only exist to leave tests out: a skip wherever they are. */
 const SKIP_FLAG = /--deselect\b|--testPathIgnorePatterns\b/;
