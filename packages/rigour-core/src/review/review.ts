@@ -12,6 +12,7 @@ import { GateRunner, gateOf } from '../gates/runner.js';
 import type { Config, DeepOptions, Failure, Report } from '../types/index.js';
 import { changedLinesByFile, parseDiff, removedByFile } from '../utils/diff.js';
 import { normalizeScopePatterns } from '../utils/scope.js';
+import { diffInScope } from './scoped-diff.js';
 import { deepAnalysisError } from '../utils/deep-status.js';
 import { splitByChangedLines } from './changed-lines.js';
 import { changedFunctionSpans } from './changed-function-spans.js';
@@ -140,10 +141,12 @@ export interface ReviewFinding {
 }
 
 export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
-    const diff = input.diff ?? diffFromGit(input.cwd, input.source);
+    const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
+    // --files narrows the change itself: another file's lines are not reviewed, counted or reported.
+    const whole = input.diff ?? diffFromGit(input.cwd, input.source);
+    const diff = scopes ? diffInScope(whole, scopes) : whole;
     const changedLines = withoutGenerated(input.cwd, parseDiff(diff));
     const targets = input.files?.length ? input.files : Object.keys(changedLines);
-    const scopes = input.files?.length ? await normalizeScopePatterns(input.cwd, input.files) : undefined;
     const renameBase = input.diff === undefined || input.diffIsFromGit ? () => baseCommit(input.cwd, input.source ?? { mode: 'working' }) : undefined;
     const testChanges = input.compareTests !== false && input.config.gates.verification_integrity.enabled ? compareTestDefinitions(input.cwd, diff, scopes, input.config.ignore, renameBase) : undefined;
     if (targets.length === 0 && !testChanges) {
