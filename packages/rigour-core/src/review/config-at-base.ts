@@ -40,7 +40,11 @@ export interface CheckoutAddress {
  * the commit it found, `ref` unset when it asked and could not find one (a shallow clone, a missing ref, unrelated
  * history).
  */
-export interface ConfigBase { ref?: string }
+export interface ConfigBase {
+    ref?: string;
+    /** When `ref` is unset: what is missing and how to fetch it, for the command that asked (ci-base.ts). */
+    hint?: string;
+}
 
 /**
  * Why `address` (from this checkout's rigour.yml) is refused under offline, or undefined when it may be used: offline
@@ -50,7 +54,7 @@ export interface ConfigBase { ref?: string }
 export function checkoutAddressRefusal(cwd: string, base: ConfigBase | undefined, address: CheckoutAddress, env: Env = process.env): string | undefined {
     if (!isOffline(env) || !base) return undefined;
     if (!base.ref) {
-        return offlineRefusal(safeAddress(address.url), `${address.setting} comes from this checkout's rigour.yml and the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base so it can be found`);
+        return offlineRefusal(safeAddress(address.url), `${address.setting} comes from this checkout's rigour.yml and ${base.hint ?? 'the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base so it can be found'}`);
     }
     const atBase = configAt(cwd, base.ref);
     if (atBase && address.pick(atBase) === address.value) return undefined;

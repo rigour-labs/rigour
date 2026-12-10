@@ -10,6 +10,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { GH_TIMEOUT_MS, parseJsonArrays, type Exec } from './exec.js';
+import { ghChildEnv } from '../../utils/github-offline.js';
 import type { Approval, LabelledPoint } from './verdict.js';
 
 export interface PullRequest {
@@ -38,7 +39,10 @@ export interface HumanReviews {
 type Gh = (args: string[]) => ReturnType<Exec>;
 
 export function ghFor(cwd: string, exec: Exec, env: Record<string, string> | undefined): Gh {
-    return args => exec('gh', args, { cwd, timeoutMs: GH_TIMEOUT_MS, env });
+    // Offline, the GitHub Enterprise host the remotes agree on, as the reviewer's offline check judged it (ghChildEnv).
+    const host = ghChildEnv(cwd);
+    const withHost = host.GH_HOST ? { ...host, ...env } : env;
+    return args => exec('gh', args, { cwd, timeoutMs: GH_TIMEOUT_MS, env: withHost });
 }
 
 const PR_FIELDS = 'number,state,isDraft,author,body,title';

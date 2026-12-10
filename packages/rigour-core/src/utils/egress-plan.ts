@@ -6,9 +6,7 @@
  */
 import { hfEndpoint, hfOfflineAllow } from './hf-endpoint.js';
 import { isOffline } from './offline.js';
-import { ghHost, githubApiHost } from './github-offline.js';
-
-const PUBLIC_GITHUB = /(^|\.)github\.com$/;
+import { ghChildEnv, ghHost, githubApiHost, isCompanyGithubHost } from './github-offline.js';
 import { envProxyState, type EnvProxy } from './env-proxy.js';
 import { isTelemetryEnabled, updateCheckOff } from '../telemetry/telemetry.js';
 import { reviewerEndpoint } from '../review/reviewer/reviewer-endpoint.js';
@@ -31,7 +29,7 @@ export interface EgressLine {
 
 const DEFAULT = "Rigour's default";
 /** Said of an address from rigour.yml: whose it is, and what offline does with it (review/config-at-base.ts). */
-const CHECKOUT = "this checkout's rigour.yml; offline, a review uses it only when the base's rigour.yml has the same value, a plain rigour check as it is";
+const CHECKOUT = "this checkout's rigour.yml; offline, it is used only when the base's rigour.yml has the same value (a review's base, or in CI the pull request's target or default branch), and as it is only by a local run with no base";
 
 export interface EgressInput {
     env?: Env;
@@ -82,9 +80,12 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
     const hf = hfEndpoint(env);
     const github = env.GITHUB_API_URL?.trim();
     const apiHost = githubApiHost(github);
-    // As `gh api` reaches it (the reviewer, outcomes and backtest init read with it): GH_HOST, else github.com.
-    const gh = ghHost(input.cwd ?? process.cwd(), env, 'api');
-    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST' : "gh's default for gh api (GH_HOST unset)";
+    // As `gh api` reaches it (the reviewer, outcomes and backtest init read with it): GH_HOST; offline, the GitHub
+    // Enterprise host every remote reaches, which Rigour passes to gh as GH_HOST; else github.com.
+    const cwd = input.cwd ?? process.cwd();
+    const gh = ghHost(cwd, env, 'api');
+    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST'
+        : ghChildEnv(cwd, env).GH_HOST ? "every remote of this repository (Rigour sets GH_HOST to it for its gh calls)" : "gh's default for gh api (GH_HOST unset)";
     const telemetry = input.telemetry ?? isTelemetryEnabled({ env });
     const registry = input.registryCheck.registry;
     return [
@@ -95,8 +96,8 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
         line('rigour', 'Deprecated-dependencies registry', safeAddress(registry ?? 'https://registry.npmjs.org'), state(offline, !!registry, input.registryCheck.enabled ? undefined : 'gates.deprecated_dependencies.enabled is false'), 'rigour check, cached a day', 'set gates.deprecated_dependencies.registry', registry ? CHECKOUT : DEFAULT),
         line('rigour', '--deep cloud provider', input.deepBaseUrl ? safeAddress(input.deepBaseUrl) : "the provider's public API", state(offline, !!input.deepBaseUrl), 'only with --deep and a key', 'pass --api-base-url (or set deep.apiBaseUrl)', input.deepBaseUrl ? "deep.apiBaseUrl in Rigour's settings (--api-base-url wins)" : DEFAULT),
         ...(input.apiJudgeUrl ? [line('rigour', 'API judge (review.reviewer.api.url)', safeAddress(input.apiJudgeUrl), state(offline, true), 'each review that names api', '', CHECKOUT)] : []),
-        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, !PUBLIC_GITHUB.test(apiHost)), 'only those commands', 'set GITHUB_API_URL to your GitHub Enterprise API', github ? 'GITHUB_API_URL' : DEFAULT),
-        line('rigour', 'gh (pull request, reviews, CI results, goal check, brief goal, backtest init, setup --github)', gh, state(offline, !PUBLIC_GITHUB.test(gh)),
+        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, isCompanyGithubHost(apiHost)), 'only those commands', 'set GITHUB_API_URL to your GitHub Enterprise API', github ? 'GITHUB_API_URL' : DEFAULT),
+        line('rigour', 'gh (pull request, reviews, CI results, goal check, brief goal, backtest init, setup --github)', gh, state(offline, isCompanyGithubHost(gh)),
             'the reviewer, outcomes, the goal check, rigour brief, backtest init', 'set GH_HOST to your GitHub Enterprise host; the review and brief go on without pull request context, and say so', ghSource),
     ];
 }

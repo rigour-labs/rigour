@@ -6,6 +6,7 @@ import { offlineReviewerRefusal, reviewerEndpoint } from './reviewer-endpoint.js
 import { safeAddress, withoutTrailingSlashes } from '../../utils/url-display.js';
 import { codexEndpoint } from './codex-endpoint.js';
 import { codexModel } from './codex-model.js';
+import { growth } from './__tests__/growth.js';
 
 const homes: string[] = [];
 afterEach(() => { for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true }); });
@@ -97,18 +98,10 @@ describe("each reviewer CLI's endpoint", () => {
         const url = (n: number) => `https://llm-gateway.internal/${'/'.repeat(n)}x${'/'.repeat(n)}`;
         expect(safeAddress(url(10))).toMatch(/^https:\/\/llm-gateway\.internal\/+x$/);
         expect(withoutTrailingSlashes(`a${'/'.repeat(10)}b${'/'.repeat(10)}`)).toBe(`a${'/'.repeat(10)}b`);
-        // The fastest of a few runs; twice the slashes in well under four times the time (the regex it replaced was
-        // quadratic: 200,000 slashes took minutes), and a bound no busy runner reaches.
-        const timed = (n: number) => Math.min(...[0, 1, 2].map(() => {
-            const started = performance.now();
-            safeAddress(url(n));
-            withoutTrailingSlashes(url(n));
-            return performance.now() - started;
-        }));
-        const small = timed(200_000);
-        const large = timed(400_000);
-        expect(large).toBeLessThan(1_000);
-        expect(large / Math.max(small, 1)).toBeLessThan(3.5);
+        // Four times the slashes in under ten times the time: linear is about 4, quadratic about 16 (growth.ts). The
+        // regex this replaced was quadratic: 200,000 slashes took minutes.
+        const measured = growth(url, text => { safeAddress(text); withoutTrailingSlashes(text); }, 50_000);
+        expect(measured.ratio, JSON.stringify(measured)).toBeLessThan(10);
     });
 
     it('never shows a user, a password or a query', () => {
