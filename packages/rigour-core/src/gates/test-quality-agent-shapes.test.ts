@@ -116,6 +116,27 @@ describe("listBranches", () => {
         expect(failures).toHaveLength(0);
     });
 
+    it('counts Node assert bound as a default, a renamed strict call, or a strict taken from require', async () => {
+        const test = (name: string, call: string) => `it("${name}", () => {\n  ${call};\n});\n`;
+        const forms: Record<string, string> = {
+            default: `import check from "assert/strict";\n${test('x', 'check.deepEqual(parse("a"), [1])')}`,
+            strictCall: `import { strict as A } from "node:assert";\n${test('x', 'A(parse("a"))')}`,
+            requireWhole: `const A = require("node:assert").strict;\n${test('x', 'A.match(parse("a"), /a/)')}`,
+            requireDestructure: `const { equal, strict: S } = require("assert");\n${test('x', 'equal(parse("a"), 1)')}${test('y', 'S.ok(parse("b"))')}`,
+        };
+        for (const [form, code] of Object.entries(forms)) expect(await issuesIn(`src/${form}.test.ts`, code), form).toHaveLength(0);
+    });
+
+    it('does not count AssertionError from Node assert as an assertion', async () => {
+        const failures = await issuesIn('src/errors.test.ts', `import { AssertionError } from "node:assert";
+
+it("builds an error", () => {
+  new AssertionError({ message: "x" });
+});
+`);
+        expect(failures).toHaveLength(1);
+    });
+
     it('does not count a call on a namespace of another module as an assertion', async () => {
         const failures = await issuesIn('src/branches.test.ts', `import { describe, it } from "node:test";
 import * as a from "./branches.ts";

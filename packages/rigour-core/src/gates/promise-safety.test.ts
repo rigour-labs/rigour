@@ -101,6 +101,20 @@ describe('PromiseSafetyGate on Python an agent wrote', () => {
         expect(await findings('hooks/summary.py', code)).toContain('async-no-await');
     });
 
+    it('flags an async def whose only async for, async with or await is in a docstring, string, comment, nested function or nested class', async () => {
+        const shapes: Record<string, string[]> = {
+            docstring: ['    """Reads with', '    async for event in source.events():', '    """', '    rows = list(source)', '    return rows'],
+            string: ['    note = "async with client.session() as s"', '    rows = list(source)', '    return rows'],
+            comment: ['    # async for event in source.events(): too slow', '    rows = list(source)', '    return rows'],
+            nested: ['    async def inner():', '        async for event in source.events():', '            await event.ack()', '    rows = list(source)', '    return rows'],
+            nestedClass: ['    class Reader:', '        async def read(self):', '            await source.read()', '    rows = list(source)', '    return rows'],
+        };
+        for (const [shape, body] of Object.entries(shapes)) {
+            const code = ['async def collect(source):', ...body].join('\n');
+            expect(await findings(`hooks/collect_${shape}.py`, code), shape).toContain('async-no-await');
+        }
+    });
+
     it('reads the code after a nested function as the outer function\'s own', async () => {
         const code = [
             'async def flush(queue):',
@@ -128,6 +142,16 @@ describe('PromiseSafetyGate on Python an agent wrote', () => {
             '    assert len(SECRET_SNIPPETS) == 2',
         ].join('\n');
         expect(await findings('tests/test_secretpaths.py', code)).not.toContain('unsafe-fetch');
+    });
+
+    it('flags a real call on a line that also holds the same text in a string', async () => {
+        const code = ['import requests', '', 'def fetch(url):', '    response = requests.get(url, headers={"X-Note": "requests.get"})', '    return response.json()'].join('\n');
+        expect(await findings('client/fetch_note.py', code)).toContain('unsafe-fetch');
+    });
+
+    it('does not read a call inside an f-string\'s braces (a known miss: the braces are masked as string)', async () => {
+        const code = ['import requests', '', 'def describe(url):', '    text = f"{requests.get(url).text}"', '    return text'].join('\n');
+        expect(await findings('client/describe.py', code)).not.toContain('unsafe-fetch');
     });
 
     it('still flags a real requests.get with no status check', async () => {
