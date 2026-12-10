@@ -9,6 +9,8 @@ export interface DeprecatedRule {
     reason: string;
     replacement: string;
     category: 'security' | 'removed' | 'superseded';
+    /** The API and replacement as the matched line names them, when one rule covers several names (`from typing import Sequence`). */
+    on?: (line: string) => { api: string; replacement: string };
 }
 
 /**

@@ -16,6 +16,18 @@ export interface ExtendedContextConfig {
     mining_depth?: number;
 }
 
+/** How many files outside a scoped run's own give the repository-wide picture (naming, import style): enough for its proportions. */
+export const PICTURE_SAMPLE = 2000;
+
+/** The scoped files, and at most PICTURE_SAMPLE of the others, spread evenly across the sorted list (the same on both passes). */
+export function withSampledPicture(files: string[], scoped: Set<string>): string[] {
+    const own = files.filter(file => scoped.has(file));
+    const others = files.filter(file => !scoped.has(file));
+    if (others.length <= PICTURE_SAMPLE) return files;
+    const stride = others.length / PICTURE_SAMPLE;
+    return [...own, ...Array.from({ length: PICTURE_SAMPLE }, (_, i) => others[Math.floor(i * stride)])];
+}
+
 export class ContextGate extends Gate {
     private extendedConfig: ExtendedContextConfig;
 
@@ -43,12 +55,16 @@ export class ContextGate extends Gate {
                 '**/*.test.*', '**/*.spec.*', '**/examples/**', '**/docs/**'],
         });
         const envAnchors = record.anchors.filter(a => a.type === 'env' && a.confidence >= 1);
+        // A scoped run (a review) reports only on its files; the rest of the repository gives the picture they are
+        // compared with, read from a bounded sample instead of every file, on each of the review's two passes.
+        const scoped = isScoped(context.patterns) ? await resolveScopedFiles(context.cwd, context.patterns, context.ignore) : undefined;
+        const read = scoped ? withSampledPicture(files, scoped) : files;
 
         // Collect all patterns across files for cross-file analysis
         const namingPatterns: Map<string, { casing: string; file: string; count: number }[]> = new Map();
         const importPatterns: Map<string, string[]> = new Map();
 
-        for (const file of files) {
+        for (const file of read) {
             try {
                 const content = await fs.readFile(path.join(context.cwd, file), 'utf-8');
                 const codeContent = this.stripComments(content);
@@ -71,10 +87,7 @@ export class ContextGate extends Gate {
 
         // Cross-file patterns need the whole repo, but a scoped run reports
         // only findings that cite a file in scope.
-        if (isScoped(context.patterns)) {
-            const scoped = await resolveScopedFiles(context.cwd, context.patterns, context.ignore);
-            return failures.filter(f => touchesScope(f.files, scoped));
-        }
+        if (scoped) return failures.filter(f => touchesScope(f.files, scoped));
         return failures;
     }
 

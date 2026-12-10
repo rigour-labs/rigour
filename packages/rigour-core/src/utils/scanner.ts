@@ -5,6 +5,25 @@ import path from 'path';
 import type { FileSystemCache } from '../services/filesystem-cache.js';
 import { directoriesAsGlobs, withDirectoryForms } from './glob-paths.js';
 
+/**
+ * The files the globs match under `cwd`, never walking into a symlinked folder: one committed into the tree (or the base
+ * copy's node_modules link) can lead anywhere on the disk, or back into itself. A symlinked file is still listed, so a
+ * check can see where it leads (the write contract refuses one that leaves the repository).
+ */
+export async function walkFiles(cwd: string, globs: string[], ignore: string[]): Promise<string[]> {
+    const entries = await globby(globs, { cwd, ignore, expandDirectories: false, followSymbolicLinks: false, onlyFiles: false, objectMode: true });
+    return entries.filter(entry => entry.dirent.isFile() || (entry.dirent.isSymbolicLink() && !isFolder(path.join(cwd, entry.path)))).map(entry => entry.path);
+}
+
+/** Whether a path leads to a folder; a link that cannot be followed (broken, unreadable) is not one. */
+function isFolder(file: string): boolean {
+    try {
+        return fs.statSync(file).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
 export interface ScannerOptions {
     cwd: string;
     patterns?: string[];
@@ -46,11 +65,7 @@ export class FileScanner {
         const normalizedCwd = options.cwd.replace(/\\/g, '/');
 
         // Sorted: the walk's order varies run to run, and a check that names "the first file" must name the same one.
-        const files = await globby(directoriesAsGlobs(normalizedCwd, patterns), {
-            cwd: normalizedCwd,
-            ignore: withDirectoryForms(ignore),
-            expandDirectories: false,
-        });
+        const files = await walkFiles(normalizedCwd, directoriesAsGlobs(normalizedCwd, patterns), withDirectoryForms(ignore));
         return files.sort();
     }
 

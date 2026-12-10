@@ -7,6 +7,10 @@
  * as T, which property is read where) is what the typed checks reason from. Files outside the
  * program (.svelte, a package under its own tsconfig) are kept as text and scanned by name only,
  * which can suppress a finding and never adds one.
+ *
+ * Bounded by the change, not by the repository (changeScope): the program's roots are the changed files the tsconfig
+ * includes and the files that name what those files declare (their callers, hosts and readers), and the compiler
+ * follows their imports. The tsconfig still gives the options. Only the text files that name the same things are read.
  */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
@@ -28,7 +32,7 @@ export interface TypedProgram {
     rel(sf: TS.SourceFile): string;
     /** The sources (outside node_modules, no declaration files) that are not tests: where a host or a reader counts. */
     appSources: TS.SourceFile[];
-    /** Files the program does not type, as text. */
+    /** Files the program does not type that name what the changed files declare, as text. */
     textFiles: TextFile[];
     inProgram: Set<string>;
     /** Compiler options in the tsconfig that the bundled compiler does not know, left out of the program (`projectCode: false`). */
@@ -44,7 +48,7 @@ export interface LoadOptions { projectCode: boolean }
  * The program; `skip` when this is not a TypeScript project; `notRun` when building it needs the project's own code,
  * which this run may not execute; `error` when it is one that cannot be loaded.
  */
-export function loadProgram(root: string, options: LoadOptions): { program: TypedProgram } | { skip: string } | { notRun: string } | { error: string } {
+export function loadProgram(root: string, options: LoadOptions, changed: string[]): { program: TypedProgram } | { skip: string } | { notRun: string } | { error: string } {
     const tsconfig = path.join(root, 'tsconfig.json');
     if (!fs.existsSync(tsconfig)) return { skip: 'no tsconfig.json' };
     const ts = options.projectCode ? projectTypescript(root) : ownTs as unknown as typeof TS;
@@ -55,7 +59,8 @@ export function loadProgram(root: string, options: LoadOptions): { program: Type
     if (needsSync && !options.projectCode) return { notRun: "the tsconfig extends .svelte-kit, which `svelte-kit sync` writes, and an independent or CI review never runs the project's code. Never run the sync, or any of the pull request's code, before an enforcing review: set gates.redundancy.enabled: false in the base branch's rigour.yml, or run svelte-kit sync in a separate job with no secrets and pass .svelte-kit/ to the enforcing job as an artifact." };
     if (needsSync && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig, tolerateUnknown);
     if ('error' in parsed) return { error: `tsconfig.json cannot be loaded: ${parsed.error}` };
-    const program = ts.createProgram({ rootNames: parsed.config.fileNames, options: { ...parsed.config.options, noEmit: true } });
+    const scope = changeScope(ts, root, parsed.config.fileNames, changed);
+    const program = ts.createProgram({ rootNames: scope.roots, options: { ...parsed.config.options, noEmit: true } });
     const rel = (sf: TS.SourceFile) => path.relative(root, sf.fileName).split(path.sep).join('/');
     const sources = program.getSourceFiles().filter(sf => !sf.isDeclarationFile && !sf.fileName.includes('/node_modules/'));
     const inProgram = new Set(sources.map(rel));
@@ -63,7 +68,7 @@ export function loadProgram(root: string, options: LoadOptions): { program: Type
         program: {
             ts, program, checker: program.getTypeChecker(), root, rel,
             appSources: sources.filter(sf => !isTestFile(rel(sf))),
-            textFiles: textFiles(root, inProgram),
+            textFiles: textFiles(root, inProgram, scope.names, scope.stems),
             inProgram,
             ignoredOptions: parsed.ignored,
         },
@@ -109,12 +114,69 @@ function syncSvelteKit(root: string): boolean {
     return spawnSync(bin, ['sync'], { cwd: root, stdio: 'ignore', timeout: 120_000 }).status === 0;
 }
 
-function textFiles(root: string, inProgram: Set<string>): TextFile[] {
-    const listed = spawnSync('git', ['ls-files', '--', '*.svelte', '*.ts', '*.js'], { cwd: root, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
-    if (listed.status !== 0) return [];
+/** Files under git naming one of `names` as a word, or containing one of `literals`, among the `globs`; batched, so no command line runs long. */
+function filesNaming(root: string, globs: string[], names: string[], literals: string[]): Set<string> {
+    const found = new Set<string>();
+    const batches: Array<{ flags: string[]; terms: string[] }> = [];
+    for (let i = 0; i < names.length; i += GREP_BATCH) batches.push({ flags: ['-w'], terms: names.slice(i, i + GREP_BATCH) });
+    for (let i = 0; i < literals.length; i += GREP_BATCH) batches.push({ flags: [], terms: literals.slice(i, i + GREP_BATCH) });
+    for (const { flags, terms } of batches) {
+        const args = ['grep', '-l', '-F', ...flags, ...terms.flatMap(term => ['-e', term]), '--', ...globs];
+        const listed = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+        // Status 1 is "nothing matched".
+        if (listed.status !== 0) continue;
+        for (const file of listed.stdout.split('\n')) if (file) found.add(file);
+    }
+    return found;
+}
+
+const GREP_BATCH = 200;
+const TS_GLOBS = ['*.ts', '*.tsx', '*.mts', '*.cts'];
+
+interface ChangeScope { roots: string[]; names: string[]; stems: string[] }
+
+/**
+ * The program's roots for a change: the changed files the tsconfig includes, and the tsconfig's other non-test files
+ * that name what a changed file declares at its top level (a caller, a host, a reader, a re-export). Their imports
+ * come in through the compiler. `names` and `stems` (a changed file's path without its extension) pick the text files.
+ */
+function changeScope(ts: typeof TS, root: string, fileNames: string[], changed: string[]): ChangeScope {
+    const posix = (file: string) => path.resolve(file).split(path.sep).join('/');
+    const inConfig = new Map(fileNames.map(file => [posix(file), file]));
+    const own = changed.map(file => posix(path.join(root, file))).filter(file => inConfig.has(file));
+    const names = [...new Set(own.flatMap(file => declaredNames(ts, inConfig.get(file)!)))];
+    const stems = changed.filter(file => /\.[cm]?tsx?$/.test(file)).map(file => file.replace(/\.[cm]?tsx?$/, ''));
+    const roots = new Set(own);
+    for (const file of filesNaming(root, TS_GLOBS, names, [])) {
+        const abs = posix(path.join(root, file));
+        if (inConfig.has(abs) && !isTestFile(file)) roots.add(abs);
+    }
+    return { roots: [...roots].map(file => inConfig.get(file)!), names, stems };
+}
+
+/** The names a file declares at its top level (functions, classes, interfaces, types, enums, variables), read without a program. */
+function declaredNames(ts: typeof TS, file: string): string[] {
+    let text: string;
+    try {
+        text = fs.readFileSync(file, 'utf8');
+    } catch {
+        return [];
+    }
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+    const names: string[] = [];
+    for (const statement of sf.statements) {
+        if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement)) && statement.name) names.push(statement.name.text);
+        else if (ts.isVariableStatement(statement)) for (const d of statement.declarationList.declarations) if (ts.isIdentifier(d.name)) names.push(d.name.text);
+    }
+    return names;
+}
+
+/** The files outside the program that name what the change declares, or its modules' paths: where a by-name read or host can be. */
+function textFiles(root: string, inProgram: Set<string>, names: string[], stems: string[]): TextFile[] {
+    const literals = [...new Set(stems.flatMap(stem => [stem, stem.replace(/^src\/lib\//, '$lib/')]))];
     const files: TextFile[] = [];
-    for (const file of listed.stdout.split('\n')) {
-        if (!file || inProgram.has(file) || file.endsWith('.d.ts') || isTestFile(file)) continue;
+    for (const file of filesNaming(root, ['*.svelte', '*.ts', '*.js'], names, literals)) {
+        if (inProgram.has(file) || file.endsWith('.d.ts') || isTestFile(file)) continue;
         try {
             files.push({ file, text: fs.readFileSync(path.join(root, file), 'utf8') });
         } catch {

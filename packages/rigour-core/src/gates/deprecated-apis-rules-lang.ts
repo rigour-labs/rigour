@@ -5,6 +5,29 @@
 
 import { DeprecatedRule } from './deprecated-apis-rules-node.js';
 
+/** The PEP 585 replacement of each deprecated typing generic. */
+const TYPING_GENERICS: Record<string, string> = {
+    Dict: 'dict[]', List: 'list[]', Set: 'set[]', FrozenSet: 'frozenset[]', Tuple: 'tuple[]', Type: 'type[]',
+    Deque: 'collections.deque[]', DefaultDict: 'collections.defaultdict[]', OrderedDict: 'collections.OrderedDict[]',
+    Counter: 'collections.Counter[]', ChainMap: 'collections.ChainMap[]',
+    Pattern: 're.Pattern[]', Match: 're.Match[]',
+    ContextManager: 'contextlib.AbstractContextManager[]', AsyncContextManager: 'contextlib.AbstractAsyncContextManager[]',
+};
+for (const name of ['Awaitable', 'Coroutine', 'AsyncIterable', 'AsyncIterator', 'AsyncGenerator', 'Iterable', 'Iterator', 'Generator', 'Reversible', 'Container', 'Collection', 'Callable', 'AbstractSet', 'MutableSet', 'Mapping', 'MutableMapping', 'Sequence', 'MutableSequence', 'ByteString', 'MappingView', 'KeysView', 'ItemsView', 'ValuesView']) {
+    TYPING_GENERICS[name] = `collections.abc.${name}[]`;
+}
+const TYPING_UNIONS: Record<string, string> = { Optional: 'X | None', Union: 'X | Y' };
+
+/** What a `from typing import …` line imports of `names`, and the replacement of each: the message names only those. */
+function importedFromTyping(line: string, names: Record<string, string>, label: string): { api: string; replacement: string } {
+    const list = /\bfrom\s+typing\s+import\s+\(?([^#)]*)/.exec(line)?.[1] ?? '';
+    const imported = list.split(',').map(part => part.trim().split(/\s+/)[0]).filter(name => Object.hasOwn(names, name));
+    return {
+        api: `${label} (${imported.map(name => `typing.${name}`).join(', ')})`,
+        replacement: imported.map(name => `${names[name]} for ${name}`).join(', '),
+    };
+}
+
 /**
  * Python deprecated APIs — sourced from Python 3.12+ deprecation notices
  */
@@ -105,10 +128,11 @@ export const PYTHON_DEPRECATED_RULES: DeprecatedRule[] = [
     },
     {
         pattern: /\bfrom\s+typing\s+import\s+(?:Dict|List|Set|Tuple|FrozenSet|Type|Deque|DefaultDict|OrderedDict|Counter|ChainMap|Awaitable|Coroutine|AsyncIterable|AsyncIterator|AsyncGenerator|Iterable|Iterator|Generator|Reversible|Container|Collection|Callable|AbstractSet|MutableSet|Mapping|MutableMapping|Sequence|MutableSequence|ByteString|MappingView|KeysView|ItemsView|ValuesView|ContextManager|AsyncContextManager|Pattern|Match)\b/,
-        api: 'typing generics (Dict, List, etc.)',
+        api: 'typing generics',
         reason: 'Deprecated since Python 3.9 — use built-in generics (PEP 585)',
         replacement: 'dict[], list[], set[], tuple[] (lowercase built-in types)',
         category: 'superseded',
+        on: line => importedFromTyping(line, TYPING_GENERICS, 'typing generics'),
     },
     {
         pattern: /\bfrom\s+typing\s+import\s+(?:Optional|Union)\b/,
@@ -116,6 +140,7 @@ export const PYTHON_DEPRECATED_RULES: DeprecatedRule[] = [
         reason: 'Superseded in Python 3.10 — use X | Y syntax (PEP 604)',
         replacement: 'X | None instead of Optional[X], X | Y instead of Union[X, Y]',
         category: 'superseded',
+        on: line => importedFromTyping(line, TYPING_UNIONS, 'typing'),
     },
     {
         pattern: /\basyncio\.get_event_loop\s*\(\s*\)/,

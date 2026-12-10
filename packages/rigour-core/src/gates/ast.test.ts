@@ -189,8 +189,31 @@ describe('ASTGate ignore behavior', () => {
         const failures = await gate.run({ cwd: testDir, ignore: [] });
         const complexityTitles = failures
             .filter((failure) => failure.id === 'AST_COMPLEXITY')
-            .map((failure) => failure.title);
+            .map((failure) => failure.details);
 
         expect(complexityTitles.some((title) => title.includes("'outer'"))).toBe(false);
+    });
+
+    it('names the function in the message and points at its lines, so the review places it on the change', async () => {
+        const gate = new ASTGate({ ast: { complexity: 3, max_params: 10 } } as any);
+        fs.mkdirSync(path.join(testDir, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(testDir, 'src', 'grade.ts'), [
+            'export const scale = 1;',
+            'export function grade(x: number): number {',
+            '  if (x > 3) { return 3; }',
+            '  if (x > 2) { return 2; }',
+            '  if (x > 1) { return 1; }',
+            '  return 0;',
+            '}',
+            '',
+        ].join('\n'), 'utf-8');
+        const [found] = (await gate.run({ cwd: testDir, ignore: [] })).filter(f => f.id === 'AST_COMPLEXITY');
+        expect(found).toMatchObject({
+            title: 'High cyclomatic complexity',
+            details: "Function 'grade' has cyclomatic complexity of 4 (max: 3)",
+            files: ['src/grade.ts'],
+            line: 2,
+            lines: [2, 3, 4, 5, 6, 7],
+        });
     });
 });

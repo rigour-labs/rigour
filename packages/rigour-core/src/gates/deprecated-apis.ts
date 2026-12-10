@@ -261,6 +261,7 @@ export class DeprecatedApisGate extends Gate {
                         reason: rule.reason,
                         replacement: rule.replacement,
                         category: rule.category,
+                        ...rule.on?.(line),
                     });
                 }
             }

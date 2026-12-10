@@ -54,13 +54,19 @@ export function typedChecksReason(result: { typedError?: string; typedNotRun?: s
     return result.typedError ?? result.typedNotRun;
 }
 
+/** Whether the typed checks have anything to do: they are on, the change touches non-test TypeScript, and the project has a tsconfig. */
+export function typedChecksApply(cwd: string, changedLines: Record<string, Set<number>>, config: Config): boolean {
+    return !!config.gates.redundancy?.enabled
+        && Object.keys(changedLines).some(file => /\.[cm]?ts$/.test(file) && !isTestFile(file))
+        && fs.existsSync(path.join(cwd, 'tsconfig.json'));
+}
+
 /** The typed checks on a change: nothing when it touches no TypeScript or the project has no tsconfig. */
 export function typedChecks(cwd: string, changedLines: Record<string, Set<number>>, config: Config, options: LoadOptions): Redundancy {
-    if (!config.gates.redundancy?.enabled || !Object.keys(changedLines).some(file => /\.[cm]?ts$/.test(file) && !isTestFile(file))) return { failures: [], hints: [] };
-    if (!fs.existsSync(path.join(cwd, 'tsconfig.json'))) return { failures: [], hints: [] };
+    if (!typedChecksApply(cwd, changedLines, config)) return { failures: [], hints: [] };
     const notInstalled = options.projectCode ? undefined : dependenciesNotInstalled(cwd);
     if (notInstalled) return { failures: [], hints: [], notJudged: notInstalled };
-    const loaded = loadProgram(cwd, options);
+    const loaded = loadProgram(cwd, options, Object.keys(changedLines));
     if ('skip' in loaded) return { failures: [], hints: [] };
     if ('notRun' in loaded) return { failures: [], hints: [], notRun: loaded.notRun };
     if ('error' in loaded) return { failures: [], hints: [], error: `${loaded.error} (install the dependencies, and run the framework's sync if it has one)` };

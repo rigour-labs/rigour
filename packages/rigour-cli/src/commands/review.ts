@@ -26,6 +26,8 @@ import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } f
 import { printHuman, type HumanContext } from './review-human.js';
 import { printScope } from './review-scope.js';
 import { loadConfig, UsageError } from './review-config.js';
+import { keepsReviewRecord } from './review-record.js';
+import { failureCounts } from './review-counts.js';
 import { deepProvider } from './deep-provider.js';
 import { buildCiReviewSummary, renderGithubSummary } from './review-summary.js';
 import { EXIT_PASS, EXIT_FAIL, EXIT_CONFIG_ERROR, EXIT_INTERNAL_ERROR } from './exit-codes.js';
@@ -86,6 +88,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const source = options.base ? { mode: 'base' as const, base: options.base } : { mode: 'working' as const };
         const goal = resolveSwitch('goal', config, options.goal);
         const goalDescription = goal.enabled ? readPrBody(cwd, options) : undefined;
+        const record = keepsReviewRecord(cwd, options);
         const recordComparison = !!options.base && !options.files && diff === undefined && config.gates.verification_integrity.enabled;
         const startRevision = recordComparison ? reviewRevision(cwd, options) : undefined;
         const result = await reviewChange({
@@ -95,9 +98,10 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
             deep: isDeep ? deepOptions(cwd, options) : undefined,
             trustedRef,
             typed: true,
+            record,
             ...(goalDescription !== undefined ? { goalDescription } : {}),
         });
-        if (options.base) recordPrCatches(cwd, result.findings);
+        if (options.base && record) recordPrCatches(cwd, result.findings);
         const receipt = receiptFor(cwd, diff ?? changeDiff(cwd, source), config, !!options.independent);
         const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
@@ -278,9 +282,7 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         score: stats?.score ?? 100,
         ai_health_score: stats?.ai_health_score,
         structural_score: stats?.structural_score,
-        total_failures: result.report?.failures.length ?? 0,
-        filtered_failures: result.findings.length,
-        unlocated_failures: result.unlocated,
+        ...failureCounts(result),
         ci_summary: summary,
         ...(stats?.deep ? { deep: stats.deep } : {}),
         failures: result.findings.map(toReviewFinding),

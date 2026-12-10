@@ -226,6 +226,20 @@ from typing import Dict, List, Optional
         expect(failures.length).toBeGreaterThanOrEqual(1);
     });
 
+    it('names the typing generics the line imports, with their own replacements, not Dict and List', async () => {
+        mockFindFiles.mockResolvedValue(['models.py']);
+        mockReadFile.mockResolvedValue(`
+from typing import Sequence
+from typing import Dict, Any, Callable
+        `);
+
+        const failures = await gate.run({ cwd: '/project' });
+        const details = failures.map(f => f.details).join('\n');
+        expect(details).toContain('typing generics (typing.Sequence) — Deprecated since Python 3.9 — use built-in generics (PEP 585) → Use collections.abc.Sequence[] for Sequence');
+        expect(details).toContain('typing generics (typing.Dict, typing.Callable) — Deprecated since Python 3.9 — use built-in generics (PEP 585) → Use dict[] for Dict, collections.abc.Callable[] for Callable');
+        expect(details).not.toMatch(/Dict, List/);
+    });
+
     it('should not flag when disabled', async () => {
         const disabled = new DeprecatedApisGate({ enabled: false });
         const failures = await disabled.run({ cwd: '/project' });

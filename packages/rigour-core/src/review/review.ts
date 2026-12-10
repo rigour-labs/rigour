@@ -28,7 +28,9 @@ import { unusedExportFailures } from './unused-exports.js';
 import { queryPatternFailures } from './query-patterns.js';
 import { optionalParamFailures } from './optional-params.js';
 import { duplicateFunctionFailures } from './duplicate-functions.js';
-import { typedChecks, TYPED_CHECKS, type Redundancy } from './typed/redundancy.js';
+import { Logger } from '../utils/logger.js';
+import { TYPED_CHECKS, type Redundancy } from './typed/redundancy.js';
+import { boundedTypedChecks, type TypedLimits } from './typed/bounded.js';
 import { loopCopyFailures } from './loop-copies.js';
 import { partialFixFailures } from './partial-fixes.js';
 import { partialWiringFailures } from './partial-wiring.js';
@@ -69,6 +71,13 @@ export interface ReviewInput {
      * never load its `typescript` nor run its `svelte-kit`. A trustedRef or CI implies false whatever is passed.
      */
     projectCode?: boolean;
+    /**
+     * false: keep nothing of this review in the person's local store (scans, findings, patterns, their decay): the
+     * checkout is not their project (an independent review, a repository Rigour is not set up in). A trustedRef implies false.
+     */
+    record?: boolean;
+    /** The typed checks' memory and time limit (typed/bounded.ts); past it they are not judged. Defaults to TYPED_LIMITS. */
+    typedLimits?: TypedLimits;
     /** The pull request's description, when the goal check is on (switches.ts): the change is checked against the goal it declares. */
     goalDescription?: string;
 }
@@ -159,7 +168,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // when the config itself was read at a trusted ref. A base was asked for with --base or --since, and always in CI:
     // there one that cannot be found refuses the address. A local review of uncommitted changes compares with HEAD.
     const configBase = isOffline() && !input.trustedRef ? offlineConfigBase(input) : undefined;
-    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}) });
+    // The checks run twice when the base is compared (baseline.ts): each pass says which it is.
+    if (targets.length) Logger.info(`Change: checking ${targets.length} changed file(s)`);
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}), ...(input.record === false || input.trustedRef ? { record: false } : {}) });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
     const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
@@ -197,7 +208,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     report.failures.push(...fileSizeFailures(input.cwd, changedLines, baseCommit(input.cwd, input.source ?? (input.diff ? undefined : { mode: 'working' })), input.config));
     // An independent review or one in CI never runs the checkout's own typescript or svelte-kit (typed/program.ts).
     const projectCode = input.projectCode !== false && !input.trustedRef && !isCi(undefined);
-    const typed: Redundancy = input.typed ? typedChecks(input.cwd, changedLines, input.config, { projectCode }) : { failures: [], hints: [] };
+    const typed: Redundancy = input.typed ? await boundedTypedChecks(input.cwd, changedLines, input.config, { projectCode }, input.typedLimits) : { failures: [], hints: [] };
     // A check that could not run is a crashed gate, never a pass. Not run because this run may not execute the project's
     // code (an independent or CI review) is the same: the change must not turn a block into a pass by needing that code.
     if (typed.error || typed.notRun) report.summary[TYPED_CHECKS] = 'ERROR';

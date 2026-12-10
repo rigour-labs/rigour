@@ -17,6 +17,7 @@ import os from 'os';
 import path from 'path';
 import { GateRunner } from '../gates/runner.js';
 import type { Config, Failure } from '../types/index.js';
+import { Logger } from '../utils/logger.js';
 import { normalizeScopePatterns } from '../utils/scope.js';
 import type { DiffSource } from './git-diff.js';
 
@@ -45,6 +46,7 @@ export async function baseFindings(cwd: string, config: Config, commit: string, 
         if (added.size === files.length) return { failures: [], added };
         const modules = path.join(cwd, 'node_modules');
         if (fs.existsSync(modules)) fs.symlinkSync(modules, path.join(dir, 'node_modules'), 'junction');
+        Logger.info(`Base ${commit.slice(0, 9)}: the same checks on the base, to leave out what it already had (nothing recorded)`);
         // The team's commands find nothing to compare per finding (they report no file), so the base copy never runs them.
         const report = await new GateRunner({ ...config, commands: {} }).run(dir, await normalizeScopePatterns(dir, files), undefined, { record: false });
         return { failures: report.failures, added };

@@ -55,18 +55,19 @@ export async function reinforcePattern(
 }
 
 /**
- * Decay patterns not seen in the last N days.
+ * Decay one repository's patterns not seen in the last N days. Only the repository just scanned: a scan of one says
+ * nothing about another's patterns, which keep their strength until that repository is scanned again.
  */
-export async function decayPatterns(store: RigourDB, daysThreshold = 30): Promise<number> {
+export async function decayPatterns(store: RigourDB, repo: string, daysThreshold = 30): Promise<number> {
     const cutoff = Date.now() - (daysThreshold * 24 * 60 * 60 * 1000);
     const result = await store.run(
         `UPDATE patterns SET strength = MAX(strength - 0.05, 0.0)
-         WHERE last_seen < ?`,
-        cutoff
+         WHERE repo = ? AND last_seen < ?`,
+        repo, cutoff
     );
 
     // Prune dead patterns
-    await store.run('DELETE FROM patterns WHERE strength < 0.1');
+    await store.run('DELETE FROM patterns WHERE repo = ? AND strength < 0.1', repo);
 
     return result.changes;
 }

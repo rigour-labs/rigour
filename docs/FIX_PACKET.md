@@ -253,9 +253,10 @@ rigour review --base origin/main --json > review.json
 | `checked` | object | Always | What was checked, so a verdict can be reproduced and proved later. See below. |
 | `score` | number | Always | The underlying report's `score`; `100` when the change touched no file. |
 | `ai_health_score`, `structural_score` | number | When files were checked | From the underlying report. |
-| `total_failures` | number | Always | Findings on the changed files, after pre-existing ones are removed and before filtering to the changed lines. |
+| `total_failures` | number | Always | Findings on the changed files, after pre-existing ones are removed and before filtering to the changed lines. It is larger than `failures` by design: it is the sum of `failures`, `advisory`, `file_findings`, `context_findings`, `muted`, `dismissed`, `unlocated_failures` and `outside_changed_lines`, less the goal's findings and the test-change notes, which come from outside the checks and are not in it. |
 | `filtered_failures` | number | Always | Length of `failures`. |
 | `unlocated_failures` | number | Always | Findings that name no file, so they cannot be placed in the change. |
+| `outside_changed_lines` | number | Always | Findings on lines of a changed file that the change did not touch: counted, not listed. |
 | `ci_summary` | object | Always | A bounded summary for CI. See below. |
 | `deep` | object | When model review was requested | The report's `stats.deep`. |
 | `failures` | finding[] | Always | Findings on the changed lines that must be fixed. These decide the status. |

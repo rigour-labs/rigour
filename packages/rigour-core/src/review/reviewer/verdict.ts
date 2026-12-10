@@ -532,7 +532,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
         }
     }
     const ranked = [...reviewPointItems].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
-    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes, advisory: onePerRootCause(advisory), reviewPoints: ranked.slice(0, REVIEW_POINTS_SHOWN), reviewPointsHidden: Math.max(0, ranked.length - REVIEW_POINTS_SHOWN), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
+    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes: notesNotRepeating(notes, [...open, ...advisory]), advisory: onePerRootCause(advisory), reviewPoints: ranked.slice(0, REVIEW_POINTS_SHOWN), reviewPointsHidden: Math.max(0, ranked.length - REVIEW_POINTS_SHOWN), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
 }
 
 /** How alike two items' words must be to be the same point made in two places; and, on the same lines, to be one point said two ways. */
@@ -563,6 +563,22 @@ function onePerRootCause(items: OpenItem[]): OpenItem[] {
         if (item.file) (same.locations ??= []).push({ file: item.file, ...(item.line ? { line: item.line } : {}) });
     }
     return kept;
+}
+
+/**
+ * The notes that say something a shown item (a block or a should-fix) does not: a sibling or stale-claim note on the
+ * lines of a finding, in like words, is that finding seen from another step, and reading it again costs a person's
+ * time. Its reviewer is named on the finding instead. The evidence counts as wording here: a claim note's issue is
+ * mostly its template ("the comment says …"), its evidence says what the code does.
+ */
+function notesNotRepeating(notes: OpenItem[], shown: OpenItem[]): OpenItem[] {
+    const said = (item: OpenItem): OpenItem => ({ ...item, issue: `${item.issue} ${item.evidence ?? ''}` });
+    return notes.filter(note => {
+        const nearby = (k: OpenItem) => !!k.file && k.file === note.file && k.line !== undefined && note.line !== undefined && Math.abs(k.line - note.line) <= SAME_LINES;
+        const same = shown.find(k => k.kind !== 'prior' && ((nearby(k) && textSimilarity(said(k), said(note)) >= SAME_PLACE) || textSimilarity(said(k), said(note)) >= SAME_POINT));
+        if (same) same.reviewer = bothReviewers(same.reviewer, note.reviewer);
+        return !same;
+    });
 }
 
 /** Who found an item, each once: `claude:correctness+claude:cleanup`, as the panel tags `claude+codex`. */

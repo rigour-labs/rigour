@@ -9,7 +9,8 @@ vi.mock('globby', async (importOriginal) => ({
 
 describe('FileScanner', () => {
     it('returns files in a fixed order, whatever order the walk found them in', async () => {
-        vi.mocked(globby).mockResolvedValueOnce(['src/z.ts', 'scripts/a.ts', 'src/a.ts']);
+        const file = (path: string) => ({ path, name: path, dirent: { isFile: () => true, isSymbolicLink: () => false } });
+        vi.mocked(globby).mockResolvedValueOnce(['src/z.ts', 'scripts/a.ts', 'src/a.ts'].map(file) as any);
         expect(await FileScanner.findFiles({ cwd: '/test' })).toEqual(['scripts/a.ts', 'src/a.ts', 'src/z.ts']);
     });
 

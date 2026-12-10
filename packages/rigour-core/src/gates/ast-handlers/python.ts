@@ -82,9 +82,10 @@ export class PythonHandler extends ASTHandler {
                     if (item.complexity && item.complexity > maxComplexity) {
                         failures.push({
                             id: 'AST_COMPLEXITY',
-                            title: `Function '${item.name}' has complexity of ${item.complexity} (max: ${maxComplexity})`,
-                            details: `High complexity detected in ${context.file} at line ${item.lineno}`,
+                            title: 'High cyclomatic complexity',
+                            details: `Function '${item.name}' has complexity of ${item.complexity} (max: ${maxComplexity})`,
                             files: [context.file],
+                            ...(item.lineno ? { line: item.lineno } : {}),
                             hint: `Refactor '${item.name}' into smaller, more focused functions.`
                         });
                     }

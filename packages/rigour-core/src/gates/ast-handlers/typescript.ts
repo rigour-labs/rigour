@@ -222,11 +222,16 @@ export class TypeScriptHandler extends ASTHandler {
                 ts.forEachChild(node, countComplexity);
 
                 if (complexity > maxComplexity) {
+                    // On the function's first line, and in the change when the change touched any line of it.
+                    const start = sourceFile.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+                    const end = sourceFile.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
                     addFailure({
                         id: 'AST_COMPLEXITY',
-                        title: `Function '${name}' has cyclomatic complexity of ${complexity} (max: ${maxComplexity})`,
-                        details: `High complexity detected in ${relativePath}`,
+                        title: 'High cyclomatic complexity',
+                        details: `Function '${name}' has cyclomatic complexity of ${complexity} (max: ${maxComplexity})`,
                         files: [relativePath],
+                        line: start,
+                        lines: Array.from({ length: end - start + 1 }, (_, i) => start + i),
                         hint: `Refactor '${name}' into smaller, more focused functions.`,
                         severity: 'medium',
                         provenance: 'traditional',
