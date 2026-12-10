@@ -75,6 +75,18 @@ describe('the API judge', () => {
         ]);
     });
 
+    it('refuses git options that run a command, write a file or read outside the repository, in any spelling', async () => {
+        // `git grep -O<cmd>` runs <cmd>; `--no-index` reads any two paths on the machine; external diffs and textconv run filters.
+        const marker = path.join(work, 'RAN');
+        const asks = [['grep', `-Otouch ${marker}`, 'return'], ['grep', '-n', `--open-files-in-pager=touch ${marker}`, 'return'], ['grep', `-nOtouch ${marker}`, 'return'],
+            ['diff', '--no-index', '/etc/hosts', 'src/job.ts'], ['diff', '--ext-diff'], ['log', '--textconv', '-p'], ['show', '--output=/tmp/x']];
+        const { fetchImpl, seen } = model([{ tools: asks.map(args => ({ name: 'git', args: { args } })) }, { text: 'ok' }]);
+        await runApiJudge('p', options(fetchImpl));
+        const results = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+        expect(results).toEqual(asks.map(() => 'refused: only read-only git commands, without options that write or point elsewhere'));
+        expect(fs.existsSync(marker)).toBe(false);
+    });
+
     it('fails closed on a turn cap, an HTTP error and a timeout, saying why', async () => {
         const loop = model(Array.from({ length: 5 }, () => ({ tools: [{ name: 'list_dir', args: { path: '.' } }] })));
         expect(await runApiJudge('p', options(loop.fetchImpl, { maxTurns: 3 }))).toMatchObject({ exitCode: 1, stderr: expect.stringContaining('no answer within 3 turns') });

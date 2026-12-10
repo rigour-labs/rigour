@@ -10,8 +10,28 @@ import fs from 'fs';
 import path from 'path';
 import { modelSettings } from './judge-isolation.js';
 import { loginVariableRefusal } from './judge-env.js';
+import { ADAPTERS, type ReviewerName } from './adapters.js';
+import { codexHomeOf } from './cli-leftovers.js';
 
-export interface CodexModel { overrides: string[]; model?: string; keyVariable?: string; refused?: string }
+/**
+ * Why a judge may not review here at all (adapters.ts `reviewRefusal`, or a codex provider that cannot run without its
+ * config.toml), or undefined. `untrusted`: an independent or CI review. `env`: the judge's own variables (a Codex home).
+ */
+export function judgeRefusal(name: ReviewerName, version: string | undefined, untrusted: boolean, env: Record<string, string> | undefined): string | undefined {
+    const refused = ADAPTERS[name].reviewRefusal?.(version, untrusted);
+    if (refused || name !== 'codex') return refused;
+    const codex = codexReadOnly(codexHomeOf(env));
+    return 'refused' in codex ? codex.refused : undefined;
+}
+
+/** A read-only codex judge's model settings as `-c` overrides, since it runs without its config.toml; nothing for another judge. */
+export function readOnlyConfig(name: ReviewerName, env: Record<string, string> | undefined): { codexConfig?: string[] } {
+    if (name !== 'codex') return {};
+    const codex = codexReadOnly(codexHomeOf(env));
+    return 'overrides' in codex ? { codexConfig: codex.overrides } : {};
+}
+
+export interface CodexModel { overrides: string[]; model?: string; keyVariable?: string; refused?: string; credentials?: boolean }
 
 const PROVIDER_KEYS = new Set(['name', 'base_url', 'env_key', 'wire_api']);
 /** What carries a credential in a provider's table, or a way to one. */
@@ -82,6 +102,19 @@ export function codexProvider(config: Map<string, string>): { id: string; via: s
 }
 
 /**
+ * A read-only codex judge's model settings. It runs with --ignore-user-config too: with its config.toml, a repository the
+ * person trusts (their own checkout, or a worktree of it) has its committed .codex/config.toml loaded, whose MCP server
+ * commands run outside the sandbox (verified on codex-cli 0.173.0; neither `-c projects={}` nor marking the path
+ * untrusted with `-c` stops it). So the person's model and provider are passed back as overrides, as for run_code, or the
+ * judge is refused when the provider carries credentials Rigour won't put on a command line.
+ */
+function codexReadOnly(codexHome: string): { overrides: string[] } | { refused: string } {
+    const settings = codexModel(codexHome);
+    if (!settings.credentials) return { overrides: settings.overrides };
+    return { refused: `codex judge refused: ${settings.refused}, and with its config.toml a trusted repository's .codex/config.toml would run its commands on this machine` };
+}
+
+/**
  * The overrides, the model, and the chosen provider's key variable, or why run_code is refused, from `codexHome`. The
  * provider is the one `codexProvider` resolves, a profile's included: the judge runs with --ignore-user-config, so a
  * provider left out here would make it call OpenAI.
@@ -104,7 +137,7 @@ export function codexModel(codexHome: string): CodexModel {
     const ofProvider = [...settings].filter(([key]) => table && key.startsWith(table)).map(([key, value]) => [key.slice(table!.length), value] as const);
     const baseUrl = ofProvider.find(([key]) => key === 'base_url')?.[1];
     if (ofProvider.some(([key]) => CREDENTIAL_KEY.test(key) && key !== 'env_key') || (baseUrl && urlCarriesCredential(unquote(baseUrl)))) {
-        return { overrides: [], refused: "codex's provider config carries credentials Rigour won't put on a command line" };
+        return { overrides: [], refused: "codex's provider config carries credentials Rigour won't put on a command line", credentials: true };
     }
     const pass: Array<[string, string]> = [
         ...(model ? [['model', model] as [string, string]] : []),
@@ -114,10 +147,11 @@ export function codexModel(codexHome: string): CodexModel {
     const keyVariable = ofProvider.find(([key]) => key === 'env_key')?.[1];
     // A key variable that names something other than a model login is never kept for a judge that runs code (judge-env.ts).
     const notALogin = keyVariable ? loginVariableRefusal('codex', unquote(keyVariable)) : undefined;
-    if (notALogin) return { overrides: [], refused: `codex's provider env_key is not kept for a judge that runs code: ${notALogin}` };
-    return {
+    const found = {
         overrides: pass.flatMap(([key, value]) => ['-c', `${key}=${value}`]),
         ...(model ? { model: unquote(model) } : {}),
         ...(keyVariable ? { keyVariable: unquote(keyVariable) } : {}),
     };
+    // Refused for running code only: a read-only judge keeps its environment, so the overrides still serve it.
+    return notALogin ? { ...found, refused: `codex's provider env_key is not kept for a judge that runs code: ${notALogin}` } : found;
 }

@@ -99,15 +99,33 @@ describe('what a judge knows besides the repository', () => {
         for (const version of ['2.1.284 (Claude Code)', 'not a version', undefined]) expect(ADAPTERS.claude.args('p', undefined, { version })).not.toContain('--no-session-persistence');
     });
 
-    it('loads only the read-only tools on a claude verified for --tools, and keeps the arguments an older or unknown one accepts', () => {
-        const tools = (version: string | undefined) => {
-            const args = ADAPTERS.claude.args('p', undefined, { version });
+    it('gives a read-only claude no shell: "read-only" git commands run commands (grep -O) and write files (log --output)', () => {
+        // With `Bash(git grep:*)` allowed, a judge ran `git grep -O'touch X'` and `git log --output=F` (Claude Code 2.1.332).
+        const tools = (version: string | undefined, runCode = false) => {
+            const args = ADAPTERS.claude.args('p', undefined, { version, runCode });
             return args.includes('--tools') ? args.slice(args.indexOf('--tools') + 1, args.indexOf('--allowedTools')) : undefined;
         };
-        for (const v of ['2.1.285 (Claude Code)', '2.1.300', '2.2.0', '3.0.0']) expect(tools(v)).toEqual(['Read', 'Grep', 'Glob', 'Bash']);
+        for (const v of ['2.1.285 (Claude Code)', '2.1.300', '2.2.0', '3.0.0']) expect(tools(v)).toEqual(['Read', 'Grep', 'Glob']);
         for (const v of ['2.1.284 (Claude Code)', '2.0.999', '1.9.400', 'not a version', undefined]) expect(tools(v)).toBeUndefined();
         const args = ADAPTERS.claude.args('p', undefined, { version: '2.1.285' });
-        expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'))).toEqual(['Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'Bash(git show:*)', 'Bash(git log:*)', 'Bash(git grep:*)']);
+        expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'))).toEqual(['Read', 'Grep', 'Glob']);
+        expect(args.slice(args.indexOf('--disallowedTools') + 1)).toEqual(['Edit', 'Write', 'NotebookEdit', 'Bash']);
+        expect(args.join(' ')).not.toMatch(/git (grep|log|show|diff)/);
+        expect(tools('2.1.332', true)).toEqual(['Read', 'Grep', 'Glob', 'Bash']); // run_code: inside its sandbox
+    });
+
+    it('never runs a claude older than its isolation was verified in, and never cursor on code someone else wrote', () => {
+        expect(ADAPTERS.claude.reviewRefusal!('2.1.332 (Claude Code)', true)).toBeUndefined();
+        for (const v of ['2.1.284 (Claude Code)', 'not a version', undefined]) expect(ADAPTERS.claude.reviewRefusal!(v, false)).toContain('update Claude Code');
+        expect(ADAPTERS.cursor.reviewRefusal!('2026.10.22', true)).toContain('--trust');
+        expect(ADAPTERS.cursor.reviewRefusal!('2026.10.22', false)).toBeUndefined();
+    });
+
+    it("runs codex without its config.toml or execpolicy rules, the person's model passed back", () => {
+        // In a repository the person trusts, codex with its config.toml ran the repository's .codex/config.toml MCP server
+        // command, outside the sandbox (codex-cli 0.173.0).
+        const args = ADAPTERS.codex.args('p', undefined, { codexConfig: ['-c', 'model="gpt-5.4"'] });
+        expect(args.slice(0, 7)).toEqual(['exec', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only', '-c', 'model="gpt-5.4"']);
     });
 
     it("says when codex will also read a person's own Codex config or instructions, and from where", () => {
@@ -119,7 +137,8 @@ describe('what a judge knows besides the repository', () => {
             fs.mkdirSync(path.join(home, '.codex'));
             fs.writeFileSync(path.join(home, '.codex', 'AGENTS.md'), 'Always answer in French.\n');
             fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'personality = "pragmatic"\n');
-            expect(ADAPTERS.codex.outsideRepo!(home, undefined)).toBe(`codex also reads ${path.join(home, '.codex', 'config.toml')} and ${path.join(home, '.codex', 'AGENTS.md')}`);
+            // Its config.toml is never read (--ignore-user-config); its own AGENTS.md still is.
+            expect(ADAPTERS.codex.outsideRepo!(home, undefined)).toBe(`codex also reads ${path.join(home, '.codex', 'AGENTS.md')}`);
             process.env.CODEX_HOME = path.join(home, 'elsewhere');
             expect(ADAPTERS.codex.outsideRepo!(home, undefined)).toBeUndefined(); // CODEX_HOME wins over the home folder
             expect(ADAPTERS.cursor.outsideRepo!(home, undefined)).toBe('cursor also reads your own Cursor rules and settings');

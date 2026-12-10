@@ -47,8 +47,12 @@ const MAX_OUTPUT_TOKENS = 32_000;
 /** Characters of the inputs given inline in the first message; the rest stays in the files, for the tools. */
 const MAX_INLINE_CHARS = 240_000;
 const GIT_ALLOWED = new Set(['log', 'show', 'diff', 'blame', 'grep', 'ls-files', 'rev-parse', 'merge-base']);
-/** Git options that write, or point git at another repository. */
-const GIT_REFUSED = /^(--output|-o$|--git-dir|--work-tree|-C$|--exec-path|-c$|--config-env)/;
+/**
+ * Git options that write, run a command, or point git at another repository or files outside it: `--output`, grep's
+ * `-O<cmd>` / `--open-files-in-pager` (alone or in a cluster of short flags, `-nOcmd`), an external diff or textconv
+ * filter, `--no-index` (any two paths on the machine), another git dir or work tree, `-c` and `--exec-path`.
+ */
+const GIT_REFUSED = /^(--output|-o$|-[A-Za-z]*O|--open-files-in-pager|--ext-diff|--textconv|--no-index|--git-dir|--work-tree|-C$|--exec-path|-c$|--config-env)/;
 
 const TOOLS = [
     { type: 'function', function: { name: 'read_file', description: 'Read a file in the repository or the review inputs, or a line range of it.', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } } },

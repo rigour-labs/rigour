@@ -18,6 +18,8 @@ let repo: string;
 // Coverage (reviewer/coverage.ts) is tested on its own below: these judges answer a fixed verdict with no functions list.
 const config = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'] } } });
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+/** The Claude Code the fakes report: one whose isolation is verified (an older one is never run). */
+const CURRENT_CLAUDE = '2.1.332 (Claude Code)';
 
 const PR = { number: 42, state: 'OPEN', isDraft: false, author: { login: 'author' }, body: 'Every read is bounded at both ends.' };
 const REVIEWS = [
@@ -51,7 +53,7 @@ function fakes(answer: (reviewer: string) => string | { exitCode: number; stdout
             return { exitCode: 1, stdout: '', stderr: 'unexpected gh call' };
         }
         const binary = path.basename(command).replace(/\.(cmd|exe)$/, '');
-        if (args[0] === '--version') return (seen.installed ?? ['claude', 'cursor-agent']).includes(binary) ? { exitCode: 0, stdout: `${seen.versions?.[command] ?? '1.0.0'}\n`, stderr: '' } : { exitCode: 127, stdout: '', stderr: 'not found' };
+        if (args[0] === '--version') return (seen.installed ?? ['claude', 'cursor-agent']).includes(binary) ? { exitCode: 0, stdout: `${seen.versions ? seen.versions[command] ?? '1.0.0' : binary === 'claude' ? CURRENT_CLAUDE : '1.0.0'}\n`, stderr: '' } : { exitCode: 127, stdout: '', stderr: 'not found' };
         seen.ran.push(command);
         (seen.args ??= []).push(args);
         (seen.unset ??= []).push(options.unset);
@@ -1354,23 +1356,31 @@ describe("the reviewer's own severity label", () => {
 });
 
 describe('the judge Rigour launches', () => {
-    it('runs claude with every memory file switched off, and records the isolation as unverified below the version it was verified in', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { trigger: 'review' });
-        expect(result.outcome).toBe('passed');
-        const claude = seen.ran.findIndex(command => path.basename(command).startsWith('claude'));
-        expect(seen.env?.[claude]).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
-        // The fake reports version 1.0.0, older than the one the switches were verified in: the record says so.
-        expect(result.record?.judges.map(j => j.outside_repo)).toEqual(['claude 1.0.0: memory isolation unverified and every built-in tool loaded (needs 2.1.285 or later)']);
-        expect(recordLines(result.record!).join('\n')).toContain('[claude 1.0.0: memory isolation unverified and every built-in tool loaded (needs 2.1.285 or later)]');
-        expect(seen.args?.[claude]).not.toContain('--tools'); // an older CLI keeps the arguments it accepts
-        const current = seenNow();
+    it('runs claude with every memory file switched off and no shell, and never a claude older than its isolation was verified in', async () => {
+        const reviewer = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } });
+        const old = seenNow();
         // The installed fake is claude on Unix and claude.cmd on Windows: name both.
-        current.versions = { [path.join(bins[0], 'claude')]: '2.1.285 (Claude Code)', [path.join(bins[0], 'claude.cmd')]: '2.1.285 (Claude Code)' };
-        const verified = await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), current, null), () => undefined, { trigger: 'review', force: true });
+        old.versions = { [path.join(bins[0], 'claude')]: '2.1.284 (Claude Code)', [path.join(bins[0], 'claude.cmd')]: '2.1.284 (Claude Code)' };
+        const refused = await runReviewer(repo, 'main', reviewer, fakes(() => JSON.stringify(EMPTY), old, null), () => undefined, { trigger: 'review' });
+        expect(old.ran.filter(command => path.basename(command).startsWith('claude'))).toEqual([]); // below it, the repository's settings might load
+        expect(refused.mode?.skipped).toContain("claude 2.1.284 (Claude Code) skipped: its isolation from the reviewed repository's own settings is verified on Claude Code 2.1.285 or later; update Claude Code");
+        const current = seenNow();
+        const verified = await runReviewer(repo, 'main', reviewer, fakes(() => JSON.stringify(EMPTY), current, null), () => undefined, { trigger: 'review', force: true });
+        expect(verified.outcome).toBe('passed');
+        const claude = current.ran.findIndex(command => path.basename(command).startsWith('claude'));
+        expect(current.env?.[claude]).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
         expect(verified.record?.judges.map(j => j.outside_repo)).toEqual([undefined]);
-        const args = current.args?.[current.ran.findIndex(command => path.basename(command).startsWith('claude'))] ?? [];
-        expect(args.slice(args.indexOf('--tools') + 1, args.indexOf('--allowedTools'))).toEqual(['Read', 'Grep', 'Glob', 'Bash']);
+        const args = current.args?.[claude] ?? [];
+        expect(args.slice(args.indexOf('--tools') + 1, args.indexOf('--allowedTools'))).toEqual(['Read', 'Grep', 'Glob']);
+        expect(args.slice(args.indexOf('--disallowedTools') + 1)).toContain('Bash');
+    });
+
+    it('never runs cursor on an independent or CI review, where it would trust a workspace someone else wrote', async () => {
+        const seen = { ...seenNow(), installed: ['cursor-agent'] };
+        const cursorOnly = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['cursor'] } } });
+        const result = await runReviewer(repo, 'main', cursorOnly, fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { trigger: 'review', independent: true });
+        expect(seen.ran).toEqual([]);
+        expect(result.mode?.skipped?.join('\n')).toContain("cursor skipped: it trusts the workspace it reviews (--trust)");
     });
 });
 
@@ -1495,7 +1505,9 @@ describe('judges under a profile', () => {
         const plain = { ...seenNow(), installed: ['codex'] };
         const result = await runReviewer(repo, 'main', configWith({ reviewers: ['codex'] }), fakes(clean, plain), () => undefined);
         expect(result.reviewers).toEqual(['codex']);
-        expect(result.record?.judges[0]).toMatchObject({ reviewer: 'codex', outside_repo: `codex also reads ${path.join(shared, 'config.toml')}` });
+        // Its config.toml is not read at all now (--ignore-user-config: a trusted repository's own config would load with it).
+        expect(result.record?.judges[0]).toMatchObject({ reviewer: 'codex' });
+        expect(result.record?.judges[0].outside_repo).toBeUndefined();
     });
 });
 

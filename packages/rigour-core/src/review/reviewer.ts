@@ -32,6 +32,7 @@ import { beforeAnswerFormat, crossExamPrompt, deltaBlock, goalStep, instructions
 import { instructionsCaveats, instructionsKey, readInstructions } from './reviewer/instructions.js';
 import { isCi, judgeRunCodeRefusal, runCodeAllowed, runCodeModel, runCodeUnset, runInCopy } from './reviewer/run-code.js';
 import { codexHomeOf, sweepCliLeftovers } from './reviewer/cli-leftovers.js';
+import { judgeRefusal, readOnlyConfig } from './reviewer/codex-model.js';
 import { copyPool, MAX_COPIES, type CopyPool } from './reviewer/copy-pool.js';
 import { copyCaveats, copySizeRefusal } from './reviewer/copy-size.js';
 import { baseRunCode, runCodeBase } from './reviewer/run-code-base.js';
@@ -319,6 +320,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             skipped.push(offline);
             continue;
         }
+        // A judge that cannot be kept from the reviewed repository's own config does not review (adapters.ts, codex-model.ts).
+        const unsafe = judgeRefusal(name, found.version, !!options.independent || !!options.trustedRef || isCi(options.ci), isolated.env);
+        if (unsafe) {
+            skipped.push(unsafe);
+            continue;
+        }
         installed.set(name, found);
         isolation.set(name, isolated);
     }
@@ -581,7 +588,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const runJudge = (name: ReviewerName, prompt: string, model: string | undefined) => name === 'api'
         ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}) })
         : runsCode(name) ? codeRun(name, prompt, model)
-            : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
+            : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...readOnlyConfig(name, isolation.get(name)?.env) }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
     // run_code: each run in a copy of the review's pool (at most two, reset between passes), removed when the review ends.
     let pool: CopyPool | undefined;
     const codeRun = (name: ReviewerName, prompt: string, model: string | undefined) => {

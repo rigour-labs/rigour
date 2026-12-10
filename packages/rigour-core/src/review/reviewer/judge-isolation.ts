@@ -46,9 +46,9 @@ export function judgesUnderProfile(names: ReviewerName[], profile: RigourProfile
     return names.map(name => {
         const isolation = judgeIsolation(name, profile, home, env);
         if (isolation.skip) return { name, runs: false, detail: isolation.skip };
-        if (name === 'claude') return { name, runs: true, detail: 'isolated: no MCP servers, project settings only, no CLAUDE.md or auto-memory' };
-        if (name === 'codex') return { name, runs: true, detail: isolation.env ? `isolated: this profile's Codex home ${isolation.env.CODEX_HOME}` : 'the Codex home holds no config.toml, AGENTS.md or memories' };
-        if (name === 'cursor') return { name, runs: true, detail: 'not isolated: reads your own Cursor rules and settings, which this profile allows (--cursor-shared)' };
+        if (name === 'claude') return { name, runs: true, detail: 'isolated: no MCP servers, no settings file (yours or the repository\'s), no shell, no CLAUDE.md or auto-memory (Claude Code 2.1.285 or later; an older one is not run)' };
+        if (name === 'codex') return { name, runs: true, detail: isolation.env ? `isolated: this profile's Codex home ${isolation.env.CODEX_HOME}, without its config.toml` : 'the Codex home holds no config.toml, AGENTS.md or memories' };
+        if (name === 'cursor') return { name, runs: true, detail: 'not isolated: reads your own Cursor rules and settings, which this profile allows (--cursor-shared); trusts the reviewed workspace, so never runs on an independent or CI review' };
         return { name, runs: true, detail: 'a model API: reads only what Rigour sends it' };
     });
 }
