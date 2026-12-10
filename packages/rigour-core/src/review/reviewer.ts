@@ -44,7 +44,6 @@ import { resolveSwitch } from '../switches.js';
 import { resolveReviewer, type ResolvedReviewer, type RunChoice, type Source } from './reviewer/settings.js';
 import { VerdictStore } from './reviewer/store.js';
 import { capOrigin, MIN_RUN_USD, overBudget, reviewBudget } from './reviewer/caps.js';
-import { shareRound } from './reviewer/share-round.js';
 import { pricedAnswer, unpricedCaveat } from './reviewer/judge-cost.js';
 import { trackUsage } from '../telemetry/telemetry.js';
 import { reviewerUsage } from './reviewer/usage.js';
@@ -596,15 +595,31 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // One judge run, by CLI or by API: the same prompt, the same cost accounting, the same trace.
     let inlineInputs: Array<{ path: string; text: string }> = [];
     // The raw answer: its quotes are checked against the checkout as the judge gave them; what is stored is redacted (redact.ts).
-    // What a run may spend of the review's cost cap (review.reviewer.max_usd_per_review): what is left of it once what the
-    // finished runs spent and the budgets of runs still going are taken off, shared by `together` runs started at once.
+    // What a run may spend: what the review's cost cap (review.reviewer.max_usd_per_review) and today's
+    // (max_usd_per_day) leave once what the finished runs spent and the budgets of runs still going are taken off,
+    // whichever is less, shared by `together` runs started at once.
     let inFlightUsd = 0;
-    const shareOfCap = (together = 1) => reviewBudget(caps.max_usd_per_review, tally.usd + inFlightUsd, together);
+    let inFlightRuns = 0;
+    const reviewLeft = () => (caps.max_usd_per_review === undefined ? undefined : caps.max_usd_per_review - tally.usd);
+    const dayLeft = () => (caps.max_usd_per_day === undefined ? undefined : caps.max_usd_per_day - store.spend().usd);
+    const shareOfCap = (together = 1) => {
+        const left = [reviewLeft(), dayLeft()].filter((usd): usd is number => usd !== undefined).map(usd => usd - inFlightUsd);
+        return left.length ? reviewBudget(Math.min(...left), 0, together) : undefined;
+    };
     // A run the cap stopped (stoppedAtCap): the review asks no other run, and says the cap is why.
     let capStop: string | undefined;
+    /**
+     * Why the caps leave no room for one more run (a retry, a spare judge, a follow-up), or nothing when they do: the
+     * per-review and the daily caps, with the runs still going counted as runs and at what they may spend.
+     */
+    const noRoomForOneMore = () => {
+        const today = store.spend();
+        return capStop ?? overBudget({ runs: today.runs + inFlightRuns, usd: today.usd + inFlightUsd }, caps, 1, tally.usd + inFlightUsd);
+    };
     const runJudge = async (name: ReviewerName, prompt: string, model: string | undefined, budget = shareOfCap()) => {
         const capped = budget !== undefined ? { budgetUsd: budget } : {};
         inFlightUsd += budget ?? 0;
+        inFlightRuns++;
         try {
             return await (name === 'api'
                 ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
@@ -612,28 +627,33 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) }));
         } finally {
             inFlightUsd -= budget ?? 0;
+            inFlightRuns--;
         }
     };
-    // What the review's cap leaves once what the finished runs spent and what the runs still going may spend are taken off.
-    const capLeft = () => (caps.max_usd_per_review === undefined ? undefined : Math.max(0, caps.max_usd_per_review - tally.usd - inFlightUsd));
-    /** The cap is reached: recorded so nothing else is asked, and said with what was spent. */
-    const capReached = (name: ReviewerName): { error: string } => {
-        capStop = `${name} stopped at this review's cost cap: $${spentUsd().toFixed(2)} spent of $${caps.max_usd_per_review!.toFixed(2)} (review.reviewer.max_usd_per_review); no verdict, and nothing else asked`;
-        return { error: capStop };
-    };
     /**
-     * Why a run stopped at a cost cap gave no verdict: undefined for any other run. Only money spent decides: a run that
-     * stopped while what the finished runs spent leaves at least a run's minimum stopped at its own share (runs started
-     * together share the cap), and is asked again once they are done (share-round.ts). Otherwise the review's cap is reached.
+     * Why a run stopped at a cost cap gave no verdict: undefined for any other run. A run is given its share of what the
+     * caps leave; one that stops there gives no verdict, is not asked again, and is said to have stopped at its share,
+     * like any judge that gave none. Only when what was spent has reached a cap is that cap the reason, recorded so
+     * nothing else is asked.
      */
-    const stoppedByCap = (name: ReviewerName, answer: Spend): { error: string; share?: true } | undefined => {
+    const stoppedByCap = (name: ReviewerName, answer: Spend, budget: number | undefined): { error: string } | undefined => {
         if (!answer.stoppedAtCap) return undefined;
-        const left = caps.max_usd_per_review === undefined ? undefined : caps.max_usd_per_review - tally.usd;
-        if (left !== undefined && left >= MIN_RUN_USD) return { error: `${name} stopped at its share of the review's cost cap ($${spentUsd().toFixed(2)} of $${caps.max_usd_per_review!.toFixed(2)} spent so far)`, share: true };
-        return capReached(name);
+        const review = reviewLeft();
+        const day = dayLeft();
+        if (review !== undefined && review < MIN_RUN_USD) {
+            capStop = `${name} stopped at this review's cost cap: $${spentUsd().toFixed(2)} spent of $${caps.max_usd_per_review!.toFixed(2)} (review.reviewer.max_usd_per_review); no verdict, and nothing else asked`;
+        } else if (day !== undefined && day < MIN_RUN_USD) {
+            capStop = `${name} stopped at today's cost cap: $${store.spend().usd.toFixed(2)} spent today of $${caps.max_usd_per_day!.toFixed(2)} (review.reviewer.max_usd_per_day); no verdict, and nothing else asked`;
+        }
+        if (capStop) return { error: capStop };
+        return { error: `${name}: no verdict: stopped at its share of the cost cap ($${(answer.costUsd ?? 0).toFixed(2)} spent of its $${(budget ?? 0).toFixed(2)} share)` };
     };
-    // A share too small to start a run with: the review's cap is reached for runs started together.
+    // A share too small to start a run with: the caps are reached for runs started together.
     const tooSmall = (share: number | undefined) => share !== undefined && share < MIN_RUN_USD;
+    const capsLeftNote = () => [
+        ...(caps.max_usd_per_review !== undefined ? [`$${spentUsd().toFixed(2)} spent of this review's $${caps.max_usd_per_review.toFixed(2)}, review.reviewer.max_usd_per_review`] : []),
+        ...(caps.max_usd_per_day !== undefined ? [`$${store.spend().usd.toFixed(2)} spent today of $${caps.max_usd_per_day.toFixed(2)}, review.reviewer.max_usd_per_day`] : []),
+    ].join('; ');
     // run_code: each run in a copy of the review's pool (at most two, reset between passes), removed when the review ends.
     let pool: CopyPool | undefined;
     const codeRun = (name: ReviewerName, prompt: string, model: string | undefined, budgetUsd: number | undefined) => {
@@ -709,37 +729,21 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 const passShare = shareOfCap(passes.length); // the passes run at once: each its share, decided before any starts
                 if (tooSmall(passShare)) {
                     recordReviewCost();
-                    return none('unavailable', `the review's cost cap leaves less than $${MIN_RUN_USD.toFixed(2)} for each of ${passes.length} passes ($${spentUsd().toFixed(2)} spent of $${caps.max_usd_per_review!.toFixed(2)}, review.reviewer.max_usd_per_review)`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: modeRecord });
+                    return none('unavailable', `the cost caps leave less than $${MIN_RUN_USD.toFixed(2)} for each of ${passes.length} passes (${capsLeftNote()})`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: modeRecord });
                 }
-                // A pass stopped at its share is asked again once every pass is done, with its part of what is left.
-                const round = shareRound(passes.length, capLeft, MIN_RUN_USD);
+                // A pass stopped at its share is not asked again: it is a part not reviewed, like one that gave no answer.
                 const run = await runPasses(judge, passes.map((pass, i) => ({ ...pass, file: file(`part-${i + 1}.diff`, pass.diff) })), async pass => {
                     const assigned = pass.specialists.map(id => SPECIALISTS.find(s => s.id === id)!);
                     const passPrompt = `${prompt}${focusBlock(assigned, pass.file, !!teamBlock)}`;
                     everyPass &&= !teamBlock || passPrompt.includes(teamBlock);
-                    const attempt = async (budget: number | undefined) => {
-                        const result = await runJudge(judge, passPrompt, modelFor(judge), budget);
-                        const answer = answerOf(judge, result.stdout);
-                        spent(answer.costUsd, shared + pass.diff.length); // every pass counts against the caps and the ledger, an answer or not
-                        progress(`Rigour reviewer: ${judge} (${pass.specialists.join(', ')}) finished in ${Math.round((Date.now() - started) / 1000)}s (exit ${result.exitCode})`);
-                        const empty = emptyAnswer(judge, answer);
-                        const stopped = stoppedByCap(judge, answer);
-                        const verdict = stopped ?? (empty ? { error: `${judge} (${pass.specialists.join(', ')}): ${empty}` } : hinted(judge, result, result.exitCode === 0 || answer.text.trim()
-                            ? parseVerdict(answer.text, needsPriorPoints && pass.specialists.includes('prior-points'), judge, answer)
-                            : { error: `${judge} (${pass.specialists.join(', ')}): no answer (exit ${result.exitCode})${insideAgentNote()}` }));
-                        return { verdict, share: !!stopped?.share };
-                    };
-                    let first: Awaited<ReturnType<typeof attempt>> | undefined;
-                    try {
-                        first = await attempt(passShare);
-                    } finally {
-                        round.arrive(!!first?.share);
-                    }
-                    let verdict = first!.verdict;
-                    if (first!.share) {
-                        const again = await round.retryShare();
-                        verdict = again === 0 ? capReached(judge) : (await attempt(again)).verdict;
-                    }
+                    const result = await runJudge(judge, passPrompt, modelFor(judge), passShare);
+                    const answer = answerOf(judge, result.stdout);
+                    spent(answer.costUsd, shared + pass.diff.length); // every pass counts against the caps and the ledger, an answer or not
+                    progress(`Rigour reviewer: ${judge} (${pass.specialists.join(', ')}) finished in ${Math.round((Date.now() - started) / 1000)}s (exit ${result.exitCode})`);
+                    const empty = emptyAnswer(judge, answer);
+                    const verdict = stoppedByCap(judge, answer, passShare) ?? (empty ? { error: `${judge} (${pass.specialists.join(', ')}): ${empty}` } : hinted(judge, result, result.exitCode === 0 || answer.text.trim()
+                        ? parseVerdict(answer.text, needsPriorPoints && pass.specialists.includes('prior-points'), judge, answer)
+                        : { error: `${judge} (${pass.specialists.join(', ')}): no answer (exit ${result.exitCode})${insideAgentNote()}` }));
                     // Whether slicing held: a pass that read the full diff, or read, searched or printed a changed file outside its slice.
                     const sliceFiles = new Set(pass.sliced.map(i => hunks[i].file));
                     const outside = changedFiles.filter(f => !sliceFiles.has(f));
@@ -763,7 +767,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     modeRecord = { ...modeRecord, specialists, ...(run.missing.length ? { degraded: `${modeRecord.degraded ? `${modeRecord.degraded}; ` : ''}not reviewed: ${run.missing.join('; ')} (no verdict)` } : {}) };
                 } else {
                     // Fewer than half of the passes came back: one judge instead, once, only if the caps still allow a run; it counts too.
-                    const short = capStop ?? overBudget(store.spend(), caps, 1, tally.usd);
+                    const short = noRoomForOneMore();
                     const fallback = `${run.returned.length} of ${passes.length} passes returned`;
                     if (short) {
                         recordReviewCost();
@@ -779,40 +783,27 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 const judgeShare = shareOfCap(reviewers.length);
                 if (tooSmall(judgeShare)) {
                     if (once) recordReviewCost();
-                    return none('unavailable', `the review's cost cap leaves less than $${MIN_RUN_USD.toFixed(2)} for each of ${reviewers.length} judges ($${spentUsd().toFixed(2)} spent of $${caps.max_usd_per_review!.toFixed(2)}, review.reviewer.max_usd_per_review)`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd() });
+                    return none('unavailable', `the cost caps leave less than $${MIN_RUN_USD.toFixed(2)} for each of ${reviewers.length} judges (${capsLeftNote()})`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd() });
                 }
-                // A judge stopped at its share is asked again once every judge's first run is done, with its part of what is left.
-                const round = shareRound(reviewers.length, capLeft, MIN_RUN_USD);
                 const answers = await Promise.all(reviewers.map(async name => {
-                    const ask = async (budget?: number) => {
+                    const ask = async (budget = shareOfCap()) => {
                         const run = await runJudge(name, prompt, modelFor(name), budget);
                         progress(`Rigour reviewer: ${name} finished in ${Math.round((Date.now() - started) / 1000)}s (exit ${run.exitCode})`);
                         const answer = answerOf(name, run.stdout);
                         spent(answer.costUsd, projectedSingle); // every run counts against the caps, an answer or not
                         // An answer of 0 output tokens is nothing at all (a login the CLI could not use), whatever its exit code says.
                         const empty = emptyAnswer(name, answer);
-                        const stopped = stoppedByCap(name, answer);
-                        return { run, answer, stopped: !!stopped && !stopped.share, share: !!stopped?.share, verdict: stopped ?? (empty ? { error: `${name}: ${empty}` } : run.exitCode === 0 || answer.text.trim() ? hinted(name, run, parseVerdict(answer.text, needsPriorPoints, name, answer)) : undefined) };
+                        const stopped = stoppedByCap(name, answer, budget);
+                        return { run, answer, stopped: !!stopped, verdict: stopped ?? (empty ? { error: `${name}: ${empty}` } : run.exitCode === 0 || answer.text.trim() ? hinted(name, run, parseVerdict(answer.text, needsPriorPoints, name, answer)) : undefined) };
                     };
-                    let first: Awaited<ReturnType<typeof ask>> | undefined;
-                    try {
-                        first = await ask(judgeShare);
-                    } finally {
-                        round.arrive(!!first?.share);
-                    }
-                    // A run the review's cap stopped is not a slip: the cap is reached, nothing is asked again.
-                    if (first!.stopped) return first!.verdict!;
-                    if (first!.share) {
-                        const again = await round.retryShare();
-                        if (again === 0) return capReached(name);
-                        progress(`Rigour reviewer: ${name} stopped at its share of the cost cap; asking again with $${again?.toFixed(2)} left`);
-                        first = await ask(again);
-                        return first.verdict ?? hinted(name, first.run, { error: `${name}: no answer (exit ${first.run.exitCode}): ${first.run.stderr.trim().slice(-200)}${insideAgentNote()}` });
-                    }
-                    // No verdict, whether a malformed answer or a run that died, is a slip, not a decision: asked once more, inside the caps.
-                    let current = first!;
+                    let current = await ask(judgeShare);
+                    // A run a cost cap stopped, at the review's cap or at its own share, is not a slip: it is not asked again,
+                    // and gives no verdict, like a judge that answered nothing.
+                    if (current.stopped) return current.verdict!;
+                    // No verdict, whether a malformed answer or a run that died, is a slip, not a decision: asked once more, inside
+                    // the per-review and the daily caps, with what the runs still going may spend counted.
                     const slipped = !current.verdict || 'error' in current.verdict;
-                    const noRetry = !once && slipped ? capStop ?? overBudget(store.spend(), caps, 1, tally.usd + inFlightUsd) : undefined;
+                    const noRetry = !once && slipped ? noRoomForOneMore() : undefined;
                     if (noRetry) return hinted(name, current.run, { error: `${name}: no valid verdict, and not asked again: ${noRetry}` });
                     if (!once && slipped) {
                         progress(`Rigour reviewer: ${name} gave no ${current.verdict ? 'valid verdict' : 'answer'}; asking once more`);
@@ -831,7 +822,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     let answer = answers[i];
                     while (!once && 'error' in answer && spare.length) {
                         // A cap that leaves no run for the spare judge is the reason the review ends here: said, not hidden.
-                        const capped = capStop ?? overBudget(store.spend(), caps, 1, tally.usd);
+                        const capped = noRoomForOneMore();
                         if (capped) {
                             answer = { error: `${answer.error}; no other judge asked: ${capped}` };
                             break;
@@ -843,11 +834,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                         progress(`Rigour reviewer: ${reviewers[i]} gave no verdict (${answer.error}); ${next} judges instead`);
                         modeRecord = { ...modeRecord, degraded: `${modeRecord.degraded ? `${modeRecord.degraded}; ` : ''}${reviewers[i]} gave no verdict, ${next} judged instead${earlier}` };
                         reviewers[i] = next;
-                        const run = await runJudge(next, prompt, modelFor(next));
+                        const nextBudget = shareOfCap();
+                        const run = await runJudge(next, prompt, modelFor(next), nextBudget);
                         const got = answerOf(next, run.stdout);
                         spent(got.costUsd, projectedSingle);
                         const empty = emptyAnswer(next, got);
-                        const stopped = stoppedByCap(next, got);
+                        const stopped = stoppedByCap(next, got, nextBudget);
                         answer = stopped ?? (empty ? { error: `${next}: ${empty}` } : hinted(next, run, run.exitCode === 0 || got.text.trim() ? parseVerdict(got.text, needsPriorPoints, next, got) : { error: `${next}: no answer (exit ${run.exitCode}): ${run.stderr.trim().slice(-200)}${insideAgentNote()}` }));
                         if ('error' in answer && earlier) answer = { error: `${answer.error}${earlier}` };
                     }
@@ -875,7 +867,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const survivors = (v: Verdict) => { const a = account(v, previousOpen, verify, prior); return [...a.open, ...a.advisory, ...a.notes, ...(a.reviewPoints ?? [])].filter(i => i.kind === 'finding'); };
         if (units.length) merged.coverage = await accountForUnits(merged, units, offered!.total - units.length, survivors, async missing => {
             // One follow-up run for the units the answer left out, inside the caps; what it finds counts like any finding.
-            if (capStop || overBudget(store.spend(), caps, 1, tally.usd)) return undefined;
+            if (noRoomForOneMore()) return undefined;
             const judge = reviewers[0];
             const ask = followUpPrompt(repoRoot, head.slice(0, 9), diffFile, missing);
             progress(`Rigour reviewer: ${missing.length} changed unit(s) not accounted for; asking ${judge} about them`);

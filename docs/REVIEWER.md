@@ -482,14 +482,20 @@ lower it.").
 One review stops at `max_usd_per_review`: it is checked before each judge, retry, cross-examination and follow-up
 the review starts, and a review stopped there keeps what it had and says the cap is why ("no other judge asked: this
 review's cost cap is reached: $3.00 of $2.00…"). It also holds inside a run: a `claude` judge (Claude Code 2.1.285 or
-later) is started with `--max-budget-usd` set to what is left of the cap (what finished runs spent and the budgets of
-runs still going taken off; judges started together share it), and stops after the turn that reaches it, so a review
-overshoots by at most that turn (verified on Claude Code 2.1.332). Only for a model Claude Code prices itself (its
-default, or a bare `claude-…` id): a gateway's id such as `anthropic/claude-haiku-5.5` is priced by Claude Code at
-another model's rates, so it gets no in-run budget and is held by the cap between runs. The API judge stops before its
-next turn once the cost its gateway reports reaches it. **A run the cap stops gives no verdict:** the review is not
-retried, no other judge is asked, and it ends unavailable with the cap as the reason ("claude stopped at this review's
-cost cap: $0.16 spent of $0.15…"); raise `max_usd_per_review` for large changes. Codex reports tokens, not dollars:
+later) is started with `--max-budget-usd` set to what is left of the review's cap and of today's
+(`max_usd_per_day`), whichever is less (what finished runs spent and the budgets of runs still going taken off; judges
+or passes started together each get an equal share), and stops after the turn that reaches it, so a review overshoots
+by at most that turn (verified on Claude Code 2.1.332). Only for a model Claude Code prices itself (its default, or a
+bare `claude-…` id): a gateway's id such as `anthropic/claude-haiku-5.5` is priced by Claude Code at another model's
+rates, so it gets no in-run budget and is held by the cap between runs. The API judge stops before its next turn once
+the cost its gateway reports reaches it. No run is started on less than a cent. **A run a cap stops gives no verdict
+and is not asked again.** One stopped at its share counts as a judge that gave none ("claude: no verdict: stopped at
+its share of the cost cap ($1.50 spent of its $1.00 share)"): the other judges' verdicts stand, another judge is asked
+if one is installed and the caps leave a run, and otherwise the review ends unavailable, as when any judge gives none;
+a specialist pass stopped there is a part not reviewed. One stopped when the review's or today's cap is spent ends
+the review with that cap as the reason ("claude stopped at this review's cost cap: $0.16 spent of $0.15…"), and nothing
+else is asked. A retry of an answer that was not a verdict, a spare judge and a follow-up each start only when the
+per-review and daily caps leave room, the runs still going counted. Raise `max_usd_per_review` for large changes. Codex reports tokens, not dollars:
 its run is counted at the list price of the model it ran (`review.reviewer.models.codex`, else the `model` in its
 `config.toml`; a cross-examination at its `cross_models` model) when Rigour has checked that model's price (OpenAI's
 Standard rates for prompts up to 272K tokens), and the cap is checked after it, as Codex cannot be stopped mid-run. A

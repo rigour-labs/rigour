@@ -458,9 +458,9 @@ describe('the reviewer', () => {
     });
 
     for (const cursorMs of [0, 300]) {
-        it(`asks a judge again that stopped at its share of the cap, not the review's cap, and keeps the other judge's verdict (other judge done after ${cursorMs} ms)`, async () => {
-            // Two judges share a $2 cap ($1 each). Claude's first run costs $1.50, over its share but not the cap: that was
-            // treated as the review's cap while cursor still ran, and the review ended unavailable with cursor's verdict thrown away.
+        it(`never asks a judge again that stopped at its share of the cap, and says its share was the reason, not the review's cap (other judge done after ${cursorMs} ms)`, async () => {
+            // Two judges share a $2 cap ($1 each). Claude's run costs $1.50, over its share but not the cap: it gives no
+            // verdict and is not asked again (a retry from what is left was given out twice beside another judge's retry).
             const seen = seenNow();
             const budgets: number[] = [];
             const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2 } } });
@@ -476,9 +476,92 @@ describe('the reviewer', () => {
                 return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.3 }) };
             };
             const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
-            expect(result.outcome).toBe('passed');
-            expect(budgets).toEqual([1, 0.5]); // its share, then what was left of the cap once cursor was done
+            expect(budgets).toEqual([1]); // its share, once
+            expect(JSON.stringify(result)).toContain('claude: no verdict: stopped at its share of the cost cap ($1.50 spent of its $1.00 share)');
+            expect(JSON.stringify(result)).not.toContain("stopped at this review's cost cap");
+            // The panel asks for two judges and one answered, with no other judge installed: unavailable, as for any judge that gives none.
+            expect(result.outcome).toBe('unavailable');
             expect([...result.reviewers].sort()).toEqual(['claude', 'cursor']);
+        });
+    }
+
+    it('names the share as the reason when one of three judges stops at it, and keeps the panel unavailable rather than a quieter one', async () => {
+        const seen = seenNow();
+        const budgets: number[] = [];
+        const panel = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'api'], mode: 'full', judges: 3, max_usd_per_review: 3, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
+        const fetchImpl = (async () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(EMPTY) } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.1 } }), { status: 200 })) as unknown as typeof fetch;
+        const exec: Exec = async (command, args, options) => {
+            const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+            if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+            const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+            if (!claude || args[0] === '--version') return out;
+            budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
+            return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.2 }), stderr: '' };
+        };
+        process.env.TEST_JUDGE_KEY = 'secret';
+        try {
+            const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { fetch: fetchImpl, force: true });
+            expect([...result.reviewers].sort()).toEqual(['api', 'claude', 'cursor']);
+            expect(budgets).toEqual([1]);
+            expect(result.outcome).toBe('unavailable');
+            expect(result.reason).toContain('claude: no verdict: stopped at its share of the cost cap ($1.20 spent of its $1.00 share)');
+            expect(result.reason).not.toContain("this review's cost cap");
+        } finally {
+            delete process.env.TEST_JUDGE_KEY;
+        }
+    });
+
+    it('keeps a review that a judge, a retry and a share stop run under two judges within the cap plus one turn', async () => {
+        // Round 4: with claude and the API judge under $2, claude stopped at its share and the API judge's malformed answer
+        // was retried, both from the same leftover: $2.80 was spent, every run inside the budget it was given.
+        const seen = seenNow();
+        let apiCalls = 0;
+        const fetchImpl = (async () => {
+            apiCalls++;
+            const content = apiCalls === 1 ? 'not a verdict' : JSON.stringify(EMPTY);
+            return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.4 } }), { status: 200 });
+        }) as unknown as typeof fetch;
+        const pair = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'api'], mode: 'full', judges: 2, max_usd_per_review: 2, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
+        const exec: Exec = async (command, args, options) => {
+            const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+            if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+            const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+            if (!claude || args[0] === '--version') return out;
+            return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.4 }), stderr: '' };
+        };
+        process.env.TEST_JUDGE_KEY = 'secret';
+        try {
+            const result = await runReviewer(repo, 'main', pair, exec, () => undefined, { fetch: fetchImpl, force: true });
+            expect(apiCalls).toBe(2); // the malformed answer, asked once more
+            expect(result.spentUsd ?? result.costUsd).toBeLessThanOrEqual(2 + 0.4); // the cap, plus at most one turn
+            expect(JSON.stringify(result)).toContain('claude: no verdict: stopped at its share of the cost cap');
+        } finally {
+            delete process.env.TEST_JUDGE_KEY;
+        }
+    });
+
+    for (const daily of [{ max_runs_per_day: 2 }, { max_usd_per_day: 1 }]) {
+        it(`starts no run past the daily cap (${Object.keys(daily)[0]}): a judge stopped at its share is not asked again, and a malformed answer only inside the cap`, async () => {
+            // Round 4: share retries skipped the daily caps; three runs under max_runs_per_day: 2, $2 under max_usd_per_day: 1.
+            const seen = seenNow();
+            let runs = 0;
+            let spentToday = 0;
+            const panel = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, mode: 'full', judges: 2, max_usd_per_review: 2, ...daily } } });
+            const exec: Exec = async (command, args, options) => {
+                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
+                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
+                const judge = /^(claude|cursor)/.test(path.basename(command)) && args[0] !== '--version';
+                if (judge) runs++;
+                const out = await fakes(() => JSON.stringify(EMPTY), seen)(command, args, options);
+                if (!claude || args[0] === '--version') return out;
+                spentToday += 1;
+                return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1 }), stderr: '' };
+            };
+            const result = await runReviewer(repo, 'main', panel, exec, () => undefined, { force: true });
+            expect(runs).toBe(2); // one run each: claude, stopped at its share, is not asked again
+            expect(spentToday).toBe(1);
+            expect(result.outcome).toBe('unavailable');
+            expect(result.reason).toMatch(daily.max_usd_per_day ? /claude stopped at today's cost cap: \$1\.00 spent today of \$1\.00/ : /claude: no verdict: stopped at its share of the cost cap \(\$1\.00 spent of its \$1\.00 share\)/);
         });
     }
 
@@ -642,7 +725,7 @@ describe('the orchestrator', () => {
     });
 
     for (const othersMs of [0, 300]) {
-        it(`asks a pass again that stopped at its share of the cap once the other passes are done, with what is left (others done after ${othersMs} ms)`, async () => {
+        it(`never asks a pass again that stopped at its share: it is a part not reviewed, and the others' verdicts stand (others done after ${othersMs} ms)`, async () => {
             bigChange();
             await credit(10_000_000);
             const seen = seenNow();
@@ -663,12 +746,11 @@ describe('the orchestrator', () => {
             const result = await runReviewer(repo, 'main', orch({ max_usd_per_review: 3 }), exec, () => undefined, { orchestrator: true, force: true });
             const passes = Object.keys(budgets).length;
             expect(passes).toBeGreaterThan(1);
+            expect(budgets['part-1.diff']).toHaveLength(1); // its share, once
+            // More than half of the parts came back: the review stands on them, and says which part was not reviewed.
             expect(result.outcome).toBe('passed');
-            expect(result.mode?.specialists?.missing).toEqual([]);
-            const share = budgets['part-1.diff'][0];
-            const left = 3 - (share + 0.2) - 0.1 * (passes - 1);
-            expect(budgets['part-1.diff']).toHaveLength(2);
-            expect(budgets['part-1.diff'][1]).toBeCloseTo(left, 2); // what was left once every other pass was done
+            expect(result.mode?.specialists?.missing).toHaveLength(1);
+            expect(result.mode?.degraded).toContain('not reviewed');
         }, 60_000);
     }
 
