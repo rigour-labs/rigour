@@ -5,7 +5,7 @@
  */
 import fs from 'fs-extra';
 import path from 'path';
-import { doNotTrack, isOffline, rigourUserDir } from '@rigour-labs/core';
+import { rigourUserDir, updateCheckOff } from '@rigour-labs/core';
 
 const cacheFile = () => path.join(rigourUserDir(), 'version-cache.json');
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -85,9 +85,7 @@ function compareVersions(current: string, latest: string): boolean {
 
 /** Whether this run may ask the registry at all: never in CI, in agent hooks, or when the person opted out. */
 function updateCheckAllowed(env: NodeJS.ProcessEnv, argv: string[]): boolean {
-    if (env.RIGOUR_UPDATE_CHECK === '0' || doNotTrack(env) || isOffline(env)) return false;
-    if (env.CI || env.GITHUB_ACTIONS) return false;
-    return !argv.includes('hooks');
+    return !updateCheckOff(env) && !argv.includes('hooks');
 }
 
 export async function checkForUpdates(currentVersion: string, env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv): Promise<UpdateCheckResult | null> {

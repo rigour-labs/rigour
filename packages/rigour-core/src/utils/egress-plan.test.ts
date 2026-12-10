@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { egressPlan, type EgressInput } from './egress-plan.js';
+
+const BASE: EgressInput = { env: {}, reviewers: ['claude'], reviewerEnabled: true, registryCheck: { enabled: false }, telemetry: false };
+const byWhat = (lines: Array<{ what: string }>, start: string) => lines.find(l => l.what.startsWith(start));
+
+describe("rigour doctor's egress plan", () => {
+    it("lists Rigour's own calls, each reviewer CLI's endpoint and the team database, with their state", () => {
+        const plan = egressPlan({ ...BASE, env: { CI: '' } });
+        expect(plan.offline).toBe(false);
+        expect(byWhat(plan.lines, 'Update check')).toMatchObject({ address: 'registry.npmjs.org', state: 'on' });
+        expect(byWhat(plan.lines, 'Telemetry')).toMatchObject({ state: 'off', note: 'not opted in' });
+        expect(byWhat(plan.lines, 'Hugging Face')).toMatchObject({ address: 'https://huggingface.co', state: 'on' });
+        expect(byWhat(plan.lines, 'Deprecated-dependencies')).toMatchObject({ state: 'off' });
+        expect(byWhat(plan.lines, 'claude')).toMatchObject({ group: 'reviewer', address: 'api.anthropic.com', state: 'on' });
+        expect(byWhat(plan.lines, 'Team PostgreSQL')).toMatchObject({ state: 'off', address: '(not configured)' });
+        // What offline would refuse, said while it is off.
+        expect(plan.refusedOffline.map(l => l.what)).toEqual(expect.arrayContaining(['llama.cpp engine download', 'claude (Claude Code default)']));
+    });
+
+    it('offline: the update check and telemetry off, unconfigured addresses refused with the setting that allows them, configured ones on', () => {
+        const plan = egressPlan({
+            ...BASE,
+            env: { RIGOUR_OFFLINE: '1', HF_ENDPOINT: 'https://hf-mirror.internal/', ANTHROPIC_BASE_URL: 'https://llm-gateway.internal' },
+            apiJudgeUrl: 'https://llm-gateway.internal/v1',
+            registryCheck: { enabled: true },
+            teamDatabaseUrl: 'postgres://rigour:hunter2@db.internal:5432/rigour?sslmode=require',
+        });
+        expect(plan.offline).toBe(true);
+        expect(byWhat(plan.lines, 'Update check')).toMatchObject({ state: 'off', note: 'RIGOUR_OFFLINE=1' });
+        expect(byWhat(plan.lines, 'Telemetry')).toMatchObject({ state: 'off' });
+        expect(byWhat(plan.lines, 'Hugging Face')).toMatchObject({ address: 'https://hf-mirror.internal', state: 'on' });
+        expect(byWhat(plan.lines, 'Deprecated-dependencies')).toMatchObject({ state: 'refused', note: expect.stringContaining('set gates.deprecated_dependencies.registry') });
+        expect(byWhat(plan.lines, '--deep')).toMatchObject({ state: 'refused', note: expect.stringContaining('--api-base-url') });
+        expect(byWhat(plan.lines, 'API judge')).toMatchObject({ address: 'https://llm-gateway.internal/v1', state: 'on' });
+        expect(byWhat(plan.lines, 'GitHub API')).toMatchObject({ state: 'refused' });
+        expect(byWhat(plan.lines, 'claude')).toMatchObject({ address: 'https://llm-gateway.internal', state: 'on' });
+        expect(byWhat(plan.lines, 'Team PostgreSQL')).toMatchObject({ address: 'db.internal:5432', state: 'on' });
+        expect(JSON.stringify(plan)).not.toContain('hunter2');
+    });
+
+    it('never shows credentials in a configured URL', () => {
+        const plan = egressPlan({ ...BASE, env: { ANTHROPIC_BASE_URL: 'https://user:s3cret@llm-gateway.internal/?key=k' }, apiJudgeUrl: 'https://a:b@llm-gateway.internal/v1?token=t' });
+        expect(JSON.stringify(plan)).not.toMatch(/s3cret|token=|key=|a:b@/);
+        const team = egressPlan({ ...BASE, teamDatabaseUrl: 'postgres://u:p@db.internal/rigour' }).lines.find(l => l.group === 'team');
+        expect(team?.address).toBe('db.internal');
+    });
+
+    it('says a reviewer CLI is off when the reviewer is off', () => {
+        expect(byWhat(egressPlan({ ...BASE, reviewerEnabled: false }).lines, 'claude')).toMatchObject({ state: 'off', note: 'review.reviewer.enabled is false' });
+    });
+});

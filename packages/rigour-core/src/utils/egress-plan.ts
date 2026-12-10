@@ -1,0 +1,112 @@
+/**
+ * Every address Rigour would contact with this environment and configuration, for `rigour doctor`: Rigour's own
+ * calls (on, off, or refused by RIGOUR_OFFLINE=1), each reviewer CLI's endpoint, and the team database's host. Never a
+ * secret: a URL is shown as its host and path (reviewer-endpoint.ts), the team database as its host and port.
+ * docs/GATEWAY.md describes each line.
+ */
+import { hfEndpoint } from './hf-endpoint.js';
+import { isOffline } from './offline.js';
+import { envProxyState, type EnvProxy } from './env-proxy.js';
+import { isTelemetryEnabled, updateCheckOff } from '../telemetry/telemetry.js';
+import { reviewerEndpoint, safeAddress } from '../review/reviewer/reviewer-endpoint.js';
+
+type Env = Record<string, string | undefined>;
+
+export type EgressState = 'on' | 'off' | 'refused';
+
+export interface EgressLine {
+    group: 'rigour' | 'reviewer' | 'team';
+    what: string;
+    address: string;
+    state: EgressState;
+    /** Why it is off or refused, or when it happens. */
+    note: string;
+}
+
+export interface EgressInput {
+    env?: Env;
+    /** review.reviewer.reviewers, and whether the reviewer is on in rigour.yml. */
+    reviewers: string[];
+    reviewerEnabled: boolean;
+    /** review.reviewer.api.url, when the team configured the API judge. */
+    apiJudgeUrl?: string;
+    /** gates.deprecated_dependencies: whether it is on, and its registry. */
+    registryCheck: { enabled: boolean; registry?: string };
+    /** deep.apiBaseUrl from Rigour's settings: the --api-base-url default. */
+    deepBaseUrl?: string;
+    /** The team database URL, when team mode is configured: only its host is used. */
+    teamDatabaseUrl?: string;
+    /** A judge's own environment (a profile's CODEX_HOME). */
+    codexEnv?: Env;
+    /** Whether telemetry would send (it reads the person's stored answer); asked of telemetry.ts when not given. */
+    telemetry?: boolean;
+}
+
+export interface EgressPlan { offline: boolean; proxy: EnvProxy; lines: EgressLine[]; refusedOffline: EgressLine[] }
+
+/** A team database URL as host and port: never the user, the password or the database name. */
+function databaseHost(raw: string): string {
+    try {
+        const url = new URL(raw);
+        return url.port ? `${url.hostname}:${url.port}` : url.hostname;
+    } catch {
+        return '(not a URL)';
+    }
+}
+
+/** On; refused under offline when nobody configured the address (`allow` says what would); off with a reason. */
+function state(offline: boolean, configured: boolean, off?: string): { state: EgressState; note?: string } {
+    if (off) return { state: 'off', note: off };
+    if (offline && !configured) return { state: 'refused' };
+    return { state: 'on' };
+}
+
+function line(group: EgressLine['group'], what: string, address: string, decided: { state: EgressState; note?: string }, when: string, allow: string): EgressLine {
+    const note = decided.state === 'refused' ? `refused under RIGOUR_OFFLINE=1; ${allow}` : decided.note ?? when;
+    return { group, what, address, state: decided.state, note };
+}
+
+function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine[] {
+    const hf = hfEndpoint(env);
+    const github = env.GITHUB_API_URL?.trim();
+    const telemetry = input.telemetry ?? isTelemetryEnabled({ env });
+    return [
+        line('rigour', 'Update check', 'registry.npmjs.org', state(offline, false, updateCheckOff(env)), 'once a day, a CLI command', ''),
+        line('rigour', 'Telemetry', 'api.mixpanel.com', state(offline, false, telemetry ? undefined : (offline ? 'RIGOUR_OFFLINE=1' : 'not opted in')), 'opted in', ''),
+        line('rigour', 'Hugging Face (local models, version check, embedding model)', hf.base, state(offline, hf.configured), 'first local model or embedding run; cached after', 'set HF_ENDPOINT to a mirror; cached models are still used'),
+        line('rigour', 'llama.cpp engine download', 'github.com', state(offline, false), 'first local model run without llama-cli', 'install llama-cli on PATH'),
+        line('rigour', 'Deprecated-dependencies registry', safeAddress(input.registryCheck.registry ?? 'https://registry.npmjs.org'), state(offline, !!input.registryCheck.registry, input.registryCheck.enabled ? undefined : 'gates.deprecated_dependencies.enabled is false'), 'rigour check, cached a day', 'set gates.deprecated_dependencies.registry'),
+        line('rigour', '--deep cloud provider', input.deepBaseUrl ? safeAddress(input.deepBaseUrl) : "the provider's public API", state(offline, !!input.deepBaseUrl), 'only with --deep and a key', 'pass --api-base-url (or set deep.apiBaseUrl)'),
+        ...(input.apiJudgeUrl ? [line('rigour', 'API judge (review.reviewer.api.url)', safeAddress(input.apiJudgeUrl), state(offline, true), 'each review that names api', '')] : []),
+        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, !!github), 'only those commands', 'set GITHUB_API_URL'),
+    ];
+}
+
+function reviewerLines(input: EgressInput, env: Env, offline: boolean): EgressLine[] {
+    return input.reviewers.flatMap(name => {
+        const endpoint = reviewerEndpoint(name, env, name === 'codex' ? input.codexEnv : undefined);
+        if (!endpoint) return [];
+        const off = input.reviewerEnabled ? undefined : 'review.reviewer.enabled is false';
+        const decided = state(offline, !endpoint.vendor, off);
+        return [line('reviewer', `${name} (${endpoint.via})`, endpoint.address, decided, endpoint.vendor ? "the vendor's public API" : 'a gateway or cloud account you configured', 'point it at a gateway (docs/GATEWAY.md)')];
+    });
+}
+
+function linesFor(input: EgressInput, env: Env, offline: boolean): EgressLine[] {
+    const team = input.teamDatabaseUrl
+        ? line('team', 'Team PostgreSQL', databaseHost(input.teamDatabaseUrl), { state: 'on' }, 'sync, team commands, Studio', '')
+        : line('team', 'Team PostgreSQL', '(not configured)', { state: 'off', note: 'team mode is not configured' }, '', '');
+    return [...rigourLines(input, env, offline), ...reviewerLines(input, env, offline), team];
+}
+
+/**
+ * The plan: offline on or off, whether proxy variables are honoured, every address with its state, and what
+ * RIGOUR_OFFLINE=1 refuses (or would refuse, when it is off) with this configuration.
+ */
+export function egressPlan(input: EgressInput): EgressPlan {
+    const env = input.env ?? process.env;
+    const offline = isOffline(env);
+    const lines = linesFor(input, env, offline);
+    const underOffline = offline ? lines : linesFor(input, { ...env, RIGOUR_OFFLINE: '1' }, true);
+    return { offline, proxy: envProxyState(env), lines, refusedOffline: underOffline.filter(l => l.state === 'refused') };
+}

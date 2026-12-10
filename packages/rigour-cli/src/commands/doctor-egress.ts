@@ -1,0 +1,52 @@
+/**
+ * `rigour doctor`'s network section: every address Rigour would contact with this environment and rigour.yml, from
+ * core's egressPlan. Hosts only: never a key, a password or a URL's query (docs/GATEWAY.md).
+ */
+import chalk from 'chalk';
+import { egressPlan, judgeIsolation, loadSettings, loadTeamConfiguration, type EgressLine, type EgressPlan } from '@rigour-labs/core';
+import { appliedProfile } from '@rigour-labs/core/profile';
+import { loadConfig } from './review-config.js';
+
+const MARK = { on: chalk.green('●'), off: chalk.dim('○'), refused: chalk.yellow('✕') } as const;
+const GROUPS: Array<[EgressLine['group'], string]> = [['rigour', "Rigour's own calls"], ['reviewer', 'Reviewer CLIs (their own calls)'], ['team', 'Team database']];
+
+const PROXY: Record<EgressPlan['proxy'], string> = {
+    none: 'no proxy variable set',
+    on: 'HTTPS_PROXY / HTTP_PROXY honoured',
+    unsupported: 'proxy variables set, but this Node cannot apply them; use Node 24 or later',
+    invalid: 'proxy variables set, but not a URL Node accepts',
+};
+
+/** The lines of the section: what `printEgress` prints. */
+function egressLines(plan: EgressPlan): string[] {
+    const out = [`  Offline mode: ${plan.offline ? chalk.yellow('on (RIGOUR_OFFLINE=1)') : 'off'}    Proxy: ${PROXY[plan.proxy]}`];
+    for (const [group, title] of GROUPS) {
+        out.push(chalk.dim(`  ${title}`));
+        for (const l of plan.lines.filter(x => x.group === group)) out.push(`  ${MARK[l.state]} ${l.what}: ${l.address} ${chalk.dim(`(${l.note})`)}`);
+    }
+    if (!plan.offline && plan.refusedOffline.length) {
+        out.push(chalk.dim(`  RIGOUR_OFFLINE=1 would refuse: ${plan.refusedOffline.map(l => l.what).join('; ')}`));
+    }
+    return out;
+}
+
+/** Prints the network section for the repository at `cwd`. */
+export async function printEgress(cwd: string): Promise<void> {
+    const config = await loadConfig(cwd, {}).catch(() => undefined);
+    const reviewer = config?.review?.reviewer;
+    const deps = config?.gates?.deprecated_dependencies;
+    const team = await loadTeamConfiguration().catch(() => null);
+    const deepBaseUrl = loadSettings().deep?.apiBaseUrl;
+    const plan = egressPlan({
+        reviewers: reviewer?.reviewers ?? ['claude'],
+        reviewerEnabled: !!reviewer?.enabled,
+        ...(reviewer?.reviewers?.includes('api') && reviewer.api ? { apiJudgeUrl: reviewer.api.url } : {}),
+        registryCheck: { enabled: !!deps?.enabled, ...(deps?.registry ? { registry: deps.registry } : {}) },
+        ...(deepBaseUrl ? { deepBaseUrl } : {}),
+        ...(team?.databaseUrl ? { teamDatabaseUrl: team.databaseUrl } : {}),
+        codexEnv: judgeIsolation('codex', appliedProfile()).env,
+    });
+    console.log(chalk.bold('Network'));
+    for (const text of egressLines(plan)) console.log(text);
+    console.log('');
+}

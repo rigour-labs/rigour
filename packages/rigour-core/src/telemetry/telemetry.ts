@@ -127,6 +127,14 @@ export function doNotTrack(env: Env = process.env): boolean {
     return !!env.DO_NOT_TRACK && env.DO_NOT_TRACK !== '0';
 }
 
+/** Why the CLI's daily update check is off for this environment, or undefined when it may run (version.ts in the CLI). */
+export function updateCheckOff(env: Env = process.env): string | undefined {
+    if (env.RIGOUR_UPDATE_CHECK === '0') return 'RIGOUR_UPDATE_CHECK=0';
+    if (doNotTrack(env)) return 'DO_NOT_TRACK';
+    if (isOffline(env)) return 'RIGOUR_OFFLINE=1';
+    return env.CI || env.GITHUB_ACTIONS ? 'CI' : undefined;
+}
+
 function vetoed(env: Env): boolean {
     return doNotTrack(env) || isOffline(env) || env.RIGOUR_TELEMETRY === '0' || !telemetryToken(env);
 }
