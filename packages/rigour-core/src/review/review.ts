@@ -42,7 +42,7 @@ import { blockingByCheck } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
-import { compareTestDefinitions, testChangeTitle, type TestComparison } from './verification-integrity.js';
+import { compareTestDefinitions, testChangeSeverity, testChangeTitle, type TestComparison } from './verification-integrity.js';
 
 export interface ReviewInput {
     cwd: string;
@@ -222,7 +222,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
             const declaration = suite ? suite + ' > ' + at.declaration : at.declaration;
             return { id: 'verification-integrity', title: testChangeTitle(change),
                 details: change.kind + ' ' + change.change + ': ' + declaration, files: [at.file], line: at.line,
-                provenance: 'traditional', severity: 'low' };
+                provenance: 'traditional', severity: testChangeSeverity(change) };
         });
         if (notes.length) {
             const visible = quietSplit(input.cwd, notes, false, input.trustedRef);

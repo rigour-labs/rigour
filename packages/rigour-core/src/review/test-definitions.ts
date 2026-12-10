@@ -73,6 +73,15 @@ function bindingsOf(source: ts.SourceFile) {
     };
 }
 
+const MODIFIERS = ['skip', 'todo', 'only', 'concurrent', 'sequential'];
+const EACH_MODIFIERS = [...MODIFIERS, 'each'];
+
+/** The runner expression of a parameterized call (`it.each(table)` or `it.each\`table\``), or undefined for any other. */
+function eachTable(callee: ts.Expression): ts.LeftHandSideExpression | undefined {
+    const inner = ts.isCallExpression(callee) ? callee.expression : ts.isTaggedTemplateExpression(callee) ? callee.tag : undefined;
+    return inner && ts.isPropertyAccessExpression(inner) && inner.name.text === 'each' ? inner : undefined;
+}
+
 export function testDefinitions(file: string, text: string): { definitions: Definition[]; partial: boolean } {
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const resolve = bindingsOf(source);
@@ -80,7 +89,9 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
     let partial = !!(source as ts.SourceFile & { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics?.length;
     function visit(node: ts.Node, parents: string[], active: boolean): void {
         if (ts.isCallExpression(node)) {
-            let expr = node.expression;
+            // `it.each(table)('title %s', fn)` and `it.each\`table\`('title', fn)`: the table call names the runner.
+            const table = eachTable(node.expression);
+            let expr = table ?? node.expression;
             const modifiers: string[] = [];
             while (ts.isPropertyAccessExpression(expr)) {
                 modifiers.unshift(expr.name.text);
@@ -91,7 +102,8 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
             if (builtin) {
                 const [type, aliasMode] = builtin.split('.');
                 const title = node.arguments[0];
-                if (!title || !ts.isStringLiteralLike(title) || modifiers.some(m => !['skip', 'todo', 'only', 'concurrent', 'sequential'].includes(m))) {
+                const allowed = table ? EACH_MODIFIERS : MODIFIERS;
+                if (!title || !ts.isStringLiteralLike(title) || modifiers.some(m => !allowed.includes(m))) {
                     partial = true;
                     return;
                 }
@@ -102,7 +114,7 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
                     kind: type === 'suite' ? 'suite' : 'test', name: title.text, group: JSON.stringify(parents),
                     mode: mode === 'only' ? 'only' : mode ? 'skip' : 'normal', runnable, file,
                     line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
-                    declaration: node.expression.getText(source) + '(' + JSON.stringify(title.text) + ', …)',
+                    declaration: (table ? table.getText(source) + '(…)' : node.expression.getText(source)) + '(' + JSON.stringify(title.text) + ', …)',
                     body: callback?.getText(source),
                 });
                 if (type === 'suite' && callback) visit(callback, [...parents, title.text], runnable);
