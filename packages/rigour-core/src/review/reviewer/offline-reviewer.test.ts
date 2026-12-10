@@ -33,6 +33,18 @@ describe('the reviewer under RIGOUR_OFFLINE=1', () => {
         expect(judges.runs()).toEqual([]);
     });
 
+    it('reviews without pull request context when GitHub is not configured, and says so', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('ANTHROPIC_BASE_URL', 'https://llm-gateway.internal/anthropic');
+        vi.stubEnv('GH_HOST', '');
+        vi.stubEnv('GITHUB_API_URL', '');
+        const said: string[] = [];
+        const result = await runReviewer(repo, 'main', config, defaultExec, line => said.push(line), { force: true });
+        expect(result.outcome).toBe('passed');
+        expect(result.mode?.caveats).toContain('no pull request, description or human review was read: RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST or GITHUB_API_URL to your GitHub Enterprise host');
+        expect(said.join('\n')).toContain('no pull request context read (RIGOUR_OFFLINE=1: not contacting github.com');
+    });
+
     it('runs a claude judge pointed at a gateway', async () => {
         vi.stubEnv('RIGOUR_OFFLINE', '1');
         vi.stubEnv('ANTHROPIC_BASE_URL', 'https://llm-gateway.internal/anthropic');

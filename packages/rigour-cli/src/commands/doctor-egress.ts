@@ -8,7 +8,9 @@ import { appliedProfile } from '@rigour-labs/core/profile';
 import { loadConfig } from './review-config.js';
 
 const MARK = { on: chalk.green('●'), off: chalk.dim('○'), refused: chalk.yellow('✕') } as const;
-const GROUPS: Array<[EgressLine['group'], string]> = [['rigour', "Rigour's own calls"], ['reviewer', 'Reviewer CLIs (their own calls)'], ['team', 'Team database']];
+const GROUPS: Array<[EgressLine['group'], string]> = [
+    ['rigour', "Rigour's own calls"], ['reviewer', 'Reviewer CLIs (their own calls)'], ['team', 'Team database'], ['tools', 'Programs Rigour starts (their own network settings)'],
+];
 
 const PROXY: Record<EgressPlan['proxy'], string> = {
     none: 'no proxy variable set',

@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
-import { briefFile, briefingText, briefTask, fileBriefingText, threadsDir, type Briefing } from '@rigour-labs/core';
+import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, threadsDir, type Briefing } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { loadHookConfig } from './hooks-stop.js';
 
@@ -127,6 +127,11 @@ function gitOut(cwd: string, args: string[]): string | undefined {
 
 /** The pull request's title and description as the goal, when gh can read one quickly; undefined otherwise. */
 function pullRequestGoal(cwd: string): string | undefined {
+    const refused = ghOfflineRefusal(['pr']);
+    if (refused) {
+        process.stderr.write(`Brief: no pull request goal read (${refused})\n`);
+        return undefined;
+    }
     const view = spawnSync('gh', ['pr', 'view', '--json', 'title,body'], { cwd, encoding: 'utf8', timeout: 5000 });
     if (view.status !== 0) return undefined;
     try {

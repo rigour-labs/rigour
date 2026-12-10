@@ -1,6 +1,7 @@
 /** How the reviewer runs commands (git, gh, the agent CLIs); tests replace it. */
 import path from 'path';
 import { execa } from 'execa';
+import { ghOfflineRefusal } from '../../utils/offline.js';
 
 /**
  * `env` adds variables to the inherited environment; `unset` removes inherited ones the command must not see.
@@ -11,6 +12,9 @@ export type Exec = (command: string, args: string[], options: { cwd: string; tim
     Promise<{ exitCode: number; stdout: string; stderr: string }>;
 
 export const defaultExec: Exec = async (command, args, options) => {
+    // RIGOUR_OFFLINE=1: a gh call that would reach public GitHub is not started; its caller reads the reason as stderr.
+    const refused = command === 'gh' ? ghOfflineRefusal(args) : undefined;
+    if (refused) return { exitCode: 1, stdout: '', stderr: refused };
     // stdin is /dev/null, not an empty pipe: an agent CLI that reads stdin sees its end at once, and a command that exits
     // before an empty write lands (git rev-parse) cannot fail the run with EPIPE, as it did on Linux.
     const child = execa(command, args, { cwd: options.cwd, reject: false, timeout: options.timeoutMs, stdin: 'ignore', ...childEnv(options), maxBuffer: 64 * 1024 * 1024, ...(options.detached ? { detached: true } : {}) });

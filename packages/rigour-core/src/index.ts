@@ -10,7 +10,7 @@ export { SideEffectAnalysisGate } from './gates/side-effect-analysis/index.js';
 export { FrontendSecretExposureGate } from './gates/frontend-secret-exposure.js';
 export * from './utils/logger.js';
 export { envProxyState, proxyVariable, useEnvProxy, type EnvProxy } from './utils/env-proxy.js';
-export { isOffline, offlineRefusal, OfflineRefused, refuseWhenOffline } from './utils/offline.js';
+export { ghOfflineRefusal, githubOfflineRefusal, isOffline, offlineRefusal, OfflineRefused, refuseWhenOffline } from './utils/offline.js';
 export { hfEndpoint, HF_DEFAULT } from './utils/hf-endpoint.js';
 export { egressPlan, type EgressLine, type EgressPlan } from './utils/egress-plan.js';
 export { normalizeScopePatterns, isScoped } from './utils/scope.js';

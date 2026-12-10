@@ -235,12 +235,15 @@ describe('lessons', () => {
         await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: down })).rejects.toThrow('GitHub /pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1: HTTP 502');
     });
 
-    it('offline, reads GitHub only at the GITHUB_API_URL the team set', async () => {
+    it('offline, never reads public GitHub, and reads a GitHub Enterprise API the team set', async () => {
         vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('GH_HOST', '');
+        vi.stubEnv('GITHUB_API_URL', '');
         try {
             const asked: string[] = [];
             const empty = (async (url: string) => { asked.push(url); return { ok: true, status: 200, json: async () => [] }; }) as never;
-            await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty })).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting api.github.com; set GITHUB_API_URL to your GitHub API');
+            await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty })).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST or GITHUB_API_URL to your GitHub Enterprise host');
+            await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty, apiUrl: 'https://api.github.com' })).rejects.toThrow('not contacting github.com');
             expect(asked).toEqual([]);
             await learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty, apiUrl: 'https://github.internal/api/v3' });
             expect(asked[0]).toMatch(/^https:\/\/github\.internal\/api\/v3\/repos\/acme\/app\/pulls/);

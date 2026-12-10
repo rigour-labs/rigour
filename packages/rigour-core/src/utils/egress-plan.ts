@@ -5,7 +5,7 @@
  * docs/GATEWAY.md describes each line.
  */
 import { hfEndpoint, hfOfflineAllow } from './hf-endpoint.js';
-import { isOffline } from './offline.js';
+import { configuredGithubHost, isOffline } from './offline.js';
 import { envProxyState, type EnvProxy } from './env-proxy.js';
 import { isTelemetryEnabled, updateCheckOff } from '../telemetry/telemetry.js';
 import { reviewerEndpoint } from '../review/reviewer/reviewer-endpoint.js';
@@ -16,7 +16,7 @@ type Env = Record<string, string | undefined>;
 export type EgressState = 'on' | 'off' | 'refused';
 
 export interface EgressLine {
-    group: 'rigour' | 'reviewer' | 'team';
+    group: 'rigour' | 'reviewer' | 'team' | 'tools';
     what: string;
     address: string;
     state: EgressState;
@@ -70,6 +70,7 @@ function line(group: EgressLine['group'], what: string, address: string, decided
 function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine[] {
     const hf = hfEndpoint(env);
     const github = env.GITHUB_API_URL?.trim();
+    const enterprise = configuredGithubHost(env);
     const telemetry = input.telemetry ?? isTelemetryEnabled({ env });
     return [
         line('rigour', 'Update check', 'registry.npmjs.org', state(offline, false, updateCheckOff(env)), 'once a day, a CLI command', ''),
@@ -79,7 +80,19 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
         line('rigour', 'Deprecated-dependencies registry', safeAddress(input.registryCheck.registry ?? 'https://registry.npmjs.org'), state(offline, !!input.registryCheck.registry, input.registryCheck.enabled ? undefined : 'gates.deprecated_dependencies.enabled is false'), 'rigour check, cached a day', 'set gates.deprecated_dependencies.registry'),
         line('rigour', '--deep cloud provider', input.deepBaseUrl ? safeAddress(input.deepBaseUrl) : "the provider's public API", state(offline, !!input.deepBaseUrl), 'only with --deep and a key', 'pass --api-base-url (or set deep.apiBaseUrl)'),
         ...(input.apiJudgeUrl ? [line('rigour', 'API judge (review.reviewer.api.url)', safeAddress(input.apiJudgeUrl), state(offline, true), 'each review that names api', '')] : []),
-        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, !!github), 'only those commands', 'set GITHUB_API_URL'),
+        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, !!enterprise), 'only those commands', 'set GITHUB_API_URL to your GitHub Enterprise API'),
+        line('rigour', 'gh (pull request, reviews, CI results, goal check, brief goal, backtest init)', enterprise ?? 'github.com', state(offline, !!enterprise),
+            'the reviewer, outcomes, the goal check, rigour brief, backtest init', 'set GH_HOST to your GitHub Enterprise host; the review and brief go on without pull request context, and say so'),
+    ];
+}
+
+/** Programs Rigour starts that reach the network by their own settings: listed with what offline does to them. */
+function toolLines(offline: boolean): EgressLine[] {
+    const own = (note: string): { state: EgressState; note: string } => ({ state: 'on', note: offline ? `${note}; not refused under RIGOUR_OFFLINE=1: it uses npm's or git's own settings` : note });
+    return [
+        line('tools', '`rigour setup` semantic library install (npm install)', "npm's configured registry", own('once, after a yes; --no-semantic skips it'), '', ''),
+        line('tools', 'Agent hooks and the MCP server (npx @rigour-labs/cli, @rigour-labs/mcp)', "npm's configured registry", own('each hook run resolves the pinned version; a warm npm cache or an internal registry serves it'), '', ''),
+        line('tools', '`rigour demo --repo <url>` (git clone)', 'the URL you give', own('only that command'), '', ''),
     ];
 }
 
@@ -97,7 +110,7 @@ function linesFor(input: EgressInput, env: Env, offline: boolean): EgressLine[] 
     const team = input.teamDatabaseUrl
         ? line('team', 'Team PostgreSQL', databaseHost(input.teamDatabaseUrl), { state: 'on' }, 'sync, team commands, Studio', '')
         : line('team', 'Team PostgreSQL', '(not configured)', { state: 'off', note: 'team mode is not configured' }, '', '');
-    return [...rigourLines(input, env, offline), ...reviewerLines(input, env, offline), team];
+    return [...rigourLines(input, env, offline), ...reviewerLines(input, env, offline), team, ...toolLines(offline)];
 }
 
 /**

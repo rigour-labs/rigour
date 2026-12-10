@@ -34,6 +34,13 @@ describe("rigour doctor's egress plan", () => {
         expect(byWhat(plan.lines, '--deep')).toMatchObject({ state: 'refused', note: expect.stringContaining('--api-base-url') });
         expect(byWhat(plan.lines, 'API judge')).toMatchObject({ address: 'https://llm-gateway.internal/v1', state: 'on' });
         expect(byWhat(plan.lines, 'GitHub API')).toMatchObject({ state: 'refused' });
+        expect(byWhat(plan.lines, 'gh (')).toMatchObject({ address: 'github.com', state: 'refused', note: expect.stringContaining('go on without pull request context') });
+        for (const tool of ['`rigour setup`', 'Agent hooks and the MCP server', '`rigour demo --repo']) {
+            expect(byWhat(plan.lines, tool), tool).toMatchObject({ group: 'tools', state: 'on', note: expect.stringContaining('not refused under RIGOUR_OFFLINE=1') });
+        }
+        const enterprise = egressPlan({ ...BASE, env: { RIGOUR_OFFLINE: '1', GH_HOST: 'github.internal', GITHUB_API_URL: 'https://github.internal/api/v3' } });
+        expect(byWhat(enterprise.lines, 'gh (')).toMatchObject({ address: 'github.internal', state: 'on' });
+        expect(byWhat(enterprise.lines, 'GitHub API')).toMatchObject({ address: 'https://github.internal/api/v3', state: 'on' });
         expect(byWhat(plan.lines, 'claude')).toMatchObject({ address: 'https://llm-gateway.internal', state: 'on' });
         expect(byWhat(plan.lines, 'Team PostgreSQL')).toMatchObject({ address: 'db.internal:5432', state: 'on' });
         expect(JSON.stringify(plan)).not.toContain('hunter2');

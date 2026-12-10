@@ -95,14 +95,18 @@ describe('postReview', () => {
         expect(state.issue[0].body).toContain('cost $0.042');
     });
 
-    it('offline, posts only to the GITHUB_API_URL the runner or the team set', async () => {
+    it('offline, never posts to public GitHub, and posts to a GitHub Enterprise API the runner or the team set', async () => {
         vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('GH_HOST', '');
         try {
             const { fetchImpl, calls } = fakeGitHub({ review: [], issue: [] });
-            await expect(postReview(report, target, 2, fetchImpl)).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting api.github.com; set GITHUB_API_URL to your GitHub API');
+            const refusal = 'RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST or GITHUB_API_URL to your GitHub Enterprise host';
+            await expect(postReview(report, target, 2, fetchImpl)).rejects.toThrow(refusal);
+            await expect(postReview(report, { ...target, apiUrl: 'https://api.github.com' }, 2, fetchImpl)).rejects.toThrow(refusal);
             expect(calls).toEqual([]);
-            await postReview(report, { ...target, apiUrl: 'https://api.github.com' }, 2, fetchImpl);
-            expect(calls.length).toBeGreaterThan(0);
+            // The fake answers only for public GitHub's paths: what matters is where the first request went.
+            await postReview(report, { ...target, apiUrl: 'https://github.internal/api/v3' }, 2, fetchImpl).catch(() => undefined);
+            expect(calls[0]?.path).toMatch(/^https:\/\/github\.internal\/api\/v3\/repos\/acme\/app\//);
         } finally {
             vi.unstubAllEnvs();
         }
