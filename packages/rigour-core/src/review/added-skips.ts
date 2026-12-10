@@ -7,6 +7,7 @@
  */
 import { addedLines, removedByFile } from '../utils/diff.js';
 import { configSkip, isTestConfig } from './skip-context.js';
+import { PLATFORM_CONDITION } from './skip-condition.js';
 import { isTestFile } from './test-files.js';
 import type { TestChange } from './verification-integrity.js';
 
@@ -22,8 +23,8 @@ const PYTHON_SKIP = new RegExp([
 /** `@mark.skip` after `from pytest import mark`, and an entry of a `pytestmark = [...]` list. */
 const BARE_MARK = /^\s*@mark\.(?:skip|skipif|xfail)\b/;
 const LIST_MARK = /^\s*(?:pytest\.)?mark\.(?:skip|skipif|xfail)\b/;
-/** A condition that holds only on some platforms, Python versions or installs. */
-const CONDITION = /\bsys\.platform\b|\bplatform\.(?:system|machine|python_implementation)\b|\bsys\.version_info\b|\bos\.name\b|\bimportorskip\b|\bwin32\b|\bdarwin\b|\bIS_(?:WINDOWS|MAC|LINUX)\b/i;
+/** A condition that holds only on some platforms, Python versions or installs (skip-condition.ts, shared with JS/TS). */
+const CONDITION = PLATFORM_CONDITION;
 /** How far a skip call's arguments are read for its condition. */
 const CALL_LINES = 12;
 

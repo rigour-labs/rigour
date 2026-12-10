@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { PLATFORM_CONDITION } from './skip-condition.js';
 
 export interface TestLocation {
     file: string;
@@ -13,6 +14,8 @@ export interface Definition extends TestLocation {
     mode: 'normal' | 'skip' | 'only';
     runnable: boolean;
     body?: string;
+    /** Skipped only by a `skipIf`/`runIf` whose condition is the platform, runtime version or environment (skip-condition.ts). */
+    conditional?: boolean;
 }
 
 const names = new Map(Object.entries({
@@ -129,12 +132,17 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
                 const mode = aliasMode ?? modifiers.find(m => ['skip', 'todo', 'only'].includes(m)) ?? (modifiers.some(m => m === 'skipIf' || m === 'runIf') ? 'skip' : undefined);
                 const callback = node.arguments[1];
                 const runnable = active && mode !== 'skip' && mode !== 'todo';
+                // Skipped only where its condition holds (`it.skipIf(process.platform === 'win32')`): a note, as for Python.
+                const wrapper = table && ts.isPropertyAccessExpression(table) && ts.isCallExpression(node.expression) ? table.name.text : undefined;
+                const condition = (wrapper === 'skipIf' || wrapper === 'runIf') ? (node.expression as ts.CallExpression).arguments[0]?.getText(source) : undefined;
+                const conditional = !aliasMode && !modifiers.includes('skip') && condition !== undefined && PLATFORM_CONDITION.test(condition);
                 definitions.push({
                     kind: type === 'suite' ? 'suite' : 'test', name, group: JSON.stringify(parents),
                     mode: mode === 'only' ? 'only' : mode ? 'skip' : 'normal', runnable, file,
                     line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
                     declaration: (table ? table.getText(source) + '(…)' : node.expression.getText(source)) + '(' + JSON.stringify(name) + ', …)',
                     body: callback?.getText(source),
+                    ...(conditional ? { conditional } : {}),
                 });
                 if (type === 'suite' && callback) visit(callback, [...parents, name], runnable);
                 return;

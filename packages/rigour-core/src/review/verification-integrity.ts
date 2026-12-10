@@ -74,7 +74,9 @@ function changesBetween(before: Definition[], after: Definition[], partial: Part
     const changes: TestChange[] = [];
     const modified = (d: Definition, old?: Definition) => {
         if (d.mode === 'normal' || d.mode === old?.mode) return;
-        changes.push({ change: d.mode === 'skip' ? 'skipped' : 'focused', kind: d.kind, after: location(d), ...(old ? { before: location(old) } : {}) });
+        // A skip only on some platforms, runtime versions or environments is a note, as a Python one is (added-skips.ts).
+        const note = d.mode === 'skip' && d.conditional ? { note: 'conditional' as const } : {};
+        changes.push({ change: d.mode === 'skip' ? 'skipped' : 'focused', kind: d.kind, after: location(d), ...(old ? { before: location(old) } : {}), ...note });
     };
     for (const old of before) {
         const candidate = paired.get(old);
