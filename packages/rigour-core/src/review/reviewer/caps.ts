@@ -17,15 +17,27 @@ export type UsdPerDayOrigin = 'rigour.yml' | 'default' | 'user';
 
 interface Caps { max_runs_per_day?: number; max_usd_per_day?: number; max_usd_per_review?: number; usd_per_day_from?: 'team' | 'user'; usd_per_day_origin?: UsdPerDayOrigin }
 
+/** The least a run may be started with: Claude Code reads a budget in cents, and less buys no turn. */
+export const MIN_RUN_USD = 0.01;
+
 /**
  * Why the caps leave no room for `planned` more runs today, or nothing when they do. `review` is what the current review
  * (or one rule-writing or deep run) has spent so far, against `max_usd_per_review`.
  */
 export function overBudget(spent: { runs: number; usd: number }, caps: Caps, planned: number, review = 0): string | undefined {
-    if (caps.max_usd_per_review !== undefined && review >= caps.max_usd_per_review) return `this review's cost cap is reached: $${review.toFixed(2)} of $${caps.max_usd_per_review.toFixed(2)} spent by this review (review.reviewer.max_usd_per_review)`;
+    // Less than a run's minimum left is reached too: a run is never started on a budget it cannot use.
+    if (caps.max_usd_per_review !== undefined && caps.max_usd_per_review - review < MIN_RUN_USD) return `this review's cost cap is reached: $${review.toFixed(2)} of $${caps.max_usd_per_review.toFixed(2)} spent by this review (review.reviewer.max_usd_per_review)`;
     if (caps.max_runs_per_day !== undefined && spent.runs + planned > caps.max_runs_per_day) return `the daily run cap is reached: ${spent.runs} of ${caps.max_runs_per_day} agent runs used today in this repository, and this needs ${planned} more (review.reviewer.max_runs_per_day)`;
-    if (caps.max_usd_per_day !== undefined && spent.usd >= caps.max_usd_per_day) return `the daily cost cap is reached: $${spent.usd.toFixed(2)} of $${caps.max_usd_per_day.toFixed(2)} reported today in this repository (review.reviewer.max_usd_per_day). ${usdPerDayNote(caps.max_usd_per_day, caps.usd_per_day_origin ?? (caps.usd_per_day_from === 'user' ? 'user' : undefined))}`;
+    if (caps.max_usd_per_day !== undefined && caps.max_usd_per_day - spent.usd < MIN_RUN_USD) return `the daily cost cap is reached: $${spent.usd.toFixed(2)} of $${caps.max_usd_per_day.toFixed(2)} reported today in this repository (review.reviewer.max_usd_per_day). ${usdPerDayNote(caps.max_usd_per_day, caps.usd_per_day_origin ?? (caps.usd_per_day_from === 'user' ? 'user' : undefined))}`;
     return undefined;
+}
+
+/**
+ * What one run may spend of the review's cost cap: what is left of it, shared by the `together` runs started at once,
+ * or undefined with no cap. A run given this stops itself there (Claude Code's --max-budget-usd, the API judge's loop).
+ */
+export function reviewBudget(cap: number | undefined, spent: number, together = 1): number | undefined {
+    return cap === undefined ? undefined : Math.max(0, cap - spent) / Math.max(1, together);
 }
 
 /** What the daily cost cap is, where it comes from, and how to change it (a person can only lower it). */

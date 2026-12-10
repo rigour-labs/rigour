@@ -11,6 +11,7 @@ import os from 'os';
 import path from 'path';
 import { defaultExec, type Exec } from './exec.js';
 import { claudeRunCost } from './claude-cost.js';
+import { MIN_RUN_USD } from './caps.js';
 import { claudeSandbox, CODEX_RUN_CODE, codexWritable, runCodePlatformRefusal, type SandboxPlace } from './judge-sandbox.js';
 
 export type ReviewerName = 'claude' | 'cursor' | 'codex' | 'api';
@@ -21,7 +22,11 @@ export type ReviewMode = 'single' | 'cross' | 'full';
  * How one run is asked for. With `runCode`, `place` is where it works (its copy, and the repository it was made from),
  * and `codexConfig` the person's own model settings as overrides (codex runs without its config.toml then).
  */
-export interface ArgOptions { reasoning?: 'low' | 'medium' | 'high'; version?: string; runCode?: boolean; place?: SandboxPlace; codexConfig?: string[] }
+export interface ArgOptions {
+    reasoning?: 'low' | 'medium' | 'high'; version?: string; runCode?: boolean; place?: SandboxPlace; codexConfig?: string[];
+    /** What this run may still spend under review.reviewer.max_usd_per_review: a judge that can stop itself there is told to. */
+    budgetUsd?: number;
+}
 
 export interface Adapter {
     vendor: Vendor;
@@ -47,7 +52,11 @@ export interface Adapter {
 }
 
 /** What a run used: dollars when the CLI reports them (Claude Code, repriced by Rigour where it can), tokens otherwise (Codex reports only tokens). */
-export interface Spend { costUsd?: number; tokens?: Tokens; trace?: RunTrace }
+export interface Spend {
+    costUsd?: number; tokens?: Tokens; trace?: RunTrace;
+    /** The run was stopped by the review's cost cap (--max-budget-usd, or the API judge's own stop): not asked again. */
+    stoppedAtCap?: boolean;
+}
 
 /**
  * Where a run's tokens went, turn by turn, and what each tool call read: measurement only, never a
@@ -91,6 +100,17 @@ const RUN_CODE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 /** A read-only codex judge: no config.toml (and so no project trust) and no execpolicy rules, its own or the repository's. */
 const CODEX_READ_ONLY = ['--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only'];
 
+/** A model Claude Code prices at its own rates: its default (no model named) or a bare Anthropic id, never a gateway's. */
+function pricedByClaudeCode(model: string | undefined): boolean {
+    // Its own aliases (sonnet, opus, haiku, with a [1m] context suffix) too: Claude Code resolves and prices them itself.
+    return model === undefined || /^claude-[\w.-]+(?:\[1m\])?$/.test(model.trim()) ||/^(?:sonnet|opus|haiku|default|opusplan)(?:\[1m\])?$/i.test(model.trim());
+}
+
+/** A dollar budget as Claude Code reads it, never below a cent (the reviewer starts no run on less: caps.ts MIN_RUN_USD). */
+function budgetArg(usd: number): string {
+    return Math.max(MIN_RUN_USD, Math.floor(usd * 10_000) / 10_000).toString();
+}
+
 /** `version` (a CLI's `--version` line) is the floor or later; an unreadable one is not. */
 function atLeast(version: string | undefined, floor: string): boolean {
     const found = /(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
@@ -112,6 +132,10 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             ...(model ? ['--model', model] : []),
             '--output-format', 'stream-json', '--verbose', // every turn's usage and tool calls, for the run's trace
             '--max-turns', '80',
+            // The review's cost cap, held inside the run: Claude Code stops once it has spent this much.
+            // Only for a model Claude Code prices itself: a gateway's id (`anthropic/claude-haiku-5.5`) is priced at another
+            // model's rates, many times the bill (claude-cost.ts), and the run would stop after cents.
+            ...(options?.budgetUsd !== undefined && atLeast(options.version, CLAUDE_MEMORY_ISOLATION) && pricedByClaudeCode(model) ? ['--max-budget-usd', budgetArg(options.budgetUsd)] : []),
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
             // No settings file of the repository under review is read: its .claude/settings.json could run an apiKeyHelper
             // or a hook on this machine (an empty --settings hooks object does not replace them) or allow it more tools.
@@ -191,7 +215,8 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
                     const event = JSON.parse(line);
                     const candidate = event?.item?.text ?? event?.msg?.message ?? event?.text;
                     if (typeof candidate === 'string') text = candidate;
-                    if (event?.type === 'turn.completed' && event.usage) tokens = { input: n(event.usage.input_tokens), output: n(event.usage.output_tokens) + n(event.usage.reasoning_output_tokens) };
+                    // input_tokens counts the cached ones too (OpenAI's usage): cacheRead is the part of it read from the cache.
+                    if (event?.type === 'turn.completed' && event.usage) tokens = { input: n(event.usage.input_tokens), output: n(event.usage.output_tokens) + n(event.usage.reasoning_output_tokens), ...(n(event.usage.cached_input_tokens) ? { cacheRead: n(event.usage.cached_input_tokens) } : {}) };
                 } catch {
                     // not an event line
                 }
@@ -214,6 +239,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
                     ...(typeof parsed.cost_usd === 'number' ? { costUsd: parsed.cost_usd } : {}),
                     tokens: withCache(u.input, u.cacheRead, u.cacheWrite, u.output),
                     ...(parsed.trace ? { trace: parsed.trace } : {}),
+                    ...(parsed.stopped_at_cap === true ? { stoppedAtCap: true } : {}),
                 };
             } catch {
                 return { text: stdout };
@@ -348,6 +374,7 @@ function claudeAnswer(stdout: string): { text: string } & Spend {
         ...(costUsd !== undefined ? { costUsd } : {}),
         ...(usage ? { tokens: withCache(usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens, usage.output_tokens) } : {}),
         ...(trace ? { trace } : {}),
+        ...(result.subtype === 'error_max_budget_usd' ? { stoppedAtCap: true } : {}),
     };
 }
 

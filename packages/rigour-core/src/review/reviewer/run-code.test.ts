@@ -256,7 +256,8 @@ describe('run_code read from the base', () => {
     it('a branch that turns it off is reviewed read-only, without a word: off is the default', async () => {
         const result = await reviewIn(h.repo, { run_code: 'off' });
         expect(h.judges.runs().at(-1)!.argv).toEqual(expect.arrayContaining(['--sandbox', 'read-only']));
-        expect(result.mode?.caveats ?? []).toEqual([]);
+        // The fake judge reports no usage: only its cost caveat (judge-cost.ts) may be there.
+        expect((result.mode?.caveats ?? []).filter(c => !c.startsWith('cost not counted'))).toEqual([]);
     });
 });
 

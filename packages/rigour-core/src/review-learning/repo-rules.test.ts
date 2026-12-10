@@ -138,3 +138,73 @@ describe('the rule files a judge is given', () => {
         expect(billing.filter(r => r.scope).map(r => r.source).sort()).toEqual(['services/billing/AGENTS.md', 'services/billing/money.md']);
     });
 });
+
+describe('rules a review missed on pull requests written by coding agents', () => {
+    it('reads REVIEW.md, the file many teams keep review rules in, at the root and in folders below it', () => {
+        // A forbidden changeset title prefix lived in REVIEW.md, which the reviewer never read.
+        fs.writeFileSync(path.join(repo, 'REVIEW.md'), '# Review rules\n\n- A changeset in `.changeset/` must not start its title with a conventional-commit prefix such as `fix:` or `feat:`.\n');
+        fs.mkdirSync(path.join(repo, 'packages/runtime'), { recursive: true });
+        fs.writeFileSync(path.join(repo, 'packages/runtime/REVIEW.md'), '- Every handler in `packages/runtime/` must close the client socket when the upstream one closes.\n');
+        execFileSync('git', ['-C', repo, 'init', '-q']);
+        execFileSync('git', ['-C', repo, 'add', '-A']);
+        const served = rulesForDiff(repo, diff('.changeset/quiet-dev-socket.md', 'fix: close the dev socket'), true);
+        expect(served.map(r => r.source)).toEqual(['REVIEW.md']);
+        expect(readRepoRules(repo).find(r => r.source === 'packages/runtime/REVIEW.md')).toMatchObject({ scope: 'packages/runtime/' });
+    });
+
+    it('takes no rule from a fenced code example or a table row, which only filled the slots real rules needed', () => {
+        const text = [
+            '## Commit format',
+            '',
+            'Commit titles must follow the format below for every change to the Rust client:',
+            '',
+            '```',
+            '[ENH](rust-client): describe the enhancement in the imperative mood here',
+            '```',
+            '',
+            '| Component | Path | Tests must live in |',
+            '|-----------|------|--------------------|',
+            '| Core SDK (flows, tasks, states) | `src/core/` | `tests/core/` and nowhere else |',
+            '',
+            '- Full type hints on all test functions and fixtures (`dict[str, str]` style)',
+        ].join('\n');
+        expect(splitRules('AGENTS.md', text).map(r => r.text)).toEqual([
+            'Commit titles must follow the format below for every change to the Rust client:',
+            'Full type hints on all test functions and fixtures (`dict[str, str]` style)',
+        ]);
+    });
+
+    it('reads a fence the way Markdown does: inline ```code``` opens nothing, ~~~ closes no ``` fence, and an example under a rule stays in it', () => {
+        const text = [
+            'Wrap every database write in ```withLock()``` before the first read of the same rows.',
+            '',
+            '- Never call `stripe.charges.create` directly; go through `ledgerClient`, for example',
+            '  ```ts',
+            '  await ledgerClient.charge(order);',
+            '  ```',
+            '  and pass the order id as its idempotency key.',
+            '',
+            '````md',
+            'A rule quoted inside an example must never be read as a rule of its own.',
+            '~~~',
+            '```',
+            'Still inside the four-backtick example, so this line is not a rule either.',
+            '````',
+            '',
+            '- Every migration in `migrations/` must be append-only; never edit one already applied.',
+        ].join('\n');
+        // Four spaces in, after a paragraph, a ``` line is indented code: the rules after it are still read.
+        const indented = ['Run the migrations with this command before every release of the billing service:', '', '    ```', '', '- Every migration in `migrations/` must be append-only; never edit one already applied.'].join('\n');
+        expect(splitRules('AGENTS.md', indented).map(r => r.text)).toContain('Every migration in `migrations/` must be append-only; never edit one already applied.');
+        // A tab is four columns: the same line indented by a tab, or two spaces and a tab, is indented code too.
+        for (const lead of ['\t', '  \t']) {
+            const tabbed = indented.replace('    ```', `${lead}\`\`\``);
+            expect(splitRules('AGENTS.md', tabbed).map(r => r.text), JSON.stringify(lead)).toContain('Every migration in `migrations/` must be append-only; never edit one already applied.');
+        }
+        expect(splitRules('AGENTS.md', text).map(r => r.text)).toEqual([
+            'Wrap every database write in ```withLock()``` before the first read of the same rows.',
+            'Never call `stripe.charges.create` directly; go through `ledgerClient`, for example and pass the order id as its idempotency key.',
+            'Every migration in `migrations/` must be append-only; never edit one already applied.',
+        ]);
+    });
+});

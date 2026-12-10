@@ -27,6 +27,20 @@ const PRICES: Array<[RegExp, Price]> = [
     [/claude-sonnet-5[.-]5/, { input: 2, output: 10, cacheRead: 0.1 }],
     [/claude-haiku-5[.-]5/, { input: 0.1, output: 0.5, cacheRead: 0.01, long: { above: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } }],
     [/claude-haiku-4[.-]5/, { input: 1, output: 5, cacheRead: 0.1 }],
+    // OpenAI, for the codex judge (Codex reports tokens only): the Standard rates for prompts up to 272K tokens, read
+    // 2026-12-10 from developers.openai.com/api/docs/pricing. Exact ids: a variant not listed here (a -codex-mini) has no price.
+    [/^gpt-5\.6-sol$/, { input: 5, output: 30, cacheRead: 0.5 }],
+    [/^gpt-5\.6-terra$/, { input: 2, output: 12, cacheRead: 0.2 }],
+    [/^gpt-5\.6-luna$/, { input: 0.2, output: 1.2, cacheRead: 0.02 }],
+    [/^gpt-5\.5$/, { input: 5, output: 30, cacheRead: 0.5 }],
+    [/^gpt-5\.4$/, { input: 2.5, output: 15, cacheRead: 0.25 }],
+    [/^gpt-5\.4-mini$/, { input: 0.75, output: 4.5, cacheRead: 0.075 }],
+    [/^gpt-5\.4-nano$/, { input: 0.2, output: 1.25, cacheRead: 0.02 }],
+    [/^gpt-5\.3-codex$/, { input: 1.75, output: 14, cacheRead: 0.175 }],
+    [/^gpt-5\.2$/, { input: 1.75, output: 14, cacheRead: 0.175 }],
+    [/^gpt-5(\.1)?$/, { input: 1.25, output: 10, cacheRead: 0.125 }],
+    [/^gpt-5-mini$/, { input: 0.25, output: 2, cacheRead: 0.025 }],
+    [/^gpt-5-nano$/, { input: 0.05, output: 0.4, cacheRead: 0.005 }],
 ];
 
 /** A model id without a gateway's prefix: `anthropic/claude-haiku-5.5` and `openrouter/anthropic/claude-haiku-5.5` are `claude-haiku-5.5`. */

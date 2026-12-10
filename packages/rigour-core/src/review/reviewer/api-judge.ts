@@ -34,6 +34,8 @@ export interface ApiJudgeOptions {
      * from the cache. An API that refuses the field on the first turn is asked again without it, and never again.
      */
     cache?: boolean;
+    /** What the run may spend (review.reviewer.max_usd_per_review): it stops once the API's reported cost reaches it. */
+    maxUsd?: number;
 }
 
 export interface ApiJudgeRun { exitCode: number; stdout: string; stderr: string }
@@ -56,6 +58,9 @@ const TOOLS = [
 ];
 
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** The run's reported cost has reached its cap (none when either is unknown). */
+const overCap = (cap: number | undefined, cost: number | undefined) => cap !== undefined && cost !== undefined && cost >= cap;
 
 export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<ApiJudgeRun> {
     const fetchImpl = o.fetchImpl ?? fetch;
@@ -105,6 +110,10 @@ export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<A
         usage.output += n(u.completion_tokens);
         if (typeof u.cost === 'number') cost = (cost ?? 0) + u.cost;
         const choice = body.choices?.[0];
+        // At the cap, no more turns: the run fails, and what it spent is still reported so the caps count it.
+        if (overCap(o.maxUsd, cost) && Array.isArray(choice?.message?.tool_calls) && choice.message.tool_calls.length) {
+            return { exitCode: 1, stdout: JSON.stringify({ result: '', usage, cost_usd: cost, trace: { turns: turn, usage, calls }, stopped_at_cap: true }), stderr: `api judge (${o.model}): stopped at the review's cost cap ($${cost!.toFixed(4)} of $${o.maxUsd!.toFixed(4)}, review.reviewer.max_usd_per_review)` };
+        }
         // A gateway reports a provider's failure inside the choice, with the choice's finish_reason "error": say what it said.
         if (choice?.error || body.error) return fail(`the API reported an error: ${JSON.stringify(choice?.error ?? body.error).slice(0, 300)}`);
         const message = choice?.message;

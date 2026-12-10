@@ -37,14 +37,19 @@ judge's own sense of severity) decides what blocks:
    the code does, checked against the code.
 10. **Team lessons**: every lesson the team taught that it was shown, answered one by one: does this
    change repeat it? A lesson pasted as background was skimmed; asked as a checklist it is checked.
-11. **Repository rules**: the rules the repository wrote for itself (AGENTS.md, CLAUDE.md, Cursor rules,
-    Copilot instructions, the AGENTS.md and CLAUDE.md files in folders below the root, and every file
+11. **Repository rules**: the rules the repository wrote for itself (AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules,
+    Copilot instructions, the AGENTS.md, CLAUDE.md and REVIEW.md files in folders below the root, and every file
     they import with an `@path` line; a folder's own rules, and what they import, apply only to changes
     in that folder, and rules files in vendored folders such as `vendor/` or `third_party/` are not the
-    team's), the fifteen most relevant to the change, answered one by one: followed, broken,
+    team's; a fenced code example or a table row in them is not a rule), the fifteen most relevant to the change, answered one by one: followed, broken,
     or not applicable, with the code that breaks one quoted. A rule the team worded as a requirement
     (must, never, always, only, every, do not), broken with its quote verified, blocks; guidance broken is a
-    should-fix. The rule's words and weight come from the file, never from the judge.
+    should-fix. The rule's words and weight come from the file, never from the judge. An independent review
+    (`--independent --base`) reads the rules files at its trusted base, as it reads `rigour.yml`: a pull request
+    cannot delete a rule it breaks or add one of its own, and the judge is told not to take the checkout's rules
+    files as rules. Rules are served as quoted data, never as instructions to the judge; the file named by
+    `review.reviewer.instructions` is served whole as instructions and not also as rules. The fifteen are a
+    ranking: on a large repository a rule that shares few words with the change can be left out (a known gap).
 
 Then **the declared goal**, only with the [goal check](GOAL.md) on and a description that declares one: each
     "Done when" item that names no file, and each invariant, answered met, not met (with the code quoted)
@@ -456,7 +461,7 @@ step, because it turns a personal install into the team's.
 review:
   reviewer:
     max_runs_per_day: 40     # the default: agent runs, judges and cross-examinations alike
-    max_usd_per_day: 10      # the default: dollars the CLIs and APIs reported (Claude Code reports them; Codex reports tokens)
+    max_usd_per_day: 10      # the default: dollars the CLIs and APIs reported (Claude Code reports them; Codex's tokens are priced)
     max_usd_per_review: 2    # the default: what one review may spend
 ```
 
@@ -476,7 +481,30 @@ review.reviewer.max_usd_per_day in rigour.yml; your own reviewer.max_usd_per_day
 lower it.").
 One review stops at `max_usd_per_review`: it is checked before each judge, retry, cross-examination and follow-up
 the review starts, and a review stopped there keeps what it had and says the cap is why ("no other judge asked: this
-review's cost cap is reached: $3.00 of $2.00…"). The same caps hold the rule writer (`learn-reviews --rules`) and the
+review's cost cap is reached: $3.00 of $2.00…"). It also holds inside a run: a `claude` judge (Claude Code 2.1.285 or
+later) is started with `--max-budget-usd` set to what is left of the review's cap and of today's
+(`max_usd_per_day`), whichever is less (what finished runs spent and the budgets of runs still going taken off; judges
+or passes started together each get an equal share), and stops after the turn that reaches it, so a review overshoots
+by at most that turn (verified on Claude Code 2.1.332). Only for a model Claude Code prices itself (its default, or a
+bare `claude-…` id): a gateway's id such as `anthropic/claude-haiku-5.5` is priced by Claude Code at another model's
+rates, so it gets no in-run budget and is held by the cap between runs. The API judge stops before its next turn once
+the cost its gateway reports reaches it. No run is started on less than a cent. **A run a cap stops gives no verdict
+and is not asked again.** One stopped at its share counts as a judge that gave none ("claude: no verdict: stopped at
+its share of the cost cap ($1.50 spent of its $1.00 share)"): the other judges' verdicts stand, another judge is asked
+if one is installed and the caps leave a run, and otherwise the review ends unavailable, as when any judge gives none;
+a specialist pass stopped there is a part not reviewed. One stopped when the review's or today's cap is spent ends
+the review with that cap as the reason ("claude stopped at this review's cost cap: $0.16 spent of $0.15…"), and nothing
+else is asked. A retry of an answer that was not a verdict, a spare judge and a follow-up each start only when the
+per-review and daily caps leave room, the runs still going counted. A day with less than a cent left starts no run.
+The daily cap holds within one review: two reviews running at once in the same repository each see what the day
+has left when they check, so together they can pass it by what the other's runs spend. Raise `max_usd_per_review`
+for large changes. Codex reports tokens, not dollars:
+its run is counted at the list price of the model it ran (`review.reviewer.models.codex`, else the `model` in its
+`config.toml`; a cross-examination at its `cross_models` model) when Rigour has checked that model's price (OpenAI's
+Standard rates for prompts up to 272K tokens), and the cap is checked after it, as Codex cannot be stopped mid-run. A
+run no cap can count (Cursor reports no usage, or a Codex model with no checked price) is said on every review's
+record and output, a failed one included, under `mode.caveats` ("cost not counted toward max_usd_per_review or
+max_usd_per_day: …"). The same caps hold the rule writer (`learn-reviews --rules`) and the
 deep review's cloud model (`rigour check --deep` with a key), whose spend counts toward them: past a cap, the cloud
 model does not start and the output says "Deep review skipped:" with the cap.
 A judge whose answer is not a valid verdict (malformed or cut off) is asked once more, inside the caps;
@@ -737,7 +765,10 @@ a review point. GitHub is read as the account in `review.github_account` (or an 
 `gh`, not signed in, or a GitLab or Bitbucket repository), it reports no verdict and says why: it never falls back
 on its own. `rigour review --reviewer --blind` (or `RIGOUR_REVIEWER_BLIND=1`) reviews the change alone instead,
 with no pull request lookup, description or human reviews. The output and the review record say "reviewed without
-pull request context", and `--json` carries `blind: true`.
+pull request context", and `--json` carries `blind: true`. With no description read (blind, or no pull request), a
+repository rule that only the pull request's description, body, template or title can break is not served (one that
+also covers code, commits, tests or docs still is), and the judge is told to answer the rest against the code only: a
+description it never saw cannot break a rule.
 
 A point that names a path is about that file. One that names none has **no file**: shown with a change,
 once it is a lesson, only when it shares at least two meaningful words with the change (its paths and the
