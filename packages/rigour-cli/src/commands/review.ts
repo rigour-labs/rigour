@@ -95,6 +95,8 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
             deep: isDeep ? deepOptions(cwd, options) : undefined,
             trustedRef,
             typed: true,
+            // An independent review (of someone else's checkout, often) keeps nothing in your own ~/.rigour database.
+            record: !options.independent,
             ...(goalDescription !== undefined ? { goalDescription } : {}),
         });
         if (options.base) recordPrCatches(cwd, result.findings);

@@ -10,6 +10,10 @@ export enum LogLevel {
 export class Logger {
     private static level: LogLevel = LogLevel.INFO;
 
+    static getLevel(): LogLevel {
+        return this.level;
+    }
+
     static setLevel(level: LogLevel) {
         this.level = level;
     }

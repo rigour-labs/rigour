@@ -6,6 +6,8 @@
 export interface DeprecatedRule {
     pattern: RegExp;
     api: string;
+    /** The API as the line uses it, when the rule covers several (`typing.Sequence`, not "Dict, List, etc."). */
+    named?: (line: string) => string;
     reason: string;
     replacement: string;
     category: 'security' | 'removed' | 'superseded';

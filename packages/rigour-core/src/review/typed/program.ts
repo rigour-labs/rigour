@@ -37,8 +37,13 @@ export interface TypedProgram {
 
 const GIT_TIMEOUT_MS = 10_000;
 
-/** Whether the project's own code (its `typescript`, its `svelte-kit`) may run to build the program. */
-export interface LoadOptions { projectCode: boolean }
+/**
+ * Whether the project's own code (its `typescript`, its `svelte-kit`) may run to build the program, and its roots: the
+ * changed files (repository-relative), when given, rather than every file the tsconfig includes. A large monorepo's
+ * whole file list, with the type packages it pulls in, took more than 4 GB; the changed files and what they import do
+ * not. Files left out are read as text, which can suppress a finding and never adds one.
+ */
+export interface LoadOptions { projectCode: boolean; roots?: string[] }
 
 /**
  * The program; `skip` when this is not a TypeScript project; `notRun` when building it needs the project's own code,
@@ -55,7 +60,9 @@ export function loadProgram(root: string, options: LoadOptions): { program: Type
     if (needsSync && !options.projectCode) return { notRun: "the tsconfig extends .svelte-kit, which `svelte-kit sync` writes, and an independent or CI review never runs the project's code. Never run the sync, or any of the pull request's code, before an enforcing review: set gates.redundancy.enabled: false in the base branch's rigour.yml, or run svelte-kit sync in a separate job with no secrets and pass .svelte-kit/ to the enforcing job as an artifact." };
     if (needsSync && syncSvelteKit(root)) parsed = parseConfig(ts, tsconfig, tolerateUnknown);
     if ('error' in parsed) return { error: `tsconfig.json cannot be loaded: ${parsed.error}` };
-    const program = ts.createProgram({ rootNames: parsed.config.fileNames, options: { ...parsed.config.options, noEmit: true } });
+    const rootNames = rootsIn(parsed.config.fileNames, root, options.roots);
+    if (!rootNames.length) return { skip: 'no changed file is in the tsconfig' };
+    const program = ts.createProgram({ rootNames, options: { ...parsed.config.options, noEmit: true } });
     const rel = (sf: TS.SourceFile) => path.relative(root, sf.fileName).split(path.sep).join('/');
     const sources = program.getSourceFiles().filter(sf => !sf.isDeclarationFile && !sf.fileName.includes('/node_modules/'));
     const inProgram = new Set(sources.map(rel));
@@ -68,6 +75,13 @@ export function loadProgram(root: string, options: LoadOptions): { program: Type
             ignoredOptions: parsed.ignored,
         },
     };
+}
+
+/** The tsconfig's files that are among `roots` (all of them without roots), compared as absolute paths. */
+function rootsIn(fileNames: string[], root: string, roots: string[] | undefined): string[] {
+    if (!roots) return fileNames;
+    const wanted = new Set(roots.map(file => path.resolve(root, file)));
+    return fileNames.filter(file => wanted.has(path.resolve(file)));
 }
 
 function projectTypescript(root: string): typeof TS {

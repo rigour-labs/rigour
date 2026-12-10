@@ -60,7 +60,9 @@ export function typedChecks(cwd: string, changedLines: Record<string, Set<number
     if (!fs.existsSync(path.join(cwd, 'tsconfig.json'))) return { failures: [], hints: [] };
     const notInstalled = options.projectCode ? undefined : dependenciesNotInstalled(cwd);
     if (notInstalled) return { failures: [], hints: [], notJudged: notInstalled };
-    const loaded = loadProgram(cwd, options);
+    // The changed files are the program's roots: what they import is typed, the rest of the repository read as text.
+    const roots = Object.keys(changedLines).filter(file => /\.[cm]?tsx?$/.test(file) && !file.endsWith('.d.ts') && fs.existsSync(path.join(cwd, file)));
+    const loaded = loadProgram(cwd, { ...options, roots });
     if ('skip' in loaded) return { failures: [], hints: [] };
     if ('notRun' in loaded) return { failures: [], hints: [], notRun: loaded.notRun };
     if ('error' in loaded) return { failures: [], hints: [], error: `${loaded.error} (install the dependencies, and run the framework's sync if it has one)` };

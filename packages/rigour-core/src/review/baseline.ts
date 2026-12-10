@@ -18,6 +18,7 @@ import path from 'path';
 import { GateRunner } from '../gates/runner.js';
 import type { Config, Failure } from '../types/index.js';
 import { normalizeScopePatterns } from '../utils/scope.js';
+import { Logger, LogLevel } from '../utils/logger.js';
 import type { DiffSource } from './git-diff.js';
 
 /** The commit the change is measured against, or undefined when there is none (a bare diff, a repository without commits). */
@@ -46,8 +47,15 @@ export async function baseFindings(cwd: string, config: Config, commit: string, 
         const modules = path.join(cwd, 'node_modules');
         if (fs.existsSync(modules)) fs.symlinkSync(modules, path.join(dir, 'node_modules'), 'junction');
         // The team's commands find nothing to compare per finding (they report no file), so the base copy never runs them.
-        const report = await new GateRunner({ ...config, commands: {} }).run(dir, await normalizeScopePatterns(dir, files), undefined, { record: false });
-        return { failures: report.failures, added };
+        // Quietly: its "Scanning …" lines read as every check running twice. Warnings and errors still show.
+        const level = Logger.getLevel();
+        Logger.setLevel(Math.max(level, LogLevel.WARN));
+        try {
+            const report = await new GateRunner({ ...config, commands: {} }).run(dir, await normalizeScopePatterns(dir, files), undefined, { record: false });
+            return { failures: report.failures, added };
+        } finally {
+            Logger.setLevel(level);
+        }
     } finally {
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }

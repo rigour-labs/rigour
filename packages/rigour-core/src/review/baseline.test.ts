@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import type { Failure } from '../types/index.js';
-import { splitIntroduced } from './baseline.js';
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { describe, expect, it, vi } from 'vitest';
+import { ConfigSchema, type Failure } from '../types/index.js';
+import { Logger, LogLevel } from '../utils/logger.js';
+import { baseFindings, splitIntroduced } from './baseline.js';
 
 const finding = (file: string, title: string, details = 'd'): Failure => ({ id: 'AST_COMPLEXITY', title, details, files: [file] } as Failure);
 
@@ -24,4 +29,25 @@ describe('splitIntroduced', () => {
         const f = finding('new.ts', 'Naming drift');
         expect(splitIntroduced([f], { failures: [f], added: new Set(['new.ts']) }).introduced).toEqual([f]);
     });
+});
+
+describe('the base comparison run', () => {
+    it('runs quietly, so its "Scanning" lines never read as every check running twice, and restores the level', async () => {
+        const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'baseline-quiet-'));
+        const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+        const printed: string[] = [];
+        const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void printed.push(args.join(' ')));
+        Logger.setLevel(LogLevel.INFO);
+        try {
+            git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
+            fs.writeFileSync(path.join(repo, 'a.ts'), 'export const a = 1;\n');
+            git('add', '-A'); git('commit', '-qm', 'base');
+            await baseFindings(repo, ConfigSchema.parse({ version: 1 }), git('rev-parse', 'HEAD'), ['a.ts']);
+            expect(printed.filter(line => line.includes('Scanning'))).toEqual([]);
+            expect(Logger.getLevel()).toBe(LogLevel.INFO);
+        } finally {
+            spy.mockRestore();
+            fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    }, 60_000);
 });
