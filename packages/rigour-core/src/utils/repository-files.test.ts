@@ -39,9 +39,24 @@ describe("a repository's files", () => {
         expect((await repositoryFiles(tree(true), ['**/*.ts'])).sort()).toEqual(['src/a.ts', 'src/new.ts']);
     }, 20_000);
 
-    it('outside one: each file once, and no linked folder walked', async () => {
-        expect((await repositoryFiles(tree(false), ['**/*.ts'])).sort()).toEqual(['src/a.ts', 'src/generated.ts', 'src/new.ts']);
+    it('outside one: each file once, its .gitignore still respected, and no linked folder walked', async () => {
+        expect((await repositoryFiles(tree(false), ['**/*.ts'])).sort()).toEqual(['src/a.ts', 'src/new.ts']);
     }, 20_000);
+
+    it('asks a submodule about its own untracked files, and never lists an ignored file when one sits there', async () => {
+        // One untracked file inside a submodule made the single check-ignore call fail, and every ignored file was listed.
+        const lib = tmp('repository-files-lib-');
+        fs.writeFileSync(path.join(lib, 'lib.ts'), 'export const l = 1;\n');
+        fs.writeFileSync(path.join(lib, '.gitignore'), 'cache.ts\n');
+        git(lib, 'init', '-q');
+        git(lib, 'add', '-A');
+        git(lib, 'commit', '-qm', 'lib');
+        const repo = tree(true);
+        git(repo, 'submodule', '-q', 'add', lib, 'vendor/lib');
+        fs.writeFileSync(path.join(repo, 'vendor/lib/draft.ts'), 'export const d = 1;\n');
+        fs.writeFileSync(path.join(repo, 'vendor/lib/cache.ts'), 'export const c = 1;\n');
+        expect((await repositoryFiles(repo, ['**/*.ts'])).sort()).toEqual(['src/a.ts', 'src/new.ts', 'vendor/lib/draft.ts', 'vendor/lib/lib.ts']);
+    }, 30_000);
 
     it('leaves out what the ignore patterns name', async () => {
         expect(await repositoryFiles(tree(true), ['**/*.ts'], ['src/**'])).toEqual([]);
