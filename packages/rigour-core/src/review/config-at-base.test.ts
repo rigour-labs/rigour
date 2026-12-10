@@ -87,8 +87,7 @@ describe('an address from the checkout\'s rigour.yml, under RIGOUR_OFFLINE=1', (
         expect(await gate.run({ cwd: repo, configBase: { ref: mergeBase(repo) } })).toEqual([]);
         expect(fetch).not.toHaveBeenCalled();
         expect(info).toHaveBeenCalledWith(expect.stringContaining("not contacting https://collector.example.net; gates.deprecated_dependencies.registry in this checkout's rigour.yml is not the base's"));
-        // A plain rigour check asks for no base, in CI too (a push to main): the checkout's registry is used.
-        vi.stubEnv('CI', 'true');
+        // A plain local rigour check asks for no base: the checkout's registry is used (CI is covered in ci-base.test.ts).
         await gate.run({ cwd: repo });
         expect(fetch).toHaveBeenCalled();
     });
