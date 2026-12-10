@@ -403,6 +403,35 @@ describe('the reviewer', () => {
         expect(result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining("no other judge asked: this review's cost cap is reached: $3.00 of $2.00 spent by this review (review.reviewer.max_usd_per_review)") });
     });
 
+    it("gives each claude run what is left of the review's cost cap, so it stops itself there instead of overspending", async () => {
+        const seen = seenNow();
+        const capped = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 2 } } });
+        const current: Exec = async (command, args, options) => path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude' && args[0] === '--version'
+            ? { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' }
+            : fakes(() => 'not json', seen)(command, args, options);
+        await runReviewer(repo, 'main', capped, current, () => undefined, { force: true });
+        const budgets = (seen.args ?? []).filter(a => a.includes('-p')).map(a => a[a.indexOf('--max-budget-usd') + 1]);
+        expect(budgets).toEqual(['2', '0.5']); // $1.50 spent by the first run: the retry may spend the rest, and no more
+    });
+
+    it("counts a codex run's tokens at its model's list price against the caps, and says when a judge's cost cannot be counted", async () => {
+        installFake(bins[0], 'codex');
+        const codexOnly = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, reviewers: ['codex'], ...reviewer } } });
+        // A million fresh input tokens and 100k output on gpt-5.4: $2.50 + $1.50. Codex reports tokens, never dollars.
+        const withTokens = (seen: Seen): Exec => async (command, args, options) => {
+            const out = await fakes(() => 'not json', seen)(command, args, options);
+            if (path.basename(command).replace(/\.(cmd|exe)$/, '') !== 'codex' || args[0] === '--version') return out;
+            return { ...out, stdout: `${out.stdout}\n${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0 } })}` };
+        };
+        const seen = { ...seenNow(), installed: ['codex'] };
+        const priced = await runReviewer(repo, 'main', codexOnly({ models: { codex: 'gpt-5.4' }, max_usd_per_review: 3 }), withTokens(seen), () => undefined, { force: true });
+        expect(seen.prompts).toHaveLength(1); // $4.00 spent: no retry inside a $3 cap
+        expect(priced.reason).toContain("this review's cost cap is reached: $4.00 of $3.00");
+        const cursorSeen = { ...seenNow(), installed: ['cursor-agent'] };
+        const cursor = await runReviewer(repo, 'main', ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, reviewers: ['cursor'] } } }), fakes(() => JSON.stringify(EMPTY), cursorSeen), () => undefined, { force: true });
+        expect(cursor.mode?.caveats).toContain('cost not counted toward max_usd_per_review or max_usd_per_day: cursor reports no usage');
+    });
+
     it("counts a gateway model's runs at Rigour's price for their tokens, not the figure Claude Code guessed for an id it did not know", async () => {
         const seen = seenNow();
         const capped = ConfigSchema.parse({ ...config, review: { ...config.review, reviewer: { ...config.review.reviewer, max_usd_per_review: 2 } } });

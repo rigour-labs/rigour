@@ -64,3 +64,28 @@ describe('the lessons a judge said a change repeats', () => {
         expect(lessonsApplied([{ lesson: 'team', applies: true }], served)).toEqual([]);
     });
 });
+
+describe('rules about the pull request description, when no description was read', () => {
+    it('are not served to a blind review, while rules about the code still are, with a note to judge the code only', () => {
+        // Under --blind the judge was told "(no pull request description)", and rules about the description still
+        // produced two blocking "PR body is empty" items on a merged pull request whose body was 62K characters.
+        const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'context-blind-'));
+        try {
+            fs.writeFileSync(path.join(repo, 'AGENTS.md'), [
+                '- When writing a PR body, treat the comments inside `.github/PULL_REQUEST_TEMPLATE/general.md` as rules to follow for every proxy auth change.',
+                "- Before editing an existing PR's description, fetch its live body and edit that, never a copy saved earlier for a proxy auth fix.",
+                '- Never commit a literal that looks like a credential in proxy code, tests, docs, PR titles or PR descriptions.',
+            ].join('\n'));
+            const diff = 'diff --git a/proxy/auth.py b/proxy/auth.py\n--- a/proxy/auth.py\n+++ b/proxy/auth.py\n@@ -0,0 +1,1 @@\n+token = load_proxy_credential()\n';
+            const context = (noDescription: boolean) => buildContext({ cwd: repo, stateRoot: repo, dismissals: [], diff, router: undefined, previousPanel: undefined, touched: new Set(), docs: [], checks: [], noDescription });
+            const blind = context(true);
+            expect(blind.rules.map(r => r.text.slice(0, 30))).toEqual(['Never commit a literal that lo']);
+            expect(blind.text).toContain('No pull request description or title was read for this review');
+            const read = context(false);
+            expect(read.rules).toHaveLength(3);
+            expect(read.text).not.toContain('No pull request description or title was read');
+        } finally {
+            fs.rmSync(repo, { recursive: true, force: true });
+        }
+    });
+});

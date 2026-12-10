@@ -93,6 +93,8 @@ export interface ContextInput {
     docs: Array<{ doc: string; names: string[] }>;
     /** Findings Rigour's checks already report on this change, one line each. */
     checks: string[];
+    /** No pull request description was read (a blind review, or no pull request): rules about one are not served. */
+    noDescription?: boolean;
     /** Lessons the team's compiled checks covered on this change: left out of the lessons, and said so. */
     covered?: CoveredLesson[];
 }
@@ -114,6 +116,15 @@ export function lessonsApplied(answers: Array<{ lesson: string; applies: boolean
     return [...new Set(ids.filter((id): id is string => !!id))];
 }
 
+/** A rule whose subject is the pull request's description, body, template or title (its opening words say so). */
+const ABOUT_DESCRIPTION = /^[^.!?]{0,60}\b(?:PR|pull request|merge request)(?:'s)?\s+(?:body|description|template|title)s?\b|PULL_REQUEST_TEMPLATE/i;
+
+function aboutDescription(text: string): boolean {
+    return ABOUT_DESCRIPTION.test(text.replace(/[*_`]/g, ''));
+}
+
+const NO_DESCRIPTION = 'No pull request description or title was read for this review: judge each rule against the code only, and answer not-applicable for any part of a rule about the description, title or body.';
+
 /** The context pack as Markdown, its hash for the fingerprint, and the router's count of risky changed functions (undefined when it could not score). */
 export function buildContext(input: ContextInput): { text: string; key: string; risky: number | undefined; rules: ServedRule[]; lessons: number; servedLessons: ServedLesson[] } {
     const sections: string[] = [];
@@ -127,8 +138,10 @@ export function buildContext(input: ContextInput): { text: string; key: string; 
     const servedLessons: ServedLesson[] = input.lessons === 'off' ? [] : withoutCovered(lessonsForDiff(input.cwd, input.diff, input.lessons, JUDGE_STANDARDS, JUDGE_FILE_LESSONS, JUDGE_LESSONS_PER_FILE, input.pr), input.covered ?? []).map(l => ({ id: l.id, listed: describeLesson(lessonView(l)) }));
     if (servedLessons.length) sections.push(`## Lessons this team taught on earlier reviews, for what this change touches (context: a lesson never blocks on its own; a finding still needs its quote)\n${servedLessons.map(l => `- ${l.listed}`).join('\n')}`);
     // The repository's own rules, always: the reviewer is the boundary, and what the team wrote is the standard it checks.
-    const rules = rulesForDiff(input.cwd, input.diff, true, JUDGE_RULES).map((r): ServedRule => ({ id: r.id, source: r.source, text: r.text, requirement: r.requirement }));
-    if (rules.length) sections.push(`## Rules this repository wrote for itself that apply to this change (answer every one in rules, by id)\n${rules.map(r => `- [${r.id}] (${r.source}, ${r.requirement ? 'requirement' : 'guidance'}) ${r.text}`).join('\n')}`);
+    // With no description read (--blind, or no pull request), a rule about the description cannot be judged: not served.
+    const rules = rulesForDiff(input.cwd, input.diff, true, JUDGE_RULES).filter(r => !(input.noDescription && aboutDescription(r.text)))
+        .map((r): ServedRule => ({ id: r.id, source: r.source, text: r.text, requirement: r.requirement }));
+    if (rules.length) sections.push(`## Rules this repository wrote for itself that apply to this change (answer every one in rules, by id)\n${input.noDescription ? `${NO_DESCRIPTION}\n` : ''}${rules.map(r => `- [${r.id}] (${r.source}, ${r.requirement ? 'requirement' : 'guidance'}) ${r.text}`).join('\n')}`);
 
     if (input.covered?.length) sections.push(coveredSection(input.covered));
     if (input.checks.length) sections.push(settledSection(input.checks));

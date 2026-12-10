@@ -2,7 +2,27 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { capOrigin, overBudget } from './caps.js';
+import { capOrigin, overBudget, reviewBudget } from './caps.js';
+import { ADAPTERS } from './adapters.js';
+
+describe("a review's cost cap, held inside each run", () => {
+    it('gives each run what is left of the cap, shared by the runs started together, and nothing without a cap', () => {
+        // One review cost $0.39 against a $0.15 cap: the cap was checked only between runs, never inside one.
+        expect(reviewBudget(0.15, 0)).toBe(0.15);
+        expect(reviewBudget(0.15, 0.05, 2)).toBeCloseTo(0.05);
+        expect(reviewBudget(0.15, 0.4)).toBe(0);
+        expect(reviewBudget(undefined, 1)).toBeUndefined();
+    });
+
+    it("tells a claude judge its budget with --max-budget-usd (verified on 2.1.332: it stops after the turn that reaches it), never an older or unknown one", () => {
+        const args = ADAPTERS.claude.args('p', undefined, { version: '2.1.332 (Claude Code)', budgetUsd: 0.15 });
+        expect(args.slice(args.indexOf('--max-budget-usd'), args.indexOf('--max-budget-usd') + 2)).toEqual(['--max-budget-usd', '0.15']);
+        expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.332', budgetUsd: 0 })).toContain('0.01'); // spent already: stops after one turn
+        expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.332' })).not.toContain('--max-budget-usd');
+        expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.200', budgetUsd: 0.15 })).not.toContain('--max-budget-usd');
+        expect(ADAPTERS.claude.args('p', undefined, { version: '2.1.332', budgetUsd: 0.15, runCode: true })).toContain('--max-budget-usd');
+    });
+});
 
 describe('the spending caps', () => {
     const caps = { max_runs_per_day: 40, max_usd_per_day: 10, max_usd_per_review: 2 };

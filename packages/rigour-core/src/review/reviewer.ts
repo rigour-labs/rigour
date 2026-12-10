@@ -43,7 +43,8 @@ import { modelGoalItems, parseGoal } from '../goal/goal.js';
 import { resolveSwitch } from '../switches.js';
 import { resolveReviewer, type ResolvedReviewer, type RunChoice, type Source } from './reviewer/settings.js';
 import { VerdictStore } from './reviewer/store.js';
-import { capOrigin, overBudget } from './reviewer/caps.js';
+import { capOrigin, overBudget, reviewBudget } from './reviewer/caps.js';
+import { pricedAnswer, unpricedCaveat } from './reviewer/judge-cost.js';
 import { trackUsage } from '../telemetry/telemetry.js';
 import { reviewerUsage } from './reviewer/usage.js';
 import { buildContext, dismissedAs, lessonsApplied, readReviewDismissals, relatedDocs, type ReviewDismissal } from './reviewer/context.js';
@@ -415,6 +416,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const changedFiles = [...fullDiff.matchAll(/^diff --git a\/.* b\/(.*)$/gm)].map(m => m[1]);
     const context = buildContext({
         cwd, stateRoot, dismissals, diff: fullDiff, router: config.gates.deep?.router, lessons: config.gates.deep?.review_lessons, ...(pr ? { pr: pr.number } : {}), touched: sincePrevious, checks: options.checks ?? [], covered: options.covered ?? [],
+        noDescription: !!options.blind || !pr,
         previousPanel: previousIsAncestor ? store.readJson<Verdict>(previous!.verdict)?.panel?.items : undefined,
         docs: await relatedDocs(cwd, changedFiles, exec),
     });
@@ -565,6 +567,14 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         tally.usd += usd ?? 0;
     };
     const spentUsd = () => Math.round(tally.usd * 10_000) / 10_000;
+    // A run's answer with its cost (judge-cost.ts): Codex's tokens priced at its model; what stays unpriced is said on the record.
+    const unpriced = new Map<ReviewerName, string | undefined>();
+    const answerOf = (name: ReviewerName, stdout: string) => {
+        const model = name === 'api' ? settings.api?.model : runCodeModel({ name, model: modelFor(name), env: isolation.get(name)?.env });
+        const answer = pricedAnswer(ADAPTERS[name].answer(stdout), model);
+        if (answer.costUsd === undefined) unpriced.set(name, model);
+        return answer;
+    };
     // One row per fresh review, for the savings ledger: one judge asked for and run, or orchestrated with everything it ran.
     const recordReviewCost = () => {
         const orchestrated = modeRecord.asked === 'orchestrator';
@@ -578,16 +588,21 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // One judge run, by CLI or by API: the same prompt, the same cost accounting, the same trace.
     let inlineInputs: Array<{ path: string; text: string }> = [];
     // The raw answer: its quotes are checked against the checkout as the judge gave them; what is stored is redacted (redact.ts).
-    const runJudge = (name: ReviewerName, prompt: string, model: string | undefined) => name === 'api'
-        ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}) })
-        : runsCode(name) ? codeRun(name, prompt, model)
-            : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
+    // `together`: runs started at once, which share what is left of the review's cost cap (review.reviewer.max_usd_per_review).
+    const runJudge = (name: ReviewerName, prompt: string, model: string | undefined, together = 1) => {
+        const budget = reviewBudget(caps.max_usd_per_review, tally.usd, together);
+        const capped = budget !== undefined ? { budgetUsd: budget } : {};
+        return name === 'api'
+            ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
+            : runsCode(name) ? codeRun(name, prompt, model, budget)
+                : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
+    };
     // run_code: each run in a copy of the review's pool (at most two, reset between passes), removed when the review ends.
     let pool: CopyPool | undefined;
-    const codeRun = (name: ReviewerName, prompt: string, model: string | undefined) => {
+    const codeRun = (name: ReviewerName, prompt: string, model: string | undefined, budgetUsd: number | undefined) => {
         ranCode.add(name);
         modeRecord = { ...modeRecord, ranCode: [...ranCode] };
-        return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) });
+        return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)), ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
     };
     // A failed run's own output can say why (a refused API key): the reason carries it.
     const hinted = <T extends object>(name: ReviewerName, run: { stdout: string; stderr: string }, answer: T | { error: string }) => withFailureHint(answer, name === 'api' ? undefined : judgeFailureHint(name, run, runsCode(name) ? runCodeUnset(name, judgeUnset(name, settings.judge_env)) : judgeUnset(name, settings.judge_env)));
@@ -658,8 +673,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     const assigned = pass.specialists.map(id => SPECIALISTS.find(s => s.id === id)!);
                     const passPrompt = `${prompt}${focusBlock(assigned, pass.file, !!teamBlock)}`;
                     everyPass &&= !teamBlock || passPrompt.includes(teamBlock);
-                    const result = await runJudge(judge, passPrompt, modelFor(judge));
-                    const answer = ADAPTERS[judge].answer(result.stdout);
+                    const result = await runJudge(judge, passPrompt, modelFor(judge), passes.length);
+                    const answer = answerOf(judge, result.stdout);
                     spent(answer.costUsd, shared + pass.diff.length); // every pass counts against the caps and the ledger, an answer or not
                     progress(`Rigour reviewer: ${judge} (${pass.specialists.join(', ')}) finished in ${Math.round((Date.now() - started) / 1000)}s (exit ${result.exitCode})`);
                     const empty = emptyAnswer(judge, answer);
@@ -702,11 +717,10 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             }
             if (!parts) {
                 const answers = await Promise.all(reviewers.map(async name => {
-                    const adapter = ADAPTERS[name];
                     const ask = async () => {
-                        const run = await runJudge(name, prompt, modelFor(name));
+                        const run = await runJudge(name, prompt, modelFor(name), reviewers.length);
                         progress(`Rigour reviewer: ${name} finished in ${Math.round((Date.now() - started) / 1000)}s (exit ${run.exitCode})`);
-                        const answer = adapter.answer(run.stdout);
+                        const answer = answerOf(name, run.stdout);
                         spent(answer.costUsd, projectedSingle); // every run counts against the caps, an answer or not
                         // An answer of 0 output tokens is nothing at all (a login the CLI could not use), whatever its exit code says.
                         const empty = emptyAnswer(name, answer);
@@ -747,7 +761,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                         modeRecord = { ...modeRecord, degraded: `${modeRecord.degraded ? `${modeRecord.degraded}; ` : ''}${reviewers[i]} gave no verdict, ${next} judged instead${earlier}` };
                         reviewers[i] = next;
                         const run = await runJudge(next, prompt, modelFor(next));
-                        const got = ADAPTERS[next].answer(run.stdout);
+                        const got = answerOf(next, run.stdout);
                         spent(got.costUsd, projectedSingle);
                         const empty = emptyAnswer(next, got);
                         answer = empty ? { error: `${next}: ${empty}` } : hinted(next, run, run.exitCode === 0 || got.text.trim() ? parseVerdict(got.text, needsPriorPoints, next, got) : { error: `${next}: no answer (exit ${run.exitCode}): ${run.stderr.trim().slice(-200)}${insideAgentNote()}` });
@@ -782,7 +796,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             const ask = followUpPrompt(repoRoot, head.slice(0, 9), diffFile, missing);
             progress(`Rigour reviewer: ${missing.length} changed unit(s) not accounted for; asking ${judge} about them`);
             const run = await runJudge(judge, ask, modelFor(judge));
-            const answer = ADAPTERS[judge].answer(run.stdout);
+            const answer = answerOf(judge, run.stdout);
             spent(answer.costUsd, ask.length);
             const got = parseVerdict(answer.text, false, judge, answer);
             return 'verdict' in got ? got.verdict : undefined;
@@ -814,7 +828,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     const name = judge as ReviewerName;
                     const examPrompt = crossExamPrompt(repoRoot, head.slice(0, 9), diffFile, asked);
                     const run = await runJudge(name, examPrompt, settings.cross_models[name] ?? modelFor(name));
-                    const answer = ADAPTERS[name].answer(run.stdout);
+                    const answer = answerOf(name, run.stdout);
                     spent(answer.costUsd, examPrompt.length);
                     reserved--;
                     cross.push({ reviewer: `${name} cross-exam`, ...(answer.costUsd !== undefined ? { cost_usd: answer.costUsd } : {}), ...(answer.tokens ? { tokens: answer.tokens } : {}) });
@@ -830,6 +844,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         if (goalOn && verdict.goal?.length) goalAnswers(verdict.goal, verify);
         const safe = redactDeep(verdict);
         if (safe.count) modeRecord = { ...modeRecord, caveats: [...(modeRecord.caveats ?? []), redactionCaveat(safe.count)!] };
+        const uncounted = unpricedCaveat(unpriced);
+        if (uncounted) modeRecord = { ...modeRecord, caveats: [...(modeRecord.caveats ?? []), uncounted] };
         verdict = confirming.confirmed().length ? { ...safe.value, redacted_quotes: confirming.confirmed() } : safe.value;
         const accounted = redactDeep(raw).value;
         // Said every run where the reviews carry labels, so a matcher that takes none is visible rather than silent.

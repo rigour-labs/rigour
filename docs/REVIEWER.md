@@ -37,11 +37,11 @@ judge's own sense of severity) decides what blocks:
    the code does, checked against the code.
 10. **Team lessons**: every lesson the team taught that it was shown, answered one by one: does this
    change repeat it? A lesson pasted as background was skimmed; asked as a checklist it is checked.
-11. **Repository rules**: the rules the repository wrote for itself (AGENTS.md, CLAUDE.md, Cursor rules,
-    Copilot instructions, the AGENTS.md and CLAUDE.md files in folders below the root, and every file
+11. **Repository rules**: the rules the repository wrote for itself (AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules,
+    Copilot instructions, the AGENTS.md, CLAUDE.md and REVIEW.md files in folders below the root, and every file
     they import with an `@path` line; a folder's own rules, and what they import, apply only to changes
     in that folder, and rules files in vendored folders such as `vendor/` or `third_party/` are not the
-    team's), the fifteen most relevant to the change, answered one by one: followed, broken,
+    team's; a fenced code example or a table row in them is not a rule), the fifteen most relevant to the change, answered one by one: followed, broken,
     or not applicable, with the code that breaks one quoted. A rule the team worded as a requirement
     (must, never, always, only, every, do not), broken with its quote verified, blocks; guidance broken is a
     should-fix. The rule's words and weight come from the file, never from the judge.
@@ -456,7 +456,7 @@ step, because it turns a personal install into the team's.
 review:
   reviewer:
     max_runs_per_day: 40     # the default: agent runs, judges and cross-examinations alike
-    max_usd_per_day: 10      # the default: dollars the CLIs and APIs reported (Claude Code reports them; Codex reports tokens)
+    max_usd_per_day: 10      # the default: dollars the CLIs and APIs reported (Claude Code reports them; Codex's tokens are priced)
     max_usd_per_review: 2    # the default: what one review may spend
 ```
 
@@ -476,7 +476,15 @@ review.reviewer.max_usd_per_day in rigour.yml; your own reviewer.max_usd_per_day
 lower it.").
 One review stops at `max_usd_per_review`: it is checked before each judge, retry, cross-examination and follow-up
 the review starts, and a review stopped there keeps what it had and says the cap is why ("no other judge asked: this
-review's cost cap is reached: $3.00 of $2.00…"). The same caps hold the rule writer (`learn-reviews --rules`) and the
+review's cost cap is reached: $3.00 of $2.00…"). It also holds inside a run: a `claude` judge (Claude Code 2.1.285 or
+later) is started with `--max-budget-usd` set to what is left of the cap (shared by judges started together), and
+stops after the turn that reaches it, so a review overshoots by at most that turn (verified on Claude Code 2.1.332); the
+API judge stops before its next turn once the cost its gateway reports reaches it. Codex reports tokens, not dollars:
+its run is counted at the list price of the model it ran (`review.reviewer.models.codex`, else the `model` in its
+`config.toml`) when Rigour has checked that model's price (OpenAI's Standard rates for prompts up to 272K tokens), and
+the cap is checked after it, as Codex cannot be stopped mid-run. A run no cap can count (Cursor reports no usage, or a
+Codex model with no checked price) is said on the review's record, under `mode.caveats` ("cost not counted toward
+max_usd_per_review or max_usd_per_day: …"). The same caps hold the rule writer (`learn-reviews --rules`) and the
 deep review's cloud model (`rigour check --deep` with a key), whose spend counts toward them: past a cap, the cloud
 model does not start and the output says "Deep review skipped:" with the cap.
 A judge whose answer is not a valid verdict (malformed or cut off) is asked once more, inside the caps;
@@ -737,7 +745,9 @@ a review point. GitHub is read as the account in `review.github_account` (or an 
 `gh`, not signed in, or a GitLab or Bitbucket repository), it reports no verdict and says why: it never falls back
 on its own. `rigour review --reviewer --blind` (or `RIGOUR_REVIEWER_BLIND=1`) reviews the change alone instead,
 with no pull request lookup, description or human reviews. The output and the review record say "reviewed without
-pull request context", and `--json` carries `blind: true`.
+pull request context", and `--json` carries `blind: true`. With no description read (blind, or no pull request), the
+repository's rules about the pull request's description, body, template or title are not served, and the judge is told
+to answer the rest against the code only: a description it never saw cannot break a rule.
 
 A point that names a path is about that file. One that names none has **no file**: shown with a change,
 once it is a lesson, only when it shares at least two meaningful words with the change (its paths and the

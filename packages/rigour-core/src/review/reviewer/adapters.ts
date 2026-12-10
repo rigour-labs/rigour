@@ -21,7 +21,11 @@ export type ReviewMode = 'single' | 'cross' | 'full';
  * How one run is asked for. With `runCode`, `place` is where it works (its copy, and the repository it was made from),
  * and `codexConfig` the person's own model settings as overrides (codex runs without its config.toml then).
  */
-export interface ArgOptions { reasoning?: 'low' | 'medium' | 'high'; version?: string; runCode?: boolean; place?: SandboxPlace; codexConfig?: string[] }
+export interface ArgOptions {
+    reasoning?: 'low' | 'medium' | 'high'; version?: string; runCode?: boolean; place?: SandboxPlace; codexConfig?: string[];
+    /** What this run may still spend under review.reviewer.max_usd_per_review: a judge that can stop itself there is told to. */
+    budgetUsd?: number;
+}
 
 export interface Adapter {
     vendor: Vendor;
@@ -80,6 +84,11 @@ const RUN_CODE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 /** The tools the judge loads at all: Bash only for the git commands READ_ONLY_TOOLS allows. */
 const JUDGE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 
+/** A dollar budget as Claude Code reads it: never below a cent, so a run whose cap is all but spent still starts and stops at once. */
+function budgetArg(usd: number): string {
+    return Math.max(0.01, Math.floor(usd * 10_000) / 10_000).toString();
+}
+
 /** `version` (a CLI's `--version` line) is the floor or later; an unreadable one is not. */
 function atLeast(version: string | undefined, floor: string): boolean {
     const found = /(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
@@ -101,6 +110,8 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             ...(model ? ['--model', model] : []),
             '--output-format', 'stream-json', '--verbose', // every turn's usage and tool calls, for the run's trace
             '--max-turns', '80',
+            // The review's cost cap, held inside the run: Claude Code stops once it has spent this much.
+            ...(options?.budgetUsd !== undefined && atLeast(options.version, CLAUDE_MEMORY_ISOLATION) ? ['--max-budget-usd', budgetArg(options.budgetUsd)] : []),
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
             // Running code: --restricted reads no settings file (a committed .claude/settings.json is never loaded) and
             // confines the file tools to the working directory; --settings, with the sandbox, still applies. No session
@@ -169,7 +180,8 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
                     const event = JSON.parse(line);
                     const candidate = event?.item?.text ?? event?.msg?.message ?? event?.text;
                     if (typeof candidate === 'string') text = candidate;
-                    if (event?.type === 'turn.completed' && event.usage) tokens = { input: n(event.usage.input_tokens), output: n(event.usage.output_tokens) + n(event.usage.reasoning_output_tokens) };
+                    // input_tokens counts the cached ones too (OpenAI's usage): cacheRead is the part of it read from the cache.
+                    if (event?.type === 'turn.completed' && event.usage) tokens = { input: n(event.usage.input_tokens), output: n(event.usage.output_tokens) + n(event.usage.reasoning_output_tokens), ...(n(event.usage.cached_input_tokens) ? { cacheRead: n(event.usage.cached_input_tokens) } : {}) };
                 } catch {
                     // not an event line
                 }

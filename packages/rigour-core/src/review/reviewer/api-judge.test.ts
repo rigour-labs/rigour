@@ -132,4 +132,19 @@ describe('the API judge', () => {
         expect(seen[0].reasoning_effort).toBe('low');
         expect(seen[0].model).toBe('some-model');
     });
+
+    it("stops at the review's cost cap instead of asking for another turn, and still reports what it spent", async () => {
+        const costly = { prompt_tokens: 100, completion_tokens: 10, cost: 0.1 };
+        const { fetchImpl, seen } = model([
+            { tools: [{ name: 'list_dir', args: { path: 'src' } }], usage: costly },
+            { tools: [{ name: 'list_dir', args: { path: 'src' } }], usage: costly },
+            { text: '{"prior_points":[]}', usage: costly },
+        ]);
+        const run = await runApiJudge('p', options(fetchImpl, { maxUsd: 0.15 }));
+        expect(seen).toHaveLength(2);
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("stopped at the review's cost cap ($0.2000 of $0.1500");
+        expect(JSON.parse(run.stdout).cost_usd).toBeCloseTo(0.2);
+        expect((await runApiJudge('p', options(model([{ text: 'ok', usage: costly }]).fetchImpl, { maxUsd: 0.05 }))).exitCode).toBe(0); // a final answer is kept
+    });
 });

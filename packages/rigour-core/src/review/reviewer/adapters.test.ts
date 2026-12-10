@@ -14,8 +14,8 @@ const CODEX = [
 ].join('\n');
 
 describe('reading an agent CLI\'s answer', () => {
-    it('takes Codex\'s last agent message, never a warning, and its tokens', () => {
-        expect(ADAPTERS.codex.answer(CODEX)).toEqual({ text: '{"answers":[{"id":"a1","call":"unsure","evidence":"none"}]}', tokens: { input: 26565, output: 24 } });
+    it('takes Codex\'s last agent message, never a warning, and its tokens, the cached ones among them', () => {
+        expect(ADAPTERS.codex.answer(CODEX)).toEqual({ text: '{"answers":[{"id":"a1","call":"unsure","evidence":"none"}]}', tokens: { input: 26565, output: 24, cacheRead: 13184 } });
     });
 
     it('takes Claude Code\'s result, its cost and its tokens', () => {

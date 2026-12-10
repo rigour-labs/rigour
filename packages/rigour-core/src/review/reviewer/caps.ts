@@ -28,6 +28,14 @@ export function overBudget(spent: { runs: number; usd: number }, caps: Caps, pla
     return undefined;
 }
 
+/**
+ * What one run may spend of the review's cost cap: what is left of it, shared by the `together` runs started at once,
+ * or undefined with no cap. A run given this stops itself there (Claude Code's --max-budget-usd, the API judge's loop).
+ */
+export function reviewBudget(cap: number | undefined, spent: number, together = 1): number | undefined {
+    return cap === undefined ? undefined : Math.max(0, cap - spent) / Math.max(1, together);
+}
+
 /** What the daily cost cap is, where it comes from, and how to change it (a person can only lower it). */
 export function usdPerDayNote(cap: number, origin: UsdPerDayOrigin | undefined): string {
     const usd = `$${cap.toFixed(2)}`;

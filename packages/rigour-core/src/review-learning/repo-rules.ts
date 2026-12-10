@@ -2,7 +2,7 @@
  * Repository rules that apply to a change.
  *
  * A team's real engineering rules usually live in its agent rules files
- * (AGENTS.md, CLAUDE.md, Cursor rules, Copilot instructions), not in PR
+ * (AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules, Copilot instructions), not in PR
  * threads: "migrations are append-only", "every send goes through
  * deliverOrder()". An agent loads the whole file and skims it; the reviewer
  * is better served by the few rules that name a file or identifier the
@@ -14,7 +14,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { isSpecific, meaningfulWords } from './lessons.js';
 
-const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', '.github/copilot-instructions.md'];
+const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'REVIEW.md', '.github/copilot-instructions.md'];
 const RULE_DIRS = ['.cursor/rules'];
 const MAX_RULES = 5;
 /** A paragraph that continues the rule before it (its reason, how to apply it, an example) rather than a rule of its own. */
@@ -46,7 +46,8 @@ const MAX_RULE_SOURCES = 50;
 const VENDORED = /(^|\/)(vendor|vendors|third_party|third-party|node_modules|bower_components|external|externals)\//;
 
 /**
- * Every rule file of the repository: the root ones, the AGENTS.md and CLAUDE.md files in folders below it (outside
+ * Every rule file of the repository: the root ones (REVIEW.md, the file many teams keep review rules in, among them), the
+ * AGENTS.md, CLAUDE.md and REVIEW.md files in folders below it (outside
  * vendored folders), the rule directories, and every file a rule file imports with an `@path` line (relative to the
  * importing file, inside the repository). A judge does not load these by itself; this is how the repository's rules
  * reach it. A nested file's rules apply to its own folder only, and so do the rules of the files it imports.
@@ -82,9 +83,9 @@ export function readRepoRules(cwd: string): RepoRule[] {
     return rules;
 }
 
-/** AGENTS.md and CLAUDE.md in folders below the root, as git tracks them, outside vendored folders. */
+/** AGENTS.md, CLAUDE.md and REVIEW.md in folders below the root, as git tracks them, outside vendored folders. */
 function nestedRuleFiles(cwd: string): string[] {
-    const listed = spawnSync('git', ['ls-files', '-z', '--', '*/AGENTS.md', '*/CLAUDE.md'], { cwd, encoding: 'utf8', timeout: 5000 });
+    const listed = spawnSync('git', ['ls-files', '-z', '--', '*/AGENTS.md', '*/CLAUDE.md', '*/REVIEW.md'], { cwd, encoding: 'utf8', timeout: 5000 });
     return listed.status === 0 ? listed.stdout.split('\0').filter(f => f && !VENDORED.test(f)) : [];
 }
 
@@ -96,7 +97,8 @@ const MIN_RULE_CHARS = 40;
 const ASKS = new RegExp(`${REQUIREMENT.source}|\\bshould\\b`, 'i');
 
 /**
- * One rule per top-level bullet, numbered item or paragraph; headings and import lines are not rules. A paragraph
+ * One rule per top-level bullet, numbered item or paragraph; headings, import lines, fenced code blocks and table rows
+ * are not rules. A paragraph
  * ending in a colon right before a list introduces it: when the items are too short to be rules alone ("withLock()"),
  * the lead-in and its items are one rule; when they are rules, the lead-in is a rule of its own only if it asks
  * something (must, never, should…), and otherwise it is prose ("The rules below:") and not a rule.
@@ -106,13 +108,17 @@ export function splitRules(source: string, text: string): RepoRule[] {
     let current: string[] = [];
     let start = 0;
     let item = false;
+    let fenced = false;
     const flush = () => {
         const block = current.join(' ').replace(/\s+/g, ' ').trim();
         if (block) parts.push({ text: block, item, line: start });
         current = [];
     };
     text.split('\n').forEach((line, i) => {
-        if (/^\s*$/.test(line) || /^#{1,6}\s/.test(line) || /^@\S+$/.test(line.trim())) {
+        // A fenced code block is an example and a table row is reference, not a rule: both end the rule before them.
+        const fence = /^\s*(```|~~~)/.test(line);
+        if (fence) fenced = !fenced;
+        if (fence || fenced || /^\s*\|/.test(line) || /^\s*$/.test(line) || /^#{1,6}\s/.test(line) || /^@\S+$/.test(line.trim())) {
             flush();
             item = false;
         } else if (ITEM.test(line)) {

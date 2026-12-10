@@ -519,7 +519,9 @@ With `--independent` the review trusts nothing the pull request wrote:
   were set aside.
 - `.rigour/dismissed.json`, the check outcomes and `rigour.yml` are read as of the merge base, not as
   the pull request left them. A pull request cannot dismiss its own finding or switch a check off. A
-  dismissal made in the pull request takes effect once it is merged.
+  dismissal made in the pull request takes effect once it is merged. A file named with `-c` is read as of the merge
+  base too: one the base does not hold (a file outside the repository, or one only the pull request adds) is refused,
+  never replaced by the defaults without a word.
 - The typed checks build the TypeScript program with Rigour's own bundled compiler, never the checkout's
   `node_modules/typescript` (a fork can commit one), and never run its `svelte-kit sync`. The same holds for any
   review in CI. An enforcing review installs no dependencies, so for a project that declares any the typed checks
