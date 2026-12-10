@@ -127,7 +127,7 @@ function gitOut(cwd: string, args: string[]): string | undefined {
 
 /** The pull request's title and description as the goal, when gh can read one quickly; undefined otherwise. */
 function pullRequestGoal(cwd: string): string | undefined {
-    const refused = ghOfflineRefusal(['pr']);
+    const refused = ghOfflineRefusal(['pr'], cwd);
     if (refused) {
         process.stderr.write(`Brief: no pull request goal read (${refused})\n`);
         return undefined;

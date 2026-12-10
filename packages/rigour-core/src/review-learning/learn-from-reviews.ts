@@ -22,7 +22,7 @@ import path from 'path';
 import type { NotRequestReason } from './requests.js';
 import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
 import { rulesFromReviews, type RuleWriter } from './rules-from-reviews.js';
-import { githubOfflineRefusal } from '../utils/offline.js';
+import { githubApiOfflineRefusal } from '../utils/github-offline.js';
 
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
@@ -162,8 +162,8 @@ function cannotRead(options: LearnFromReviewsOptions, status: number, path: stri
 }
 
 async function mergedPrs(options: LearnFromReviewsOptions): Promise<MergedPr[]> {
-    // Offline, public GitHub is never asked; a GitHub Enterprise API the team set is (utils/offline.ts).
-    const refused = githubOfflineRefusal({ ...process.env, GITHUB_API_URL: options.apiUrl });
+    // Offline, judged by the host this call reaches: GITHUB_API_URL's, else api.github.com (utils/github-offline.ts).
+    const refused = githubApiOfflineRefusal(options.apiUrl);
     if (refused) throw new Error(refused);
     const fetchImpl = options.fetch ?? (fetch as unknown as Fetch);
     const base = `${(options.apiUrl || 'https://api.github.com').replace(/\/$/, '')}/repos/${options.repo}`;

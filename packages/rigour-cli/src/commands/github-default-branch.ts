@@ -35,7 +35,7 @@ function fromGit(cwd: string, run: Run): string | undefined {
 
 /** The default branch the `gh` login sees for this repository, when gh is installed and logged in. */
 function fromGh(cwd: string, run: Run): string | undefined {
-    if (ghOfflineRefusal(['repo'])) return undefined; // offline: not asked, so `main` is assumed and setup says so
+    if (ghOfflineRefusal(['repo'], cwd)) return undefined; // offline: not asked, so `main` is assumed and setup says so
     const r = run('gh', ['repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'], cwd);
     const name = r.stdout.trim();
     return r.code === 0 && name ? name : undefined;

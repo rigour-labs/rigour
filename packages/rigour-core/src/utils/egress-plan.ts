@@ -5,7 +5,10 @@
  * docs/GATEWAY.md describes each line.
  */
 import { hfEndpoint, hfOfflineAllow } from './hf-endpoint.js';
-import { configuredGithubHost, isOffline } from './offline.js';
+import { isOffline } from './offline.js';
+import { ghHost, githubApiHost } from './github-offline.js';
+
+const PUBLIC_GITHUB = /(^|\.)github\.com$/;
 import { envProxyState, type EnvProxy } from './env-proxy.js';
 import { isTelemetryEnabled, updateCheckOff } from '../telemetry/telemetry.js';
 import { reviewerEndpoint } from '../review/reviewer/reviewer-endpoint.js';
@@ -32,6 +35,8 @@ const CHECKOUT = "this checkout's rigour.yml; offline, a review uses it only whe
 
 export interface EgressInput {
     env?: Env;
+    /** The repository: gh reaches its origin's host when GH_HOST is unset. */
+    cwd?: string;
     /** review.reviewer.reviewers, and whether the reviewer is on in rigour.yml. */
     reviewers: string[];
     reviewerEnabled: boolean;
@@ -76,8 +81,9 @@ function line(group: EgressLine['group'], what: string, address: string, decided
 function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine[] {
     const hf = hfEndpoint(env);
     const github = env.GITHUB_API_URL?.trim();
-    const enterprise = configuredGithubHost(env);
-    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST' : github ? 'GITHUB_API_URL' : DEFAULT;
+    const apiHost = githubApiHost(github);
+    const gh = ghHost(input.cwd ?? process.cwd(), env);
+    const ghSource = env.GH_HOST?.trim() ? 'GH_HOST' : gh === 'github.com' ? "gh's default" : "this repository's origin";
     const telemetry = input.telemetry ?? isTelemetryEnabled({ env });
     const registry = input.registryCheck.registry;
     return [
@@ -88,8 +94,8 @@ function rigourLines(input: EgressInput, env: Env, offline: boolean): EgressLine
         line('rigour', 'Deprecated-dependencies registry', safeAddress(registry ?? 'https://registry.npmjs.org'), state(offline, !!registry, input.registryCheck.enabled ? undefined : 'gates.deprecated_dependencies.enabled is false'), 'rigour check, cached a day', 'set gates.deprecated_dependencies.registry', registry ? CHECKOUT : DEFAULT),
         line('rigour', '--deep cloud provider', input.deepBaseUrl ? safeAddress(input.deepBaseUrl) : "the provider's public API", state(offline, !!input.deepBaseUrl), 'only with --deep and a key', 'pass --api-base-url (or set deep.apiBaseUrl)', input.deepBaseUrl ? "deep.apiBaseUrl in Rigour's settings (--api-base-url wins)" : DEFAULT),
         ...(input.apiJudgeUrl ? [line('rigour', 'API judge (review.reviewer.api.url)', safeAddress(input.apiJudgeUrl), state(offline, true), 'each review that names api', '', CHECKOUT)] : []),
-        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, !!enterprise), 'only those commands', 'set GITHUB_API_URL to your GitHub Enterprise API', github ? 'GITHUB_API_URL' : DEFAULT),
-        line('rigour', 'gh (pull request, reviews, CI results, goal check, brief goal, backtest init)', enterprise ?? 'github.com', state(offline, !!enterprise),
+        line('rigour', 'GitHub API (learn-reviews, review-post)', github ? safeAddress(github) : 'api.github.com', state(offline, !PUBLIC_GITHUB.test(apiHost)), 'only those commands', 'set GITHUB_API_URL to your GitHub Enterprise API', github ? 'GITHUB_API_URL' : DEFAULT),
+        line('rigour', 'gh (pull request, reviews, CI results, goal check, brief goal, backtest init, setup --github)', gh, state(offline, !PUBLIC_GITHUB.test(gh)),
             'the reviewer, outcomes, the goal check, rigour brief, backtest init', 'set GH_HOST to your GitHub Enterprise host; the review and brief go on without pull request context, and say so', ghSource),
     ];
 }

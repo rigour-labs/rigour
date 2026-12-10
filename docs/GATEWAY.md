@@ -28,7 +28,10 @@ rigour doctor                                            # the Network section l
 - the team PostgreSQL database;
 - an explicit `gates.deprecated_dependencies.registry`;
 - `HF_ENDPOINT`;
-- a GitHub Enterprise host in `GH_HOST` or `GITHUB_API_URL` (public `github.com` is never a configured address).
+- a GitHub Enterprise host, judged per call by the host that call reaches: `gh` reaches `GH_HOST`, else the host of
+  the repository's `origin`; `learn-reviews` and `review-post` reach `GITHUB_API_URL`, else `api.github.com`; `git
+  fetch` and `push` reach `origin`. One of these never stands in for another, and public `github.com` is never a
+  configured address.
 
 An address that comes from `rigour.yml` (the `registry`, the API judge's `url` and its `key_env`) is the checkout's,
 and a branch can change it. So under offline, a review uses it only when `rigour.yml` at the review's base (the
@@ -44,8 +47,8 @@ With it on:
   skipped (the last version seen, else the version this release bundles); with no cached model, `--deep` without a
   key stops with the reason.
 - Any call that would need an address nobody configured is refused with one line that names the address and what
-  allows it, for example `RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST or GITHUB_API_URL to your GitHub
-  Enterprise host`.
+  allows it, for example `RIGOUR_OFFLINE=1: not contacting api.github.com; set GITHUB_API_URL to your GitHub
+  Enterprise API`.
   Nothing is skipped silently and nothing waits on a connection that cannot succeed.
 
 | Call | Under `RIGOUR_OFFLINE=1` |
@@ -58,8 +61,9 @@ With it on:
 | Deprecated-dependencies registry (`registry.npmjs.org`) | Asked only when `gates.deprecated_dependencies.registry` is set; otherwise only the day's cache answers, and the check says so |
 | `--deep` with a cloud provider | Refused unless `--api-base-url` (or `deep.apiBaseUrl`) is given; `--provider ollama` and `lmstudio` on this machine still work |
 | API judge | Runs: its `url` is configured |
-| `rigour learn-reviews`, `rigour review-post` (`api.github.com`) | Refused unless `GITHUB_API_URL` names a GitHub Enterprise API |
-| `gh`, which Rigour runs for the pull request, its reviews, CI results, the goal check, `rigour brief`'s goal and `rigour backtest init` | Not started unless `GH_HOST` or `GITHUB_API_URL` names a GitHub Enterprise host. The review goes on without pull request context and says so in its caveats; `rigour brief` goes on without the pull request's goal and says so; outcomes and `backtest init` stop with the reason; the goal check has no description to check against. `gh auth` and `gh config` (no network) still run |
+| `rigour learn-reviews`, `rigour review-post` (`api.github.com`) | Refused unless `GITHUB_API_URL` names a GitHub Enterprise API (`GH_HOST` does not count: these calls do not use it) |
+| `rigour setup --github --open-pr` (`git fetch`, `git push`, `gh pr create`) | Refused before anything starts unless `origin` and `gh`'s host are GitHub Enterprise |
+| `gh`, which Rigour runs for the pull request, its reviews, CI results, the goal check, `rigour brief`'s goal and `rigour backtest init` | Not started unless the host gh reaches (`GH_HOST`, else `origin`'s host) is GitHub Enterprise; `GITHUB_API_URL` does not count. The review goes on without pull request context and says so in its caveats; `rigour brief` goes on without the pull request's goal and says so; outcomes and `backtest init` stop with the reason; the goal check has no description to check against. `gh auth` and `gh config` (no network) still run |
 | Team database | Runs: it is configured |
 | A reviewer CLI | See below |
 | `rigour setup`'s npm install, `npx` in agent hooks and the MCP entry, `rigour demo --repo`'s `git clone` | Not refused: npm and git use their own settings (an internal registry, the URL you gave). `rigour doctor` lists them |
@@ -211,7 +215,7 @@ Each row is what triggers the call and how to turn it off or redirect it.
 | `--deep` providers | The provider's API, Anthropic's through its SDK | `--deep`, `--pro`, `--max` or `-k` with a key | `--api-base-url`; offline refuses without it |
 | API judge | `review.reviewer.api.url` | A review that names `api` in `reviewers` | The `url` itself |
 | Reviewer CLIs | Each CLI's own endpoint | A review with the reviewer on | `ANTHROPIC_BASE_URL` or a cloud switch for claude, a provider `base_url` for codex; offline refuses a vendor endpoint |
-| GitHub, through `gh` | `api.github.com`, or the `gh` host | The reviewer (the pull request and its reviews), `rigour outcomes` (CI results), the goal check, `rigour brief` (the pull request's goal), `rigour backtest init`, `rigour setup --github` (the default branch) | `GH_HOST`; `--blind` or `RIGOUR_REVIEWER_BLIND=1` for the reviewer; offline starts none unless `GH_HOST` or `GITHUB_API_URL` names a GitHub Enterprise host |
+| GitHub, through `gh` | `api.github.com`, or the `gh` host | The reviewer (the pull request and its reviews), `rigour outcomes` (CI results), the goal check, `rigour brief` (the pull request's goal), `rigour backtest init`, `rigour setup --github` (the default branch) | `GH_HOST`; `--blind` or `RIGOUR_REVIEWER_BLIND=1` for the reviewer; offline starts none unless gh's host (`GH_HOST`, else `origin`'s) is GitHub Enterprise |
 | GitHub API | `GITHUB_API_URL`, else `api.github.com` | `rigour learn-reviews`, `rigour review-post` | `GITHUB_API_URL`; offline refuses public GitHub |
 | Team database | Your PostgreSQL host | Team mode configured: sync, team commands, Studio | Do not configure team mode |
 | Agent hooks and the MCP server | Your npm registry, through `npx` | Every hook run resolves `@rigour-labs/cli@<version>` | npm's registry and cache; not refused by offline |

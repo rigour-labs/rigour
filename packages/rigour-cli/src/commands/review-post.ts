@@ -8,7 +8,7 @@
  */
 import { testChangeLines } from './review-test-changes.js';
 import { withoutMentions } from './review-post-mentions.js';
-import { type TestComparison, readinessMarkdown, recordLines, githubOfflineRefusal, type Readiness, type ReviewRecord } from '@rigour-labs/core';
+import { type TestComparison, readinessMarkdown, recordLines, githubApiOfflineRefusal, type Readiness, type ReviewRecord } from '@rigour-labs/core';
 import crypto from 'crypto';
 import fs from 'fs';
 
@@ -221,8 +221,8 @@ export class GitHub {
     private readonly base: string;
 
     constructor(private readonly target: PostTarget, private readonly fetchImpl: Fetch) {
-        // Offline, public GitHub is never posted to; a GitHub Enterprise API the runner or team set is (core's offline.ts).
-        const refused = githubOfflineRefusal({ ...process.env, GITHUB_API_URL: target.apiUrl });
+        // Offline, judged by the host this call reaches: GITHUB_API_URL's, else api.github.com (core's github-offline.ts).
+        const refused = githubApiOfflineRefusal(target.apiUrl);
         if (refused) throw new Error(refused);
         this.base = `${(target.apiUrl || 'https://api.github.com').replace(/\/$/, '')}/repos/${target.repo}`;
     }

@@ -100,7 +100,10 @@ describe('postReview', () => {
         vi.stubEnv('GH_HOST', '');
         try {
             const { fetchImpl, calls } = fakeGitHub({ review: [], issue: [] });
-            const refusal = 'RIGOUR_OFFLINE=1: not contacting github.com; set GH_HOST or GITHUB_API_URL to your GitHub Enterprise host';
+            const refusal = 'RIGOUR_OFFLINE=1: not contacting api.github.com; set GITHUB_API_URL to your GitHub Enterprise API';
+            await expect(postReview(report, target, 2, fetchImpl)).rejects.toThrow(refusal);
+            // GH_HOST names gh's host, not the API review-post calls: still refused.
+            vi.stubEnv('GH_HOST', 'github.internal');
             await expect(postReview(report, target, 2, fetchImpl)).rejects.toThrow(refusal);
             await expect(postReview(report, { ...target, apiUrl: 'https://api.github.com' }, 2, fetchImpl)).rejects.toThrow(refusal);
             expect(calls).toEqual([]);

@@ -40,6 +40,7 @@ export async function printEgress(cwd: string): Promise<void> {
     const team = await loadTeamConfiguration().catch(() => null);
     const deepBaseUrl = loadSettings().deep?.apiBaseUrl;
     const plan = egressPlan({
+        cwd,
         reviewers: reviewer?.reviewers ?? ['claude'],
         reviewerEnabled: !!reviewer?.enabled,
         ...(reviewer?.reviewers?.includes('api') && reviewer.api ? { apiJudgeUrl: reviewer.api.url } : {}),
