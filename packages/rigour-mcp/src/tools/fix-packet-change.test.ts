@@ -38,5 +38,5 @@ describe("the agent's work order follows the rule that holds it", () => {
         const check = (await handleCheck({ run: () => { throw new Error('no whole-repository scan'); } } as any, repo, {}, config, review)).content[0].text;
         expect(check).toContain('FAIL: 1 thing to fix in your change');
         expect(check).not.toContain('src/old.ts');
-    }, 30_000); // a real git repository and every gate: under a second here, past 5 s on a loaded macOS runner (run 38068392268)
+    }, 90_000); // a real git repository and every gate: under a second here, past 5 s on a loaded macOS runner (run 38068392268), 8 to 14 s on Windows runners and 44 s on a loaded one (job 148986388121)
 });

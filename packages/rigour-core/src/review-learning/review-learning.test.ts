@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gitIn, withActedOn } from './acted-on.js';
 import { learnFromReviews } from './learn-from-reviews.js';
 import { outcomeFor } from './outcomes.js';
@@ -233,6 +233,26 @@ describe('lessons', () => {
         // Any other failure keeps the plain status.
         const down = (async () => ({ ok: false, status: 502, json: async () => ({}) })) as never;
         await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: down })).rejects.toThrow('GitHub /pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1: HTTP 502');
+    });
+
+    it('offline, never reads public GitHub, and reads a GitHub Enterprise API the team set', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '1');
+        vi.stubEnv('GH_HOST', '');
+        vi.stubEnv('GITHUB_API_URL', '');
+        try {
+            const asked: string[] = [];
+            const empty = (async (url: string) => { asked.push(url); return { ok: true, status: 200, json: async () => [] }; }) as never;
+            await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty })).rejects.toThrow('RIGOUR_OFFLINE=1: not contacting api.github.com; set GITHUB_API_URL to your GitHub Enterprise API');
+            await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty, apiUrl: 'https://api.github.com' })).rejects.toThrow('not contacting api.github.com');
+            // GH_HOST names gh's host, not the API this call reaches.
+            vi.stubEnv('GH_HOST', 'github.internal');
+            await expect(learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty })).rejects.toThrow('not contacting api.github.com');
+            expect(asked).toEqual([]);
+            await learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: empty, apiUrl: 'https://github.internal/api/v3' });
+            expect(asked[0]).toMatch(/^https:\/\/github\.internal\/api\/v3\/repos\/acme\/app\/pulls/);
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it('records a person accepting or rejecting a lesson as evidence, with who and why', () => {

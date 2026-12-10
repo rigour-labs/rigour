@@ -3,6 +3,7 @@
  * Supports sidecar binary (local llama.cpp), cloud APIs (Claude/OpenAI).
  */
 import type { Severity } from '../types/index.js';
+import { hfFileUrl } from '../utils/hf-endpoint.js';
 
 /**
  * Abstract inference provider — all backends implement this.
@@ -158,9 +159,10 @@ export interface ModelInfo {
  */
 export const BUNDLED_MODEL_VERSION = '5';
 
-/** HuggingFace dataset repo where latest_version.json lives */
-export const VERSION_CHECK_URL =
-    'https://huggingface.co/datasets/rigour-labs/rigour-rlaif-data/resolve/main/latest_version.json';
+/** HuggingFace dataset repo where latest_version.json lives, on the host HF_ENDPOINT names (hf-endpoint.ts). */
+export function versionCheckUrl(env: Record<string, string | undefined> = process.env): string {
+    return hfFileUrl('datasets/rigour-labs/rigour-rlaif-data', 'latest_version.json', env);
+}
 
 /** Build model info for a given tier and version */
 export function buildModelInfo(tier: ModelTier, version: string): ModelInfo {
@@ -175,7 +177,7 @@ export function buildModelInfo(tier: ModelTier, version: string): ModelInfo {
         tier,
         name: `Rigour-${tier[0].toUpperCase() + tier.slice(1)}-v${version} (${m.base} fine-tuned)`,
         filename: `rigour-${tier}-v${version}-q4_k_m.gguf`,
-        url: `https://huggingface.co/rigour-labs/rigour-${tier}-v${version}-gguf/resolve/main/rigour-${tier}-v${version}-q4_k_m.gguf`,
+        url: hfFileUrl(`rigour-labs/rigour-${tier}-v${version}-gguf`, `rigour-${tier}-v${version}-q4_k_m.gguf`),
         sizeBytes: m.size,
         sizeHuman: m.sizeH,
     };
@@ -209,7 +211,7 @@ export const FALLBACK_MODELS: Record<ModelTier, ModelInfo> = {
         tier: 'deep',
         name: 'Qwen2.5-Coder-1.5B-Instruct (stock)',
         filename: 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf',
-        url: 'https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf',
+        url: hfFileUrl('Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF', 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf'),
         sizeBytes: 900_000_000,
         sizeHuman: '900MB',
     },
@@ -217,7 +219,7 @@ export const FALLBACK_MODELS: Record<ModelTier, ModelInfo> = {
         tier: 'lite',
         name: 'Qwen2.5-Coder-0.5B-Instruct (stock)',
         filename: 'qwen2.5-coder-0.5b-instruct-q4_k_m.gguf',
-        url: 'https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf',
+        url: hfFileUrl('Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF', 'qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'),
         sizeBytes: 500_000_000,
         sizeHuman: '500MB',
     },
@@ -225,7 +227,7 @@ export const FALLBACK_MODELS: Record<ModelTier, ModelInfo> = {
         tier: 'legacy',
         name: 'Qwen2.5-Coder-0.5B-Instruct (stock)',
         filename: 'qwen2.5-coder-0.5b-instruct-q4_k_m.gguf',
-        url: 'https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf',
+        url: hfFileUrl('Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF', 'qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'),
         sizeBytes: 350_000_000,
         sizeHuman: '350MB',
     },
@@ -233,7 +235,7 @@ export const FALLBACK_MODELS: Record<ModelTier, ModelInfo> = {
         tier: 'max',
         name: 'Qwen2.5-Coder-7B-Instruct (stock)',
         filename: 'qwen2.5-coder-7b-instruct-q4_k_m.gguf',
-        url: 'https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/qwen2.5-coder-7b-instruct-q4_k_m.gguf',
+        url: hfFileUrl('Qwen/Qwen2.5-Coder-7B-Instruct-GGUF', 'qwen2.5-coder-7b-instruct-q4_k_m.gguf'),
         sizeBytes: 4_683_073_536,
         sizeHuman: '4.7GB',
     },

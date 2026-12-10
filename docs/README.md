@@ -14,6 +14,7 @@ and only on what the change itself introduced.
 | Review every pull request, or make it a required check | [Pull requests and CI](./CI.md) |
 | Change what Rigour checks | [Configuration](./CONFIGURATION.md), and every setting in the [Configuration reference](./CONFIG_REFERENCE.md) |
 | Approve it for your organization | [Security, privacy and network use](./SECURITY.md) and [Telemetry](../TELEMETRY.md) |
+| Run it where models are reached only through your own gateway | [Behind a model gateway](./GATEWAY.md) |
 
 ## How it works
 

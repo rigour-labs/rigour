@@ -17,6 +17,7 @@ import fs from 'fs-extra';
 import { createHash, type Hash } from 'crypto';
 import { Transform, type Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { safeAddress } from '../utils/url-display.js';
 
 const MAX_REDIRECTS = 5;
 const DEFAULT_STALL_TIMEOUT_MS = 30_000;
@@ -60,7 +61,7 @@ export async function downloadToFile(url: string, destPath: string, options: Dow
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
         response.body.resume();
-        throw new Error(`HTTP ${response.statusCode} for ${url}`);
+        throw new Error(`HTTP ${response.statusCode} for ${safeAddress(url)}`);
     }
 
     const resumed = response.statusCode === 206 && existing > 0;
@@ -92,7 +93,7 @@ async function followRedirects(url: string, headers: Record<string, string>, get
     let etag: string | null = null;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         if (new URL(current).protocol !== 'https:') {
-            throw new Error(`Refusing non-https download URL: ${current}`);
+            throw new Error(`Refusing non-https download URL: ${safeAddress(current)}`);
         }
         const response = await get(current, headers, timeoutMs);
         etag = etag ?? headerValue(response.headers, 'x-linked-etag') ?? headerValue(response.headers, 'etag');
@@ -104,7 +105,7 @@ async function followRedirects(url: string, headers: Record<string, string>, get
         }
         return { response, etag };
     }
-    throw new Error(`Too many redirects downloading ${url}`);
+    throw new Error(`Too many redirects downloading ${safeAddress(url)}`);
 }
 
 interface WriteOptions {

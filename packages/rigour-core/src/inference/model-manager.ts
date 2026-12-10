@@ -7,8 +7,16 @@ import fs from 'fs-extra';
 import { createHash } from 'crypto';
 import { RIGOUR_DIR } from '../storage/db.js';
 import { downloadToFile, type HttpGet } from './http-download.js';
-import { MODELS, FALLBACK_MODELS, VERSION_CHECK_URL, BUNDLED_MODEL_VERSION, updateModelVersion, type ModelTier, type ModelInfo } from './types.js';
+import { MODELS, FALLBACK_MODELS, versionCheckUrl, BUNDLED_MODEL_VERSION, updateModelVersion, type ModelTier, type ModelInfo } from './types.js';
 import { Logger } from '../utils/logger.js';
+import { hfEndpoint, hfOfflineAllow } from '../utils/hf-endpoint.js';
+import { safeAddress } from '../utils/url-display.js';
+import { isOffline, OfflineRefused } from '../utils/offline.js';
+
+/** Offline, and no HF_ENDPOINT mirror configured: Hugging Face's own host is not contacted. */
+function hfOffline(): boolean {
+    return isOffline() && !hfEndpoint().configured;
+}
 
 const MODELS_DIR = path.join(RIGOUR_DIR, 'models');
 const VERSION_CACHE_PATH = path.join(MODELS_DIR, '.latest_version.json');
@@ -187,7 +195,7 @@ async function downloadFromUrl(
         sha256,
         sizeBytes: bytes,
         verifiedAt: new Date().toISOString(),
-        sourceUrl: model.url,
+        sourceUrl: safeAddress(model.url),
         sourceEtag: etag || undefined,
     });
     onProgress?.(`Model ${model.name} ready`, 100);
@@ -226,6 +234,8 @@ export async function checkForUpdates(
     onProgress?: (message: string, percent?: number) => void
 ): Promise<string> {
     fs.ensureDirSync(MODELS_DIR);
+    // Offline with no mirror: the version check is skipped, and the cached or bundled version is used (utils/offline.ts).
+    const skipNetwork = hfOffline();
 
     // Check local version cache first — avoid network on every run
     try {
@@ -233,7 +243,7 @@ export async function checkForUpdates(
             const cached = await fs.readJson(VERSION_CACHE_PATH);
             const age = Date.now() - new Date(cached.checkedAt).getTime();
             const v = cached.format === VERSION_CACHE_FORMAT ? normalizeModelVersion(cached.version) : null;
-            if (age < VERSION_CHECK_INTERVAL_MS && v) {
+            if ((age < VERSION_CHECK_INTERVAL_MS || skipNetwork) && v) {
                 updateModelVersion(v);
                 return v;
             }
@@ -241,13 +251,14 @@ export async function checkForUpdates(
     } catch {
         // Corrupted cache — proceed to network check
     }
+    if (skipNetwork) return BUNDLED_MODEL_VERSION;
 
     // Fetch latest version from HuggingFace (with timeout)
     try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), VERSION_CHECK_TIMEOUT_MS);
 
-        const response = await fetch(VERSION_CHECK_URL, { signal: controller.signal });
+        const response = await fetch(versionCheckUrl(), { signal: controller.signal });
         clearTimeout(timeout);
 
         if (response.ok) {
@@ -296,6 +307,11 @@ export async function downloadModel(
         onProgress?.(`Model ${cached.info.name} already cached`, 100);
         return cached.path;
     }
+    // Offline with no mirror: a cached model is used as it is, and a download is refused, said in one line.
+    if (hfOffline()) {
+        if (cached) return cached.path;
+        throw new OfflineRefused(new URL(MODELS[tier].url).host, `${hfOfflineAllow()}, or use a model file you supply (--model-path where the command takes it)`);
+    }
     // Only the stock fallback is cached: try the fine-tuned model again, at most once a day,
     // so one failed download does not pin a user to the stock model forever.
     if (cached && !(await fineTunedRetryDue(tier))) return cached.path;
@@ -311,9 +327,9 @@ export async function downloadModel(
         const fallback = FALLBACK_MODELS[tier];
         if (!fallback || fallback.url === model.url) throw error;
         const reason = error?.message ?? 'unknown error';
-        Logger.warn(`Fine-tuned model ${model.name} could not be downloaded from ${model.url} (${reason}); using the stock ${fallback.name}. Deep findings will be less accurate.`);
+        Logger.warn(`Fine-tuned model ${model.name} could not be downloaded from ${safeAddress(model.url)} (${reason}); using the stock ${fallback.name}. Deep findings will be less accurate.`);
         onProgress?.(`Fine-tuned model unavailable (${reason}); using stock ${fallback.name}`, 0);
-        await fs.writeJson(retryMarker(tier), { failedAt: new Date().toISOString(), url: model.url, reason }).catch(() => {});
+        await fs.writeJson(retryMarker(tier), { failedAt: new Date().toISOString(), url: safeAddress(model.url), reason }).catch(() => {});
         return cached?.path ?? downloadFromUrl(fallback, onProgress, get);
     }
 }
@@ -325,7 +341,7 @@ function retryMarker(tier: ModelTier): string {
 async function fineTunedRetryDue(tier: ModelTier): Promise<boolean> {
     try {
         const marker = await fs.readJson(retryMarker(tier));
-        return Date.now() - new Date(marker.failedAt).getTime() >= FINE_TUNED_RETRY_MS || marker.url !== MODELS[tier].url;
+        return Date.now() - new Date(marker.failedAt).getTime() >= FINE_TUNED_RETRY_MS || marker.url !== safeAddress(MODELS[tier].url);
     } catch {
         return true;
     }

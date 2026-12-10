@@ -7,9 +7,101 @@
  * the kinds leave this file, never a value. JSON is redacted string by string, so it still parses.
  */
 import { scanInputForCredentials } from '../../hooks/input-validator.js';
-import { secretName } from './judge-env.js';
+import { loginVariableRefusal, ownLoginValues, secretName } from './judge-env.js';
+import { judgeIsolation } from './judge-isolation.js';
+import { appliedProfile } from '../../utils/profile.js';
+import { codexModel } from './codex-model.js';
+import { codexHomeOf } from './cli-leftovers.js';
 import { shapeMatches } from './secret-shapes.js';
 import type { Verify } from './verdict.js';
+
+/**
+ * The judges' kept login values (judge-env.ts) and the codex provider key, in every form a judge could print them,
+ * redacted wherever they appear. The provider key is read from each Codex home a judge runs with: the person's, and
+ * the one a profile gives the judge (judge-isolation.ts), so redaction reads the same home as the run (run-code.ts).
+ */
+function loginValues(env: NodeJS.ProcessEnv = process.env): string[] {
+    const homes = new Set([codexHomeOf(undefined), codexHomeOf(judgeIsolation('codex', appliedProfile(), undefined, env).env)]);
+    const keys = [...homes].map(home => codexModel(home).keyVariable).filter((name): name is string => !!name && !loginVariableRefusal('codex', name));
+    return ownLoginValues(env, keys);
+}
+
+/** A copy of a text with some characters left out, and where each kept character is in the original. */
+interface View { text: string; at: number[] }
+
+/** `text` without the characters `drop` names, mapped back character by character. */
+function viewOf(text: string, drop: (i: number) => boolean): View {
+    const at: number[] = [];
+    let kept = '';
+    for (let i = 0; i < text.length; i++) {
+        if (drop(i)) continue;
+        at.push(i);
+        kept += text[i];
+    }
+    return { text: kept, at };
+}
+
+const HEX_DIGITS = /^[0-9a-f]+$/i;
+/**
+ * The hex column: groups of 2 to 16 hex digits (`xxd -g1` to `-g8`), each separated by exactly one space. A space ends
+ * every group, so no run of digits can be read two ways: matching is linear in the line.
+ */
+const HEX_GROUPS = /^[0-9a-f]{2,16}(?: [0-9a-f]{2,16})*$/i;
+
+/**
+ * Where an `xxd` dump line keeps its hex and its text: after a hex offset and `: `, the hex groups, two spaces (more on
+ * a short last line, whose padding is not text), then the text. Read by hand, in one pass over the line: a judge's text
+ * must never make redaction slow.
+ */
+function xxdColumns(line: string): { hex: [number, number]; text: [number, number] } | undefined {
+    const colon = line.indexOf(': ');
+    if (colon < 6 || !HEX_DIGITS.test(line.slice(0, colon))) return undefined;
+    const gap = line.indexOf('  ', colon + 2);
+    if (gap < 0 || !HEX_GROUPS.test(line.slice(colon + 2, gap))) return undefined;
+    let text = gap;
+    while (line[text] === ' ') text++;
+    return text < line.length ? { hex: [colon + 2, gap], text: [text, line.length] } : undefined;
+}
+
+/**
+ * The views a kept value is looked for in: the text as it is; without whitespace, so a value wrapped across lines
+ * (`openssl base64` at 64 columns, Python's encodebytes at 76) or grouped (`xxd -p`, hex in pairs) is found; and an
+ * `xxd` dump's hex column and its text column, each read across its lines without the offsets.
+ */
+function views(text: string): View[] {
+    const all = viewOf(text, () => false);
+    const space = viewOf(text, i => /\s/.test(text[i]));
+    const hexColumn = new Uint8Array(text.length);
+    const textColumn = new Uint8Array(text.length);
+    for (let start = 0; start <= text.length;) {
+        const end = text.indexOf('\n', start) === -1 ? text.length : text.indexOf('\n', start);
+        const columns = xxdColumns(text.slice(start, end));
+        if (columns) {
+            hexColumn.fill(1, start + columns.hex[0], start + columns.hex[1]);
+            textColumn.fill(1, start + columns.text[0], start + columns.text[1]);
+        }
+        start = end + 1;
+    }
+    const xxd = hexColumn.includes(1) ? [viewOf(text, i => !hexColumn[i] || /\s/.test(text[i])), viewOf(text, i => !textColumn[i])] : [];
+    return [all, space, ...xxd];
+}
+
+/**
+ * Every place a kept login value appears in `text`, in any of its views: no name or shape around it is needed. A match
+ * in a view is the span of the original text from its first character to its last, line breaks and offsets included.
+ */
+function loginMatches(text: string, logins: string[]): Array<{ type: string; start: number; end: number }> {
+    if (!logins.length) return [];
+    const found: Array<{ type: string; start: number; end: number }> = [];
+    for (const view of views(text)) {
+        for (const value of logins) {
+            for (let at = view.text.indexOf(value); at !== -1; at = view.text.indexOf(value, at + value.length)) {
+                found.push({ type: 'reviewer_login', start: view.at[at], end: view.at[at + value.length - 1] + 1 });
+            }
+        }
+    }
+    return found;
+}
 
 export interface Redaction { text: string; count: number }
 
@@ -21,14 +113,19 @@ function secretEnvLine(match: string): boolean {
     return secretName(match.slice(0, match.indexOf('=')).trim());
 }
 
-/** Every span to redact in `text` (already normalized), overlapping ones merged into the first. */
-function spans(text: string): Array<{ type: string; start: number; end: number }> {
+/** Every span to redact in `text` (already normalized), overlapping ones merged into the first, which covers them all. */
+function spans(text: string, logins: string[]): Array<{ type: string; start: number; end: number }> {
     const scanned = scanInputForCredentials(text, { use_learned_feedback: false }).detections
         .filter(d => d.position && !NOT_SECRETS.has(d.type) && (d.type !== 'env_variable' || secretEnvLine(text.slice(d.position.start, d.position.end))))
         .map(d => ({ type: d.type, start: d.position!.start, end: blockEnd(text, d.type, d.position!.end) }));
-    const all = [...scanned, ...shapeMatches(text)].map(span => ({ ...span, end: valueEnd(text, span.end) })).sort((x, y) => x.start - y.start || y.end - x.end);
+    const all = [...scanned, ...shapeMatches(text), ...loginMatches(text, logins)].map(span => ({ ...span, end: valueEnd(text, span.end) })).sort((x, y) => x.start - y.start || y.end - x.end);
     const kept: typeof all = [];
-    for (const span of all) if (!kept.length || span.start >= kept[kept.length - 1].end) kept.push(span);
+    for (const span of all) {
+        const last = kept[kept.length - 1];
+        // An overlapping span joins the first, which grows to cover both: none of either is left.
+        if (last && span.start < last.end) last.end = Math.max(last.end, span.end);
+        else kept.push({ ...span });
+    }
     return kept;
 }
 
@@ -60,9 +157,9 @@ function scannable(text: string): { scanned: string; at?: number[] } {
  * `text` with every secret replaced, and how many there were. Invisible characters are removed only inside what is
  * redacted; the rest of the text stays as it was (when NFC would change it, the scanner's text is what is returned).
  */
-function redactText(text: string): Redaction {
+function redactText(text: string, logins: string[]): Redaction {
     const { scanned, at } = scannable(text);
-    const found = spans(scanned);
+    const found = spans(scanned, logins);
     if (found.length === 0) return { text, count: 0 };
     let out = at ? text : scanned;
     for (const d of [...found].reverse()) {
@@ -79,18 +176,21 @@ function blockEnd(text: string, type: string, end: number): number {
     return footer ? end + footer.index + footer[0].length : text.length;
 }
 
+/** How many values were redacted so far, and the login values to redact (read once per call from outside). */
+interface Tally { count: number; logins: string[] }
+
 /** A parsed JSON value with every string redacted; a string that is itself JSON is redacted inside. */
-function redactValue(value: unknown, tally: { count: number }): unknown {
+function redactValue(value: unknown, tally: Tally): unknown {
     if (typeof value === 'string') {
         const nested = jsonOf(value);
         if (nested !== undefined) {
             // Re-written only when something inside was redacted: a quote that merely looks like JSON stays byte for byte.
-            const inner = { count: 0 };
+            const inner = { count: 0, logins: tally.logins };
             const done = redactValue(nested, inner);
             tally.count += inner.count;
             return inner.count ? JSON.stringify(done) : value;
         }
-        const done = redactText(value);
+        const done = redactText(value, tally.logins);
         tally.count += done.count;
         return done.text;
     }
@@ -110,13 +210,13 @@ function jsonOf(text: string): unknown {
 }
 
 /** A CLI's output: a JSON line is redacted value by value, and each run of other lines as one text (a key spans lines). */
-function redactOutput(output: string): Redaction {
-    const tally = { count: 0 };
+function redactOutput(output: string, logins: string[]): Redaction {
+    const tally = { count: 0, logins };
     const out: string[] = [];
     let plain: string[] = [];
     const flush = () => {
         if (plain.length === 0) return;
-        const done = redactText(plain.join('\n'));
+        const done = redactText(plain.join('\n'), logins);
         tally.count += done.count;
         out.push(done.text);
         plain = [];
@@ -128,7 +228,7 @@ function redactOutput(output: string): Redaction {
             continue;
         }
         flush();
-        const inner = { count: 0 };
+        const inner = { count: 0, logins };
         const done = redactValue(parsed, inner);
         tally.count += inner.count;
         out.push(inner.count ? JSON.stringify(done) : line);
@@ -139,8 +239,9 @@ function redactOutput(output: string): Redaction {
 
 /** A judge's run with its output and errors redacted, and how many values were. */
 export function redactRun<T extends { stdout: string; stderr: string }>(run: T): T & { redacted: number } {
-    const stdout = redactOutput(run.stdout);
-    const stderr = redactOutput(run.stderr);
+    const logins = loginValues();
+    const stdout = redactOutput(run.stdout, logins);
+    const stderr = redactOutput(run.stderr, logins);
     return { ...run, stdout: stdout.text, stderr: stderr.text, redacted: stdout.count + stderr.count };
 }
 
@@ -151,7 +252,7 @@ export function redactionCaveat(count: number): string | undefined {
 
 /** Any value (a verdict, an accounting, a result) with every string in it redacted, and how many values were. */
 export function redactDeep<T>(value: T): { value: T; count: number } {
-    const tally = { count: 0 };
+    const tally = { count: 0, logins: loginValues() };
     const done = redactValue(value, tally) as T;
     return { value: tally.count ? done : value, count: tally.count };
 }
