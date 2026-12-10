@@ -181,7 +181,7 @@ export class GateRunner {
     }
 
     /** `record: false` leaves no trace (no local memory, no adaptive history): a comparison run, not a review. */
-    async run(cwd: string, patterns?: string[], deepOptions?: DeepOptions & { onProgress?: (msg: string) => void }, runOptions: { record?: boolean; trustedRef?: string; untrusted?: boolean; configBase?: string } = {}): Promise<Report> {
+    async run(cwd: string, patterns?: string[], deepOptions?: DeepOptions & { onProgress?: (msg: string) => void }, runOptions: { record?: boolean; trustedRef?: string; untrusted?: boolean; configBase?: { ref?: string } } = {}): Promise<Report> {
         const start = Date.now();
         const failures: Failure[] = [];
         /** Findings of an advisory gate: listed, never deciding the run's status. */

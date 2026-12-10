@@ -36,14 +36,25 @@ export interface CheckoutAddress {
 }
 
 /**
- * Why `address` (from this checkout's rigour.yml) is refused under offline, or undefined when it may be used: offline
- * off, no base to compare against, or the base's rigour.yml gives the same value.
+ * The base a run compares rigour.yml with: undefined when the run asked for none (a plain local `rigour check`), else
+ * the commit it found, `ref` unset when it asked and could not find one (a shallow clone, a missing ref, unrelated
+ * history).
  */
-export function checkoutAddressRefusal(cwd: string, base: string | undefined, address: CheckoutAddress, env: Env = process.env): string | undefined {
+export interface ConfigBase { ref?: string }
+
+/**
+ * Why `address` (from this checkout's rigour.yml) is refused under offline, or undefined when it may be used: offline
+ * off, no base asked for, or the base's rigour.yml gives the same value. A base asked for and not found refuses, as
+ * run_code does (run-code-base.ts): there is nothing to show the address is the team's.
+ */
+export function checkoutAddressRefusal(cwd: string, base: ConfigBase | undefined, address: CheckoutAddress, env: Env = process.env): string | undefined {
     if (!isOffline(env) || !base) return undefined;
-    const atBase = configAt(cwd, base);
+    if (!base.ref) {
+        return offlineRefusal(safeAddress(address.url), `${address.setting} comes from this checkout's rigour.yml and the base could not be found (a shallow clone, a missing ref or unrelated history); fetch the base, or run with --independent`);
+    }
+    const atBase = configAt(cwd, base.ref);
     if (atBase && address.pick(atBase) === address.value) return undefined;
-    const label = /^[0-9a-f]{40}$/.test(base) ? base.slice(0, 9) : base;
+    const label = /^[0-9a-f]{40}$/.test(base.ref) ? base.ref.slice(0, 9) : base.ref;
     return offlineRefusal(safeAddress(address.url),
         `${address.setting} in this checkout's rigour.yml is not the base's (${label}); offline, an address from rigour.yml is used only when the base has the same one`);
 }

@@ -35,6 +35,7 @@ import { partialWiringFailures } from './partial-wiring.js';
 import { isControlFile } from './trusted-state.js';
 import { baseCommit, baseFindings, splitIntroduced } from './baseline.js';
 import { isOffline } from '../utils/offline.js';
+import type { ConfigBase } from './config-at-base.js';
 import { fileSizeFailures } from './file-size.js';
 import { isCi } from './reviewer/run-code.js';
 import { blockingByCheck } from './blocking-checks.js';
@@ -155,8 +156,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const untrusted = !!input.trustedRef || isCi(undefined);
     // The team's `commands:` run at push (toolchain.ts), where a failure blocks; here they would only cost time.
     // Offline, an address from this checkout's rigour.yml is checked against the base's (config-at-base.ts); not needed
-    // when the config itself was read at a trusted ref.
-    const configBase = isOffline() && !input.trustedRef ? baseCommit(input.cwd, input.source ?? { mode: 'working' }) : undefined;
+    // when the config itself was read at a trusted ref. A base was asked for with --base or --since, and always in CI:
+    // there one that cannot be found refuses the address. A local review of uncommitted changes compares with HEAD.
+    const configBase = isOffline() && !input.trustedRef ? offlineConfigBase(input) : undefined;
     const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}) });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
@@ -332,6 +334,14 @@ function controlFiles(diff: string): string[] {
 }
 
 /** The team set this gate's `block: true` (`write-contract` is `gates.write_contract`). */
+/** The base this review compares rigour.yml with offline: asked for with --base or --since, or in CI (config-at-base.ts). */
+function offlineConfigBase(input: ReviewInput): ConfigBase | undefined {
+    const source = input.source ?? { mode: 'working' as const };
+    const ref = baseCommit(input.cwd, source);
+    const asked = source.mode !== 'working' || isCi(undefined);
+    return asked || ref ? { ...(ref ? { ref } : {}) } : undefined;
+}
+
 function blocks(config: Config, id: string): boolean {
     const gate: unknown = (config.gates as Record<string, unknown>)[id.replace(/-/g, '_')];
     return typeof gate === 'object' && gate !== null && (gate as { block?: unknown }).block === true;

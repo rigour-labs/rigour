@@ -18,7 +18,8 @@ import { Gate, type GateContext } from './base.js';
 import type { Failure } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
 import { isOffline, offlineRefusal } from '../utils/offline.js';
-import { checkoutAddressRefusal } from '../review/config-at-base.js';
+import { checkoutAddressRefusal, type ConfigBase } from '../review/config-at-base.js';
+import { isCi } from '../utils/ci.js';
 
 export interface DeprecatedDependenciesConfig {
     enabled?: boolean;
@@ -48,7 +49,8 @@ export class DeprecatedDependenciesGate extends Gate {
         const manifest = JSON.parse(manifestText);
         const names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).slice(0, MAX_PACKAGES);
         const installed = await installedVersions(context.cwd, names);
-        const answers = await this.deprecations(context.cwd, installed, context.configBase);
+        // In CI a base is always asked for: one the run was not given counts as not found (config-at-base.ts).
+        const answers = await this.deprecations(context.cwd, installed, context.configBase ?? (isCi(undefined) ? {} : undefined));
         return [...answers].flatMap(([name, message]) => [this.createFailure(
             `${name}@${installed.get(name)} is deprecated on npm: ${message}`,
             ['package.json'],
@@ -61,7 +63,7 @@ export class DeprecatedDependenciesGate extends Gate {
     }
 
     /** Deprecation messages for installed versions, from the day's cache and then the registry. */
-    private async deprecations(cwd: string, installed: Map<string, string>, configBase?: string): Promise<Map<string, string>> {
+    private async deprecations(cwd: string, installed: Map<string, string>, configBase?: ConfigBase): Promise<Map<string, string>> {
         const cachePath = path.join(cwd, CACHE_FILE);
         const cache: Record<string, CacheEntry> = await fs.readJson(cachePath).catch(() => ({}));
         const now = Date.now();
@@ -92,7 +94,7 @@ export class DeprecatedDependenciesGate extends Gate {
     }
 
     /** Why the registry is not asked under offline: none named, or one this checkout's rigour.yml names and the base does not. */
-    private offlineRefusal(cwd: string, configBase: string | undefined): string | undefined {
+    private offlineRefusal(cwd: string, configBase: ConfigBase | undefined): string | undefined {
         const registry = this.config.registry;
         if (!registry) return offlineRefusal('registry.npmjs.org', 'set gates.deprecated_dependencies.registry to an internal mirror');
         return checkoutAddressRefusal(cwd, configBase, { setting: 'gates.deprecated_dependencies.registry', url: registry, value: registry, pick: config => config.gates?.deprecated_dependencies?.registry });
