@@ -1,6 +1,6 @@
 import fs from 'fs-extra';
 import path from 'path';
-import { globby } from 'globby';
+import { walkFiles } from '../utils/scanner.js';
 import { Gate, GateContext } from './base.js';
 import { Failure, Gates } from '../types/index.js';
 import { ASTHandler } from './ast-handlers/base.js';
@@ -41,7 +41,8 @@ export class ASTGate extends Gate {
         const normalizedCwd = context.cwd.replace(/\\/g, '/');
 
         // Find all supported files
-        const files = await globby(directoriesAsGlobs(normalizedCwd, patterns), {
+        // Never into a linked folder (utils/scanner.ts walkFiles).
+        const files = await walkFiles(directoriesAsGlobs(normalizedCwd, patterns), {
             cwd: normalizedCwd,
             ignore: withDirectoryForms(ignore),
             expandDirectories: false,

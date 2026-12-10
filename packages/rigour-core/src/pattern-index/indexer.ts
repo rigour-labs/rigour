@@ -11,7 +11,7 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { globby } from 'globby';
+import { walkFiles } from '../utils/scanner.js';
 import ts from 'typescript';
 import micromatch from 'micromatch';
 import type {
@@ -287,7 +287,8 @@ export class PatternIndexer {
             exclude.push('**/*.test.*', '**/*.spec.*', '**/__tests__/**');
         }
 
-        return globby(directoriesAsGlobs(this.rootDir, patterns), {
+        // Never into a linked folder (utils/scanner.ts walkFiles).
+        return walkFiles(directoriesAsGlobs(this.rootDir, patterns), {
             cwd: this.rootDir,
             absolute: true,
             ignore: withDirectoryForms(exclude),

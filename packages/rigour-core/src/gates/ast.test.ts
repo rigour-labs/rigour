@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ASTGate } from './ast.js';
-import { mustFix } from '../review/quiet.js';
+import { findingKey, mustFix } from '../review/quiet.js';
 
 describe('ASTGate ignore behavior', () => {
     let testDir: string;
@@ -192,5 +192,43 @@ describe('ASTGate ignore behavior', () => {
             .map((failure) => failure.title);
 
         expect(complexityTitles.some((title) => title.includes("'outer'"))).toBe(false);
+        // On the function's own line, with the function and the numbers in its details, not a generic sentence.
+        const inner = failures.find((failure) => failure.id === 'AST_COMPLEXITY' && failure.title.includes("'inner'"));
+        if (inner) {
+            expect(inner.line).toBe(3);
+            expect(inner.details).toMatch(/^Function 'inner' in \S+ has cyclomatic complexity \d+, over the limit of \d+$/);
+        }
+    });
+
+    it('puts a complexity finding on the line its function starts, with what it measured', async () => {
+        const gate = new ASTGate({ ast: { complexity: 2 } } as never);
+        fs.writeFileSync(path.join(testDir, 'branchy.ts'), [
+            'export const unrelated = 1;',
+            '',
+            'export function formatComment(kind: string, body: string): string {',
+            "    if (kind === 'a') return body;",
+            "    if (kind === 'b') return body.trim();",
+            "    if (kind === 'c') return body.toUpperCase();",
+            '    return body;',
+            '}',
+        ].join('\n'), 'utf-8');
+        const found = (await gate.run({ cwd: testDir, ignore: [] })).find((failure) => failure.id === 'AST_COMPLEXITY' && failure.title.includes("'formatComment'"));
+        expect(found?.line).toBe(3);
+        expect(found?.lines).toEqual([3, 4, 5, 6, 7, 8]); // the whole function: a change to its body is a change to it
+        expect(found?.details).toBe("Function 'formatComment' in branchy.ts has cyclomatic complexity 4, over the limit of 2");
+    });
+
+    it('keeps a complexity finding the same, so a dismissal holds, when lines are added above its function', async () => {
+        const gate = new ASTGate({ ast: { complexity: 2 } } as never);
+        const body = ['export function formatComment(kind: string, body: string): string {', "    if (kind === 'a') return body;", "    if (kind === 'b') return body.trim();", "    if (kind === 'c') return body.toUpperCase();", '    return body;', '}'];
+        const keyAfter = async (above: string[]) => {
+            fs.writeFileSync(path.join(testDir, 'branchy.ts'), [...above, ...body].join('\n'), 'utf-8');
+            const found = (await gate.run({ cwd: testDir, ignore: [] })).find((failure) => failure.id === 'AST_COMPLEXITY' && failure.title.includes("'formatComment'"));
+            return { line: found?.line, key: found && findingKey(found) };
+        };
+        const before = await keyAfter([]);
+        const after = await keyAfter(['export const added = 1;', 'export const another = 2;', '']);
+        expect([before.line, after.line]).toEqual([1, 4]);
+        expect(after.key).toBe(before.key);
     });
 });

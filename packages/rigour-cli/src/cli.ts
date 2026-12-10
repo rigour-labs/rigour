@@ -285,7 +285,7 @@ program
 program
     .command('review')
     .description('Review a change against quality gates, filtered to the lines it touches')
-    .option('--json', 'Output report in JSON format')
+    .option('--json', 'Output report in JSON format (total_failures also counts advisory and out-of-change findings: count what must be fixed with filtered_failures, or failures.length)')
     .option('--ci', 'CI mode (minimal output)')
     .option('--github-summary', 'Bounded, privacy-safe Markdown summary for GitHub Actions')
     .option('-c, --config <path>', 'Path to custom rigour.yml configuration')
