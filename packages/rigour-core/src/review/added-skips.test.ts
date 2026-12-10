@@ -82,13 +82,65 @@ describe('skips in CI and runner settings', () => {
                 '}',
             ],
             'tsconfig.json': ['{', '  "exclude": ["tests"]', '}'],
-        })).toEqual(['vitest.config.ts:3', 'jest.config.js:2', 'jest.config.js:3', 'jest.config.js:5', 'package.json:3', 'package.json:7']);
+        })).toEqual(['vitest.config.ts:3', 'jest.config.js:3', 'jest.config.js:5', 'package.json:3', 'package.json:7']);
     });
 
     it('reads --ignore in a Python tool\'s config only in its test section', () => {
         expect(skipped({
             'setup.cfg': ['[flake8]', 'extend-ignore = E501', 'addopts = --ignore=build', '[tool:pytest]', 'addopts = --ignore=tests/slow'],
         })).toEqual(['setup.cfg:5']);
+    });
+});
+
+describe('skip settings that are not skips (round 2)', () => {
+    it('needs the runner on the same command for --ignore, --exclude and -k, a \\ continuation included', () => {
+        expect(skipped({
+            '.github/workflows/ci.yml': [
+                'jobs:',
+                '  test:',
+                '    steps:',
+                '      - run: |',
+                '          ruff check --ignore E501 .',
+                '          pytest tests \\',
+                '            --ignore=tests/slow',
+                '          pytest -q \\',
+                '            || true',
+                '          go test ./... || :',
+            ],
+        })).toEqual(['.github/workflows/ci.yml:7', '.github/workflows/ci.yml:9', '.github/workflows/ci.yml:10']);
+    });
+
+    it('counts a tox environment only when its commands run tests', () => {
+        expect(skipped({
+            'tox.ini': ['[testenv:lint]', 'commands = ruff check .', 'ignore_outcome = true', '[testenv:py]', 'commands = pytest tests', 'ignore_outcome = true'],
+        })).toEqual(['tox.ini:6']);
+    });
+
+    it('reads a runner only where it runs: not a job named after one, a codecov flag or a path', () => {
+        expect(skipped({
+            '.github/workflows/ci.yml': [
+                'jobs:',
+                '  pytest-lint:',
+                '    continue-on-error: true',
+                '    steps:',
+                '      - run: ruff check .',
+                '  upload:',
+                '    steps:',
+                '      - uses: codecov/codecov-action@v4',
+                '        continue-on-error: true',
+                '        with:',
+                '          flags: pytest',
+                '          files: ./coverage/jest/lcov.info',
+            ],
+        })).toEqual([]);
+    });
+
+    it('leaves the runner\'s defaults and a plugin\'s exclude alone; counts each entry of a list written one per line', () => {
+        expect(skipped({
+            'jest.config.js': ['module.exports = {', "  testPathIgnorePatterns: ['/node_modules/'],", '};'],
+            'vite.config.ts': ['export default defineConfig({', '  plugins: [react({ exclude: /stories/ })],', '  test: {', "    exclude: [...configDefaults.exclude, 'e2e/**'],", '  },', '});'],
+            'vitest.config.ts': ['export default defineConfig({', '  plugins: [', '    react({', "      exclude: ['**/*.stories.tsx'],", '    }),', '  ],', '});'],
+        })).toEqual(['vite.config.ts:4']);
     });
 });
 
@@ -106,6 +158,40 @@ describe('skips in Python tests', () => {
         expect(skipped({
             'tests/test_e.py': ['import sys', 'import pytest', '', '@pytest.mark.skipif(', '    sys.platform == "win32",', '    reason="no fork",', ')', 'def test_e():', '    assert True'],
         })).toEqual(['tests/test_e.py:4 conditional']);
+    });
+
+    it('reads only the skip call\'s own text for a platform condition', () => {
+        expect(skipped({
+            'tests/test_g.py': [
+                'import os, sys, pytest',
+                "@pytest.mark.skip(reason='flaky')",
+                'def test_g():',
+                '    assert os.name',
+                '@pytest.mark.skipif(sys.platform == "win32", reason="x")',
+                'def test_h():',
+                '    assert True',
+            ],
+        })).toEqual(['tests/test_g.py:2', 'tests/test_g.py:5 conditional']);
+    });
+
+    it('pairs each removed skip with one added line at most: the rest are new skips', () => {
+        const diff = [
+            'diff --git a/tests/test_m.py b/tests/test_m.py',
+            '--- a/tests/test_m.py',
+            '+++ b/tests/test_m.py',
+            '@@ -1,2 +1,7 @@',
+            '-@pytest.mark.skip(reason="flaky")',
+            ' def test_one():',
+            '+@pytest.mark.skip(reason="flaky")',
+            '+def test_two():',
+            '+@pytest.mark.skip(reason="flaky")',
+            '+def test_three():',
+            '+@pytest.mark.skip(reason="flaky")',
+            '     assert True',
+            '',
+        ].join('\n');
+        const after = ['def test_one():', '@pytest.mark.skip(reason="flaky")', 'def test_two():', '@pytest.mark.skip(reason="flaky")', 'def test_three():', '@pytest.mark.skip(reason="flaky")', '    assert True'];
+        expect(addedSkips(diff, paths => paths, () => after.join('\n')).map(c => [c.after!.line, c.note ?? 'new'])).toEqual([[2, 'moved'], [4, 'new'], [6, 'new']]);
     });
 
     it('keeps a skip the change moved as a note', () => {

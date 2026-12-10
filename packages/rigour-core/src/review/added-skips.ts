@@ -24,7 +24,8 @@ const BARE_MARK = /^\s*@mark\.(?:skip|skipif|xfail)\b/;
 const LIST_MARK = /^\s*(?:pytest\.)?mark\.(?:skip|skipif|xfail)\b/;
 /** A condition that holds only on some platforms, Python versions or installs. */
 const CONDITION = /\bsys\.platform\b|\bplatform\.(?:system|machine|python_implementation)\b|\bsys\.version_info\b|\bos\.name\b|\bimportorskip\b|\bwin32\b|\bdarwin\b|\bIS_(?:WINDOWS|MAC|LINUX)\b/i;
-const CONDITION_LINES = 6;
+/** How far a skip call's arguments are read for its condition. */
+const CALL_LINES = 12;
 
 /** The skips this diff adds, as test changes; `eligible` keeps only the files the review covers, `read` gives a file as the change leaves it. */
 export function addedSkips(diff: string, eligible: (files: string[]) => string[], read: (file: string) => string | undefined = () => undefined): TestChange[] {
@@ -33,7 +34,14 @@ export function addedSkips(diff: string, eligible: (files: string[]) => string[]
         if (!texts.has(file)) texts.set(file, read(file)?.split('\n'));
         return texts.get(file);
     };
-    const removed = new Set(Object.values(removedByFile(diff)).flat().flatMap(block => block.text.map(text => text.trim())));
+    // Each removed line pairs with one added line at most: one skip moved, the others new.
+    const removed = new Map<string, number>();
+    for (const text of Object.values(removedByFile(diff)).flat().flatMap(block => block.text.map(line => line.trim()))) removed.set(text, (removed.get(text) ?? 0) + 1);
+    const moved = (text: string) => {
+        const left = removed.get(text) ?? 0;
+        if (left > 0) removed.set(text, left - 1);
+        return left > 0;
+    };
     const found: Array<{ file: string; line: number; text: string; note?: string; setting?: boolean }> = [];
     for (const added of addedLines(diff)) {
         const head = linesOf(added.file);
@@ -43,7 +51,7 @@ export function addedSkips(diff: string, eligible: (files: string[]) => string[]
         const context = lines ?? [added.text];
         if (isPythonTest(added.file)) {
             if (!pythonSkip(context, at)) continue;
-            const note = removed.has(added.text.trim()) ? 'moved' : CONDITION.test(context.slice(at, at + CONDITION_LINES).join('\n')) ? 'conditional' : undefined;
+            const note = moved(added.text.trim()) ? 'moved' : CONDITION.test(skipCall(context, at)) ? 'conditional' : undefined;
             found.push({ ...added, ...(note ? { note } : {}) });
         } else if (isTestConfig(added.file) && configSkip(added.file, context, at)) {
             found.push({ ...added, setting: true });
@@ -56,6 +64,19 @@ export function addedSkips(diff: string, eligible: (files: string[]) => string[]
         ...(added.note ? { note: added.note as TestChange['note'] } : {}),
         after: { file: added.file, line: added.line, declaration: added.text.trim().slice(0, 160), group: '[]' },
     }));
+}
+
+/** The skip call's own text, from the line it starts on to its closing parenthesis: never the next test's. */
+function skipCall(lines: string[], index: number): string {
+    const text = lines.slice(index, index + CALL_LINES).join('\n');
+    const open = text.indexOf('(');
+    if (open < 0) return lines[index];
+    let depth = 0;
+    for (let i = open; i < text.length; i++) {
+        if (text[i] === '(') depth++;
+        else if (text[i] === ')' && --depth === 0) return text.slice(0, i + 1);
+    }
+    return text;
 }
 
 function isPythonTest(file: string): boolean {
