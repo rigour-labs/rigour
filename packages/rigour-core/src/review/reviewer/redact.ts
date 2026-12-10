@@ -7,16 +7,23 @@
  * the kinds leave this file, never a value. JSON is redacted string by string, so it still parses.
  */
 import { scanInputForCredentials } from '../../hooks/input-validator.js';
-import { ownLoginValues, secretName } from './judge-env.js';
+import { loginVariableRefusal, ownLoginValues, secretName } from './judge-env.js';
+import { judgeIsolation } from './judge-isolation.js';
+import { appliedProfile } from '../../utils/profile.js';
 import { codexModel } from './codex-model.js';
 import { codexHomeOf } from './cli-leftovers.js';
 import { shapeMatches } from './secret-shapes.js';
 import type { Verify } from './verdict.js';
 
-/** The judges' kept login values (judge-env.ts) and the person's codex provider key: redacted wherever they appear. */
-function loginValues(): string[] {
-    const keyVariable = codexModel(codexHomeOf(undefined)).keyVariable;
-    return ownLoginValues(process.env, keyVariable ? [keyVariable] : []);
+/**
+ * The judges' kept login values (judge-env.ts) and the codex provider key, in every form a judge could print them,
+ * redacted wherever they appear. The provider key is read from each Codex home a judge runs with: the person's, and
+ * the one a profile gives the judge (judge-isolation.ts), so redaction reads the same home as the run (run-code.ts).
+ */
+export function loginValues(env: NodeJS.ProcessEnv = process.env): string[] {
+    const homes = new Set([codexHomeOf(undefined), codexHomeOf(judgeIsolation('codex', appliedProfile(), undefined, env).env)]);
+    const keys = [...homes].map(home => codexModel(home).keyVariable).filter((name): name is string => !!name && !loginVariableRefusal('codex', name));
+    return ownLoginValues(env, keys);
 }
 
 /** Every place a kept login value appears in `text`, as it is: no name or shape around it is needed. */

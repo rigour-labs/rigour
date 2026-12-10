@@ -136,9 +136,15 @@ the URL the default. See [Model review](./MODEL_REVIEW.md).
 A judge that runs code (`review.reviewer.run_code: on`) keeps its own login: `CLAUDE_CODE_OAUTH_TOKEN`,
 `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` for claude; `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_API_KEY` and its
 provider's `env_key` for codex. Everything else that looks like a secret is removed, including the other judge's
-login, `AWS_*` and `GH_*`; `RIGOUR_API_KEY` never reaches a judge, even named as a provider's `env_key`. The sandbox
-the code runs in has no network, so a kept key can reach no one; a kept key the judge prints is redacted from the
-review by its value.
+login, `AWS_*` and `GH_*`. A provider `env_key` that names Rigour's own key (`RIGOUR_API_KEY`), a cloud or GitHub
+credential (`AWS_*`, `GH_*`, `GITHUB_TOKEN`, `DATABASE_URL` and the like) or the other judge's login is not kept: that
+codex judge stays read-only, and the review says why.
+
+What this means: the judge that runs code holds the key. The code it runs has no network, so the judge's answer is
+the only way the key could leave. Rigour redacts the kept values from that answer as they are and in hex, base64 and
+base64url, wherever they appear, but a judge told to disguise a key some other way could get past that. Running code
+on a pull request someone else wrote is a trust decision: turn `run_code` on only where you would trust that code
+with the key.
 
 **Not supported:** Bedrock with `run_code`. `AWS_*` is removed from a judge that runs code, so a claude judge on
 Bedrock has no credentials there. Leave `run_code` off for it, or use a gateway with `ANTHROPIC_BASE_URL`.

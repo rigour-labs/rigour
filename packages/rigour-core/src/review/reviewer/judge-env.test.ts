@@ -1,6 +1,9 @@
+import fs from 'fs';
 import os from 'os';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { insideAgentSession, judgeUnset, ownLoginValues, secretVariables } from './judge-env.js';
+import { insideAgentSession, judgeUnset, loginVariableRefusal, ownLoginValues, secretVariables } from './judge-env.js';
+import { codexModel } from './codex-model.js';
 import { runCodeUnset } from './run-code.js';
 import { ADAPTERS } from './adapters.js';
 import { defaultExec } from './exec.js';
@@ -70,6 +73,27 @@ describe('the variables a judge that runs code runs without', () => {
     });
 });
 
+describe('a codex provider env_key that is not a model login', () => {
+    it('is not kept, and says why: a cloud or GitHub credential, Rigour\'s own key, or the other judge\'s login', () => {
+        for (const name of ['AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'NPM_TOKEN', 'DATABASE_URL', 'RIGOUR_API_KEY', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) {
+            expect(loginVariableRefusal('codex', name), name).toBeTruthy();
+            expect(secretVariables('codex', { [name]: 'x' }, [name]), name).toEqual([name]);
+        }
+        expect(loginVariableRefusal('codex', 'GATEWAY_KEY')).toBeUndefined();
+        expect(loginVariableRefusal('claude', 'OPENAI_API_KEY')).toBe("OPENAI_API_KEY is codex's login");
+    });
+
+    it('makes a codex judge that would run code stay read-only, with the reason', () => {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+        try {
+            fs.writeFileSync(path.join(home, 'config.toml'), 'model_provider = "gateway"\n[model_providers.gateway]\nbase_url = "https://llm-gateway.internal/v1"\nenv_key = "AWS_SECRET_ACCESS_KEY"\n');
+            expect(codexModel(home).refused).toBe("codex's provider env_key is not kept for a judge that runs code: AWS_SECRET_ACCESS_KEY is a cloud, GitHub or system credential, not a model login");
+        } finally {
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    });
+});
+
 describe('what run_code unsets', () => {
     it("keeps the judge's unset list whole: Rigour's own key never reaches codex, even named as its provider's env_key", () => {
         const env = { RIGOUR_API_KEY: 'x', OPENAI_API_KEY: 'x', AWS_PROFILE: 'p', ANTHROPIC_AUTH_TOKEN: 'x' };
@@ -84,7 +108,13 @@ describe('what run_code unsets', () => {
 describe('the login values redacted wherever they appear', () => {
     it("lists every judge's kept login value and the extra key, longest first, never a place or a value too short to be a key", () => {
         const env = { ANTHROPIC_AUTH_TOKEN: 'gateway-token-1234', OPENAI_API_KEY: 'openai-key-12', GATEWAY_KEY: 'provider-key-123456789', CODEX_HOME: '/Users/someone/.codex', CODEX_API_KEY: 'short', RIGOUR_API_KEY: 'rigour-key-12345' };
-        expect(ownLoginValues(env, ['GATEWAY_KEY'])).toEqual(['provider-key-123456789', 'gateway-token-1234', 'openai-key-12']);
+        const values = ownLoginValues(env, ['GATEWAY_KEY']);
+        for (const kept of ['provider-key-123456789', 'gateway-token-1234', 'openai-key-12']) {
+            expect(values).toContain(kept);
+            expect(values).toContain(Buffer.from(kept).toString('hex'));
+        }
+        for (const never of ['/Users/someone/.codex', 'short', 'rigour-key-12345', Buffer.from('rigour-key-12345').toString('hex')]) expect(values).not.toContain(never);
+        expect(values).toEqual([...values].sort((a, b) => b.length - a.length));
         expect(ownLoginValues({})).toEqual([]);
     });
 });

@@ -250,10 +250,11 @@ branch controls too (fine for local development, where the author is you); and o
   secrets), and each judge's own login: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and
   `ANTHROPIC_AUTH_TOKEN` for claude; `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_API_KEY` and its
   provider's `env_key` for codex. So a judge that logs in with a key, a company gateway's
-  included, still works. The sandbox has no network, so a kept key can reach no one; a judge never
-  gets the other judge's login, and `RIGOUR_API_KEY` never reaches any judge, even when a codex
-  provider names it as its `env_key`. A kept login value the judge prints is redacted by its value,
-  with or without a name next to it. Bedrock with `run_code` is not supported: `AWS_*` is removed,
+  included, still works. A judge never gets the other judge's login, and a codex provider `env_key`
+  naming `RIGOUR_API_KEY`, a cloud or GitHub credential or the other judge's login is not kept (codex
+  stays read-only and the review says why). The judge holds its key and its code has no network, so
+  its answer is the only way out: kept values are redacted from it as they are and in hex, base64
+  and base64url, but running code on someone else's pull request is still a trust decision. Bedrock with `run_code` is not supported: `AWS_*` is removed,
   so a claude judge on Bedrock stays without its credentials (see [GATEWAY.md](GATEWAY.md)).
 - **Without git credentials.** Git runs with no credential helper, no terminal prompt, no askpass
   program and no global config (`GIT_CONFIG_GLOBAL=/dev/null`), so `git credential fill` returns

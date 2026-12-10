@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../../types/index.js';
 import { runReviewer } from '../reviewer.js';
 import { defaultExec } from './exec.js';
@@ -44,6 +44,40 @@ describe("a judge's own login key, printed bare", () => {
         } finally {
             for (const name of ['ANTHROPIC_AUTH_TOKEN', 'GATEWAY_KEY', 'CODEX_HOME']) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
             fs.rmSync(codexHome, { recursive: true, force: true });
+        }
+    });
+});
+
+describe("a kept login key, from the judge's own Codex home and in other encodings", () => {
+    const made: string[] = [];
+    afterEach(() => { vi.unstubAllEnvs(); for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+    it("reads the provider env_key from the Codex home a profile gives the judge, the home the run reads", () => {
+        const profileHome = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-codex-'));
+        const profiles = fs.mkdtempSync(path.join(os.tmpdir(), 'profiles-'));
+        made.push(profileHome, profiles);
+        fs.writeFileSync(path.join(profileHome, 'config.toml'), 'model_provider = "gateway"\n[model_providers.gateway]\nbase_url = "https://llm-gateway.internal/v1"\nenv_key = "PROFILE_GATEWAY_KEY"\n');
+        fs.writeFileSync(path.join(profiles, 'profiles.json'), JSON.stringify({ profiles: [{ name: 'work', match: [], codexHome: profileHome }] }));
+        vi.stubEnv('RIGOUR_PROFILES', path.join(profiles, 'profiles.json'));
+        vi.stubEnv('RIGOUR_PROFILE', 'work');
+        vi.stubEnv('CODEX_HOME', path.join(profiles, 'no-such-home'));
+        vi.stubEnv('PROFILE_GATEWAY_KEY', 'profile-gateway-value-77');
+        expect(redactRun({ stdout: 'saw profile-gateway-value-77', stderr: '' }).stdout).toBe('saw [redacted: reviewer_login]');
+    });
+
+    it('redacts the key printed as base64, base64url or hex, at any position in what was encoded', () => {
+        const key = 'gw-key+/synthetic~0123456789?';
+        vi.stubEnv('ANTHROPIC_AUTH_TOKEN', key);
+        const forms = [
+            Buffer.from(key).toString('base64'), Buffer.from(key).toString('base64url'), Buffer.from(key).toString('hex'), Buffer.from(key).toString('hex').toUpperCase(),
+            Buffer.from(`TOKEN=${key}`).toString('base64'), Buffer.from(`x${key}\n`).toString('base64'), Buffer.from(`xy${key}`).toString('base64url'),
+        ];
+        for (const form of forms) {
+            const out = redactRun({ stdout: `encoded: ${form} end`, stderr: '' }).stdout;
+            expect(out, form).toContain('[redacted: reviewer_login]');
+            // What is left of the encoded text is at most the few characters that also encode what surrounds the key.
+            const left = out.replace('encoded: ', '').replace(' end', '').replace('[redacted: reviewer_login]', '');
+            expect(left.length, form).toBeLessThanOrEqual(8);
         }
     });
 });

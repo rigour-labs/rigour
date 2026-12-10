@@ -9,6 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import { modelSettings } from './judge-isolation.js';
+import { loginVariableRefusal } from './judge-env.js';
 
 export interface CodexModel { overrides: string[]; model?: string; keyVariable?: string; refused?: string }
 
@@ -87,6 +88,9 @@ export function codexModel(codexHome: string): CodexModel {
         ...ofProvider.filter(([key]) => PROVIDER_KEYS.has(key)).map(([key, value]) => [`${table}${key}`, value] as [string, string]),
     ];
     const keyVariable = ofProvider.find(([key]) => key === 'env_key')?.[1];
+    // A key variable that names something other than a model login is never kept for a judge that runs code (judge-env.ts).
+    const notALogin = keyVariable ? loginVariableRefusal('codex', unquote(keyVariable)) : undefined;
+    if (notALogin) return { overrides: [], refused: `codex's provider env_key is not kept for a judge that runs code: ${notALogin}` };
     return {
         overrides: pass.flatMap(([key, value]) => ['-c', `${key}=${value}`]),
         ...(model ? { model: unquote(model) } : {}),
