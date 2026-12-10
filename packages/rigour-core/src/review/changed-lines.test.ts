@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Failure } from '../types/index.js';
 import { splitByChangedLines } from './changed-lines.js';
+import { findingKey } from './quiet.js';
 
 const grouped = (lines: number[]): Failure => ({
     id: 'test-quality',
@@ -30,4 +31,21 @@ describe('a finding that groups a file\'s violations', () => {
         expect(splitByChangedLines([all], { 'tests/test_proxy.py': new Set([3, 9]) }).findings[0]).toBe(all);
         expect(splitByChangedLines([grouped([3, 9])], { 'tests/test_proxy.py': new Set([50]) }).outside).toBe(1);
     });
+
+    it('keeps the finding\'s key whichever of its lines a change touches, so a dismissal holds', () => {
+        const all = grouped([3, 9, 20]);
+        const first = splitByChangedLines([all], { 'tests/test_proxy.py': new Set([3]) }).findings[0];
+        const second = splitByChangedLines([grouped([3, 9, 20])], { 'tests/test_proxy.py': new Set([9, 20]) }).findings[0];
+        expect(first.details).not.toBe(second.details);
+        expect(findingKey(first)).toBe(findingKey(all));
+        expect(findingKey(second)).toBe(findingKey(all));
+    });
+
+    it('shows only the new test when an old one lost its last assert in the same change: the deleted line is no line of the finding', () => {
+        // Known gap: the old test's own line did not change (only its assert line was deleted), so narrowing leaves it
+        // out and this change's review does not report it.
+        const split = splitByChangedLines([grouped([5, 40])], { 'tests/test_proxy.py': new Set([40, 41, 42]) });
+        expect(split.findings[0].lines).toEqual([40]);
+    });
 });
+

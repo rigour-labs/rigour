@@ -16,4 +16,9 @@ describe('parseJsonc', () => {
         expect(parseJsonc('{ "a": "x,]", "b": "say \\"hi\\" /* no */", }')).toEqual({ a: 'x,]', b: 'say "hi" /* no */' });
         expect(parseJsonc('{ "a": ')).toBeNull();
     });
+
+    it('reads a file that starts with a UTF-8 byte order mark', () => {
+        expect(parseJsonc('\uFEFF{ "compilerOptions": { "baseUrl": "." }, }')).toEqual({ compilerOptions: { baseUrl: '.' } });
+        expect(parseJsonc('\uFEFF{ "a": 1 }')).toEqual({ a: 1 });
+    });
 });

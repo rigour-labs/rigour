@@ -2,7 +2,9 @@
  * JSON with comments and trailing commas, as tsconfig files allow. Comments and commas are dropped only outside
  * strings: `"@scope/*"` and `"src/**\/*.ts"` hold a `/*` and a `*\/` that are text, not a comment.
  */
-export function parseJsonc(text: string): any | null {
+export function parseJsonc(raw: string): any | null {
+    // A UTF-8 byte order mark (Windows editors write one) is not JSON.
+    const text = raw.replace(/^\uFEFF/, '');
     try {
         return JSON.parse(text);
     } catch {

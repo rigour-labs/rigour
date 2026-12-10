@@ -8,14 +8,27 @@ import fs from 'fs-extra';
 import path from 'path';
 
 /**
- * An import a declared group accounts for: one under the group itself, or, for a group of three or more segments,
- * one under the group's parent (`org.hibernate.orm` → `org.hibernate.*`), never a bare top-level domain.
+ * Groups whose jars use a package root two segments long, which the parent rule below cannot reach without letting a
+ * whole organisation's namespace through (`com.google.*`, `org.springframework.*`).
+ */
+const SHORT_PACKAGE_ROOTS: Record<string, string[]> = {
+    'org.hibernate.orm': ['org.hibernate'],
+    'com.google.guava': ['com.google.common', 'com.google.thirdparty'],
+    'com.google.code.gson': ['com.google.gson'],
+};
+
+/**
+ * An import a declared group accounts for: one under the group itself; one under the group's parent when that parent
+ * is still three or more segments (`com.fasterxml.jackson.core` → `com.fasterxml.jackson.*`), never an organisation's
+ * whole namespace (`com.google`, `org.springframework`, `io.github`); or one under a known package root of the group.
  */
 export function declaredByGroup(importPath: string, groups: Set<string>): boolean {
+    const under = (root: string) => importPath === root || importPath.startsWith(`${root}.`);
     for (const group of groups) {
-        if (importPath === group || importPath.startsWith(`${group}.`)) return true;
-        const parts = group.split('.');
-        if (parts.length >= 3 && importPath.startsWith(`${parts.slice(0, -1).join('.')}.`)) return true;
+        if (under(group)) return true;
+        const parent = group.split('.').slice(0, -1);
+        if (parent.length >= 3 && under(parent.join('.'))) return true;
+        if ((SHORT_PACKAGE_ROOTS[group] ?? []).some(under)) return true;
     }
     return false;
 }

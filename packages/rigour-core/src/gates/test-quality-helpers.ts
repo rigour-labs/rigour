@@ -12,6 +12,12 @@ import path from 'path';
 const HELPER_NAME = /^(?:expect|assert|should)[A-Z0-9_$]/;
 const ASSERTS = /\bexpect\s*[(.]|\bassert\s*[.(]/;
 const IMPORT = /import\s+(?:type\s+)?([\w$]+\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*['"]([^'"]+)['"]/g;
+/** `import * as a from 'node:assert/strict'`: every member of `a` asserts. */
+const NAMESPACE_IMPORT = /import\s+\*\s+as\s+([\w$]+)\s+from\s*['"]([^'"]+)['"]/g;
+/** `const { equal } = require('node:assert/strict')`, `const assert = require('assert')`. */
+const REQUIRE = /(?:const|let|var)\s+(?:\{([^}]*)\}|([\w$]+))\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g;
+/** A helper entry naming a module object: a call of it, or of any of its members, asserts (callsHelper). */
+const MEMBERS = '.*';
 const NODE_ASSERT = /^(?:node:)?assert(?:\/strict)?$/;
 const NOT_ASSERTING = new Set(['AssertionError', 'CallTracker', 'strict']);
 const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.js'];
@@ -19,9 +25,18 @@ const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '/index.ts
 /** Names this test file can call that assert. `read` reads a module once per run (cached by the caller). */
 export async function assertionHelpers(cwd: string, file: string, content: string, read: (abs: string) => Promise<string | undefined>): Promise<Set<string>> {
     const helpers = new Set(definedAsserting(content));
+    for (const m of content.matchAll(NAMESPACE_IMPORT)) if (NODE_ASSERT.test(m[2])) helpers.add(m[1] + MEMBERS);
+    for (const m of content.matchAll(REQUIRE)) {
+        if (!NODE_ASSERT.test(m[3])) continue;
+        if (m[2]) helpers.add(m[2] + MEMBERS);
+        for (const [local, exported] of importedNames(undefined, m[1]?.replace(/:/g, ' as '))) addNodeAssert(helpers, local, exported);
+    }
     for (const m of content.matchAll(IMPORT)) {
         const names = importedNames(m[1], m[2]);
-        for (const [local, exported] of names) if (assertsByName(local, exported, m[3])) helpers.add(local);
+        for (const [local, exported] of names) {
+            if (NODE_ASSERT.test(m[3])) addNodeAssert(helpers, local, exported);
+            else if (assertsByName(local, exported)) helpers.add(local);
+        }
         if (!m[3].startsWith('.')) continue;
         const source = await moduleSource(path.join(cwd, path.dirname(file), m[3]), read);
         if (!source) continue;
@@ -31,15 +46,25 @@ export async function assertionHelpers(cwd: string, file: string, content: strin
     return helpers;
 }
 
-/** An import that asserts by its name (`expectValidOrder`), or any function of Node's own assert module (`equal`, `match`…). */
-function assertsByName(local: string, exported: string, module: string): boolean {
-    return HELPER_NAME.test(local) || HELPER_NAME.test(exported) || (NODE_ASSERT.test(module) && !NOT_ASSERTING.has(exported));
+/** An import that asserts by its name (`expectValidOrder`). */
+function assertsByName(local: string, exported: string): boolean {
+    return HELPER_NAME.test(local) || HELPER_NAME.test(exported);
+}
+
+/** A binding from Node's own assert module: a function (`equal`, `match`…), or a module object (its default, `strict`). */
+function addNodeAssert(helpers: Set<string>, local: string, exported: string): void {
+    if (exported === 'default' || exported === 'strict') helpers.add(local + MEMBERS);
+    else if (!NOT_ASSERTING.has(exported)) helpers.add(local);
 }
 
 /** A call to one of the names on this line; `member` also counts `self.name(` (a Python method). */
 export function callsHelper(line: string, helpers: Set<string>, member = false): boolean {
     const before = member ? '(?:^|[^\\w$.]|\\bself\\.)' : '(?:^|[^\\w$.])';
-    for (const name of helpers) if (new RegExp(`${before}${name.replace(/\$/g, '\\$')}\\s*[(<]`).test(line)) return true;
+    for (const helper of helpers) {
+        const members = helper.endsWith(MEMBERS);
+        const name = (members ? helper.slice(0, -MEMBERS.length) : helper).replace(/\$/g, '\\$');
+        if (new RegExp(`${before}${name}${members ? '(?:\\.[\\w$]+)?' : ''}\\s*[(<]`).test(line)) return true;
+    }
     return false;
 }
 

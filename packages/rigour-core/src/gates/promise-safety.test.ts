@@ -87,6 +87,31 @@ describe('PromiseSafetyGate on Python an agent wrote', () => {
         expect(await findings('hooks/review_api.py', code)).not.toContain('async-no-await');
     });
 
+    it('flags an async def whose only await or async for is in a docstring, a comment, a string or a nested function', async () => {
+        const code = [
+            'async def summarise(rows):',
+            '    """Callers await this; it used to',
+            '    async for row in rows: and await each one."""',
+            '    # await later',
+            '    label = "await me"',
+            '    async def inner():',
+            '        await rows.close()',
+            '    return [len(r) for r in rows]',
+        ].join('\n');
+        expect(await findings('hooks/summary.py', code)).toContain('async-no-await');
+    });
+
+    it('reads the code after a nested function as the outer function\'s own', async () => {
+        const code = [
+            'async def flush(queue):',
+            '    def key(item):',
+            '        return item.id',
+            '    ordered = sorted(queue, key=key)',
+            '    await queue.flush(ordered)',
+        ].join('\n');
+        expect(await findings('hooks/flush.py', code)).not.toContain('async-no-await');
+    });
+
     it('still flags an async def that awaits nothing', async () => {
         const code = ['async def total(items):', '    count = 0', '    for item in items:', '        count += item', '    return count'].join('\n');
         expect(await findings('hooks/totals.py', code)).toContain('async-no-await');

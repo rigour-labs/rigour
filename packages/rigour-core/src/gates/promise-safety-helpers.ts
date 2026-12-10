@@ -95,3 +95,47 @@ export function hasStatusCheckAhead(lines: string[], idx: number): boolean {
 export function stripStrings(line: string): string {
     return line.replace(/`[^`]*`/g, '""').replace(/"[^"]*"/g, '""').replace(/'[^']*'/g, '""');
 }
+
+/**
+ * A Python function body as the function itself runs it: strings (docstrings and other triple-quoted ones included)
+ * and comments blanked, and the bodies of functions defined inside it left out (their awaits are their own).
+ */
+export function ownPythonCode(body: string): string {
+    const code = withoutPythonText(body);
+    const kept: string[] = [];
+    let nested = -1;
+    for (const line of code.split('\n')) {
+        if (!line.trim()) continue;
+        const indent = line.length - line.trimStart().length;
+        if (nested >= 0 && indent > nested) continue;
+        nested = /^\s*(?:async\s+)?def\s/.test(line) ? indent : -1;
+        if (nested < 0) kept.push(line);
+    }
+    return kept.join('\n');
+}
+
+/** Python source with every string's and comment's characters blanked; newlines are kept, so lines keep their indentation. */
+function withoutPythonText(text: string): string {
+    let out = '';
+    let i = 0;
+    while (i < text.length) {
+        const c = text[i];
+        if (c === '#') {
+            const end = text.indexOf('\n', i);
+            i = end < 0 ? text.length : end;
+            continue;
+        }
+        if (c === '"' || c === "'") {
+            const quote = text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+            let j = i + quote.length;
+            while (j < text.length && !text.startsWith(quote, j) && (quote.length === 3 || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
+            const end = Math.min(text.length, j + quote.length);
+            out += text.slice(i, end).replace(/[^\n]/g, ' ');
+            i = end;
+            continue;
+        }
+        out += c;
+        i++;
+    }
+    return out;
+}

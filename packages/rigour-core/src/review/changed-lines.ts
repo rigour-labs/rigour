@@ -101,5 +101,6 @@ function narrowed(failure: Failure, files: string[], changedLines: Record<string
         const at = DETAIL_LINE.exec(text);
         return !at || changed(Number(at[1]));
     }).join('\n');
-    return { ...failure, lines, details };
+    // Keyed on the details as the check wrote them: narrowed ones differ with each change, and a dismissal must hold.
+    return details === failure.details ? { ...failure, lines } : { ...failure, lines, details, keyDetails: failure.keyDetails ?? failure.details };
 }

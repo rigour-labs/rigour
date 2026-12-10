@@ -87,6 +87,49 @@ describe("parseReflog", () => {
         expect(failures).toHaveLength(0);
     });
 
+    it('counts node assert used through a namespace import, a require, or its strict export', async () => {
+        const failures = await issuesIn('src/branches.test.ts', `import { describe, it } from "node:test";
+import * as a from "node:assert/strict";
+import { strict as A } from "node:assert";
+const { equal: same } = require("node:assert/strict");
+const assert = require("assert");
+import { listBranches } from "./branches.ts";
+
+describe("listBranches", () => {
+  it("lists them", () => {
+    a.equal(listBranches().length, 2);
+  });
+
+  it("lists main first", () => {
+    A.deepEqual(listBranches()[0], "main");
+  });
+
+  it("lists something", () => {
+    same(listBranches().length > 0, true);
+  });
+
+  it("returns at all", () => {
+    assert(listBranches());
+  });
+});
+`);
+        expect(failures).toHaveLength(0);
+    });
+
+    it('does not count a call on a namespace of another module as an assertion', async () => {
+        const failures = await issuesIn('src/branches.test.ts', `import { describe, it } from "node:test";
+import * as a from "./branches.ts";
+
+describe("listBranches", () => {
+  it("lists them", () => {
+    a.listBranches();
+  });
+});
+`);
+        expect(failures).toHaveLength(1);
+        expect(failures[0].details).toContain('no-assertion');
+    });
+
     it('does not count a name imported from another module that merely shares an assert function name', async () => {
         const failures = await issuesIn('src/math.test.ts', `import { equal } from "./math";
 
