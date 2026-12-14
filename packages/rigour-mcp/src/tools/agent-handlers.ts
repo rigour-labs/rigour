@@ -8,8 +8,10 @@
  */
 import fs from "fs-extra";
 import path from "path";
+import { randomUUID } from 'node:crypto';
 import { logStudioEvent } from '../utils/config.js';
 import {
+    withFileLock,
     setTaskCheckpointCache,
     getTaskCheckpointCache,
     estimateTokenCount,
@@ -351,7 +353,7 @@ export async function handleHandoff(
         };
     }
 
-    const handoffId = `handoff-${Date.now()}`;
+    const handoffId = `handoff-${randomUUID()}`;
     const handoffPath = path.join(cwd, '.rigour', 'handoffs.jsonl');
     const commitSha = await getWorkspaceCommitSha(cwd);
 
@@ -361,15 +363,17 @@ export async function handleHandoff(
     const compactContext = checkpointPacket
         ? JSON.stringify({
             decisions: checkpointPacket.decisions,
+            validation: checkpointPacket.validation,
             changedFiles: checkpointPacket.changedFiles,
             remainingWork: checkpointPacket.remainingWork,
             risks: checkpointPacket.risks,
-            brief: context.slice(0, 500),
+            brief: context,
         })
         : context;
 
     const handoff = {
         handoffId,
+        taskId,
         timestamp: new Date().toISOString(),
         fromAgentId, toAgentId, taskDescription, filesInScope,
         context: compactContext,
@@ -379,7 +383,9 @@ export async function handleHandoff(
     };
 
     await fs.ensureDir(path.join(cwd, '.rigour'));
-    await fs.appendFile(handoffPath, JSON.stringify(handoff) + '\n');
+    withFileLock(handoffPath, 'Handoff store', () => {
+        fs.appendFileSync(handoffPath, JSON.stringify(handoff) + '\n', { mode: 0o600 });
+    });
 
     await logStudioEvent(cwd, { type: "handoff_initiated", requestId, handoffId, fromAgentId, toAgentId, taskDescription, contextTokens });
 
@@ -439,45 +445,59 @@ export async function handleAgentDeregister(cwd: string, agentId: string, reques
 
 // ─── Handoff Accept ───────────────────────────────────────────────
 
-export async function handleHandoffAccept(cwd: string, handoffId: string, agentId: string, requestId: string): Promise<ToolResult> {
+export async function handleHandoffAccept(cwd: string, handoffId: string | undefined, agentId: string, requestId: string, taskId?: string): Promise<ToolResult> {
+    const validId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value === value.trim();
+    if (!validId(agentId) || (handoffId === undefined) === (taskId === undefined)
+        || (handoffId !== undefined && !validId(handoffId)) || (taskId !== undefined && !validId(taskId))) {
+        return { content: [{ type: 'text', text: 'Provide agentId and exactly one of handoffId or taskId.' }], isError: true };
+    }
     const handoffPath = path.join(cwd, '.rigour', 'handoffs.jsonl');
 
-    if (!await fs.pathExists(handoffPath)) {
-        return { content: [{ type: "text", text: `❌ No handoffs found.` }] };
-    }
-
-    const content = await fs.readFile(handoffPath, 'utf-8');
-    const handoffs = content
-        .trim()
-        .split('\n')
-        .filter(l => l)
-        .map(line => parseJsonOrNull<any>(line))
-        .filter((entry): entry is any => !!entry);
-
-    const handoff = handoffs.find((h: any) => h.handoffId === handoffId);
-    if (!handoff) {
-        return { content: [{ type: "text", text: `❌ Handoff "${handoffId}" not found.` }] };
-    }
-
-    if (handoff.toAgentId !== agentId) {
-        return {
-            content: [{ type: "text", text: `❌ Agent "${agentId}" is not the intended recipient.\nHandoff is for: ${handoff.toAgentId}` }],
-            isError: true,
-        };
-    }
-
-    handoff.status = 'accepted';
-    handoff.acceptedAt = new Date().toISOString();
-    handoff.acceptedBy = agentId;
-
-    const updatedContent = handoffs.map((h: any) => JSON.stringify(h)).join('\n') + '\n';
-    await fs.writeFile(handoffPath, updatedContent);
+    const resolved = withFileLock(handoffPath, 'Handoff store', () => {
+        const fail = (text: string, isError = true): { result: ToolResult } => ({
+            result: { content: [{ type: 'text', text }], isError },
+        });
+        if (!fs.existsSync(handoffPath)) return fail('No handoffs found.');
+        const lines = fs.readFileSync(handoffPath, 'utf8').split('\n').filter(line => line.trim());
+        const handoffs = lines.map(line => parseJsonOrNull<any>(line));
+        if (handoffs.some(h => !h || typeof h !== 'object' || !validId(h.handoffId) || !validId(h.toAgentId))) {
+            return fail('Handoff store contains malformed records; no changes made.');
+        }
+        const candidates = handoffId === undefined
+            ? handoffs.filter(h => h.taskId === taskId && h.toAgentId === agentId && h.status === 'pending')
+            : handoffs.filter(h => h.handoffId === handoffId);
+        if (!candidates.length) return fail('No pending handoff found for this task and recipient.');
+        if (candidates.length > 1) {
+            if (handoffId !== undefined) return fail('Duplicate handoff ID; no changes made.');
+            return fail('Multiple pending handoffs match. Ask the user to choose, then accept by handoffId:\n'
+                + candidates.map(h => h.handoffId + ': ' + h.taskDescription + ' (' + h.timestamp + ')').join('\n'), false);
+        }
+        const handoff = candidates[0];
+        if (handoff.toAgentId !== agentId) return fail('Agent is not the intended recipient.');
+        if (handoff.status !== 'pending') return fail('Handoff is ' + handoff.status + '; not accepted again.');
+        handoff.status = 'accepted';
+        handoff.acceptedAt = new Date().toISOString();
+        handoff.acceptedBy = agentId;
+        const temp = handoffPath + '.' + randomUUID() + '.tmp';
+        try {
+            fs.writeFileSync(temp, handoffs.map(h => JSON.stringify(h)).join('\n') + '\n', { mode: 0o600, flag: 'wx' });
+            fs.renameSync(temp, handoffPath);
+        } finally {
+            fs.rmSync(temp, { force: true });
+        }
+        return { handoff };
+    });
+    if ('result' in resolved) return resolved.result;
+    const handoff = resolved.handoff;
+    handoffId = handoff.handoffId;
 
     await logStudioEvent(cwd, { type: "handoff_accepted", requestId, handoffId, acceptedBy: agentId, fromAgentId: handoff.fromAgentId });
 
     let text = `✅ HANDOFF ACCEPTED: ${handoffId}\n\n`;
     text += `From: ${handoff.fromAgentId}\nTask: ${handoff.taskDescription}\n`;
     if (handoff.filesInScope?.length > 0) text += `Files in scope: ${handoff.filesInScope.join(', ')}\n`;
+    if (handoff.context) text += `Context: ${handoff.context}\n`;
+    if (handoff.commitSha) text += `Source commit: ${handoff.commitSha}\n`;
     text += `\nYou should now call rigour_agent_register to formally claim the scope.`;
 
     return { content: [{ type: "text", text }] };

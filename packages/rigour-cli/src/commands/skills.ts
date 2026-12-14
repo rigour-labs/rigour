@@ -53,8 +53,8 @@ Rigour advice and an agent’s self-report are not verification. A passing deter
         instructions: `Use this when pausing work, switching agents, or handing a bounded task to a teammate.
 
 1. Call \`rigour_checkpoint\` before the handoff. Include the task, files changed, decisions made, verification results, and unresolved risk.
-2. Call \`rigour_handoff\` with the receiving scope. Keep the human summary short and link it to the checkpoint instead of replaying the full exploration history.
-3. The receiving agent calls \`rigour_handoff_accept\`, then \`rigour_agent_register\` to claim its scope before editing.
+2. Call \`rigour_handoff\` with the receiving scope and the same explicit taskId as the checkpoint (e.g. the ticket ID). Keep the human summary short and link it to the checkpoint instead of replaying the full exploration history.
+3. The receiving agent calls \`rigour_handoff_accept\`, then \`rigour_agent_register\` to claim its scope before editing. When the user says Continue or Resume followed by a ticket, call the accept tool with that taskId and the configured recipient agentId. Ask the user to choose if multiple matches are returned; never invent a recipient or bypass the recipient check.
 4. Preserve failures, conflicts, and unverified assumptions in the packet. They are evidence for learning, not reusable rules.
 
 Do not claim a successful handoff merely because a summary was written. It is complete only when the receiving agent has accepted the scoped packet or the handoff is visibly pending.`,
