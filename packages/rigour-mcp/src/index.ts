@@ -212,7 +212,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 break;
             }
             case "rigour_agent_deregister": result = await handleAgentDeregister(cwd, (args as any).agentId, requestId); break;
-            case "rigour_handoff_accept":   result = await handleHandoffAccept(cwd, (args as any).handoffId, (args as any).agentId, requestId); break;
+            case "rigour_handoff_accept":   result = await handleHandoffAccept(cwd, (args as any).handoffId, (args as any).agentId, requestId, (args as any).taskId); break;
 
             // Real-time hooks + DLP (v3.0 / v4.2)
             case "rigour_hooks_check": result = await handleHooksCheck(cwd, (args as any).files ?? [], (args as any).timeout, (args as any).text, (args as any).agent); break;

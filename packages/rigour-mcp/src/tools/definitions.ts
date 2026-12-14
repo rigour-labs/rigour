@@ -434,15 +434,17 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "rigour_handoff_accept",
-        description: "Accept a pending handoff from another agent. Use to formally acknowledge receipt of a task and verify you are the intended recipient.",
+        description: "Accept a pending handoff by handoff ID or discover it by exact task ID (for example when resuming a ticket in a fresh chat). If multiple eligible handoffs match, ask the user to choose.",
         inputSchema: {
             type: "object",
             properties: {
                 ...cwdParam(),
-                handoffId: { type: "string", description: "ID of the handoff to accept." },
+                handoffId: { type: "string", description: "ID of the handoff to accept.", minLength: 1 },
+                taskId: { type: "string", description: "Exact task ID used when creating the handoff.", minLength: 1 },
                 agentId: { type: "string", description: "ID of the accepting agent (must match toAgentId in the handoff)." },
             },
-            required: ["cwd", "handoffId", "agentId"],
+            required: ["cwd", "agentId"],
+            oneOf: [{ required: ["handoffId"] }, { required: ["taskId"] }],
         },
         annotations: {
             title: "Accept Handoff",

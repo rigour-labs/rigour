@@ -210,3 +210,5 @@ export { readTeamDecisionCache, type TeamDecisionCache } from './review-learning
 export { takeBackTeamMemory } from './storage/index.js';
 export { teamSendStateOf, refusedChanges, type TeamSendState } from './storage/index.js';
 export { readTeamAccess, decidesTeammatesCandidates, schemaNote, REAPPLY_TEAM_SCHEMA, type TeamAccess, type TeamRole } from './storage/index.js';
+
+export { withFileLock } from './utils/file-lock.js';
