@@ -23,6 +23,8 @@ import {
     getRepositoryControlId,
     getTrustedControlDir,
     issueTrustedGrant,
+    issueExactScopeGrant,
+    revokeExactScopeGrant,
     listExecutionReceipts,
     loadGatewayConfig,
     saveGatewayConfig,
@@ -250,6 +252,23 @@ export function createFirewallCommand(): Command {
         .option('--ttl <seconds>', 'Validity in seconds', '300')
         .option('--parent <capability-id>', 'Parent capability for delegated authority')
         .action(async (options: any) => gatewayGrantCommand(process.cwd(), options));
+    command.command('scope-grant')
+        .description('Approve exact sensitive files for one agent session in this worktree')
+        .requiredOption('--agent <id>', 'Agent id for the session')
+        .requiredOption('--paths <files...>', 'Exact repository-relative sensitive file paths')
+        .option('--ttl <seconds>', 'Validity in seconds', '300')
+        .action(async (options: { agent: string; paths: string[]; ttl: string }) => {
+            const key = await issueExactScopeGrant(process.cwd(), {
+                agentId: options.agent, paths: options.paths, ttlMs: Number(options.ttl) * 1_000,
+            });
+            console.log(key);
+        });
+    command.command('scope-revoke')
+        .description('Revoke an exact-file grant for this worktree')
+        .action(async () => {
+            await revokeExactScopeGrant(process.cwd(), process.env.RIGOUR_SCOPE_SESSION_KEY ?? '');
+            console.log('Scope grant revoked');
+        });
     command.command('receipts')
         .description('Show recent signed gateway execution receipts')
         .option('--limit <count>', 'Maximum receipts', '20')

@@ -101,12 +101,18 @@ export async function handleAgentRegister(
     const {
         validateAgentClaimedScope,
         loadOperatorScopes,
+        readExactScopeGrant,
         isScopeSubset,
     } = await import('@rigour-labs/core');
 
-    const authority = process.env.RIGOUR_ALLOW_AGENT_SCOPE_AUTHORITY === '1';
+    const exactSession = !!process.env.RIGOUR_SCOPE_SESSION_KEY;
+    const authority = !exactSession && process.env.RIGOUR_ALLOW_AGENT_SCOPE_AUTHORITY === '1';
+    const grant = readExactScopeGrant(cwd, agentId);
+    const scopeGrantRef = grant?.reference;
     if (!authority) {
-        const claimCheck = validateAgentClaimedScope(taskScope);
+        const claimCheck = exactSession && !grant
+            ? { ok: false as const, reason: 'Operator grant is missing, expired, or for a different session or worktree' }
+            : validateAgentClaimedScope(taskScope, grant?.paths);
         if (!claimCheck.ok) {
             await logStudioEvent(cwd, {
                 type: 'firewall_deny',
@@ -160,7 +166,7 @@ export async function handleAgentRegister(
     const existingIdx = session.agents.findIndex((a: any) => a.agentId === agentId);
     if (existingIdx >= 0) {
         session.agents[existingIdx] = {
-            agentId, taskScope,
+            agentId, taskScope, scopeGrantRef,
             registeredAt: session.agents[existingIdx].registeredAt,
             lastCheckpoint: new Date().toISOString(),
             indexBinding: {
@@ -170,7 +176,7 @@ export async function handleAgentRegister(
         };
     } else {
         session.agents.push({
-            agentId, taskScope,
+            agentId, taskScope, scopeGrantRef,
             registeredAt: new Date().toISOString(),
             lastCheckpoint: new Date().toISOString(),
             indexBinding: {

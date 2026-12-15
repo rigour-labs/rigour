@@ -8,21 +8,16 @@ import micromatch from 'micromatch';
 import fs from 'fs-extra';
 import type { PolicyEvaluation } from './types.js';
 import { hashPolicy } from './policy-hash.js';
+import { isSensitiveScope, isUnaliasedScopeFile, readExactScopeGrant } from './exact-scope-grant.js';
 
 export interface AgentScopeRecord {
     agentId: string;
     taskScope: string[];
+    scopeGrantRef?: string;
 }
 
 /** Globs agents may not self-claim without operator authority. */
 const FORBIDDEN_AGENT_SCOPES = new Set(['*', '**', '**/*', '**/**', '/*', '/']);
-
-const SENSITIVE_SCOPE_PATTERNS = [
-    /^\.github(\/|$|\*\*)/i,
-    /(^|\/)\.env/i,
-    /(^|\/)secrets?(\/|$|\*\*)/i,
-    /^\*\*\/\.github/,
-];
 
 export function normalizeRelPath(cwd: string, filePath: string): string {
     const abs = path.isAbsolute(filePath) ? filePath : path.join(cwd, filePath);
@@ -35,7 +30,7 @@ export function isPathInScope(relPath: string, globs: string[]): boolean {
     return micromatch.isMatch(normalized, globs, { dot: true });
 }
 
-export function validateAgentClaimedScope(taskScope: string[]): { ok: true } | { ok: false; reason: string } {
+export function validateAgentClaimedScope(taskScope: string[], grantedPaths?: readonly string[]): { ok: true } | { ok: false; reason: string } {
     if (!taskScope.length) {
         return { ok: false, reason: 'taskScope must be a non-empty list of path globs' };
     }
@@ -44,16 +39,19 @@ export function validateAgentClaimedScope(taskScope: string[]): { ok: true } | {
         if (!s) {
             return { ok: false, reason: 'Empty scope glob is not allowed' };
         }
+        if (grantedPaths && (micromatch.scan(s).isGlob || s.startsWith('!'))) {
+            return { ok: false, reason: 'Operator-granted sessions must claim exact paths' };
+        }
         if (FORBIDDEN_AGENT_SCOPES.has(s)) {
             return {
                 ok: false,
                 reason: `Scope "${s}" is too broad for agent self-registration (operator authority required)`,
             };
         }
-        if (SENSITIVE_SCOPE_PATTERNS.some(re => re.test(s))) {
+        if ((isSensitiveScope(s) || isSensitiveScope(path.posix.normalize(s))) && !grantedPaths?.includes(raw)) {
             return {
                 ok: false,
-                reason: `Scope "${s}" covers sensitive paths; set operator scopes or RIGOUR_ALLOW_AGENT_SCOPE_AUTHORITY=1`,
+                reason: `Scope "${s}" covers sensitive paths; an exact operator grant is required`,
             };
         }
     }
@@ -95,6 +93,16 @@ export function evaluateWriteScope(
     const rel = normalizeRelPath(cwd, filePath);
     const timestamp = new Date().toISOString();
 
+    const agents = agentScopes.filter(a => a.agentId === agentId);
+    if (isSensitiveScope(rel) && (process.env.RIGOUR_SCOPE_SESSION_KEY || agents.some(agent => agent.scopeGrantRef))) {
+        const grant = readExactScopeGrant(cwd, agentId);
+        const approved = grant?.paths.includes(rel) && isUnaliasedScopeFile(cwd, rel) &&
+            agents.some(agent => agent.scopeGrantRef === grant.reference && agent.taskScope.includes(rel));
+        return approved
+            ? { decision: 'allow', reason: 'Path approved by the operator for this session', ruleId: 'scope.operator-grant', policyHash, timestamp }
+            : { decision: 'scope-violation', reason: 'Write requires a current exact operator grant for this session', ruleId: 'scope.operator-grant-required', policyHash, timestamp };
+    }
+
     if (!agentScopes.length) {
         return {
             decision: 'allow',
@@ -115,7 +123,6 @@ export function evaluateWriteScope(
         };
     }
 
-    const agents = agentScopes.filter(a => a.agentId === agentId);
     if (agents.length === 0) {
         return {
             decision: 'scope-violation',
@@ -156,6 +163,7 @@ export async function loadAgentScopesFromDisk(cwd: string): Promise<AgentScopeRe
         return agents.map((a: any) => ({
             agentId: String(a.agentId),
             taskScope: Array.isArray(a.taskScope) ? a.taskScope.map(String) : [],
+            scopeGrantRef: typeof a.scopeGrantRef === 'string' ? a.scopeGrantRef : undefined,
         }));
     } catch {
         return [];

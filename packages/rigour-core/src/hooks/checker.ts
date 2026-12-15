@@ -17,7 +17,7 @@ import { codeOffsets } from '../utils/code-mask.js';
 import { resolveTsPathTarget } from '../gates/hallucinated-imports/ts-path-target.js';
 import type { HookCheckerResult } from './types.js';
 import { scanInputForCredentials } from './input-validator.js';
-import { evaluateWriteScope, loadAgentScopesFromDisk } from '../firewall/scope-enforcement.js';
+import { evaluateWriteScope, loadAgentScopesFromDisk, normalizeRelPath } from '../firewall/scope-enforcement.js';
 import { lazyDatabases, type Databases, type WriteJudgement } from '../gates/write-contract/index.js';
 import type { Sources } from '../gates/write-contract/sources.js';
 import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
@@ -95,10 +95,7 @@ async function resolveFile(filePath: string, cwd: string): Promise<{ absPath: st
 async function checkFile(content: string, relPath: string, cwd: string, config: Config, writes: WriteContext): Promise<FailureEntry[]> {
     const failures: FailureEntry[] = [];
 
-    // Gate 0a: Protected paths — BLOCK writes to .github/, rigour.yml, etc.
-    checkProtectedPaths(relPath, config, failures);
-
-    // Gate 0b: Memory & Skills Governance — block writes to agent-native memory paths
+    // Memory & Skills Governance — block writes to agent-native memory paths
     checkGovernance(content, relPath, config, failures);
 
     return [...failures, ...await checkContent(content, relPath, cwd, config, writes)];
@@ -171,34 +168,27 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 break;
             }
 
+            const relPath = normalizeRelPath(cwd, filePath);
+            // Before scan exclusions: .rigour/ state remains protected by the hook.
+            if (isRigourState(relPath)) {
+                failures.push(rigourStateFailure(relPath));
+                continue;
+            }
+
+            const scope = evaluateWriteScope(cwd, relPath, agentScopes, agentId);
+            // A denied grant stays denied for ignored or removed files.
+            if (scope.ruleId === 'scope.operator-grant-required') {
+                failures.push({ gate: 'agent-scope', file: relPath, message: scope.reason, severity: 'critical' });
+                continue;
+            }
+
             const resolved = await resolveFile(filePath, cwd);
-            if (!resolved) {
+            if (!resolved || isIgnored(resolved.relPath, ignorePatterns)) continue;
+            if (scope.decision !== 'allow') {
+                failures.push({ gate: 'agent-scope', file: resolved.relPath, message: scope.reason, severity: 'critical' });
                 continue;
             }
-
-            // Before ignore patterns: rigour.yml commonly ignores .rigour/ for scanning, not for writes.
-            if (isRigourState(resolved.relPath)) {
-                failures.push(rigourStateFailure(resolved.relPath));
-                continue;
-            }
-
-            // Respect rigour.yml ignore patterns
-            if (isIgnored(resolved.relPath, ignorePatterns)) {
-                continue;
-            }
-
-            if (agentScopes.length > 0) {
-                const scopeEv = evaluateWriteScope(cwd, resolved.relPath, agentScopes, agentId);
-                if (scopeEv.decision !== 'allow') {
-                    failures.push({
-                        gate: 'agent-scope',
-                        file: resolved.relPath,
-                        message: scopeEv.reason,
-                        severity: 'critical',
-                    });
-                    continue;
-                }
-            }
+            if (scope.ruleId !== 'scope.operator-grant') checkProtectedPaths(resolved.relPath, config, failures);
 
             const judged: WriteJudgement[] = [];
             const before = committedContent(cwd, resolved.relPath);
@@ -385,11 +375,10 @@ function checkUnhandledFetch(
     }
 }
 
-/** The protected-path, memory and skills governance, and security-pattern checks, as a full run makes them (`write`: of the edit, else of the file before it). */
+/** Memory and skills governance for edits, plus security-pattern checks for both versions. */
 function statelessChecks(content: string, relPath: string, config: Config, write: boolean): FailureEntry[] {
     const failures: FailureEntry[] = [];
     if (write) {
-        checkProtectedPaths(relPath, config, failures);
         checkGovernance(content, relPath, config, failures); // agent memory and skills files: their enforcement and credential scan
     }
     checkSecurityPatterns(content.split('\n'), relPath, failures);

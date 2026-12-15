@@ -59,6 +59,26 @@ rigour setup --team                 # or commit it, so everyone who clones gets 
 
 `rigour help --all` lists everything else.
 
+## Approve exact sensitive files for an agent session
+
+From the worktree where the agent will operate, issue a short-lived grant from the operator's terminal.
+
+```bash
+RIGOUR_SCOPE_SESSION_KEY="$(rigour firewall scope-grant --agent release-session \
+  --paths .github/workflows/ci.yml .github/workflows/build.yml --ttl 600)"
+export RIGOUR_SCOPE_SESSION_KEY
+export RIGOUR_AGENT_ID=release-session
+```
+
+Pass these variables to that session's Rigour MCP server and edit hooks. Keep the key out of prompts and logs.
+The agent registers the exact paths through `rigour_agent_register` with the same agent ID. If the worktree has
+an `operator-scopes.json` allowlist, the claim must also satisfy it. Quality and secret checks still run for
+approved edits. Run `rigour firewall scope-revoke` from the same worktree with the key set to end approval early.
+
+Rigour stores grants in its user control directory outside the worktree. The host must keep that directory and the
+operator's terminal outside the agent's write access and keep each session's environment private. Local edit hooks
+report scope violations after the edit. Use host filesystem controls if the edit itself must be prevented.
+
 ## Documentation
 
 | | |
