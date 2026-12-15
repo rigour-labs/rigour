@@ -14,7 +14,7 @@ import {
     getDefaultIndexPath,
     SecurityDetector,
 } from "@rigour-labs/core/pattern-index";
-import { ConfigSchema, estimateTokenCount, recordReuseSuggested } from "@rigour-labs/core";
+import { ConfigSchema, estimateTokenCount, evaluateWriteScope, loadAgentScopesFromDisk, recordReuseSuggested } from "@rigour-labs/core";
 import { notifyProgress } from '../utils/notifications.js';
 import { buildTelemetryMeta, type GuidanceMeta, type ToolResult } from '../utils/context-telemetry.js';
 import { appendContextFooter } from '../utils/context-footer.js';
@@ -71,7 +71,9 @@ export async function handleCheckPattern(
     // 0. File Guard — BLOCK writes to protected paths
     if (file) {
         const matched = await checkFileGuard(cwd, file);
-        if (matched) {
+        const grantAllows = matched && process.env.RIGOUR_SCOPE_SESSION_KEY &&
+            evaluateWriteScope(cwd, file, await loadAgentScopesFromDisk(cwd), process.env.RIGOUR_AGENT_ID).ruleId === 'scope.operator-grant';
+        if (matched && !grantAllows) {
             notifyProgress("error", `BLOCKED: Write to protected path ${file}`);
             resultText = `🛑 BLOCKED: You CANNOT write to "${file}".\n`;
             resultText += `This path matches protected pattern "${matched}" in rigour.yml.\n`;
