@@ -86,7 +86,7 @@ export async function handleHooksCheck(
     // ── Standard Mode: Check files ───────────────────────────
     const input: { cwd: string; files: string[]; timeout_ms?: number; agentId?: string } = { cwd, files };
     if (timeout) input.timeout_ms = timeout;
-    if (agent) input.agentId = agent;
+    input.agentId = agent ?? process.env.RIGOUR_AGENT_ID;
 
     const result = await runHookChecker(input);
     if (files.length > 0) {
