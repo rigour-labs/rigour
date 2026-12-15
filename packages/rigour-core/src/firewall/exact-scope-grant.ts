@@ -21,8 +21,8 @@ interface ExactScopeGrant {
     expiresAt: number;
 }
 
-function isExactSensitivePath(file: unknown): file is string {
-    return typeof file === 'string' && isSensitiveScope(file) &&
+function isExactGrantPath(file: unknown): file is string {
+    return typeof file === 'string' && !/(^|\/)\.git(?:$|\/)|^\.rigour(?:$|\/)/i.test(file) &&
         file.split('/').every(part => /^[a-z0-9_. -]+$/i.test(part) && !/[ .]$/.test(part)) &&
         !/^(?:\.github|secrets?)$/i.test(path.posix.basename(file));
 }
@@ -35,16 +35,26 @@ function grantFile(cwd: string, sessionKey: string): string {
     return path.join(getTrustedControlDir(cwd), 'scope-grants', grantReference(sessionKey) + '.json');
 }
 
+function requireOutsideWorktree(cwd: string, directory: string): void {
+    const relative = path.relative(fs.realpathSync(cwd), directory);
+    if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+        throw new Error('Scope grants must be stored outside the worktree');
+    }
+}
+
 export async function issueExactScopeGrant(cwd: string, input: { agentId: string; paths: string[]; ttlMs: number }): Promise<string> {
-    if (!input.agentId.trim() || !input.paths.length || !input.paths.every(file => isExactSensitivePath(file) && isUnaliasedScopeFile(cwd, file))) {
-        throw new Error('Supply an agent id and exact, repository-relative sensitive file paths');
+    if (!input.agentId.trim() || !input.paths.length || !input.paths.every(file => isExactGrantPath(file) && isUnaliasedScopeFile(cwd, file))) {
+        throw new Error('Supply an agent id and exact, repository-relative file paths');
     }
     if (!Number.isFinite(input.ttlMs) || input.ttlMs < 1_000 || input.ttlMs > 3_600_000) {
         throw new Error('Grant TTL must be between 1 second and 1 hour');
     }
     const sessionKey = randomBytes(32).toString('hex');
     const file = grantFile(cwd, sessionKey);
-    await fs.ensureDir(path.dirname(file), 0o700);
+    const directory = path.dirname(file);
+    requireOutsideWorktree(cwd, path.resolve(directory));
+    await fs.ensureDir(directory, 0o700);
+    requireOutsideWorktree(cwd, await fs.realpath(directory));
     await fs.writeJson(file, {
         agentId: input.agentId, paths: [...new Set(input.paths)], expiresAt: Date.now() + input.ttlMs,
     } satisfies ExactScopeGrant, { mode: 0o600, flag: 'wx' });
@@ -53,16 +63,23 @@ export async function issueExactScopeGrant(cwd: string, input: { agentId: string
 
 export async function revokeExactScopeGrant(cwd: string, sessionKey: string): Promise<void> {
     if (!SESSION_KEY.test(sessionKey)) throw new Error('Invalid scope session key');
-    await fs.remove(grantFile(cwd, sessionKey));
+    const file = grantFile(cwd, sessionKey);
+    if (!await fs.pathExists(path.dirname(file))) return;
+    requireOutsideWorktree(cwd, await fs.realpath(path.dirname(file)));
+    await fs.remove(file);
 }
 
 export function readExactScopeGrant(cwd: string, agentId?: string): { reference: string; paths: string[] } | undefined {
     const key = process.env.RIGOUR_SCOPE_SESSION_KEY;
     if (!key || !agentId || agentId !== process.env.RIGOUR_AGENT_ID || !SESSION_KEY.test(key)) return undefined;
     try {
-        const grant: Partial<ExactScopeGrant> = fs.readJsonSync(grantFile(cwd, key));
-        if (grant.agentId !== agentId || typeof grant.expiresAt !== 'number' || !(grant.expiresAt > Date.now())) return undefined;
-        if (!Array.isArray(grant.paths) || !grant.paths.every(isExactSensitivePath)) return undefined;
+        const file = grantFile(cwd, key);
+        requireOutsideWorktree(cwd, fs.realpathSync(path.dirname(file)));
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.nlink !== 1) return undefined;
+        const grant: Partial<ExactScopeGrant> = fs.readJsonSync(file);
+        if (grant.agentId !== agentId || typeof grant.expiresAt !== 'number' || !Number.isFinite(grant.expiresAt) || grant.expiresAt <= Date.now()) return undefined;
+        if (!Array.isArray(grant.paths) || !grant.paths.every(isExactGrantPath)) return undefined;
         return { reference: grantReference(key), paths: grant.paths };
     } catch {
         return undefined;

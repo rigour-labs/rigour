@@ -102,6 +102,7 @@ export async function handleAgentRegister(
         validateAgentClaimedScope,
         loadOperatorScopes,
         readExactScopeGrant,
+        isPathInScope,
         isScopeSubset,
     } = await import('@rigour-labs/core');
 
@@ -132,7 +133,10 @@ export async function handleAgentRegister(
     const operatorScopes = await loadOperatorScopes(cwd);
     if (operatorScopes) {
         const allowed = operatorScopes[agentId];
-        if (!allowed || !isScopeSubset(taskScope, allowed)) {
+        const permitted = allowed && (grant
+            ? taskScope.every(file => isPathInScope(file, allowed))
+            : isScopeSubset(taskScope, allowed));
+        if (!permitted) {
             const msg = allowed
                 ? `Claimed scope is not a subset of operator scopes for "${agentId}": ${allowed.join(', ')}`
                 : `No operator scopes defined for agent "${agentId}" in .rigour/operator-scopes.json`;

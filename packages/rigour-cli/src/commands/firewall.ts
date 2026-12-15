@@ -253,21 +253,23 @@ export function createFirewallCommand(): Command {
         .option('--parent <capability-id>', 'Parent capability for delegated authority')
         .action(async (options: any) => gatewayGrantCommand(process.cwd(), options));
     command.command('scope-grant')
-        .description('Approve exact sensitive files for one agent session in this worktree')
+        .description('Approve exact files for one agent session in this worktree')
         .requiredOption('--agent <id>', 'Agent id for the session')
-        .requiredOption('--paths <files...>', 'Exact repository-relative sensitive file paths')
+        .requiredOption('--paths <files...>', 'Exact repository-relative file paths')
         .option('--ttl <seconds>', 'Validity in seconds', '300')
-        .action(async (options: { agent: string; paths: string[]; ttl: string }) => {
+        .option('--json', 'Return the session key as JSON')
+        .action(async (options: { agent: string; paths: string[]; ttl: string; json?: boolean }) => {
             const key = await issueExactScopeGrant(process.cwd(), {
                 agentId: options.agent, paths: options.paths, ttlMs: Number(options.ttl) * 1_000,
             });
-            console.log(key);
+            console.log(options.json ? JSON.stringify({ sessionKey: key }) : key);
         });
     command.command('scope-revoke')
         .description('Revoke an exact-file grant for this worktree')
-        .action(async () => {
+        .option('--json', 'Return revocation status as JSON')
+        .action(async (options: { json?: boolean }) => {
             await revokeExactScopeGrant(process.cwd(), process.env.RIGOUR_SCOPE_SESSION_KEY ?? '');
-            console.log('Scope grant revoked');
+            console.log(options.json ? JSON.stringify({ revoked: true }) : 'Scope grant revoked');
         });
     command.command('receipts')
         .description('Show recent signed gateway execution receipts')

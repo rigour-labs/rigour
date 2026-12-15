@@ -9,8 +9,9 @@ import { handleCheckPattern } from './pattern-handlers.js';
 vi.mock('../utils/config.js', () => ({ logStudioEvent: vi.fn() }));
 
 const agent = 'release-session';
-const approved = ['.github/workflows/ci.yml', '.github/workflows/build.yml'];
+const approved = ['.github/workflows/sca.yml', '.github/dependabot.yml'];
 const otherWorkflow = '.github/workflows/publish.yml';
+const ordinaryFile = 'Jenkinsfile.cbci';
 
 describe('exact operator grants', () => {
     let root: string;
@@ -26,7 +27,7 @@ describe('exact operator grants', () => {
         vi.stubEnv('RIGOUR_ALLOW_AGENT_SCOPE_AUTHORITY', undefined);
         vi.stubEnv('RIGOUR_AGENT_ID', agent);
         vi.stubEnv('RIGOUR_SCOPE_SESSION_KEY', undefined);
-        for (const file of [...approved, otherWorkflow]) await fs.outputFile(path.join(cwd, file), 'name: Workflow\n');
+        for (const file of [...approved, otherWorkflow, ordinaryFile]) await fs.outputFile(path.join(cwd, file), 'name: Workflow\n');
         await fs.writeFile(path.join(cwd, 'rigour.yml'), 'version: 1\ngates:\n  safety:\n    protected_paths:\n      - ".github/**"\n');
         key = await issueExactScopeGrant(cwd, { agentId: agent, paths: approved, ttlMs: 60_000 });
     });
@@ -45,12 +46,12 @@ describe('exact operator grants', () => {
         expect((await check(approved)).status).toBe('pass');
         expect((await runHookChecker({ cwd, files: approved, agentId: agent })).status).toBe('pass');
         expect((await handleCheckPattern(cwd, 'build workflow', undefined, undefined, approved[0])).content[0].text).not.toContain('BLOCKED');
-        for (const claim of [otherWorkflow, '.github/workflows/*', '**/*', './' + approved[0], approved[0] + '.bak']) {
+        for (const claim of [otherWorkflow, ordinaryFile, '.github/workflows/*', '**/*', './' + approved[0], approved[0] + '.bak']) {
             expect((await register([claim])).isError).toBe(true);
         }
         expect((await register(approved, 'another-agent')).isError).toBe(true);
         expect((await register(approved, agent, path.join(root, 'another-worktree'))).isError).toBe(true);
-        expect((await check([otherWorkflow])).status).toBe('fail');
+        expect((await check([otherWorkflow, ordinaryFile])).failures.map(f => f.file)).toEqual([otherWorkflow, ordinaryFile]);
         expect((await check(approved, 'another-agent')).status).toBe('fail');
 
         vi.stubEnv('RIGOUR_SCOPE_SESSION_KEY', undefined);
@@ -86,6 +87,25 @@ describe('exact operator grants', () => {
         await fs.remove(file);
         await fs.link(path.join(cwd, otherWorkflow), file);
         expect((await check([approved[0]])).status).toBe('fail');
+    });
+
+    it('refuses to store a grant under the worktree', async () => {
+        vi.stubEnv('RIGOUR_HOME', path.join(cwd, 'operator'));
+        await expect(issueExactScopeGrant(cwd, { agentId: agent, paths: approved, ttlMs: 60_000 }))
+            .rejects.toThrow('outside the worktree');
+        expect(await fs.pathExists(path.join(cwd, 'operator'))).toBe(false);
+    });
+
+    it('supports ordinary task files alongside sensitive files and respects the operator allowlist', async () => {
+        const paths = [...approved, ordinaryFile];
+        const mixedKey = await issueExactScopeGrant(cwd, { agentId: agent, paths, ttlMs: 60_000 });
+        vi.stubEnv('RIGOUR_SCOPE_SESSION_KEY', mixedKey);
+        const allowlist = path.join(cwd, '.rigour/operator-scopes.json');
+        await fs.outputJson(allowlist, { agents: { [agent]: [...approved, 'Jenkinsfile'] } });
+        expect((await register(paths)).isError).toBe(true);
+        await fs.outputJson(allowlist, { agents: { [agent]: paths } });
+        expect((await register(paths)).isError).toBeUndefined();
+        expect((await check(paths)).status).toBe('pass');
     });
 
     it('preserves normal self-registration with globs', async () => {

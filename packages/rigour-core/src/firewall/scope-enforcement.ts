@@ -39,8 +39,9 @@ export function validateAgentClaimedScope(taskScope: string[], grantedPaths?: re
         if (!s) {
             return { ok: false, reason: 'Empty scope glob is not allowed' };
         }
-        if (grantedPaths && (micromatch.scan(s).isGlob || s.startsWith('!'))) {
-            return { ok: false, reason: 'Operator-granted sessions must claim exact paths' };
+        if (grantedPaths) {
+            if (!grantedPaths.includes(raw)) return { ok: false, reason: 'The claim must match an exact file in the operator grant' };
+            continue;
         }
         if (FORBIDDEN_AGENT_SCOPES.has(s)) {
             return {
@@ -48,7 +49,7 @@ export function validateAgentClaimedScope(taskScope: string[], grantedPaths?: re
                 reason: `Scope "${s}" is too broad for agent self-registration (operator authority required)`,
             };
         }
-        if ((isSensitiveScope(s) || isSensitiveScope(path.posix.normalize(s))) && !grantedPaths?.includes(raw)) {
+        if (isSensitiveScope(s) || isSensitiveScope(path.posix.normalize(s))) {
             return {
                 ok: false,
                 reason: `Scope "${s}" covers sensitive paths; an exact operator grant is required`,
@@ -94,13 +95,15 @@ export function evaluateWriteScope(
     const timestamp = new Date().toISOString();
 
     const agents = agentScopes.filter(a => a.agentId === agentId);
-    if (isSensitiveScope(rel) && (process.env.RIGOUR_SCOPE_SESSION_KEY || agents.some(agent => agent.scopeGrantRef))) {
+    if (process.env.RIGOUR_SCOPE_SESSION_KEY || agents.some(agent => agent.scopeGrantRef)) {
         const grant = readExactScopeGrant(cwd, agentId);
         const approved = grant?.paths.includes(rel) && isUnaliasedScopeFile(cwd, rel) &&
             agents.some(agent => agent.scopeGrantRef === grant.reference && agent.taskScope.includes(rel));
-        return approved
-            ? { decision: 'allow', reason: 'Path approved by the operator for this session', ruleId: 'scope.operator-grant', policyHash, timestamp }
-            : { decision: 'scope-violation', reason: 'Write requires a current exact operator grant for this session', ruleId: 'scope.operator-grant-required', policyHash, timestamp };
+        if (!approved) {
+            return { decision: 'scope-violation', reason: 'Write requires a current exact operator grant for this session', ruleId: 'scope.operator-grant-required', policyHash, timestamp };
+        }
+        const ruleId = isSensitiveScope(rel) ? 'scope.operator-grant' : 'scope.allow';
+        return { decision: 'allow', reason: 'Path approved by the operator for this session', ruleId, policyHash, timestamp };
     }
 
     if (!agentScopes.length) {
