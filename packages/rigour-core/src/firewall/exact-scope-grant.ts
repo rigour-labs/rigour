@@ -35,8 +35,18 @@ function grantFile(cwd: string, sessionKey: string): string {
     return path.join(getTrustedControlDir(cwd), 'scope-grants', grantReference(sessionKey) + '.json');
 }
 
+function physicalDirectory(directory: string): string {
+    try {
+        return fs.realpathSync(directory);
+    } catch (error) {
+        const parent = path.dirname(directory);
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === directory) throw error;
+        return path.join(physicalDirectory(parent), path.basename(directory));
+    }
+}
+
 function requireOutsideWorktree(cwd: string, directory: string): void {
-    const relative = path.relative(fs.realpathSync(cwd), directory);
+    const relative = path.relative(fs.realpathSync(cwd), physicalDirectory(path.resolve(directory)));
     if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
         throw new Error('Scope grants must be stored outside the worktree');
     }
@@ -52,9 +62,9 @@ export async function issueExactScopeGrant(cwd: string, input: { agentId: string
     const sessionKey = randomBytes(32).toString('hex');
     const file = grantFile(cwd, sessionKey);
     const directory = path.dirname(file);
-    requireOutsideWorktree(cwd, path.resolve(directory));
+    requireOutsideWorktree(cwd, directory);
     await fs.ensureDir(directory, 0o700);
-    requireOutsideWorktree(cwd, await fs.realpath(directory));
+    requireOutsideWorktree(cwd, directory);
     await fs.writeJson(file, {
         agentId: input.agentId, paths: [...new Set(input.paths)], expiresAt: Date.now() + input.ttlMs,
     } satisfies ExactScopeGrant, { mode: 0o600, flag: 'wx' });
@@ -65,7 +75,7 @@ export async function revokeExactScopeGrant(cwd: string, sessionKey: string): Pr
     if (!SESSION_KEY.test(sessionKey)) throw new Error('Invalid scope session key');
     const file = grantFile(cwd, sessionKey);
     if (!await fs.pathExists(path.dirname(file))) return;
-    requireOutsideWorktree(cwd, await fs.realpath(path.dirname(file)));
+    requireOutsideWorktree(cwd, path.dirname(file));
     await fs.remove(file);
 }
 
@@ -74,7 +84,7 @@ export function readExactScopeGrant(cwd: string, agentId?: string): { reference:
     if (!key || !agentId || agentId !== process.env.RIGOUR_AGENT_ID || !SESSION_KEY.test(key)) return undefined;
     try {
         const file = grantFile(cwd, key);
-        requireOutsideWorktree(cwd, fs.realpathSync(path.dirname(file)));
+        requireOutsideWorktree(cwd, path.dirname(file));
         const stat = fs.lstatSync(file);
         if (!stat.isFile() || stat.nlink !== 1) return undefined;
         const grant: Partial<ExactScopeGrant> = fs.readJsonSync(file);

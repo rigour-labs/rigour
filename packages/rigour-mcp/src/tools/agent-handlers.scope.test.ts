@@ -89,8 +89,10 @@ describe('exact operator grants', () => {
         expect((await check([approved[0]])).status).toBe('fail');
     });
 
-    it('refuses to store a grant under the worktree', async () => {
-        vi.stubEnv('RIGOUR_HOME', path.join(cwd, 'operator'));
+    it.each([false, true])('refuses checkout-local storage with a path alias: %s', async aliased => {
+        const alias = path.join(root, 'repo-alias');
+        if (aliased) await fs.symlink(cwd, alias, 'junction');
+        vi.stubEnv('RIGOUR_HOME', path.join(aliased ? alias : cwd, 'operator'));
         await expect(issueExactScopeGrant(cwd, { agentId: agent, paths: approved, ttlMs: 60_000 }))
             .rejects.toThrow('outside the worktree');
         expect(await fs.pathExists(path.join(cwd, 'operator'))).toBe(false);

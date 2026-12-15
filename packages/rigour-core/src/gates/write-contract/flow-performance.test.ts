@@ -37,7 +37,7 @@ function stores(from: number, to: number): void {
 beforeAll(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'write-contract-flow-perf-'));
     largeRepository(3000);
-});
+}, 60_000); // Building the fixture on a slower runner is separate from the measured scan.
 afterAll(() => fs.rmSync(repo, { recursive: true, force: true }));
 
 describe('the row flow on a large repository', () => {
