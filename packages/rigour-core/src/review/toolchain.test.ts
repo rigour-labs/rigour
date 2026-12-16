@@ -161,6 +161,27 @@ describe('runToolchain', () => {
         expect(typecheck?.command).not.toContain('packages/unrelated');
     });
 
+    it('runs consumer checks when only a nested shared tsconfig changed', async () => {
+        execFileSync('git', ['init', '-q'], { cwd: dir });
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"workspaces":["packages/*"]}');
+        const app = path.join(dir, 'packages/app');
+        fs.mkdirSync(app, { recursive: true });
+        fs.mkdirSync(path.join(dir, 'config'));
+        fs.writeFileSync(path.join(app, 'package.json'), '{"name":"app"}');
+        fs.writeFileSync(path.join(app, 'tsconfig.json'), '{"extends":"../../config/tsconfig.base.json","include":["index.ts"]}');
+        fs.writeFileSync(path.join(app, 'index.ts'), 'export const value: string = null;');
+        const shared = 'config/tsconfig.base.json';
+        fs.writeFileSync(path.join(dir, shared), '{"compilerOptions":{"strictNullChecks":true}}');
+        tool('tsc', `if (JSON.parse(fs.readFileSync('../../config/tsconfig.base.json', 'utf8')).compilerOptions.strictNullChecks) {
+            console.log('index.ts(1,14): error TS2322: null is not assignable to string');
+            process.exit(2);
+        }`);
+        const typecheck = (await runToolchain(dir, [shared], config())).find(r => r.tool === 'typecheck');
+        expect(typecheck).toMatchObject({
+            status: 'fail', command: expect.stringContaining('packages/app: tsc'), output: expect.stringContaining('TS2322'),
+        });
+    });
+
     it('keeps pnpm 10 footer lines out of diagnostic identities', () => {
         const footer = ' ELIFECYCLE  Command failed with exit code 2.\n WARN   Local package.json exists, but node_modules missing, did you mean to install?';
         const old = 'src/a.ts(1,1): error TS2322: old problem';

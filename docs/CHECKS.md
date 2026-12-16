@@ -331,6 +331,7 @@ It skips unavailable optional tools and reports missing dependencies when a chec
 
 In a monorepo with no root typecheck script or `tsconfig.json`, Rigour checks the changed workspaces and their transitive dependents declared in package manifests. It uses each
 package's `typecheck` or `check` script when present, or its own `tsconfig.json` with the installed compiler.
+A change to a `tsconfig*.json` file anywhere in the repository checks every workspace, since other packages can extend it.
 For failed workspace checks, Rigour can compare TypeScript diagnostics against the merge base in a temporary
 checkout using the installed dependencies. Identical diagnostics there are counted as pre-existing. New errors
 and failures Rigour cannot compare still block the push. A dependency input change prevents comparison.

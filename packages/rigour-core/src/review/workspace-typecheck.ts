@@ -107,8 +107,9 @@ export async function workspaceTypecheck(cwd: string, changed: string[], base: s
     if (tracked?.exitCode === 0) changed = [...changed, ...tracked.stdout.split('\0').filter(Boolean)];
     const manifests = indexed.stdout.split('\0').filter(file => file.endsWith('/package.json'));
     const directories = [...new Set(micromatch(manifests.map(file => path.posix.dirname(file)), workspace.globs))].sort();
-    const affected = changed.some(file => !file.includes('/') &&
-        /^(?:tsconfig.*\.json|package\.json|pnpm-workspace\.yaml|.*lock(?:\.json|\.yaml)?)$/.test(file));
+    // A tsconfig can be extended from any workspace, even without a package dependency.
+    const affected = changed.some(file => /(?:^|\/)tsconfig[^/]*\.json$/.test(file) ||
+        /^(?:package\.json|pnpm-workspace\.yaml|[^/]*lock(?:\.json|\.yaml)?)$/.test(file));
     const direct = [...new Set(changed.flatMap(file =>
         directories.filter(project => file.startsWith(project + '/')).slice(-1)))];
     const projects = affected ? directories : dependentWorkspaces(cwd, directories, direct);
