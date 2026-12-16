@@ -322,11 +322,18 @@ Before a push, Rigour runs the repository's own tools on what the branch changed
 | `format` | `prettier --check` on changed files | prettier not installed |
 | `lint` | `eslint --max-warnings=0` on changed code files | eslint not installed |
 | `overlay` | eslint with type-checked `typescript-eslint` rules the repository does not enable (`no-unnecessary-condition`, `no-floating-promises`, `no-misused-promises` and others), layered on the repository's own `eslint.config.*`. Blocks on changed lines only; the rest is counted. | eslint or `typescript-eslint` not available |
-| `typecheck` | The `typecheck` or `check` script in package.json; else `svelte-kit sync` and svelte-check; else `tsc --noEmit` with a tsconfig.json | none of these present |
+| `typecheck` | The root `typecheck` or `check` script, affected workspace checks for a monorepo without a root tsconfig, or the root Svelte or TypeScript check | no applicable script or TypeScript project |
 | `test` | `vitest related --run` on changed code files; a test file that fails in the parallel run is run again alone | vitest not installed |
 | `knip` | `knip --production`, reporting only the changed files | knip not installed |
 
-Nothing is downloaded: only tools in the project's `node_modules/.bin` run. A tool the project never declared is skipped and the output says so. A tool declared in package.json but not installed fails, since a checkout without its dependencies cannot prove anything.
+Rigour uses the project's installed tools and runs package scripts through the workspace's package manager.
+It skips unavailable optional tools and reports missing dependencies when a check requires them.
+
+In a monorepo with no root typecheck script or `tsconfig.json`, Rigour checks the changed workspaces. It uses each
+package's `typecheck` or `check` script when present, or its own `tsconfig.json` with the installed compiler.
+For failed workspace checks, Rigour can compare TypeScript diagnostics against the merge base in a temporary
+checkout using the installed dependencies. Identical diagnostics there are counted as pre-existing. New errors
+and failures Rigour cannot compare still block the push. A dependency input change prevents comparison.
 
 To run your own command instead of the detected one, set it under `commands:` in rigour.yml. Rigour runs it as written, on the whole project, and its failure blocks the push. The keys are `format`, `lint`, `typecheck` and `test`.
 
