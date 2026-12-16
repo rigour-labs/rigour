@@ -305,7 +305,7 @@ export const TOOL_DEFINITIONS = [
     // ─── Execution & Supervision ──────────────────────────
     {
         name: "rigour_run",
-        description: "Execute a command under Rigour supervision. This tool can be INTERCEPTED and ARBITRATED by the Governance Studio.",
+        description: "Execute an allowlisted command after a human approves it in Governance Studio. Open rigour studio in the same checkout before calling.",
         inputSchema: {
             type: "object",
             properties: {
@@ -325,14 +325,14 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "rigour_run_supervised",
-        description: "Run a command under FULL Supervisor Mode. Iteratively executes the command, checks quality gates, and returns fix packets until PASS or max retries reached. Use this for self-healing agent loops.",
+        description: "Run an allowlisted command after a human approves it in Governance Studio. Open rigour studio in the same checkout before calling. Checks quality gates after each successful command and returns a fix packet if gates still fail at the retry limit.",
         inputSchema: {
             type: "object",
             properties: {
                 ...cwdParam(),
-                command: { type: "string", description: "The agent command to run (e.g., 'claude \"fix the bug\"', 'aider --message \"refactor auth\"')." },
+                command: { type: "string", description: "The allowlisted command to run (e.g., 'npm test')." },
                 maxRetries: { type: "number", description: "Maximum retry iterations (default: 3)." },
-                dryRun: { type: "boolean", description: "If true, simulates the loop without executing the command. Useful for testing gate checks." },
+                dryRun: { type: "boolean", description: "If true, skips the command after approval and runs the quality gates." },
             },
             required: ["cwd", "command"],
         },

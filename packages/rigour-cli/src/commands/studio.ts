@@ -3,18 +3,17 @@ import path from 'path';
 import chalk from 'chalk';
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { createReadStream, promises as nativeFs } from 'fs';
-import readline from 'readline';
 import { spawn, spawnSync } from 'child_process';
 import http from 'http';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { randomUUID } from 'crypto';
+import { followStudioEvents } from './studio-events.js';
 import { resolveStudioVersion } from './studio-contracts.js';
 import { loadStudioLearnedRules } from './studio-learned-rules.js';
 import { loadPrePrReview } from './studio-pre-pr.js';
 import { createStudioGuard, refuseStudioRequest, STUDIO_KEY_HEADER, studioLaunchUrl, type StudioGuard } from './studio-guard.js';
 import { enabledHere } from './personal.js';
-import { rigourUserDir } from '@rigour-labs/core';
+import { repositoryTop, rigourUserDir } from '@rigour-labs/core';
 
 type StudioContext = {
     cwd: string;
@@ -33,19 +32,6 @@ async function readJsonIfExists(filePath: string): Promise<any | null> {
         return await fs.readJson(filePath);
     } catch {
         return null;
-    }
-}
-
-async function readRecentLines(filePath: string, limit: number): Promise<string[]> {
-    const stat = await nativeFs.stat(filePath);
-    const bytes = Math.min(stat.size, 512 * 1024);
-    const handle = await nativeFs.open(filePath, 'r');
-    try {
-        const buffer = Buffer.alloc(bytes);
-        await handle.read(buffer, 0, bytes, stat.size - bytes);
-        return buffer.toString('utf8').split('\n').filter(line => line.trim()).slice(-limit);
-    } finally {
-        await handle.close();
     }
 }
 
@@ -118,30 +104,29 @@ async function handleApiRequest(
         });
         res.write(': connected\n\n');
 
-        if (await fs.pathExists(eventsPath)) {
-            for (const line of await readRecentLines(eventsPath, 200)) {
-                res.write(`data: ${line}\n\n`);
-            }
-        }
-
-        await fs.ensureDir(path.dirname(eventsPath));
-        let lastModified = (await fs.pathExists(eventsPath)) ? (await fs.stat(eventsPath)).mtimeMs : 0;
+        const readEvents = followStudioEvents(eventsPath);
+        let reading = false;
         let ticks = 0;
-        const poller = setInterval(async () => {
+        const poll = async () => {
+            if (reading) return;
+            reading = true;
             try {
-                ticks++;
-                if (ticks % 15 === 0) res.write(': heartbeat\n\n');
-                if (!(await fs.pathExists(eventsPath))) return;
-                const stat = await fs.stat(eventsPath);
-                if (stat.mtimeMs <= lastModified) return;
-                lastModified = stat.mtimeMs;
-                const lastLine = (await readRecentLines(eventsPath, 1)).at(-1);
-                if (lastLine) res.write(`data: ${lastLine}\n\n`);
+                for (const line of await readEvents()) {
+                    if (res.destroyed) break;
+                    res.write(`data: ${line}\n\n`);
+                }
             } catch {
-                // A transient read failure must not terminate the event stream.
+                // The log may not exist yet. Retry on the next poll.
+            } finally {
+                reading = false;
             }
+        };
+        const poller = setInterval(() => {
+            if (++ticks % 15 === 0) res.write(': heartbeat\n\n');
+            void poll();
         }, 1_000);
-        req.on('close', () => clearInterval(poller));
+        res.on('close', () => clearInterval(poller));
+        void poll();
         return true;
     }
 
@@ -502,7 +487,7 @@ export const studioCommand = new Command('studio')
     .option('-p, --port <number>', 'Port to run the studio on', '3000')
     .option('--dev', 'Opt-in: run Vite against monorepo studio source (developers only)', false)
     .action(async (options) => {
-        const cwd = process.cwd();
+        const cwd = repositoryTop(process.cwd()) ?? process.cwd();
         const studioPort = String(options.port);
         const apiPort = parseInt(studioPort, 10) + 1;
         const eventsPath = path.join(cwd, '.rigour/events.jsonl');
