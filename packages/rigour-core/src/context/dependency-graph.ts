@@ -94,7 +94,7 @@ export async function updateDependencyGraph(
     return graph;
 }
 
-export function affectedDependents(graph: DependencyGraph, changedFiles: string[]): string[] {
+export function affectedDependents<T extends Pick<DependencyGraph, 'edges'>>(graph: T, changedFiles: string[]): string[] {
     const affected = new Set(changedFiles);
     let changed = true;
     while (changed) {

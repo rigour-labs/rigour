@@ -15,6 +15,7 @@ import { splitCommand } from '../utils/command-line.js';
 import { installedBin } from '../utils/installed-bin.js';
 import { onChangedLines, overlayUnavailable, writeOverlayConfig } from './lint-overlay.js';
 import { ownOutputs } from './unused-exports.js';
+import { workspaceTypecheck } from './workspace-typecheck.js';
 
 export type ToolStatus = 'pass' | 'fail' | 'skipped';
 
@@ -37,7 +38,7 @@ const TIMEOUT_MS = 10 * 60_000;
 const OUTPUT_LINES = 30;
 
 /** `changedLines`: the lines the change touched, for the tools that report per line (the overlay blocks on those only). */
-export async function runToolchain(cwd: string, changedFiles: string[], config: Config, changedLines: Record<string, Set<number>> = {}): Promise<ToolResult[]> {
+export async function runToolchain(cwd: string, changedFiles: string[], config: Config, changedLines: Record<string, Set<number>> = {}, base?: string): Promise<ToolResult[]> {
     const own = ownOutputs(config);
     const files = changedFiles.filter(file => !own.some(o => file === o || file.startsWith(`${o}/`)) && fs.existsSync(path.join(cwd, file)));
     const code = files.filter(file => CODE.test(file));
@@ -54,7 +55,7 @@ export async function runToolchain(cwd: string, changedFiles: string[], config: 
     await run('format', () => formatCheck(cwd, files.filter(file => FORMATTED.test(file))));
     await run('lint', () => lint(cwd, code));
     await run('overlay', () => lintOverlay(cwd, code, changedLines));
-    await run('typecheck', () => typecheck(cwd));
+    await run('typecheck', () => typecheck(cwd, changedFiles, base));
     await run('test', () => relatedTests(cwd, code));
     await run('knip', () => knip(cwd, files));
     return results;
@@ -133,10 +134,15 @@ async function lint(cwd: string, files: string[]): Promise<ToolResult> {
  * `svelte-kit sync` when svelte-check is installed (found by its binary, not by a config file a
  * SvelteKit project may not have); else tsc. A type check covers the whole project.
  */
-async function typecheck(cwd: string): Promise<ToolResult> {
+async function typecheck(cwd: string, files: string[], base?: string): Promise<ToolResult> {
     const pkg = readPackage(cwd);
     const script = ['typecheck', 'check'].find(name => typeof pkg.scripts?.[name] === 'string');
     if (script) return once('typecheck', cwd, process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', '--silent', script]);
+    const hasRootConfig = fs.existsSync(path.join(cwd, 'tsconfig.json'));
+    if (!hasRootConfig) {
+        const workspaces = await workspaceTypecheck(cwd, files, base, TIMEOUT_MS);
+        if (workspaces) return workspaces;
+    }
     const svelteCheck = installedBin(cwd, cwd, 'svelte-check');
     if (svelteCheck) {
         // SvelteKit's generated types must exist first; a plain Svelte project has no svelte-kit binary.
@@ -144,9 +150,11 @@ async function typecheck(cwd: string): Promise<ToolResult> {
         if (kit) await once('typecheck', cwd, kit, ['sync']);
         return once('typecheck', cwd, svelteCheck, ['--threshold', 'error', '--output', 'machine']);
     }
-    const tsc = fs.existsSync(path.join(cwd, 'tsconfig.json')) && installedBin(cwd, cwd, 'tsc');
-    if (tsc) return once('typecheck', cwd, tsc, ['--noEmit']);
-    for (const pkg of ['svelte-check', 'typescript']) if (declared(cwd, pkg)) return notInstalled('typecheck', cwd, pkg);
+    const tsc = installedBin(cwd, cwd, 'tsc');
+    if (tsc && hasRootConfig) return once('typecheck', cwd, tsc, ['--noEmit']);
+    if (declared(cwd, 'svelte-check')) return notInstalled('typecheck', cwd, 'svelte-check');
+    if (tsc) return skipped('typecheck', 'tsc is installed but no tsconfig.json or affected workspace typecheck was found');
+    if (declared(cwd, 'typescript')) return notInstalled('typecheck', cwd, 'typescript');
     return skipped('typecheck', 'no typecheck/check script, svelte-check or tsc with a tsconfig.json');
 }
 

@@ -1,9 +1,11 @@
 import fs from 'fs';
+import { execFileSync } from 'node:child_process';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { runToolchain } from './toolchain.js';
+import { compilerDiagnostics } from './typecheck-baseline.js';
 
 let dir: string;
 const config = (commands: Record<string, string> = {}) => ConfigSchema.parse({ version: 1, commands });
@@ -109,6 +111,103 @@ describe('runToolchain', () => {
         expect(typecheck).toMatchObject({ status: 'pass', command: expect.stringContaining('svelte-check') });
         expect(calls().indexOf('svelte-kit sync')).toBeLessThan(calls().indexOf('svelte-check'));
     });
+
+    it('reports an installed root compiler without a TypeScript project accurately', async () => {
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"devDependencies":{"typescript":"^5"}}');
+        tool('tsc', 'process.exit(7)');
+        const typecheck = (await runToolchain(dir, ['src/a.ts'], config())).find(r => r.tool === 'typecheck');
+        expect(typecheck).toMatchObject({ status: 'skipped', command: expect.stringContaining('no tsconfig.json') });
+        expect(calls()).not.toContain('tsc');
+    });
+
+    it('falls back to tsc from an affected npm workspace with its own tsconfig', async () => {
+        execFileSync('git', ['init', '-q'], { cwd: dir });
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"workspaces":["packages/*"]}');
+        const pkg = path.join(dir, 'packages/app');
+        fs.mkdirSync(pkg, { recursive: true });
+        fs.writeFileSync(path.join(pkg, 'package.json'), '{"name":"app"}');
+        fs.writeFileSync(path.join(pkg, 'tsconfig.json'), '{}');
+        fs.writeFileSync(path.join(pkg, 'index.ts'), 'export const app = true;');
+        tool('tsc', "if (!fs.existsSync('tsconfig.json')) process.exit(3);");
+        const typecheck = (await runToolchain(dir, ['packages/app/index.ts'], config())).find(r => r.tool === 'typecheck');
+        expect(typecheck).toMatchObject({ status: 'pass', command: 'packages/app: tsc --noEmit --pretty false' });
+    });
+
+    it('checks transitive workspace consumers without running unrelated packages', async () => {
+        execFileSync('git', ['init', '-q'], { cwd: dir });
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"workspaces":["packages/*"]}');
+        const projects = [
+            { name: 'library' },
+            { name: 'bridge', devDependencies: { '@local/library': 'workspace:*' } },
+            { name: 'app', peerDependencies: { middle: 'npm:@local/bridge@*' } },
+            { name: 'unrelated' },
+        ];
+        for (const { name, ...dependencies } of projects) {
+            const pkg = path.join(dir, 'packages', name);
+            fs.mkdirSync(pkg, { recursive: true });
+            fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: '@local/' + name, ...dependencies }));
+            fs.writeFileSync(path.join(pkg, 'tsconfig.json'), '{}');
+            fs.writeFileSync(path.join(pkg, 'index.ts'), 'export {};');
+        }
+        tool('tsc', `if (['app', 'unrelated'].includes(require('path').basename(process.cwd()))) {
+            console.log('index.ts(1,1): error TS2322: downstream regression');
+            process.exit(2);
+        }`);
+        const typecheck = (await runToolchain(dir, ['packages/library/index.ts'], config())).find(r => r.tool === 'typecheck');
+        expect(typecheck).toMatchObject({ status: 'fail', output: expect.stringContaining('downstream regression') });
+        expect(typecheck?.command).toContain('packages/app: tsc');
+        expect(typecheck?.command).toContain('packages/bridge: tsc');
+        expect(typecheck?.command).toContain('packages/library: tsc');
+        expect(typecheck?.command).not.toContain('packages/unrelated');
+    });
+
+    it('keeps pnpm 10 footer lines out of diagnostic identities', () => {
+        const footer = ' ELIFECYCLE  Command failed with exit code 2.\n WARN   Local package.json exists, but node_modules missing, did you mean to install?';
+        const old = 'src/a.ts(1,1): error TS2322: old problem';
+        const added = 'src/bad.ts(1,1): error TS2322: new problem';
+        const before = compilerDiagnostics({ exitCode: 2, stdout: old + '\n' + footer }, dir, dir);
+        const after = compilerDiagnostics({ exitCode: 2, stdout: old + '\n' + added + '\n' + footer }, dir, dir);
+        expect([...before?.values() ?? []]).toEqual([[old]]);
+        expect([...after?.values() ?? []]).toEqual([[old], [added]]);
+        expect([...after?.keys() ?? []].slice(0, 1)).toEqual([...before?.keys() ?? []]);
+    });
+
+    it('runs only the affected pnpm workspace script and compares diagnostics with its merge base', async () => {
+        const app = 'packages/app';
+        const other = 'packages/other';
+        const file = app + '/index.ts';
+        const write = (relative: string, content: string) => {
+            fs.mkdirSync(path.dirname(path.join(dir, relative)), { recursive: true });
+            fs.writeFileSync(path.join(dir, relative), content);
+        };
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+        write('pnpm-workspace.yaml', 'packages: ["packages/*"]\n');
+        write('package.json', '{"name":"fixture","devDependencies":{"typescript":"^5"}}');
+        write(app + '/package.json', '{"name":"test-app","scripts":{"typecheck":"tsc --noEmit"}}');
+        write(other + '/package.json', JSON.stringify({ name: 'test-other', scripts: { typecheck: 'node -e "process.exit(42)"' } }));
+        write(file, 'old-error');
+        tool('tsc', `const text = fs.readFileSync('index.ts', 'utf8');
+            console.log('index.ts(1,7): error TS2322: old problem');
+            if (text.includes('new-error')) console.log('index.ts(2,7): error TS2322: new problem');
+            process.exit(2);`);
+        git('init', '-q');
+        write('.gitignore', 'node_modules/\n');
+        git('add', '.');
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'baseline');
+        const base = git('rev-parse', 'HEAD');
+        const check = async () => (await runToolchain(dir, [file], config(), {}, base)).find(r => r.tool === 'typecheck')!;
+        write(file, 'old-error\nchanged');
+        const initial = await check();
+        expect(initial, initial.output).toMatchObject({ status: 'pass', command: expect.stringContaining('1 pre-existing') });
+        write(file, 'old-error\nnew-error');
+        const regressed = await check();
+        expect(regressed).toMatchObject({ status: 'fail', output: expect.stringContaining('new problem') });
+        expect(regressed.output).not.toContain('old problem');
+        expect(regressed.command).not.toContain(other);
+        write('pnpm-lock.yaml', 'lockfileVersion: 9.0\n');
+        git('add', 'pnpm-lock.yaml');
+        expect(await check()).toMatchObject({ status: 'fail', output: expect.stringContaining('dependency inputs differ') });
+    }, 60_000);
 
     it('runs a test file that failed in the parallel run again alone, so a timing flake passes', async () => {
         tool('vitest', "if (args[0] === 'related') { console.log(' FAIL  src/a.test.ts > flaky'); process.exit(1); }\nprocess.exit(0);");

@@ -107,7 +107,7 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
     for (const f of mustFix) lines.push(`- ${finding(f)}`);
     // A check that could not run is never a pass: a checkout that cannot prove the change blocks it.
     if (review.status === 'ERROR') for (const id of review.gateErrors) lines.push(`- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`);
-    for (const tool of await runToolchain(repo, Object.keys(review.changedLines), config, review.changedLines)) {
+    for (const tool of await runToolchain(repo, Object.keys(review.changedLines), config, review.changedLines, base)) {
         if (tool.status === 'fail') {
             // A tool that names places (the lint overlay, knip) gets one line per place, like a finding.
             lines.push(...(tool.lines?.length ? tool.lines.map(line => `- ${tool.tool}: ${line}`) : [`- ${tool.tool} failed: ${tool.command}`]));
