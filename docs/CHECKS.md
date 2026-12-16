@@ -329,7 +329,7 @@ Before a push, Rigour runs the repository's own tools on what the branch changed
 Rigour uses the project's installed tools and runs package scripts through the workspace's package manager.
 It skips unavailable optional tools and reports missing dependencies when a check requires them.
 
-In a monorepo with no root typecheck script or `tsconfig.json`, Rigour checks the changed workspaces. It uses each
+In a monorepo with no root typecheck script or `tsconfig.json`, Rigour checks the changed workspaces and their transitive dependents declared in package manifests. It uses each
 package's `typecheck` or `check` script when present, or its own `tsconfig.json` with the installed compiler.
 For failed workspace checks, Rigour can compare TypeScript diagnostics against the merge base in a temporary
 checkout using the installed dependencies. Identical diagnostics there are counted as pre-existing. New errors

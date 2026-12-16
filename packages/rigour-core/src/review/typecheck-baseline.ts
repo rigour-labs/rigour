@@ -110,12 +110,14 @@ export function compilerDiagnostics(result: TypecheckOutput, project: string, ch
             if (sourceLine === undefined) return undefined;
             const key = JSON.stringify([path.relative(project, file).split(path.sep).join('/'), sourceLine.trim(), match[3], match[4], match[5]]);
             previous = { key, lines: [line] };
+        } else if (runnerMessage(line)) {
+            add();
         } else if (previous && /^\s+\S/.test(line)) {
             previous.lines.push(line);
         } else {
             add();
             // Only package-manager script banners and the usual exit summary are understood outside diagnostics.
-            if (line.trim() && !runnerMessage(line)) return undefined;
+            if (line.trim()) return undefined;
         }
     }
     add();

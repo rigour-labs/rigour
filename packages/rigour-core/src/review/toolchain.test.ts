@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { runToolchain } from './toolchain.js';
+import { compilerDiagnostics } from './typecheck-baseline.js';
 
 let dir: string;
 const config = (commands: Record<string, string> = {}) => ConfigSchema.parse({ version: 1, commands });
@@ -130,6 +131,45 @@ describe('runToolchain', () => {
         tool('tsc', "if (!fs.existsSync('tsconfig.json')) process.exit(3);");
         const typecheck = (await runToolchain(dir, ['packages/app/index.ts'], config())).find(r => r.tool === 'typecheck');
         expect(typecheck).toMatchObject({ status: 'pass', command: 'packages/app: tsc --noEmit --pretty false' });
+    });
+
+    it('checks transitive workspace consumers without running unrelated packages', async () => {
+        execFileSync('git', ['init', '-q'], { cwd: dir });
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"workspaces":["packages/*"]}');
+        const projects = [
+            { name: 'library' },
+            { name: 'bridge', devDependencies: { '@local/library': 'workspace:*' } },
+            { name: 'app', peerDependencies: { middle: 'npm:@local/bridge@*' } },
+            { name: 'unrelated' },
+        ];
+        for (const { name, ...dependencies } of projects) {
+            const pkg = path.join(dir, 'packages', name);
+            fs.mkdirSync(pkg, { recursive: true });
+            fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: '@local/' + name, ...dependencies }));
+            fs.writeFileSync(path.join(pkg, 'tsconfig.json'), '{}');
+            fs.writeFileSync(path.join(pkg, 'index.ts'), 'export {};');
+        }
+        tool('tsc', `if (['app', 'unrelated'].includes(require('path').basename(process.cwd()))) {
+            console.log('index.ts(1,1): error TS2322: downstream regression');
+            process.exit(2);
+        }`);
+        const typecheck = (await runToolchain(dir, ['packages/library/index.ts'], config())).find(r => r.tool === 'typecheck');
+        expect(typecheck).toMatchObject({ status: 'fail', output: expect.stringContaining('downstream regression') });
+        expect(typecheck?.command).toContain('packages/app: tsc');
+        expect(typecheck?.command).toContain('packages/bridge: tsc');
+        expect(typecheck?.command).toContain('packages/library: tsc');
+        expect(typecheck?.command).not.toContain('packages/unrelated');
+    });
+
+    it('keeps pnpm 10 footer lines out of diagnostic identities', () => {
+        const footer = ' ELIFECYCLE  Command failed with exit code 2.\n WARN   Local package.json exists, but node_modules missing, did you mean to install?';
+        const old = 'src/a.ts(1,1): error TS2322: old problem';
+        const added = 'src/bad.ts(1,1): error TS2322: new problem';
+        const before = compilerDiagnostics({ exitCode: 2, stdout: old + '\n' + footer }, dir, dir);
+        const after = compilerDiagnostics({ exitCode: 2, stdout: old + '\n' + added + '\n' + footer }, dir, dir);
+        expect([...before?.values() ?? []]).toEqual([[old]]);
+        expect([...after?.values() ?? []]).toEqual([[old], [added]]);
+        expect([...after?.keys() ?? []].slice(0, 1)).toEqual([...before?.keys() ?? []]);
     });
 
     it('runs only the affected pnpm workspace script and compares diagnostics with its merge base', async () => {

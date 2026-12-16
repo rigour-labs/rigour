@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execa } from 'execa';
 import micromatch from 'micromatch';
 import yaml from 'yaml';
+import { affectedDependents } from '../context/dependency-graph.js';
 import { installedBin } from '../utils/installed-bin.js';
 import { compilerDiagnostics, withTypecheckBaseline } from './typecheck-baseline.js';
 import type { ToolResult } from './toolchain.js';
@@ -26,6 +27,36 @@ function workspaceAt(cwd: string): Workspace | undefined {
     if (!Array.isArray(patterns) || !patterns.length) return undefined;
     const globs = patterns.filter((pattern): pattern is string => typeof pattern === 'string').map(pattern => pattern.replace(/^(?<neg>!?)\.\//, '$<neg>').replace(/\/$/, ''));
     return { manager, globs };
+}
+
+/** Workspace relationships declared by npm-compatible package managers. */
+function dependentWorkspaces(cwd: string, directories: string[], direct: string[]): string[] {
+    if (!direct.length) return direct;
+    try {
+        const manifests = directories.map(dir => ({
+            dir, manifest: JSON.parse(fs.readFileSync(path.join(cwd, dir, 'package.json'), 'utf8')),
+        }));
+        const names = new Map(manifests.map(({ dir, manifest }) => [manifest.name, dir]));
+        if (names.size !== manifests.length || manifests.some(({ manifest }) => typeof manifest.name !== 'string')) return directories;
+
+        const edges: Array<{ from: string; to: string }> = [];
+        for (const { dir, manifest } of manifests) {
+            for (const dependencies of [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies]) {
+                for (const [name, specifier] of Object.entries(dependencies ?? {})) {
+                    if (typeof specifier !== 'string') return directories;
+                    const relative = /^(?:file:|link:|portal:|workspace:)(\.\.?[\/\\].*)$/.exec(specifier)?.[1];
+                    const alias = /^(?:npm:|workspace:)((?:@[^/]+\/)?[^@/]+)@/.exec(specifier)?.[1];
+                    const dependency = relative ? path.posix.normalize(path.posix.join(dir, relative.replace(/\\/g, '/'))) : names.get(alias ?? name);
+                    if (dependency && directories.includes(dependency)) edges.push({ from: dir, to: dependency });
+                    else if (relative || specifier.startsWith('workspace:')) return directories;
+                }
+            }
+        }
+        const affected = new Set(affectedDependents({ edges }, direct));
+        return directories.filter(dir => affected.has(dir));
+    } catch {
+        return directories;
+    }
 }
 
 function projectCheck(dir: string, root: string, manager: Workspace['manager']): Check | undefined {
@@ -78,8 +109,9 @@ export async function workspaceTypecheck(cwd: string, changed: string[], base: s
     const directories = [...new Set(micromatch(manifests.map(file => path.posix.dirname(file)), workspace.globs))].sort();
     const affected = changed.some(file => !file.includes('/') &&
         /^(?:tsconfig.*\.json|package\.json|pnpm-workspace\.yaml|.*lock(?:\.json|\.yaml)?)$/.test(file));
-    const projects = affected ? directories : [...new Set(changed.flatMap(file =>
+    const direct = [...new Set(changed.flatMap(file =>
         directories.filter(project => file.startsWith(project + '/')).slice(-1)))];
+    const projects = affected ? directories : dependentWorkspaces(cwd, directories, direct);
     const checks: Array<NonNullable<Awaited<ReturnType<typeof workspaceCheck>>>> = [];
     for (const project of projects) {
         try {
