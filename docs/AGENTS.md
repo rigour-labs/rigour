@@ -313,7 +313,7 @@ name.
 | `rigour_hooks_check` | Run the after-edit checks on given files, or the DLP scan on given text. |
 | `rigour_hooks_init` | Write an agent's hook config, as `rigour hooks init` does; `dlp: false` leaves out the DLP hooks. |
 | `rigour_run` | Run a command after a command firewall check and a person's approval in Studio. With no answer within 60 seconds it is denied. |
-| `rigour_run_supervised` | Run an agent command, check the result, and return fix packets until the checks pass or the retry limit (default 3) is reached. |
+| `rigour_run_supervised` | Run an allowlisted command and check quality gates. Open `rigour studio` from the same checkout and approve within 60 seconds. A command failure ends the run. Gate failures retry up to the iteration limit (default 3). |
 
 **Other groups**
 

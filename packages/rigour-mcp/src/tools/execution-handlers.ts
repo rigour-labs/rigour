@@ -4,8 +4,6 @@
  * Handlers for: rigour_run, rigour_run_supervised
  * Agent Transaction Firewall: fail-closed arbitration + typed commands.
  */
-import fs from "fs-extra";
-import path from "path";
 import {
     GateRunner,
     Report,
@@ -13,30 +11,41 @@ import {
     runTypedCommand,
     evaluateTypedCommand,
     issueArbitrationToken,
-    verifyArbitrationDecision,
+    repositoryTop,
 } from "@rigour-labs/core";
 import type { Config } from "@rigour-labs/core";
+import { pollArbitration } from './arbitration-poll.js';
 import { logStudioEvent } from '../utils/config.js';
 import { notifyProgress } from '../utils/notifications.js';
 
 type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
+
+const APPROVAL_TIMEOUT_MS = 60_000;
+
+function executionError(text: string): ToolResult {
+    return { content: [{ type: "text", text }], isError: true };
+}
 
 async function requireHumanApproval(
     cwd: string,
     command: string,
     requestId: string,
     tool: string,
+    signal?: AbortSignal,
 ): Promise<ToolResult | null> {
-    const arbitrationToken = await issueArbitrationToken(cwd, requestId, 60_000);
-    await logStudioEvent(cwd, {
+    signal?.throwIfAborted();
+    const arbitrationToken = await issueArbitrationToken(cwd, requestId, APPROVAL_TIMEOUT_MS, command);
+    const recorded = await logStudioEvent(cwd, {
         type: "interception_requested",
         requestId,
         tool,
         command,
     });
 
-    console.error(`[RIGOUR] Waiting for human arbitration for command: ${command}`);
-    const decision = await pollArbitration(cwd, requestId, arbitrationToken, 60000);
+    if (!recorded) return executionError(`❌ COMMAND DENIED: Could not record an approval request for "${command}" in ${cwd}.`);
+
+    notifyProgress("notice", `Approve "${command}" within 60s in Governance Studio for ${cwd} (rigour studio).`);
+    const decision = await pollArbitration(cwd, requestId, arbitrationToken, APPROVAL_TIMEOUT_MS, signal);
 
     if (decision === 'approve') return null;
 
@@ -52,15 +61,16 @@ async function requireHumanApproval(
             type: "text",
             text: decision === 'reject'
                 ? `❌ COMMAND REJECTED BY GOVERNOR: The execution of "${command}" was blocked by a human operator in the Governance Studio.`
-                : `❌ COMMAND DENIED (fail-closed): No human arbitration within 60s for "${command}".`,
+                : `❌ COMMAND DENIED (fail-closed): No human approval within 60s for "${command}". Open Governance Studio for ${cwd} (rigour studio) before retrying.`,
         }],
         isError: true,
     };
 }
 
-export async function handleRun(cwd: string, command: string, requestId: string): Promise<ToolResult> {
+export async function handleRun(cwd: string, command: string, requestId: string, signal?: AbortSignal): Promise<ToolResult> {
+    const studioCwd = repositoryTop(cwd) ?? cwd;
     const typed = evaluateTypedCommand(command);
-    await logStudioEvent(cwd, {
+    await logStudioEvent(studioCwd, {
         type: "firewall_precheck",
         requestId,
         tool: "rigour_run",
@@ -71,7 +81,7 @@ export async function handleRun(cwd: string, command: string, requestId: string)
     });
 
     if (typed.decision !== 'allow') {
-        await logStudioEvent(cwd, {
+        await logStudioEvent(studioCwd, {
             type: "firewall_deny",
             requestId,
             tool: "rigour_run",
@@ -88,11 +98,11 @@ export async function handleRun(cwd: string, command: string, requestId: string)
         };
     }
 
-    const denied = await requireHumanApproval(cwd, command, requestId, "rigour_run");
+    const denied = await requireHumanApproval(studioCwd, command, requestId, "rigour_run", signal);
     if (denied) return denied;
 
     try {
-        const { stdout, stderr } = await runTypedCommand(command, cwd);
+        const { stdout, stderr } = await runTypedCommand(command, cwd, undefined, signal);
         return {
             content: [{ type: "text", text: `✅ COMMAND EXECUTED (Approved by Governor):\n\nSTDOUT:\n${stdout}\n\nSTDERR:\n${stderr}` }],
         };
@@ -112,11 +122,13 @@ export async function handleRunSupervised(opts: {
     dryRun: boolean;
     requestId: string;
     config?: Config;
+    signal?: AbortSignal;
 }): Promise<ToolResult> {
-    const { runner, cwd, command, maxRetries, dryRun, requestId, config } = opts;
+    const { runner, cwd, command, maxRetries, dryRun, requestId, config, signal } = opts;
+    const studioCwd = repositoryTop(cwd) ?? cwd;
     const typed = evaluateTypedCommand(command);
     if (typed.decision !== 'allow') {
-        await logStudioEvent(cwd, {
+        await logStudioEvent(studioCwd, {
             type: "firewall_deny",
             requestId,
             tool: "rigour_run_supervised",
@@ -133,15 +145,16 @@ export async function handleRunSupervised(opts: {
         };
     }
 
-    const denied = await requireHumanApproval(cwd, command, requestId, "rigour_run_supervised");
+    const denied = await requireHumanApproval(studioCwd, command, requestId, "rigour_run_supervised", signal);
     if (denied) return denied;
 
     let iteration = 0;
     let lastReport: Report | null = null;
+    let commandFailed = false;
     let result: ToolResult | null = null;
     const iterations: { iteration: number; status: string; failures: number; failedGates: string[] }[] = [];
 
-    await logStudioEvent(cwd, {
+    await logStudioEvent(studioCwd, {
         type: "supervisor_started",
         requestId,
         command,
@@ -152,19 +165,25 @@ export async function handleRunSupervised(opts: {
     notifyProgress("info", `Supervisor started: ${command} (max ${maxRetries} retries)`);
 
     while (iteration < maxRetries) {
+        signal?.throwIfAborted();
         iteration++;
         notifyProgress("info", `Supervisor iteration ${iteration}/${maxRetries}...`);
 
         if (!dryRun) {
             try {
-                await runTypedCommand(command, cwd);
-            } catch (e: any) {
-                console.error(`[RIGOUR] Iteration ${iteration} command error: ${e.message}`);
+                await runTypedCommand(command, cwd, undefined, signal);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                commandFailed = true;
+                result = executionError(`❌ SUPERVISOR MODE: Command failed on iteration ${iteration}\n\n${message}`);
+                notifyProgress("error", `Supervisor command failed on iteration ${iteration}`);
+                break;
             }
         } else {
             console.error(`[RIGOUR] Iteration ${iteration} (DRY RUN - skipping command execution)`);
         }
 
+        signal?.throwIfAborted();
         lastReport = await runner.run(cwd);
         const failedGateIds = [...new Set(lastReport.failures.map(f => f.id))];
         iterations.push({
@@ -174,7 +193,7 @@ export async function handleRunSupervised(opts: {
             failedGates: failedGateIds,
         });
 
-        await logStudioEvent(cwd, {
+        await logStudioEvent(studioCwd, {
             type: "supervisor_iteration",
             requestId,
             iteration,
@@ -219,10 +238,10 @@ export async function handleRunSupervised(opts: {
         }
     }
 
-    await logStudioEvent(cwd, {
+    await logStudioEvent(studioCwd, {
         type: "supervisor_completed",
         requestId,
-        finalStatus: lastReport?.status || "UNKNOWN",
+        finalStatus: commandFailed ? "FAIL" : lastReport?.status || "UNKNOWN",
         totalIterations: iteration,
     });
 
@@ -270,47 +289,4 @@ function formatFixPacketForSupervisor(fixPacket: any): string {
     }
 
     return lines.join('\n');
-}
-
-/**
- * Fail-closed: timeout with no human decision → timeout-deny (not approve).
- * Only a decision Studio signed with this request's token counts; any other line is ignored.
- */
-export async function pollArbitration(cwd: string, rid: string, token: string, timeout: number): Promise<string | null> {
-    const eventsPath = path.join(cwd, '.rigour/events.jsonl');
-    const maxIterations = Math.max(1, Math.ceil(timeout / 1000));
-    for (let i = 0; i < maxIterations; i++) {
-        const found = await readArbitrationDecision(eventsPath, rid, token);
-        if (found) return found;
-        await sleepMs(1000);
-    }
-    return "timeout-deny";
-}
-
-async function readArbitrationDecision(eventsPath: string, rid: string, token: string): Promise<string | null> {
-    if (!(await fs.pathExists(eventsPath))) return null;
-    const content = await fs.readFile(eventsPath, 'utf-8');
-    const lines = content.split('\n').filter(l => l.trim());
-    for (const line of lines.reverse()) {
-        let event: any;
-        try {
-            event = JSON.parse(line);
-        } catch {
-            continue;
-        }
-        if (event.tool === 'human_arbitration' && event.requestId === rid
-            && verifyArbitrationDecision(token, rid, event.decision, event.proof)) {
-            return event.decision;
-        }
-    }
-    return null;
-}
-
-function sleepMs(ms: number): Promise<void> {
-    return new Promise(resolve => {
-        const timerId = setTimeout(() => {
-            clearTimeout(timerId);
-            resolve();
-        }, ms);
-    });
 }
