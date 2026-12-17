@@ -1,5 +1,5 @@
 name: Rigour review
-description: Review a pull request with Rigour (gates, plus a model of your choice on the riskiest changed code) and post a few precise comments.
+description: Review pull requests with deterministic Rigour gates and optional model review; report findings on GitHub.
 branding:
   icon: check-circle
   color: blue
