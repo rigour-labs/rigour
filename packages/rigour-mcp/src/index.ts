@@ -116,7 +116,7 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
 
 // ─── Tool Dispatch ────────────────────────────────────────────────
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     const { name, arguments: args } = request.params;
     const cwd = resolveCwd(args);
     const requestId = randomUUID();
@@ -184,7 +184,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             case "rigour_security_audit": result = await handleSecurityAudit(cwd); break;
 
             // Execution
-            case "rigour_run":           result = await handleRun(cwd, (args as any).command, requestId); break;
+            case "rigour_run":           result = await handleRun(cwd, (args as any).command, requestId, signal); break;
             case "rigour_run_supervised": {
                 const { command, maxRetries = 3, dryRun = false } = args as any;
                 result = await handleRunSupervised({
@@ -194,6 +194,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                     maxRetries,
                     dryRun,
                     requestId,
+                    signal,
                     config,
                 });
                 break;

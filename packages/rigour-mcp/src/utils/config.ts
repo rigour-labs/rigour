@@ -131,8 +131,8 @@ export async function saveMcpSettings(cwd: string, settings: McpSettings): Promi
 }
 
 // ─── Studio Event Logging ─────────────────────────────────────────
-export async function logStudioEvent(cwd: string, event: any) {
-    if (!assertOwnRepository(cwd)) return;
+export async function logStudioEvent(cwd: string, event: any): Promise<boolean> {
+    if (!assertOwnRepository(cwd)) return false;
     try {
         const rigourDir = path.join(cwd, ".rigour");
         await fs.ensureDir(rigourDir);
@@ -144,7 +144,8 @@ export async function logStudioEvent(cwd: string, event: any) {
                 ...event,
             }) + "\n";
         await fs.appendFile(eventsPath, logEntry);
+        return true;
     } catch {
-        // Silent fail — Studio logging is non-blocking and zero-telemetry
+        return false;
     }
 }

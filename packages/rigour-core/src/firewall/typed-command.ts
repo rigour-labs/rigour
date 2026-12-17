@@ -132,16 +132,18 @@ export async function runTypedCommand(
     command: string,
     cwd: string,
     allowedBins?: Set<string>,
+    signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string; evaluation: PolicyEvaluation }> {
     const evaluation = evaluateTypedCommand(command, allowedBins);
     if (evaluation.decision !== 'allow') {
         throw Object.assign(new Error(evaluation.reason), { evaluation, code: 'FIREWALL_DENY' });
     }
     const parsed = parseCommandLine(command)!;
+    signal?.throwIfAborted();
     const { stdout, stderr } = await execa(parsed.bin, parsed.args, {
         cwd,
         shell: false,
-        reject: false,
+        signal,
     });
     return { stdout: stdout ?? '', stderr: stderr ?? '', evaluation };
 }

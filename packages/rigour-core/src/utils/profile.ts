@@ -320,8 +320,8 @@ function depth(location: string): number {
     return location.split(/[\\/]+/).filter(Boolean).length;
 }
 
-function repositoryTop(cwd: string): string | undefined {
-    const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
+export function repositoryTop(cwd: string): string | undefined {
+    const result = spawnSync('git', ['-c', 'core.fsmonitor=false', 'rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 5000 });
     return result.status === 0 ? real(result.stdout.trim()) : undefined;
 }
 
