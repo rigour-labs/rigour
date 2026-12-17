@@ -399,9 +399,12 @@ async function handleApiRequest(
                     return;
                 }
                 const { signArbitrationDecision } = await import('@rigour-labs/core');
-                const proof = await signArbitrationDecision(cwd, String(decision.requestId ?? ''), decision.decision);
+                const proof = await signArbitrationDecision(
+                    cwd, String(decision.requestId ?? ''), decision.decision,
+                    typeof decision.command === 'string' ? decision.command : undefined,
+                );
                 if (!proof) {
-                    sendJson(res, 403, { error: 'Unknown, expired or already decided request (one-time, fail-closed)' });
+                    sendJson(res, 403, { error: 'Unknown, changed, expired or already decided approval request' });
                     return;
                 }
                 const logEntry =

@@ -34,7 +34,7 @@ async function requireHumanApproval(
     signal?: AbortSignal,
 ): Promise<ToolResult | null> {
     signal?.throwIfAborted();
-    const arbitrationToken = await issueArbitrationToken(cwd, requestId, APPROVAL_TIMEOUT_MS);
+    const arbitrationToken = await issueArbitrationToken(cwd, requestId, APPROVAL_TIMEOUT_MS, command);
     const recorded = await logStudioEvent(cwd, {
         type: "interception_requested",
         requestId,

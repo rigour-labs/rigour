@@ -8,8 +8,9 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import fs from 'fs-extra';
+import fs from 'node:fs';
 import path from 'path';
+import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { repoStateDir } from '../utils/user-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
 
@@ -18,6 +19,7 @@ export type ArbitrationDecision = 'approve' | 'reject';
 interface TokenEntry {
     token: string;
     expiresAt: number;
+    command?: string;
 }
 
 type TokenStore = Record<string, TokenEntry>;
@@ -26,29 +28,31 @@ function storePath(cwd: string): string {
     return path.join(repoStateDir(cwd), 'arbitration-tokens.json');
 }
 
-async function readStore(cwd: string): Promise<TokenStore> {
+function readStore(file: string): TokenStore {
     try {
-        return await fs.readJson(storePath(cwd));
-    } catch {
-        return {};
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) return {};
+        throw error;
     }
 }
 
-async function writeStore(cwd: string, store: TokenStore): Promise<void> {
-    if (!assertOwnRepository(cwd)) return;
-    await fs.ensureDir(path.dirname(storePath(cwd)), { mode: 0o700 });
-    await fs.writeJson(storePath(cwd), store, { spaces: 2, mode: 0o600 });
-}
-
-export async function issueArbitrationToken(cwd: string, requestId: string, ttlMs = 60_000): Promise<string> {
+export async function issueArbitrationToken(
+    cwd: string, requestId: string, ttlMs = 60_000, command?: string,
+): Promise<string> {
+    if (!assertOwnRepository(cwd)) throw new Error('This profile cannot issue an approval for this checkout.');
     const token = randomBytes(24).toString('hex');
-    const store = await readStore(cwd);
-    const now = Date.now();
-    for (const [k, v] of Object.entries(store)) {
-        if (v.expiresAt < now) delete store[k];
-    }
-    store[requestId] = { token, expiresAt: now + ttlMs };
-    await writeStore(cwd, store);
+    const file = storePath(cwd);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    withFileLock(file, 'arbitration token store', () => {
+        const store = readStore(file);
+        const now = Date.now();
+        for (const [key, entry] of Object.entries(store)) {
+            if (entry.expiresAt <= now) delete store[key];
+        }
+        store[requestId] = { token, expiresAt: now + ttlMs, command };
+        writeJsonAtomic(file, store, 0o600);
+    });
     return token;
 }
 
@@ -60,14 +64,21 @@ function decisionProof(token: string, requestId: string, decision: ArbitrationDe
  * Studio side: consume the request's token once and sign the human's decision with it.
  * Null when the request is unknown, expired or already decided.
  */
-export async function signArbitrationDecision(cwd: string, requestId: string, decision: ArbitrationDecision): Promise<string | null> {
-    if (!requestId) return null;
-    const store = await readStore(cwd);
-    const entry = store[requestId];
-    if (!entry) return null;
-    delete store[requestId];
-    await writeStore(cwd, store);
-    return Date.now() > entry.expiresAt ? null : decisionProof(entry.token, requestId, decision);
+export async function signArbitrationDecision(
+    cwd: string, requestId: string, decision: ArbitrationDecision, command?: string,
+): Promise<string | null> {
+    if (!requestId || !assertOwnRepository(cwd)) return null;
+    const file = storePath(cwd);
+    if (!fs.existsSync(file)) return null;
+    return withFileLock(file, 'arbitration token store', () => {
+        const store = readStore(file);
+        if (!Object.hasOwn(store, requestId)) return null;
+        const entry = store[requestId];
+        if (entry.command !== undefined && entry.command !== command) return null;
+        delete store[requestId];
+        writeJsonAtomic(file, store, 0o600);
+        return Date.now() >= entry.expiresAt ? null : decisionProof(entry.token, requestId, decision);
+    });
 }
 
 /** Requester side: true only for a decision signed with the token this process issued. */

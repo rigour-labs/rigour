@@ -41,13 +41,14 @@ describe('pollArbitration', () => {
 describe('supervised command approval', () => {
     async function approve(requestId: string) {
         const events = path.join(cwd, '.rigour/events.jsonl');
-        await vi.waitFor(() => {
+        const request = await vi.waitFor(() => {
             const lines = fs.readFileSync(events, 'utf8').trim().split('\n');
-            expect(lines.map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({
-                type: 'interception_requested', requestId,
-            }));
+            const event = lines.map(line => JSON.parse(line)).find(event =>
+                event.type === 'interception_requested' && event.requestId === requestId);
+            expect(event).toBeDefined();
+            return event;
         });
-        const proof = await signArbitrationDecision(cwd, requestId, 'approve');
+        const proof = await signArbitrationDecision(cwd, requestId, 'approve', request.command);
         expect(proof).toEqual(expect.any(String));
         log({ tool: 'human_arbitration', requestId, decision: 'approve', proof });
     }

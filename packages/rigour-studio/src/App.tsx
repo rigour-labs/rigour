@@ -46,6 +46,7 @@ const GROUPS = [
 
 /** An approval request is shown only while an answer can still count. */
 const APPROVAL_WINDOW_MS = 60_000;
+type QueuedApproval = ApprovalRequest & { requestId: string; expiresAt: number };
 
 /** How long pages wait for the project's name before they render without it. */
 const INFO_WAIT_MS = 3_000;
@@ -74,7 +75,17 @@ function App() {
     // Pages wait for the repository's name: their remembered tabs and filters are kept per repository.
     const [infoRead, setInfoRead] = useState(false);
     const [connection, setConnection] = useState<'connecting' | 'live' | 'offline'>('connecting');
-    const [approval, setApproval] = useState<ApprovalRequest | null>(null);
+    const [approvals, setApprovals] = useState<QueuedApproval[]>([]);
+    const approval = approvals[0];
+    const closeApproval = useCallback((requestId: string) => {
+        setApprovals(queue => queue.filter(request => request.requestId !== requestId));
+    }, []);
+
+    useEffect(() => {
+        if (!approval) return;
+        const timer = window.setTimeout(() => closeApproval(approval.requestId), Math.max(0, approval.expiresAt - Date.now()));
+        return () => window.clearTimeout(timer);
+    }, [approval, closeApproval]);
     const [health, setHealth] = useState<HealthData | null>(null);
     const [healthLoading, setHealthLoading] = useState(true);
     const [healthOpen, setHealthOpen] = useState(false);
@@ -99,14 +110,24 @@ function App() {
     }, []);
 
     useEffect(() => {
+        const seenApprovals = new Map<string, number>();
         const events = new EventSource('/api/events');
         events.onopen = () => setConnection('live');
         events.onerror = () => setConnection('offline');
         events.onmessage = (message) => {
             try {
                 const event = JSON.parse(message.data);
-                const fresh = !event.timestamp || Date.now() - Date.parse(event.timestamp) < APPROVAL_WINDOW_MS;
-                if (event.type === 'interception_requested' && fresh) setApproval(event);
+                if (event.type !== 'interception_requested' || typeof event.requestId !== 'string') return;
+                const now = Date.now();
+                const timestamp = event.timestamp ?? new Date(now).toISOString();
+                const expiresAt = Date.parse(timestamp) + APPROVAL_WINDOW_MS;
+                if (!(expiresAt > now)) return;
+                for (const [requestId, expiry] of seenApprovals) {
+                    if (expiry <= now) seenApprovals.delete(requestId);
+                }
+                if (seenApprovals.has(event.requestId)) return;
+                seenApprovals.set(event.requestId, expiresAt);
+                setApprovals(queue => [...queue.filter(request => request.expiresAt > now), { ...event, timestamp, expiresAt }]);
             } catch {
                 // Not an event Studio understands; the pages read their own data.
             }
@@ -192,7 +213,7 @@ function App() {
                     </ErrorBoundary>
                 </div>
             </main>
-            {approval && <Approval request={approval} onClose={() => setApproval(null)} />}
+            {approval && <Approval key={approval.requestId} request={approval} onClose={() => closeApproval(approval.requestId)} />}
         </div>
     );
 }

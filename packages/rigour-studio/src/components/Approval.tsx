@@ -29,9 +29,9 @@ export const Approval: React.FC<{ request: ApprovalRequest; onClose: () => void 
     }, [request.timestamp]);
 
     const decide = async (decision: 'approve' | 'reject') => {
-        const res = await studioWrite('/api/arbitrate', 'POST', JSON.stringify({ requestId: request.requestId || request.id, decision }));
+        const res = await studioWrite('/api/arbitrate', 'POST', JSON.stringify({ requestId: request.requestId || request.id, decision, command: request.command }));
         if (res.ok) onClose();
-        else setProblem(res.status === 403 ? 'Studio was opened without the link from your terminal, or the request expired.' : `That didn't go through (HTTP ${res.status}).`);
+        else setProblem(res.status === 403 ? 'Open Studio from your terminal link. The request may have changed, expired, or already been decided.' : `That didn't go through (HTTP ${res.status}).`);
     };
 
     return (

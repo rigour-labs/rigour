@@ -34,6 +34,28 @@ describe('human arbitration', () => {
         expect(verifyArbitrationDecision(token, 'r1', 'reject', proof)).toBe(false);
         expect(await signArbitrationDecision(repo, 'r1', 'approve')).toBeNull();
     });
+
+    it('requires the command shown by Studio to match the requested command', async () => {
+        const token = await issueArbitrationToken(repo, 'match', 60_000, 'git status');
+        expect(await signArbitrationDecision(repo, 'match', 'approve', 'npm test')).toBeNull();
+        const proof = await signArbitrationDecision(repo, 'match', 'approve', 'git status');
+        expect(verifyArbitrationDecision(token, 'match', 'approve', proof)).toBe(true);
+    });
+
+    it('keeps simultaneous approvals and consumes each request only once', async () => {
+        const [first, second] = await Promise.all([
+            issueArbitrationToken(repo, 'first'),
+            issueArbitrationToken(repo, 'second'),
+        ]);
+        const [firstProof, duplicate, secondProof] = await Promise.all([
+            signArbitrationDecision(repo, 'first', 'approve'),
+            signArbitrationDecision(repo, 'first', 'reject'),
+            signArbitrationDecision(repo, 'second', 'reject'),
+        ]);
+        expect(verifyArbitrationDecision(first, 'first', 'approve', firstProof)).toBe(true);
+        expect(duplicate).toBeNull();
+        expect(verifyArbitrationDecision(second, 'second', 'reject', secondProof)).toBe(true);
+    });
 });
 
 describe('CI admission', () => {
