@@ -10,7 +10,7 @@ import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissR
 import { loadConfig } from './review-config.js';
 
 /** The shortest reason a dismissal keeps: a few words for whoever reads it next, never "ok". */
-export const MIN_REASON_LENGTH = 5;
+const MIN_REASON_LENGTH = 5;
 
 /** A check's finding has a 16-character key; a reviewer's finding a 10-character id (`rigour review --reviewer` shows both). */
 export async function dismissCommand(cwd: string, key: string, options: { reason?: string }): Promise<void> {

@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dismissedKeys } from '@rigour-labs/core';
-import { dismissCommand, MIN_REASON_LENGTH } from './dismiss.js';
+import { dismissCommand } from './dismiss.js';
 
 let repo: string;
 let exitCode: typeof process.exitCode;
@@ -66,7 +66,7 @@ describe('rigour dismiss', () => {
     it('says plainly that a reason like "ok" is too short, and how long it must be', async () => {
         const result = await run(REPORTED, 'ok');
         expect(result.code).toBe(1);
-        expect(result.stderr).toContain(`The reason is too short (2 characters; at least ${MIN_REASON_LENGTH})`);
+        expect(result.stderr).toContain(`The reason is too short (2 characters; at least 5)`);
         expect(dismissedKeys(repo).size).toBe(0);
     });
 });

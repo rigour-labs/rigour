@@ -31,10 +31,10 @@ export interface HumanContext {
 }
 
 /** The fix for a model review that could not run, in the words a person acts on. */
-export const CONFIGURE_REVIEWER = 'To configure one: install and sign in to a reviewer CLI (claude, codex or cursor-agent) that review.reviewer.reviewers in rigour.yml names (claude by default), or use an API model (review.reviewer.reviewers: [api] with review.reviewer.api, docs/REVIEWER.md). Without --reviewer, rigour review runs the checks alone.';
+const CONFIGURE_REVIEWER = 'To configure one: install and sign in to a reviewer CLI (claude, codex or cursor-agent) that review.reviewer.reviewers in rigour.yml names (claude by default), or use an API model (review.reviewer.reviewers: [api] with review.reviewer.api, docs/REVIEWER.md). Without --reviewer, rigour review runs the checks alone.';
 
 /** The verdict line when --reviewer could not run: the review is not finished, whatever the checks found. */
-export function reviewerUnavailableLines(reason: string, checksFoundNothing: boolean): string[] {
+function reviewerUnavailableLines(reason: string, checksFoundNothing: boolean): string[] {
     const noModel = /^no reviewer installed\b|review\.reviewer\.reviewers is empty/.test(reason);
     return [
         chalk.red.bold(noModel ? `✘ The model review did not run: no model is configured here (${reason}).` : `✘ The model review did not run: ${reason}.`),
