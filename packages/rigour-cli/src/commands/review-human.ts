@@ -26,6 +26,22 @@ export interface HumanContext {
     all?: boolean;
     notes?: boolean;
     showReceipt?: boolean;
+    /** --reviewer was asked for and no model ran: why (core reviewer.ts). The verdict says so instead of "nothing to fix". */
+    reviewerUnavailable?: string;
+}
+
+/** The fix for a model review that could not run, in the words a person acts on. */
+export const CONFIGURE_REVIEWER = 'To configure one: install and sign in to a reviewer CLI (claude, codex or cursor-agent) that review.reviewer.reviewers in rigour.yml names (claude by default), or use an API model (review.reviewer.reviewers: [api] with review.reviewer.api, docs/REVIEWER.md). Without --reviewer, rigour review runs the checks alone.';
+
+/** The verdict line when --reviewer could not run: the review is not finished, whatever the checks found. */
+export function reviewerUnavailableLines(reason: string, checksFoundNothing: boolean): string[] {
+    const noModel = /^no reviewer installed\b|review\.reviewer\.reviewers is empty/.test(reason);
+    return [
+        chalk.red.bold(noModel ? `✘ The model review did not run: no model is configured here (${reason}).` : `✘ The model review did not run: ${reason}.`),
+        ...(checksFoundNothing ? ['  The checks found nothing to fix in what this changed; the review counts as failed until the model review runs.'] : []),
+        `  ${noModel ? CONFIGURE_REVIEWER : 'Fix that, then run rigour review --reviewer again, or run rigour review without --reviewer for the checks alone.'}`,
+        '',
+    ];
 }
 
 export function printHuman(result: ReviewResult, context: HumanContext): void {
@@ -41,7 +57,8 @@ export function printHuman(result: ReviewResult, context: HumanContext): void {
     const shouldFix = testsTurnedOff(result);
     if (result.findings.length) printFindings(result, !!context.all);
     if (unfinished) console.log(chalk.yellow.bold(`${result.findings.length ? '⚠ Also not finished' : '⚠ Not finished'}: ${unfinished.why}`) + `\n  ${unfinished.fix}${result.findings.length ? '' : ' Everything else found nothing.'}\n`);
-    else if (!result.findings.length) console.log(chalk.green.bold(shouldFix.length ? '✔ Nothing blocks this change.\n' : '✔ Nothing to fix in what this changed.\n'));
+    if (context.reviewerUnavailable !== undefined) console.log(reviewerUnavailableLines(context.reviewerUnavailable, !result.findings.length && !unfinished).join('\n'));
+    else if (!unfinished && !result.findings.length) console.log(chalk.green.bold(shouldFix.length ? '✔ Nothing blocks this change.\n' : '✔ Nothing to fix in what this changed.\n'));
 
     printShouldFix(shouldFix);
     printQuietLines(result, !!context.notes);

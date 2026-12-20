@@ -240,7 +240,7 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
         printCi(result);
         return printReadiness(ready, false);
     }
-    printHuman(result, { ...context, receipt, all: options.all, notes: options.notes, showReceipt: options.receipt });
+    printHuman(result, { ...context, receipt, all: options.all, notes: options.notes, showReceipt: options.receipt, ...(reviewer?.outcome === 'unavailable' ? { reviewerUnavailable: reviewer.reason ?? 'no reviewer ran' } : {}) });
     if (reviewer) printReviewer(reviewer, { notes: options.notes });
     if (result.report) printReadiness(ready);
 }
