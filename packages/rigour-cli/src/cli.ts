@@ -317,7 +317,7 @@ program
     .option('--no-orchestrator', 'With --reviewer: one judge for the whole review, for this run (a team that requires the orchestrator refuses this)')
     .option('--blind', 'With --reviewer: review the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed; also RIGOUR_REVIEWER_BLIND=1)')
     .option('--status', 'What the background reviewer has done for this branch: running, last verdict, open items')
-    .option('--all', 'Show every finding, not the first five')
+    .option('--all', 'Show every finding, not the first five, and the readiness table: what was verified, check by check')
     .option('--notes', 'List the notes that never block')
     .option('--receipt', 'Show the receipt of agent reviews even before agents have reviewed anything here')
     .option('--scope [pr]', "In a fix round: the files changed since the latest human review that no point of it cited (the branch's pull request unless one is named)")

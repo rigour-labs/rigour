@@ -106,8 +106,9 @@ The categories are the checks, the changed units (reviewed by the model or befor
 as not reviewed), the team's rules, the team's lessons (covered by compiled checks, answered not repeated,
 repeated, not answered), human review points (resolved, open, to answer in the reply) and each acceptance
 criterion. Without a reviewer verdict, the rules, lessons and review points rows say the model review did
-not run; a part a stored record from an older Rigour does not have reads "not in the stored record". The
-terminal and `--ci` text show one row per category, wrapped to the terminal's width, naming every failed,
+not run; a part a stored record from an older Rigour does not have reads "not in the stored record". In the
+terminal, `rigour review` prints the readiness line and one line saying what it is; `rigour review --all` adds the
+table. `--all` in the terminal and the `--ci` text show one row per category, wrapped to the terminal's width, naming every failed,
 noted and not verified item (the first six, then a count); the markdown table has the same columns and
 points at the JSON report (the job's report artifact) for the rest. `--json` and the MCP tool carry every
 row under `readiness.coverage`, beside `readiness.technical`, `readiness.product` and the printed

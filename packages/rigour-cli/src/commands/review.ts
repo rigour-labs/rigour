@@ -236,7 +236,7 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
     if (goal?.refused.length && !options.githubSummary) console.error(chalk.yellow(`Goal check: ${goal.refused.join('; ')}`));
     if (result.diffTestsRefused) console.error(chalk.yellow(result.diffTestsRefused));
     const testLines = testChangesBlock(result.testChanges, !!(options.githubSummary || options.ci));
-    if (testLines.length) console.log(testLines.join('\n'));
+    if (testLines.length && (options.githubSummary || options.ci)) console.log(testLines.join('\n'));
     if (options.githubSummary || options.ci) {
         // The machine-read outputs say why a review is not a pass on stderr; the human one says it in its verdict.
         if (result.deepError) console.error(chalk.red(`Deep analysis did not run: ${result.deepError}`));
@@ -245,9 +245,10 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
         printCi(result);
         return printReadiness(ready, false);
     }
-    printHuman(result, { ...context, receipt, nothingHint: nothingToReviewHint(options), all: options.all, notes: options.notes, showReceipt: options.receipt, ...(reviewer?.outcome === 'unavailable' ? { reviewerUnavailable: reviewer.reason ?? 'no reviewer ran' } : {}) });
+    printHuman(result, { ...context, receipt, nothingHint: nothingToReviewHint(options), afterHeader: testLines, all: options.all, notes: options.notes, showReceipt: options.receipt, ...(reviewer?.outcome === 'unavailable' ? { reviewerUnavailable: reviewer.reason ?? 'no reviewer ran' } : {}) });
     if (reviewer) printReviewer(reviewer, { notes: options.notes });
-    if (result.report) printReadiness(ready);
+    // The table only with --all: by default the line and what it means (docs/CI.md).
+    if (result.report) printReadiness(ready, true, undefined, { table: !!options.all });
 }
 
 /** What to run instead when there is nothing to review: the other source, by what this run read. */
