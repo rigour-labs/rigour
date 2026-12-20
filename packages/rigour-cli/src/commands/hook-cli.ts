@@ -29,7 +29,7 @@ const NPX_CACHE = /[\\/]_npx[\\/]/;
 /** A path every shell (bash, PowerShell, cmd) reads the same, quoted or not: nothing it would expand or split on. */
 const SHELL_SAFE = /^[^"$`%!\n\r]+$/;
 
-export interface InstalledCliInputs {
+interface InstalledCliInputs {
     /** This running CLI's own entry script (dist/bin.js), when it exists. */
     own?: string;
     /** The script the person ran (process.argv[1]): kept when it is this CLI by another, stabler name (a global bin link). */
@@ -43,7 +43,7 @@ export interface InstalledCliInputs {
  * The entry script of an installed Rigour of this version, or undefined when only npx can run it: the one this process
  * runs from (by the name it was invoked with, when that is the same file), else the repository's own install.
  */
-export function installedCliScript(inputs: InstalledCliInputs): string | undefined {
+function installedCliScript(inputs: InstalledCliInputs): string | undefined {
     const real = (p: string) => { try { return fs.realpathSync(p); } catch { return undefined; } };
     const usable = (p: string | undefined): p is string => !!p && !NPX_CACHE.test(p) && !NPX_CACHE.test(real(p) ?? '') && SHELL_SAFE.test(p) && fs.existsSync(p);
     if (usable(inputs.own)) {
@@ -70,11 +70,12 @@ function ownScript(): string | undefined {
 
 /**
  * How a hook only this machine reads runs Rigour: `node <installed bin.js>`, with forward slashes (node reads them on
- * every system, and a POSIX shell would read a backslash as an escape), or npx when no install can be found.
+ * every system, and a POSIX shell would read a backslash as an escape), or npx when no install can be found. `found`
+ * is where this process runs from and the name it was invoked by.
  */
-export function localCli(repo?: string): CliCommand {
+export function localCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'invoked'> = { own: ownScript(), invoked: process.argv[1] }): CliCommand {
     const version = hookCliVersion();
-    const script = installedCliScript({ own: ownScript(), invoked: process.argv[1], ...(repo ? { repo } : {}), version });
+    const script = installedCliScript({ ...found, ...(repo ? { repo } : {}), version });
     return script ? { command: 'node', args: [script.replace(/\\/g, '/')] } : npxCli(version);
 }
 

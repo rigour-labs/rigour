@@ -4,7 +4,14 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cliCommandLine, installedCliScript, localCli, npxCli, runsThroughNpx } from './hook-cli.js';
+import { cliCommandLine, hookCliVersion, localCli, npxCli, runsThroughNpx } from './hook-cli.js';
+
+/** The installed script a local hook would run, or undefined when it falls back to npx. */
+function installedScript(found: { own?: string; invoked?: string }, repo?: string): string | undefined {
+    const cli = localCli(repo, found);
+    return cli.command === 'node' ? cli.args[0] : undefined;
+}
+const slash = (p: string) => p.replace(/\\/g, '/');
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-cli-')); });
@@ -18,33 +25,35 @@ function rigourAt(root: string, version: string): string {
     return path.join(root, 'dist', 'bin.js');
 }
 
+const V = hookCliVersion();
+
 describe('the Rigour a local hook runs', () => {
     it('is the installed one setup ran from, by the bin link it was invoked through when that is the same file', () => {
-        const own = rigourAt(path.join(dir, 'lib', 'node_modules', '@rigour-labs', 'cli'), '7.5.2');
-        expect(installedCliScript({ own, version: '7.5.2' })).toBe(own);
+        const own = rigourAt(path.join(dir, 'lib', 'node_modules', '@rigour-labs', 'cli'), V);
+        expect(installedScript({ own })).toBe(slash(own));
         if (process.platform === 'win32') return; // a bin link is a .cmd shim there, never this file
         const link = path.join(dir, 'bin', 'rigour');
         fs.mkdirSync(path.dirname(link));
         fs.symlinkSync(own, link);
-        expect(installedCliScript({ own, invoked: link, version: '7.5.2' })).toBe(link); // stays put across upgrades
+        expect(installedScript({ own, invoked: link })).toBe(slash(link)); // stays put across upgrades
         const shim = path.join(dir, 'bin', 'other');
         fs.writeFileSync(shim, '#!/bin/sh\nexec node "$0.js" "$@"\n');
-        expect(installedCliScript({ own, invoked: shim, version: '7.5.2' })).toBe(own); // a shell shim is not node's to run
+        expect(installedScript({ own, invoked: shim })).toBe(slash(own)); // a shell shim is not node's to run
     });
 
     it("is never npx's cache, which is cleared at any time: then the repository's own install of the same version, else none", () => {
-        const cached = rigourAt(path.join(dir, '.npm', '_npx', 'abc123', 'node_modules', '@rigour-labs', 'cli'), '7.5.2');
+        const cached = rigourAt(path.join(dir, '.npm', '_npx', 'abc123', 'node_modules', '@rigour-labs', 'cli'), V);
         const repo = path.join(dir, 'repo');
-        expect(installedCliScript({ own: cached, repo, version: '7.5.2' })).toBeUndefined();
-        rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), '7.4.0');
-        expect(installedCliScript({ own: cached, repo, version: '7.5.2' })).toBeUndefined(); // another version: npx keeps the pin
-        const local = rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), '7.5.2');
-        expect(installedCliScript({ own: cached, repo, version: '7.5.2' })).toBe(local);
+        expect(installedScript({ own: cached }, repo)).toBeUndefined();
+        rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), '0.0.1');
+        expect(installedScript({ own: cached }, repo)).toBeUndefined(); // another version: npx keeps the pin
+        const local = rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), V);
+        expect(installedScript({ own: cached }, repo)).toBe(slash(local));
     });
 
     it('is never a path a shell would expand', () => {
-        const own = rigourAt(path.join(dir, '$HOME', '@rigour-labs', 'cli'), '7.5.2');
-        expect(installedCliScript({ own, version: '7.5.2' })).toBeUndefined();
+        const own = rigourAt(path.join(dir, '$HOME', '@rigour-labs', 'cli'), V);
+        expect(installedScript({ own })).toBeUndefined();
     });
 
     it('is written so bash, PowerShell and cmd all read it', () => {

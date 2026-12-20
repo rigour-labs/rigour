@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import path from 'path';
 
 /** The commits a briefing reads, at most: enough to see a file's habits, bounded so a large repository stays fast. */
-export const HISTORY_COMMITS = 2000;
+const HISTORY_COMMITS = 2000;
 /** A commit touching more files than this is a sweep (formatting, a rename, a dependency bump), not a sign of what goes together. */
 const SWEEP_FILES = 50;
 /** A subject that says the commit fixed or reverted something. */
