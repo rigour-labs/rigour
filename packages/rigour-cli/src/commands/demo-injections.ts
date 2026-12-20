@@ -1,6 +1,8 @@
 /**
  * Files `rigour demo --repo` writes into a clone of a real repository, each with a mistake agents make, so that
- * `rigour review` has a change to review there. What the review then reports is its own; nothing here says what it finds.
+ * `rigour review` has a change to review there. Each is one the review reports as a thing to fix in that language
+ * (demo.test.ts proves it on a stand-in repository); what it reports on the clone is still its own, and the demo says
+ * so where it flags nothing in a file.
  */
 
 export interface DriftInjection {
@@ -13,31 +15,14 @@ export interface DriftInjection {
 export const TS_INJECTIONS: DriftInjection[] = [
     {
         filename: 'src/ai-data-loader.ts',
-        description: 'imports packages that do not exist',
+        description: 'imports two packages that do not exist, and a helper file it never wrote',
         code: [
-            'import { z } from \'zod\';',
             'import { magicParser } from \'ai-data-magic\';',
             'import { ultraCache } from \'quantum-cache-pro\';',
+            'import { normalizeRecord } from \'./text-helpers\';',
             '',
-            'const schema = z.object({ name: z.string(), email: z.string().email() });',
-            '',
-            'export function loadData(raw: unknown) {',
-            '    return ultraCache(magicParser(schema.parse(raw)));',
-            '}',
-        ].join('\n'),
-    },
-    {
-        filename: 'src/api-handler.ts',
-        description: 'calls an async function without awaiting it',
-        code: [
-            'export async function fetchUser(id: string) {',
-            '    const res = await fetch(`/api/users/${id}`);',
-            '    return res.json();',
-            '}',
-            '',
-            'export function handleRequest(req: any, res: any) {',
-            '    fetchUser(req.params.id);',
-            '    res.send(\'Processing...\');',
+            'export function loadData(raw: string) {',
+            '    return ultraCache(magicParser(normalizeRecord(JSON.parse(raw))));',
             '}',
         ].join('\n'),
     },
@@ -46,29 +31,19 @@ export const TS_INJECTIONS: DriftInjection[] = [
 /** For a Python repository. */
 export const PYTHON_INJECTIONS: DriftInjection[] = [
     {
-        filename: 'src/middleware/cors_config.py',
-        description: 'allows every origin with credentials',
+        filename: 'src/data_loader.py',
+        description: 'imports two packages that do not exist, and a helper module it never wrote',
         code: [
-            'from fastapi.middleware.cors import CORSMiddleware',
+            'import json',
             '',
-            'def setup_cors(app):',
-            '    app.add_middleware(',
-            '        CORSMiddleware,',
-            '        allow_origins=["*"],',
-            '        allow_credentials=True,',
-            '        allow_methods=["*"],',
-            '        allow_headers=["*"],',
-            '    )',
-        ].join('\n'),
-    },
-    {
-        filename: 'src/config.py',
-        description: 'writes secrets into source',
-        code: [
-            'class Config:',
-            '    SECRET_KEY = "super-secret-key-12345"',
-            '    DATABASE_URL = "postgresql://admin:p@ssw0rd@prod-db:5432/app"',
-            '    DEBUG = True',
+            'from ai_data_magic import magic_parser',
+            'from quantum_cache_pro import ultra_cache',
+            '',
+            'from .text_helpers import normalize_record',
+            '',
+            '',
+            'def load_data(raw: str):',
+            '    return ultra_cache(magic_parser(normalize_record(json.loads(raw))))',
         ].join('\n'),
     },
 ];

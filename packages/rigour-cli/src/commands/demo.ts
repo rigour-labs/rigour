@@ -78,7 +78,7 @@ async function runRepoDemo(scratch: string, options: DemoOptions): Promise<void>
 
     const injections = await isPythonRepo(dir) ? PYTHON_INJECTIONS : TS_INJECTIONS;
     const files = injections.map(i => i.filename).join(',');
-    const goal = 'Add a data loader and a request handler';
+    const goal = 'Add a data loader';
     await printStep(2, 'Brief before work', options);
     await printCommand(`rigour brief "${goal}" --files ${files}`, options);
     await briefCommand(dir, goal, { files });
@@ -90,7 +90,11 @@ async function runRepoDemo(scratch: string, options: DemoOptions): Promise<void>
         await writeDemoFile(dir, injection.filename, injection.code);
         await pause(300, options);
     }
-    await review(dir, options);
+    const result = await review(dir, options);
+    // Only what the review reported is claimed: a mistake it did not flag in this repository is said so.
+    const flagged = new Set(result.findings.flatMap(finding => finding.files ?? []));
+    const missed = injections.filter(injection => !flagged.has(injection.filename)).map(injection => injection.filename);
+    if (missed.length) await narrate(`In this repository the review flagged nothing in ${missed.join(', ')}.`, options);
 }
 
 /** The clone's folder name: the repository's own, or `repo` where that is no plain name (`..`, empty). */

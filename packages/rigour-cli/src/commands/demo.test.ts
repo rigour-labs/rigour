@@ -6,9 +6,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import { defaultBaseRef } from '@rigour-labs/core';
+import { defaultBaseRef, reviewChange } from '@rigour-labs/core';
 import { demoCommand, type DemoOptions } from './demo.js';
 import { getCliVersion } from '../utils/cli-version.js';
+import { PYTHON_INJECTIONS, TS_INJECTIONS } from './demo-injections.js';
+import { writeDemoFile } from './demo-scaffold.js';
+import { loadConfig } from './review-config.js';
 
 const ANSI = /\x1b\[[0-9;]*m/g;
 /** The closing line, against the default branch git knows where the demo was run from, as the welcome screen names it. */
@@ -136,4 +139,32 @@ describe('demoCommand', () => {
         expect(out).toContain('Invalid repo URL');
         expect(dirs).toEqual([]);
     });
+});
+
+describe('what rigour demo --repo writes into a clone', () => {
+    /** A stand-in for a cloned repository of one language: one commit, nothing installed. */
+    function standIn(files: Record<string, string>): string {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-repo-'));
+        for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text);
+        const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args]);
+        git('init', '-q', '-b', 'main');
+        git('add', '-A');
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'first');
+        return dir;
+    }
+
+    it.each([
+        ['TypeScript or JavaScript', TS_INJECTIONS, { 'package.json': JSON.stringify({ name: 'app', type: 'module' }), 'index.js': 'export const a = 1;\n' }],
+        ['Python', PYTHON_INJECTIONS, { 'pyproject.toml': '[project]\nname = "app"\nversion = "0.1"\ndependencies = ["requests"]\n', 'app.py': 'A = 1\n' }],
+    ])('in a %s repository: every mistake is one the review reports as a thing to fix', async (_language, injections, files) => {
+        const dir = standIn(files);
+        try {
+            for (const injection of injections) await writeDemoFile(dir, injection.filename, injection.code);
+            const result = await reviewChange({ cwd: dir, config: await loadConfig(dir, {}), record: false, typed: true });
+            const flagged = new Set(result.findings.flatMap(finding => finding.files ?? []));
+            expect(injections.map(injection => injection.filename).filter(file => !flagged.has(file))).toEqual([]);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }, 60_000);
 });
