@@ -15,6 +15,7 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import ts from 'typescript';
 import type { Config, Failure } from '../types/index.js';
 import { emitsDeclarations, isPackageEntry } from './package-layout.js';
 import { isTestFile } from './test-files.js';
@@ -120,8 +121,9 @@ export function unusedExportFailures(cwd: string, diff: string, config: Config):
     const settings = config.gates.unused_exports;
     if (!settings?.enabled) return [];
     const allowed = new Set(settings.allow);
+    const inString = stringLinesCache(cwd);
     const candidates = addedExports(diff).filter(exp => !allowed.has(exp.name) && !(isRouteModule(exp.file) && FRAMEWORK_EXPORTS.has(exp.name))
-        && !isPackageEntry(cwd, exp.file) && !signatureType(cwd, exp));
+        && !isPackageEntry(cwd, exp.file) && !signatureType(cwd, exp) && !inString(exp.file, exp.line));
     if (candidates.length === 0) return [];
     const users = filesNaming(cwd, [...new Set(candidates.map(exp => exp.name))], ownOutputs(config));
     if (!users) return []; // git could not answer: say nothing rather than guess
@@ -137,6 +139,41 @@ export function unusedExportFailures(cwd: string, diff: string, config: Config):
             return ![...(users.get(exp.name) ?? [])].some(user => !isOwnFile(user, exp) && (support || !isTestFile(user)) && modules.some(module => points(user, module)));
         })
         .map(exp => unused(exp, !settings.block));
+}
+
+/**
+ * Whether a line of a file sits inside a string or template literal: an `export { a, b }` there is code the module
+ * generates (a Vite virtual module's source), not an export of its own.
+ */
+function stringLinesCache(cwd: string): (file: string, line: number) => boolean {
+    const byFile = new Map<string, Set<number>>();
+    return (file, line) => {
+        let lines = byFile.get(file);
+        if (!lines) {
+            lines = new Set();
+            try {
+                const text = fs.readFileSync(path.join(cwd, file), 'utf8');
+                if (/\.[cm]?[jt]sx?$/.test(file) && /[`'"]/.test(text)) {
+                    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+                    const visit = (node: ts.Node): void => {
+                        if (ts.isTemplateLiteral(node) || ts.isStringLiteral(node)) {
+                            const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+                            const last = source.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
+                            // The lines strictly after the opening quote: the export that opens it is code.
+                            for (let n = first + 1; n <= last; n++) lines!.add(n);
+                            return;
+                        }
+                        ts.forEachChild(node, visit);
+                    };
+                    visit(source);
+                }
+            } catch {
+                // unreadable: nothing is known to be a string
+            }
+            byFile.set(file, lines);
+        }
+        return lines.has(line);
+    };
 }
 
 /** A module whose job is to serve tests: test utilities, helpers, fixtures, mocks and setup files. */

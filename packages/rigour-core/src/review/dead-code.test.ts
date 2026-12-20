@@ -135,6 +135,22 @@ describe('unused exports', () => {
         ]);
     });
 
+    it('never reads an export inside a string or template the module generates as an export of its own', () => {
+        write('src/virtual-module.ts', [
+            'export default function plugin() {',
+            '    return { load() { return `',
+            'const base = 1;',
+            'export { base };',
+            'export const site = 2;',
+            '`; } };',
+            '}',
+            'export const realButUnused = 3;',
+        ].join('\n') + '\n');
+        write('src/vite.ts', "import plugin from './virtual-module';\nplugin();\n");
+        const names = unusedExportFailures(repo, diffFromGit(repo), config()).map(f => f.details.match(/`([^`]+)`/)![1]);
+        expect(names).toEqual(['realButUnused']);
+    });
+
     it('reports dead code as a note unless the team blocks on it', () => {
         write('src/app.ts', 'export function start() {}\nexport function lonely() { return 1; }\n');
         write('src/new-tool.ts', 'export const tool = 1;\n');
