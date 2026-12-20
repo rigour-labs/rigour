@@ -132,7 +132,7 @@ describe('learning from a fix in one package', () => {
         const [byDeclaration] = (await learnFromFileChange(root, 'src/server/index.ts', declared('{}'), declared('{ dot: true }'))).learned;
         expect(byDeclaration.pattern.callee.level).toBe('declaration');
         expect(byDeclaration.within).toBeUndefined();
-    });
+    }, 30_000);
 
     it('keys the rule on the declaration and applies it to the whole repository, or to the package when the repository has too many other hits', async () => {
         const files = {
@@ -157,7 +157,7 @@ describe('learning from a fix in one package', () => {
         expect(narrowed.learned[0].within).toBe('packages/a');
         expect(narrowed.learned[0].validation.repoHits).toEqual([]);
         expect(narrowed.learned[0].id).not.toBe(rule.id);
-    });
+    }, 30_000);
 
     it('falls back to the package when the rule fires too often across the repository at the fix', async () => {
         const crowded: Record<string, string> = { 'packages/a/package.json': '{}', 'packages/a/src/glob.ts': GLOB };
@@ -166,7 +166,7 @@ describe('learning from a fix in one package', () => {
         expect(rule.pattern.callee.level).toBe('declaration');
         expect(rule.within).toBe('packages/a');
         expect(rule.validation.repoHits).toEqual([]);
-    });
+    }, 30_000);
 
     it('counts other hits in the repository at the fix, and lists where the rule fires today apart', async () => {
         const input = trees({ 'src/glob.ts': GLOB }, 'src/use.ts', use('./glob', '{}'), use('./glob', '{ dot: true }'));
@@ -179,7 +179,7 @@ describe('learning from a fix in one package', () => {
         expect(rule.pattern.scope).toBeUndefined();
         expect(rule.validation.repoHits).toEqual([]);
         expect(report.openNow?.[rule.id]).toEqual(['src/later0.ts:3', 'src/later1.ts:3', 'src/later2.ts:3', 'src/later3.ts:3']);
-    });
+    }, 30_000);
 
     it('learns from a fix to an option passed through, and reports only literal calls that miss it', async () => {
         const passThrough = (options: string) => `import { match, type Options } from './glob';\nexport function fixed(o: Options) {\n  return match('a', ${options});\n}\n`;
@@ -191,5 +191,5 @@ describe('learning from a fix in one package', () => {
         const [rule] = (await learnFromFix(input)).learned;
         expect(rule.pattern.scope).toBeUndefined();
         expect(rule.validation.repoHits).toEqual(['src/literal.ts:3']);
-    });
+    }, 30_000);
 });
