@@ -25,14 +25,27 @@ export function copyPrefix(): string {
 }
 
 /**
- * `tmp`: the judge's own temporary base, `/tmp/rgr-XXXXXX`, removed with the copy. Short on purpose: Claude Code gives
+ * `tmp`: the judge's own temporary base, `/tmp/rgr-XXXXXX` (judgeTmpPrefix), removed with the copy. Short on purpose: Claude Code gives
  * the commands it runs `<CLAUDE_CODE_TMPDIR>/claude-<uid>` as their TMPDIR only when that path is about 30 bytes or
  * less (Unix socket paths), and falls back to the shared `/tmp/claude-<uid>` otherwise (a real run did).
  */
 export interface Copy { root: string; dir: string; tmp: string }
 interface FolderOwner extends Owner { uid: number; tmp?: string }
 
-const JUDGE_TMP_PREFIX = '/tmp/rgr-';
+/** The longest TMPDIR Claude Code uses as given, `<tmp>/claude-<uid>`: a Unix socket's path must fit under it. */
+const CLAUDE_TMPDIR_MAX = 30;
+
+/**
+ * Where a judge's temporary base is made: `<os.tmpdir()>/rgr-`, when that keeps Claude Code's `<base>/claude-<uid>`
+ * within its 30 bytes (and always on Windows, which has no /tmp and no such limit); else `/tmp/rgr-` on a Unix whose
+ * temporary directory is longer (macOS's /var/folders/…), so the judge still gets a TMPDIR of its own.
+ */
+export function judgeTmpPrefix(platform: NodeJS.Platform = process.platform, tmpdir: string = os.tmpdir(), uid: number = process.getuid?.() ?? 0, exists: (dir: string) => boolean = fs.existsSync): string {
+    if (platform === 'win32') return path.win32.join(tmpdir, 'rgr-');
+    const base = tmpdir.replace(/\/+$/, '') || '/';
+    const longest = path.posix.join(base, 'rgr-XXXXXX', `claude-${uid}`);
+    return longest.length <= CLAUDE_TMPDIR_MAX || !exists('/tmp') ? path.posix.join(base, 'rgr-') : '/tmp/rgr-';
+}
 
 /** The TMPDIR a judge's commands get in its temporary base: Claude Code's per-user folder there, made private. */
 export const judgeTmpDir = (tmp: string) => path.join(tmp, `claude-${process.getuid?.() ?? 0}`);
@@ -47,7 +60,7 @@ function ownedDir(prefix: string, tmp: string, extra: { tmp?: string } = {}): st
 
 /** The judge's temporary base, private (Claude Code uses it only then), with its TMPDIR inside. */
 function newJudgeTmp(): string {
-    const tmp = fs.mkdtempSync(JUDGE_TMP_PREFIX);
+    const tmp = fs.mkdtempSync(judgeTmpPrefix());
     try {
         // Its owner too, for a review that keeps its copies elsewhere (another TMPDIR): never swept while it runs.
         fs.writeFileSync(path.join(tmp, 'owner.json'), JSON.stringify({ ...thisProcess(), uid: process.getuid?.() ?? -1 }));

@@ -12,10 +12,13 @@ import { ownerState, thisProcess, type Owner } from './owner-process.js';
 /** Claude Code names a folder after a working directory: every character but a letter or digit a `-`. */
 const claudeName = (dir: string) => dir.replace(/[^a-zA-Z0-9]/g, '-');
 
-/** Claude Code's own temporary folder, `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>`: other sessions keep their files there. */
-export function claudeTmp(env: NodeJS.ProcessEnv = process.env): string | undefined {
+/**
+ * Claude Code's own temporary folder, `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>` (the system's temporary directory on
+ * Windows, which has no /tmp): other sessions keep their files there.
+ */
+export function claudeTmp(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
     try {
-        return path.join(fs.realpathSync(env.CLAUDE_CODE_TMPDIR || '/tmp'), `claude-${process.getuid?.() ?? 0}`);
+        return path.join(fs.realpathSync(env.CLAUDE_CODE_TMPDIR || (platform === 'win32' ? os.tmpdir() : '/tmp')), `claude-${process.getuid?.() ?? 0}`);
     } catch {
         return undefined;
     }
