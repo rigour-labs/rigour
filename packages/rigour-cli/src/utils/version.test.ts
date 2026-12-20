@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkForUpdates } from './version.js';
+import { checkForUpdates, isNewerVersion } from './version.js';
 
 describe('the update check', () => {
     afterEach(() => { vi.unstubAllGlobals(); });
@@ -21,5 +21,26 @@ describe('the update check', () => {
         expect(await checkForUpdates('1.0.0', {}, ['node', 'rigour', 'review'])).toMatchObject({ hasUpdate: true, latestVersion: '9.0.0' });
         expect(await checkForUpdates('1.0.0', {}, ['node', 'rigour', 'review'])).toMatchObject({ latestVersion: '9.0.0' });
         expect(fetch).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('which version is newer', () => {
+    it('reads a prerelease as before its release, never as a number that does not parse', () => {
+        expect(isNewerVersion('7.6.0-rc.1', '7.6.0')).toBe(true); // an rc user is told about the release
+        expect(isNewerVersion('7.6.0-rc.1', '7.5.1')).toBe(false); // latest on npm is older than the rc
+        expect(isNewerVersion('7.6.0', '7.6.0-rc.1')).toBe(false);
+        expect(isNewerVersion('7.6.0-rc.1', '7.6.0-rc.2')).toBe(true);
+        expect(isNewerVersion('7.6.0-rc.2', '7.6.0-rc.10')).toBe(true);
+        expect(isNewerVersion('7.6.0-rc.10', '7.6.0-rc.2')).toBe(false);
+        expect(isNewerVersion('7.6.0-beta.1', '7.6.0-rc.1')).toBe(true);
+        expect(isNewerVersion('7.6.0-rc', '7.6.0-rc.1')).toBe(true);
+    });
+
+    it('compares releases part by part, and ignores a leading v and build metadata', () => {
+        expect(isNewerVersion('7.5.1', '7.6.0')).toBe(true);
+        expect(isNewerVersion('7.10.0', '7.9.9')).toBe(false);
+        expect(isNewerVersion('v7.5.1', '7.5.2+build.5')).toBe(true);
+        expect(isNewerVersion('7.5.1', '7.5.1')).toBe(false);
+        expect(isNewerVersion('7.5.1', 'not-a-version')).toBe(false);
     });
 });

@@ -70,17 +70,36 @@ async function fetchLatestVersion(): Promise<string | null> {
     }
 }
 
-function compareVersions(current: string, latest: string): boolean {
-    const currentParts = current.replace(/^v/, '').split('.').map(Number);
-    const latestParts = latest.replace(/^v/, '').split('.').map(Number);
-
-    for (let i = 0; i < 3; i++) {
-        const c = currentParts[i] || 0;
-        const l = latestParts[i] || 0;
-        if (l > c) return true;
-        if (l < c) return false;
+/**
+ * Whether `latest` is newer than `current`, by semver's order: a prerelease comes before its release
+ * (7.6.0-rc.1 < 7.6.0), and its identifiers compare numerically when both are numbers (rc.2 < rc.10).
+ * Build metadata (`+…`) is ignored. A version that does not parse is never called newer.
+ */
+export function isNewerVersion(current: string, latest: string): boolean {
+    const a = parseVersion(current);
+    const b = parseVersion(latest);
+    if (!a || !b) return false;
+    for (let i = 0; i < 3; i++) if (a.main[i] !== b.main[i]) return b.main[i] > a.main[i];
+    // Same release: a release beats any of its prereleases.
+    if (!a.pre.length || !b.pre.length) return a.pre.length > 0 && b.pre.length === 0;
+    for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+        const x = a.pre[i];
+        const y = b.pre[i];
+        if (x === undefined) return true; // rc < rc.1
+        if (y === undefined) return false;
+        if (x === y) continue;
+        const nx = /^\d+$/.test(x);
+        const ny = /^\d+$/.test(y);
+        if (nx && ny) return Number(y) > Number(x);
+        if (nx !== ny) return nx; // numbers sort before words
+        return y > x;
     }
     return false;
+}
+
+function parseVersion(version: string): { main: number[]; pre: string[] } | undefined {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version.trim());
+    return m ? { main: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split('.') : [] } : undefined;
 }
 
 /** Whether this run may ask the registry at all: never in CI, in agent hooks, or when the person opted out. */
@@ -104,7 +123,7 @@ export async function checkForUpdates(currentVersion: string, env: NodeJS.Proces
     if (!latestVersion) return null;
 
     return {
-        hasUpdate: compareVersions(currentVersion, latestVersion),
+        hasUpdate: isNewerVersion(currentVersion, latestVersion),
         currentVersion,
         latestVersion
     };

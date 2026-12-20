@@ -2,7 +2,7 @@
  * Tests for init command — IDE detection, config generation, auto-hook integration.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { initCommand } from './init.js';
+import { initCommand, isEmptyProject } from './init.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -35,6 +35,20 @@ describe('initCommand', () => {
         const content = fs.readFileSync(configPath, 'utf-8');
         expect(content).toContain('gates:');
         expect(content).not.toMatch(/^version:|fast_gates|^planned:|input_validation|adaptive:/m); // settings nothing reads are not written
+    });
+
+    it('gives the tip about running a framework scaffolder first only in an empty folder', async () => {
+        await initCommand(testDir);
+        const said = (console.log as any).mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+        expect(said).not.toContain('create-next-app');
+        expect(isEmptyProject(testDir)).toBe(false);
+        const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'init-empty-'));
+        try {
+            fs.mkdirSync(path.join(empty, '.git'));
+            expect(isEmptyProject(empty)).toBe(true);
+        } finally {
+            fs.rmSync(empty, { recursive: true, force: true });
+        }
     });
 
     it('writes no instruction files or empty documents unless asked', async () => {

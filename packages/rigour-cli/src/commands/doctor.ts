@@ -204,7 +204,7 @@ const size = (bytes: number) => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` :
 
 /** The database's size, and the cache rows nothing reads any more, with the command that removes them. */
 /** When this repository has the git pre-push hook: prove it with a real push to a scratch remote, since "it printed blocked" is not evidence. */
-async function printPushGate(cwd: string): Promise<number> {
+export async function printPushGate(cwd: string): Promise<number> {
     const target = pushHookTarget(cwd);
     if (!target) return 0;
     console.log(chalk.bold('Push Gate'));
@@ -219,7 +219,7 @@ async function printPushGate(cwd: string): Promise<number> {
         }
         console.log(chalk.green(`  ✓ Push gate: managed by ${by}; the Rigour line is present in ${where}.`));
     } else if (!present) {
-        console.log(chalk.yellow('  ⚠ No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour hooks init\n'));
+        console.log(chalk.yellow('  ⚠ No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour setup\n'));
         return 0;
     }
     const test = await selfTestGitPushHook(selfTestCommandFor(cwd));
