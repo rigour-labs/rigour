@@ -5,10 +5,10 @@
  * lets the PR bot skip what was already reviewed.
  */
 import chalk from 'chalk';
-import { acknowledgeReview, buildReviewTask, diffFromGit, exportReviewed, exportReviewState, importReviewState, parseReviewState, type ReviewTask } from '@rigour-labs/core';
+import { acknowledgeReview, buildReviewTask, diffFromGit, gitSourceProblem, exportReviewed, exportReviewState, importReviewState, parseReviewState, type ReviewTask } from '@rigour-labs/core';
 import fs from 'fs';
 import path from 'path';
-import { loadConfig } from './review-config.js';
+import { loadConfig, UsageError } from './review-config.js';
 
 export interface ReviewTaskOptions {
     base?: string;
@@ -17,6 +17,8 @@ export interface ReviewTaskOptions {
 }
 
 export async function reviewTaskCommand(cwd: string, options: ReviewTaskOptions = {}): Promise<void> {
+    const problem = gitSourceProblem(cwd, { base: options.base, command: 'rigour review-task' });
+    if (problem) throw new UsageError(problem);
     const config = await loadConfig(cwd, options);
     const diff = diffFromGit(cwd, options.base ? { mode: 'base', base: options.base } : { mode: 'working' });
     const task = buildReviewTask(cwd, diff, config.gates.deep?.router, config.gates.deep?.review_lessons, config.gates.deep?.repo_rules);

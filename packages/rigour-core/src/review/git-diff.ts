@@ -9,6 +9,7 @@
  *   (what an agent session wrote, even if it committed along the way).
  */
 import { spawnSync } from 'child_process';
+import { gitSourceProblem } from './git-base.js';
 
 /** Readers of this diff expect a/ and b/; a user's diff.noprefix or diff.mnemonicPrefix would change them. */
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
@@ -18,6 +19,16 @@ export type DiffSource = { mode: 'working' } | { mode: 'base'; base: string } | 
 export class GitDiffError extends Error {}
 
 export function diffFromGit(cwd: string, source: DiffSource = { mode: 'working' }): string {
+    try {
+        return readDiff(cwd, source);
+    } catch (error) {
+        // git's own plumbing error ("fatal: Not a valid object name origin/main") becomes the line a person acts on.
+        const problem = error instanceof GitDiffError ? gitSourceProblem(cwd, source.mode === 'base' ? { base: source.base } : {}) : undefined;
+        throw problem ? new GitDiffError(problem) : error;
+    }
+}
+
+function readDiff(cwd: string, source: DiffSource): string {
     if (source.mode === 'base') {
         const mergeBase = git(cwd, ['merge-base', source.base, 'HEAD']).trim();
         return git(cwd, ['diff', ...DIFF_FLAGS, mergeBase]);
