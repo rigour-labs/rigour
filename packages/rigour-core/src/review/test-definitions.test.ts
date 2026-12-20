@@ -44,4 +44,15 @@ describe('testDefinitions on vitest\'s other forms', () => {
             ['later', 'skip', 'modifier', false],
         ]);
     });
+
+    it('reads a test made with fixtures by test.extend as a test, and the extend call as no definition', () => {
+        const text = [
+            "import { describe, test as baseTest } from 'vitest';",
+            'const test = baseTest.extend<{ dir: string }>({ dir: async ({}, use) => use(\'/tmp\') });',
+            "describe('lock', () => { test('writes a record', ({ dir }) => {}); test.skip('reads it back', () => {}); });",
+        ].join('\n');
+        const { definitions, partial } = testDefinitions('lock.spec.ts', text);
+        expect(partial).toBe(false);
+        expect(definitions.map(d => [d.kind, d.name, d.mode])).toEqual([['suite', 'lock', 'normal'], ['test', 'writes a record', 'normal'], ['test', 'reads it back', 'skip']]);
+    });
 });

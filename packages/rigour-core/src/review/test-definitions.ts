@@ -70,7 +70,10 @@ function bindingsOf(source: ts.SourceFile) {
             const module = init && ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === 'require' ? init.arguments[0] : undefined;
             const runner = module && ts.isStringLiteral(module) && RUNNERS.includes(module.text);
             const nodeTest = runner && NODE_TEST.includes((module as ts.StringLiteral).text) && ts.isIdentifier(node.name);
-            bind(owner, node.name, nodeTest ? 'test' : runner ? '*' : '');
+            // `const test = baseTest.extend({ fixture })`: Vitest's test with fixtures is still `test`.
+            const extended = init && ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'extend'
+                && ts.isIdentifier(init.expression.expression) && ['test', 'it'].includes(lookup(init.expression.expression) ?? '');
+            bind(owner, node.name, nodeTest || extended ? 'test' : runner ? '*' : '');
             if (runner && ts.isObjectBindingPattern(node.name)) for (const item of node.name.elements) {
                 const key = item.propertyName ?? item.name;
                 if (ts.isIdentifier(key)) bind(owner, item.name, names.get(key.text));
@@ -78,14 +81,15 @@ function bindingsOf(source: ts.SourceFile) {
         }
         ts.forEachChild(node, child => scan(child, scope, fn));
     }
-    scan(source, source, source);
-    return (name: ts.Identifier) => {
+    function lookup(name: ts.Identifier): string | undefined {
         for (let n: ts.Node | undefined = name; n; n = n.parent) {
             const bound = scopes.get(n)?.get(name.text);
             if (bound !== undefined) return bound;
         }
         return names.get(name.text);
-    };
+    }
+    scan(source, source, source);
+    return lookup;
 }
 
 const MODIFIERS = ['skip', 'todo', 'only', 'concurrent', 'sequential'];
@@ -198,6 +202,8 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
             }
             let builtin = ts.isIdentifier(expr) ? resolve(expr) : undefined;
             if (builtin === '*') builtin = names.get(modifiers.shift() ?? '');
+            // `test.extend({ fixture })` makes a runner with fixtures; it defines no test.
+            if (builtin && modifiers[modifiers.length - 1] === 'extend') builtin = undefined;
             if (builtin) {
                 const [type, aliasMode] = builtin.split('.');
                 const name = titleText(node.arguments[0], source);
