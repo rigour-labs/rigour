@@ -51,6 +51,16 @@ describe('a finding keyed on the code at its line', () => {
         expect(legacyFindingKey(movedA)).not.toBe(legacyFindingKey(a));
     });
 
+    it('tells apart the same statement in two functions, and twice in one, and keeps each key when code moves above it', () => {
+        fs.mkdirSync(path.join(cwd, 'src'));
+        const file = (above: string) => `${above}function load() {\n  var value = 1;\n  var value = 1;\n}\nfunction save() {\n  var value = 1;\n}\n`;
+        fs.writeFileSync(path.join(cwd, 'src/a.ts'), file(''));
+        const keys = identifyFindings(cwd, [varFinding(2), varFinding(3), varFinding(6)]).map(findingKey);
+        expect(new Set(keys).size).toBe(3);
+        fs.writeFileSync(path.join(cwd, 'src/a.ts'), file('// new\n// lines\n'));
+        expect(identifyFindings(cwd, [varFinding(4), varFinding(5), varFinding(8)]).map(findingKey)).toEqual(keys);
+    });
+
     it('takes the line from the message when the finding carries none', () => {
         const read = (_file: string, line: number) => (line === 40 ? 'def handler(request):' : undefined);
         const python: Failure = { id: 'SECURITY_ISSUE', title: 'eval', details: 'Security issue in app.py at line 40: eval', files: ['app.py'] };

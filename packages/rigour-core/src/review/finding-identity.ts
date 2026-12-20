@@ -50,12 +50,21 @@ function lineNamedIn(message: string): number | undefined {
     return Number.isInteger(line) && line > 0 ? line : undefined;
 }
 
-/** Reads a file's lines once per pass; undefined when it cannot be read. */
-export type LineReader = (file: string, line: number) => string | undefined;
+/**
+ * Reads a file's lines once per pass; undefined when it cannot be read. `scope`, when there, tells apart the same code
+ * in two places: the enclosing function and how many identical lines come before it there.
+ */
+export type LineReader = ((file: string, line: number) => string | undefined) & { scope?: (file: string, line: number) => string | undefined };
+
+/** A line that opens a named function, method or class (JS, TS, Python): its name. */
+const SCOPE_HEADER = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([\w$]+)|^\s*(?:export\s+)?(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)|^\s*(?:(?:public|private|protected|static|async|get|set|override)\s+)*([\w$]+)\s*\([^)]*\)\s*(?::[^{]+)?\{\s*$|^\s*(?:async\s+)?def\s+(\w+)|^\s*(?:export\s+)?(?:abstract\s+)?class\s+([\w$]+)/;
+const NOT_A_NAME = new Set(['if', 'for', 'while', 'switch', 'catch', 'with', 'return']);
+const indentOf = (line: string) => line.length - line.trimStart().length;
+const normalized = (line: string | undefined) => line?.trim().replace(/\s+/g, ' ') ?? '';
 
 export function lineReader(cwd: string): LineReader {
     const files = new Map<string, string[] | null>();
-    return (file, line) => {
+    const linesOf = (file: string) => {
         if (!files.has(file)) {
             try {
                 files.set(file, fs.readFileSync(path.resolve(cwd, file), 'utf8').split('\n'));
@@ -63,15 +72,41 @@ export function lineReader(cwd: string): LineReader {
                 files.set(file, null);
             }
         }
-        const text = files.get(file)?.[line - 1]?.trim().replace(/\s+/g, ' ');
+        return files.get(file) ?? undefined;
+    };
+    const read: LineReader = (file, line) => {
+        const text = normalized(linesOf(file)?.[line - 1]);
         return text ? text.slice(0, 200) : undefined;
     };
+    read.scope = (file, line) => {
+        const lines = linesOf(file);
+        const target = lines?.[line - 1];
+        if (!lines || target === undefined) return undefined;
+        // The nearest line above that opens a function or class less indented than this one.
+        let start = 0;
+        let name = '';
+        for (let i = line - 2; i >= 0; i--) {
+            const header = SCOPE_HEADER.exec(lines[i]);
+            const found = header?.slice(1).find(Boolean);
+            if (found && !NOT_A_NAME.has(found) && indentOf(lines[i]) < indentOf(target)) {
+                start = i;
+                name = found;
+                break;
+            }
+        }
+        const code = normalized(target);
+        let before = 0;
+        for (let i = start; i < line - 1; i++) if (normalized(lines[i]) === code) before++;
+        return `${name}#${before}`;
+    };
+    return read;
 }
 
 /**
  * The finding with what identifies it apart from its line. A finding whose check named its subject (`keyDetails`) is
- * returned as it is. One whose message named a line is keyed on that message without it plus the code on its line, so
- * two `var`s in one file stay two findings and neither changes key when lines are added above. Any other is returned
+ * returned as it is. One whose message named a line is keyed on that message without it, the code on its line and its
+ * scope (the enclosing function, and how many identical lines precede it there), so two `var`s in one file stay two
+ * findings, the same statement in two functions too, and none changes key when lines are added above its function. Any other is returned
  * as it is: its key is its message, with counts and percentages taken out (findingKey).
  */
 export function identifyFinding(failure: Failure, read: LineReader): Failure {
@@ -81,7 +116,9 @@ export function identifyFinding(failure: Failure, read: LineReader): Failure {
     const file = failure.files?.[0];
     const line = failure.line ?? lineNamedIn(failure.details);
     const code = file && line ? read(file, line) : undefined;
-    return { ...failure, keyDetails: code ? `${lineFree}\u0000${code}` : lineFree };
+    // The same code in two functions, or twice in one, is two findings: the scope tells them apart.
+    const scope = code && file && line ? read.scope?.(file, line) : undefined;
+    return { ...failure, keyDetails: code ? `${lineFree}\u0000${code}${scope ? `\u0000${scope}` : ''}` : lineFree };
 }
 
 export function identifyFindings(cwd: string, failures: Failure[]): Failure[] {
