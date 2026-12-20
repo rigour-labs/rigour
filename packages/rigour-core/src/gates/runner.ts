@@ -107,7 +107,7 @@ export class GateRunner {
             this.gates.push(new FrontendSecretExposureGate({ ...this.config.gates.frontend_secret_exposure, security_block: this.config.gates.security?.block }));
         }
 
-        // v2.16+ AI-Native Drift Detection Gates (enabled by default)
+        // AI-Native Drift Detection Gates (enabled by default)
         if (this.config.gates.duplication_drift?.enabled !== false) {
             this.gates.push(new DuplicationDriftGate(this.config.gates.duplication_drift));
         }
@@ -124,12 +124,12 @@ export class GateRunner {
             this.gates.push(new ContextWindowArtifactsGate(this.config.gates.context_window_artifacts));
         }
 
-        // v2.17+ Promise Safety Gate (async/promise AI failure modes)
+        // Promise Safety Gate (async/promise AI failure modes)
         if (this.config.gates.promise_safety?.enabled !== false) {
             this.gates.push(new PromiseSafetyGate(this.config.gates.promise_safety));
         }
 
-        // v3.1+ Extended Hallucination Detection
+        // Extended Hallucination Detection
         if (this.config.gates.phantom_apis?.enabled !== false) {
             this.gates.push(new PhantomApisGate(this.config.gates.phantom_apis));
         }
@@ -154,17 +154,17 @@ export class GateRunner {
             this.gates.push(new TestQualityGate(this.config.gates.test_quality));
         }
 
-        // v4.3+ Side-Effect Safety Analysis (enabled by default)
+        // Side-Effect Safety Analysis (enabled by default)
         if (this.config.gates.side_effect_analysis?.enabled !== false) {
             this.gates.push(new SideEffectAnalysisGate(this.config.gates.side_effect_analysis));
         }
 
-        // v5.0+ Style Drift Detection (enabled by default)
+        // Style Drift Detection (enabled by default)
         if (this.config.gates.style_drift?.enabled !== false) {
             this.gates.push(new StyleDriftGate(this.config.gates.style_drift));
         }
 
-        // v5.0+ Logic Drift Foundation (enabled by default)
+        // Logic Drift Foundation (enabled by default)
         if (this.config.gates.logic_drift?.enabled !== false) {
             this.gates.push(new LogicDriftGate(this.config.gates.logic_drift));
         }

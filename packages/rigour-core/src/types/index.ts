@@ -135,7 +135,7 @@ export const GatesSchema = z.object({
         ]),
         allowlist_env_names: z.array(z.string()).optional().default([]),
     }).optional().default({}),
-    // v2.16+ AI-Native Drift Detection Gates
+    // AI-Native Drift Detection Gates
     duplication_drift: z.object({
         enabled: z.boolean().optional().default(true),
         similarity_threshold: z.number().min(0).max(1).optional().default(0.8),
@@ -168,7 +168,7 @@ export const GatesSchema = z.object({
         check_unsafe_fetch: z.boolean().optional().default(true),
         ignore_patterns: z.array(z.string()).optional().default([]),
     }).optional().default({}),
-    // v3.1+ Extended Hallucination Detection
+    // Extended Hallucination Detection
     phantom_apis: z.object({
         enabled: z.boolean().optional().default(true),
         check_node: z.boolean().optional().default(true),
@@ -197,7 +197,7 @@ export const GatesSchema = z.object({
         check_assertion_free_async: z.boolean().optional().default(true),
         max_mocks_per_test: z.number().optional().default(5),
     }).optional().default({}),
-    // v4.2+ Memory & Skills Governance
+    // Memory & Skills Governance
     governance: z.object({
         enabled: z.boolean().optional().default(true),
         /**
@@ -248,7 +248,7 @@ export const GatesSchema = z.object({
             '.windsurf/hooks.json',    // Rigour's own hook config
         ]),
     }).optional().default({}),
-    // v4.3+ Side-Effect Safety Analysis
+    // Side-Effect Safety Analysis
     // On by default: full scans of three real repositories reported no finding that was not a real defect.
     // A supabase-js read no index can serve, proved from the repository's own migrations (advisory, off by default).
     unindexed_reads: z.object({
@@ -334,14 +334,14 @@ export const GatesSchema = z.object({
         block: z.boolean().optional().default(false),
         ignore_patterns: z.array(z.string()).optional().default([]),
     }).optional().default({}),
-    // v5.1+ Style Drift Detection
+    // Style Drift Detection
     style_drift: z.object({
         enabled: z.boolean().optional().default(true),
         deviation_threshold: z.number().min(0).max(1).optional().default(0.25),
         sample_size: z.number().optional().default(100),
         baseline_path: z.string().optional().default('.rigour/style-baseline.json'),
     }).optional().default({}),
-    // v5.1+ Logic Drift Foundation
+    // Logic Drift Foundation
     logic_drift: z.object({
         enabled: z.boolean().optional().default(true),
         baseline_path: z.string().optional().default('.rigour/logic-baseline.json'),
