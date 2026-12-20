@@ -32,10 +32,21 @@ export class Logger {
         }
     }
 
+    /** Warnings already printed: the same warning says the same thing once per run, however many gates or files reach it. */
+    private static warned = new Set<string>();
+    private static readonly MAX_WARNED = 1000;
+
     static warn(message: string) {
         if (this.current() <= LogLevel.WARN) {
+            if (this.warned.has(message)) return;
+            if (this.warned.size < this.MAX_WARNED) this.warned.add(message);
             console.error(chalk.yellow('warn: ') + message);
         }
+    }
+
+    /** Lets every warning print again: a long-running server calls this between runs. */
+    static forgetWarnings() {
+        this.warned.clear();
     }
 
     static error(message: string, error?: any) {

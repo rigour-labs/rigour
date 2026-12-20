@@ -22,6 +22,8 @@ import { ProjectFacts } from '../../semantic/project-facts.js';
 import { changedFunctions, functionName, isExported } from '../changed-functions.js';
 import { safeCalls, testFileSource, type Runner } from './calls.js';
 import { installedBin } from '../../utils/installed-bin.js';
+import { scratchDir } from '../../utils/scratch-dir.js';
+import { removeWorktreeOnTermination } from '../../review/reviewer/throwaway-worktree.js';
 
 export interface DiffTestInput {
     cwd: string;
@@ -63,7 +65,10 @@ const INTENT_SCHEMA = { type: 'object', properties: { intended: { type: 'boolean
 export async function runDiffTests(input: DiffTestInput): Promise<BehaviourChange[]> {
     const targets = findTargets(input.cwd, input.focusLines);
     if (targets.length === 0) return [];
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-diff-base-'));
+    const scratch = scratchDir('rigour-diff-base-');
+    const base = scratch.dir;
+    // Interrupted mid-run (Ctrl-C), the worktree is unregistered too, not only its folder removed.
+    const unlisten = removeWorktreeOnTermination(input.cwd, base);
     try {
         await execa('git', ['worktree', 'add', '-q', '--detach', base, input.baseRef], { cwd: input.cwd });
         linkDependencies(input.cwd, base);
@@ -82,8 +87,9 @@ export async function runDiffTests(input: DiffTestInput): Promise<BehaviourChang
         }
         return input.prBody ? await dropIntended(input, changes) : changes;
     } finally {
+        unlisten();
         await execa('git', ['worktree', 'remove', '--force', base], { cwd: input.cwd, reject: false });
-        fs.rmSync(base, { recursive: true, force: true });
+        scratch.remove();
     }
 }
 

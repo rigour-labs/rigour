@@ -18,6 +18,8 @@ export { egressPlan, type EgressLine, type EgressPlan } from './utils/egress-pla
 export { normalizeScopePatterns, isScoped } from './utils/scope.js';
 export { diffInScope } from './review/scoped-diff.js';
 export { deepAnalysisError } from './utils/deep-status.js';
+export { findingSummary } from './utils/finding-text.js';
+export { scratchDir } from './utils/scratch-dir.js';
 export { homeFor, rigourUserDir, repoStateDir, legacyStateNote, planStateMerge, applyStateMerge, type StateMergeStep } from './utils/user-state.js';
 export { locateTransformers, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, semanticRuntimeInstalled, TRANSFORMERS_SPEC } from './pattern-index/semantic-runtime.js';
 export { testChangeText, type TestComparison, type TestChange } from './review/verification-integrity.js';
@@ -72,7 +74,7 @@ export { lessonsForDiff, lessonsSection, type LessonMode } from './review-learni
 export { recordAgentWrites, captureHumanEdits } from './review-learning/human-edits.js';
 export { readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
 export { diffFromGit, GitDiffError, type DiffSource } from './review/git-diff.js';
-export { checkPrecisions, checkId, precisionOf, isMuted, readOutcomes, MUTE_MIN_OUTCOMES, MUTE_BELOW, type CheckPrecision, type CheckOutcome } from './review/check-outcomes.js';
+export { checkPrecisions, checkId, precisionOf, isMuted, readOutcomes, reportedCheck, MUTE_MIN_OUTCOMES, MUTE_BELOW, type CheckPrecision, type CheckOutcome } from './review/check-outcomes.js';
 export { recordReviewOutcome, recheckOpenFindings, listResolvedFixes, removeResolvedFix, openFindingCount, listOpenFindings, type ResolvedFix, type FixCapture } from './review/agent-fixes.js';
 export { appendStory, readStories, compactDiff, STORIES_FILE, type Story, type CatchStage } from './review/stories.js';
 export { recordLessonsServed, recordPrCatches, recordReuseSuggested, type LessonChannel } from './review/learning-events.js';

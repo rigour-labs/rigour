@@ -13,6 +13,7 @@ import { ALL_RULES, analyzeFiles, BUILT_IN_RULES } from '../semantic/engine.js';
 import { compileLearnedRule, LEARNED_PREFIX } from '../semantic/learn/compile.js';
 import { loadLearnedRules } from '../semantic/learn/store.js';
 import type { SemanticFinding, SemanticRule } from '../semantic/types.js';
+import { clipAtWord } from '../utils/finding-text.js';
 
 export interface SemanticBugsConfig {
     enabled?: boolean;
@@ -79,7 +80,7 @@ const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|cf)$/i;
 
 /**
  * The finding's first sentence, whole: it ends at a `.` or `;` followed by a space or the end, outside parentheses
- * and not after an abbreviation (`e.g.`). Cut at a word with an ellipsis only past 160 characters.
+ * and not after an abbreviation (`e.g.`). Shortened only past 160 characters, by `clipAtWord`.
  */
 function headline(message: string): string {
     let end = message.length;
@@ -93,7 +94,5 @@ function headline(message: string): string {
             break;
         }
     }
-    const first = message.slice(0, end).trim();
-    if (first.length <= 160) return first;
-    return `${first.slice(0, 159).replace(/\s+\S*$/, '')}…`;
+    return clipAtWord(message.slice(0, end));
 }

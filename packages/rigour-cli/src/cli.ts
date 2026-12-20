@@ -51,6 +51,7 @@ import { getCliVersion } from './utils/cli-version.js';
 import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
 import { ownFileListOrExit, ownPathsOrExit } from './commands/own-paths.js';
 import { configureHelp } from './cli-help.js';
+import { reportUncaught } from './cli-error.js';
 import chalk from 'chalk';
 
 const CLI_VERSION = getCliVersion();
@@ -279,7 +280,8 @@ program
     .option('--merge-state', 'Merge what a home ending in .rigour from before 6.11.1 left over into the live state directory (a dry run; add --yes)')
     .option('--yes', 'With --merge-state: do it')
     .action(async (options: { cleanCache?: boolean; mergeState?: boolean; yes?: boolean }) => {
-        await doctorCommand(options);
+        // Any failed check (a ✘ line) exits 1, so a script sees what a person reads.
+        if (await doctorCommand(options)) process.exitCode = 1;
     });
 
 program
@@ -388,7 +390,7 @@ program
 
 program
     .command('dismiss <key>')
-    .description('Mark a finding as not a bug, a check\'s or the reviewer\'s: it never blocks again here (commit .rigour/dismissed.json and .rigour/dismissed-review-items.json to share)')
+    .description('Mark a finding as not a bug, a check\'s or the reviewer\'s: it never blocks again here (kept in .rigour/dismissed.json and .rigour/dismissed-review-items.json: commit them to share in a team setup; a personal setup keeps them on this machine)')
     .requiredOption('--reason <reason>', 'Why it is not a bug')
     .action(async (key: string, options: any) => {
         await dismissCommand(process.cwd(), key, options);
@@ -837,5 +839,10 @@ settingsCmd
         await trackUsage('command_run', { command, outcome: process.exitCode ? 'fail' : 'ok', duration: durationBucket(Date.now() - commandStart) }, { version: CLI_VERSION });
         await flushDailyUsage({ version: CLI_VERSION });
     });
-    await program.parseAsync(configureHelp(program, process.argv));
+    try {
+        await program.parseAsync(configureHelp(program, process.argv));
+    } catch (error) {
+        // Whatever a command did not catch: one readable line and exit 1, never a stack trace (cli-error.ts).
+        process.exit(reportUncaught(error));
+    }
 })();

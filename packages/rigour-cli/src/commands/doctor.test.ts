@@ -41,8 +41,9 @@ describe('rigour doctor and a RIGOUR_HOME ending in .rigour', () => {
             vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
             vi.stubEnv('RIGOUR_AGENT_HOME', home); // the user-level agent configs: never the real ones
             const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-            await doctorCommand({}, home);
+            expect(await doctorCommand({}, home)).toBe(0);
             const printed = out.mock.calls.flat().join('\n');
+            expect(printed).not.toContain('✘');
             expect(printed).toContain(`Rigour home: ${path.join(home, '.rigour', '.rigour')}`);
             expect(printed).toContain('written by an earlier version');
         } finally {
@@ -136,4 +137,31 @@ describe('rigour doctor and a committed block opt-in', () => {
         expect(printed).not.toContain('deprecated_apis: blocks');
         expect(printed).not.toContain('✘');
     });
+});
+
+describe('rigour doctor exit code', () => {
+    it('counts each failed check (a ✘ line) and says how many failed, so the command exits non-zero', async () => {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-fail-'));
+        try {
+            // rigour.yml from a blocking preset that predates gates.security.block: a ✘ migration line.
+            fs.writeFileSync(path.join(home, 'rigour.yml'), 'version: 1\npreset: fintech\n');
+            const bin = path.join(home, 'bin');
+            fs.mkdirSync(bin);
+            fs.writeFileSync(path.join(bin, process.platform === 'win32' ? 'rigour.cmd' : 'rigour'), process.platform === 'win32' ? '@echo 6.11.0\r\n' : '#!/bin/sh\necho 6.11.0\n', { mode: 0o755 });
+            vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+            vi.stubEnv('RIGOUR_AGENT_HOME', home);
+            const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            expect(await printRepoSetup(home)).toBe(1);
+            out.mockClear();
+            const failed = await doctorCommand({}, home);
+            const printed = out.mock.calls.flat().join('\n');
+            expect(failed).toBeGreaterThanOrEqual(1);
+            expect(printed).toContain('✘');
+            expect(printed).toContain(`${failed} check${failed === 1 ? '' : 's'} failed`);
+        } finally {
+            vi.restoreAllMocks();
+            vi.unstubAllEnvs();
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    }, 60_000);
 });

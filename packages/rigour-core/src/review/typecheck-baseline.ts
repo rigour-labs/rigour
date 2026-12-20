@@ -1,9 +1,9 @@
 import { constants, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { defaultExec } from './reviewer/exec.js';
 import { addDetachedWorktree, removeWorktree, removeWorktreeOnTermination } from './reviewer/throwaway-worktree.js';
+import { scratchDir } from '../utils/scratch-dir.js';
 
 const INSTALL_INPUT = /(^|\/)(package\.json|(?:pnpm-workspace|pnpm-lock)\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|\.npmrc|\.yarnrc(?:\.yml)?|bunfig\.toml|\.?pnpmfile\.cjs)$|^(?:patches|\.yarn)\//;
 
@@ -19,8 +19,8 @@ export async function withTypecheckBaseline<T>(cwd: string, base: string, projec
     if (diff.exitCode !== 0 || diff.stdout.split('\0').some(file => INSTALL_INPUT.test(file))) {
         throw new Error('dependency inputs differ from the merge base or could not be checked');
     }
-    const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'rigour-typecheck-'));
-    const dir = path.join(temp, 'base');
+    const temp = scratchDir('rigour-typecheck-');
+    const dir = path.join(temp.dir, 'base');
     const unlisten = removeWorktreeOnTermination(cwd, dir);
     try {
         const problem = await addDetachedWorktree(cwd, dir, base, defaultExec);
@@ -32,7 +32,7 @@ export async function withTypecheckBaseline<T>(cwd: string, base: string, projec
     } finally {
         unlisten();
         await removeWorktree(cwd, dir, defaultExec);
-        await fs.rm(temp, { recursive: true, force: true });
+        temp.remove();
     }
 }
 

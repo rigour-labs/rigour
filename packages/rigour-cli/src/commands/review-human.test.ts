@@ -163,3 +163,21 @@ describe('rigour review, as a person reads it', () => {
         expect(show(result({ report: null }))).toBe('No changes to review.');
     });
 });
+
+describe('rigour review --reviewer with no model', () => {
+    it('says no model is configured and how to configure one, never "nothing to fix"', () => {
+        const text = show(result(), { reviewerUnavailable: 'no reviewer installed: claude' });
+        expect(text).not.toContain('✔ Nothing to fix');
+        expect(text).toContain('✘ The model review did not run: no model is configured here (no reviewer installed: claude).');
+        expect(text).toContain('The checks found nothing to fix in what this changed; the review counts as failed until the model review runs.');
+        expect(text).toContain('To configure one: install and sign in to a reviewer CLI (claude, codex or cursor-agent)');
+    });
+
+    it('names another reason as it is, with the findings still listed', () => {
+        const text = show(result({ status: 'FAIL', findings: [finding(1)] }), { reviewerUnavailable: 'claude skipped under profile work: no isolated home' });
+        expect(text).toContain('✘ 1 thing to fix before this is ready');
+        expect(text).toContain('✘ The model review did not run: claude skipped under profile work: no isolated home.');
+        expect(text).not.toContain('The checks found nothing to fix');
+        expect(text).not.toContain('no model is configured');
+    });
+});
