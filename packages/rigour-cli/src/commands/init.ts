@@ -492,7 +492,8 @@ async function setupCursorMCP(
 
     await fs.writeFile(mcpPath, jsonText(existing, before));
     if (created) recordCreated(cwd, path.join('.cursor', 'mcp.json'), await fs.readFile(mcpPath, 'utf-8'));
-    if (!quiet) console.log(chalk.green(`✔ Registered Rigour MCP server (.cursor/mcp.json${kept ? ', your other settings kept' : ''})`));
+    // Quiet (rigour setup --team lists the file): said only when the team's own keys on the entry were kept.
+    if (!quiet || kept) console.log(chalk.green(`✔ Registered Rigour MCP server (.cursor/mcp.json${kept ? ', your other settings kept' : ''})`));
 }
 
 /**
@@ -538,5 +539,6 @@ async function setupClaudeMCP(
     } catch {
         // no settings file, or not ours to repair
     }
-    if (!quiet) console.log(chalk.green(`✔ Registered Rigour MCP server (.mcp.json${kept ? ', your other settings kept' : ''})`));
+    // Quiet (rigour setup --team lists the file): said only when the team's own keys on the entry were kept.
+    if (!quiet || kept) console.log(chalk.green(`✔ Registered Rigour MCP server (.mcp.json${kept ? ', your other settings kept' : ''})`));
 }
