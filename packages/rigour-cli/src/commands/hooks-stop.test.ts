@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readAgentEvents, readThread, recordSessionBaseline } from '@rigour-labs/core';
+import { localStateDir, readAgentEvents, readThread, recordSessionBaseline } from '@rigour-labs/core';
 import { hooksStopCommand } from './hooks-stop.js';
 import { setReportOnlyHere } from './report-only.js';
 
@@ -240,7 +240,7 @@ describe('the agent fix loop', () => {
         expect(rules).toHaveLength(1);
         expect(JSON.parse(fs.readFileSync(path.join(repo, '.rigour', 'rules', rules[0]), 'utf8')).pattern)
             .toMatchObject({ template: 'require-option', property: 'redirect', value: 'manual' });
-        expect(fs.readdirSync(path.join(repo, '.rigour', 'agent-fixes', 'resolved'))).toEqual([]);
+        expect(fs.readdirSync(path.join(localStateDir(repo), 'agent-fixes', 'resolved'))).toEqual([]);
         fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 });

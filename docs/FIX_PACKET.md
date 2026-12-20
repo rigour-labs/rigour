@@ -265,7 +265,7 @@ rigour review --base origin/main --json > review.json
 | `muted` | number | Always | Advisory findings from checks this repository keeps dismissing: counted, not listed. |
 | `dismissed` | number | Always | Findings a person dismissed with `rigour dismiss <key>`. |
 | `preexisting` | number | Always | Findings the base already had: counted, not listed. |
-| `control_files_changed` | string[] | Always | `rigour.yml` or `.rigour/` files the change edits. They steer the review, so they are called out. |
+| `control_files_changed` | string[] | Always | `rigour.yml` or `.rigour/` files the change edits. They steer the review, so they are called out. Machine-local state an earlier version left in `.rigour/` (an event log, a cache) steers nothing and is never listed. |
 | `hints` | string[] | Always | Candidates for the reviewer to confirm, from the typed checks. |
 | `gate_errors` | string[] | Always | Gates that crashed instead of running. |
 | `typed_error` | string | When the typed checks could not run | Why. |

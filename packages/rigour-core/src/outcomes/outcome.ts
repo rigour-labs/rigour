@@ -13,6 +13,7 @@ import path from 'path';
 import { FIX, revertsPr } from '../review-learning/outcomes.js';
 import { GH_TIMEOUT_MS, type Exec } from '../review/reviewer/exec.js';
 import { appendBranchEvent } from '../task/thread.js';
+import { sharedStateDir } from '../utils/local-state.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** An unsettled record read this recently is kept as it is: its window is open, and reading it again every run starves the older ones. */
@@ -204,7 +205,7 @@ export async function updatePrOutcomes(cwd: string, prs: MergedRef[], options: O
     }
     // In the order asked for: every record known for these pull requests, read now or kept.
     for (const pr of prs) if (pr.mergeSha && store.outcomes[pr.mergeSha]) result.push(store.outcomes[pr.mergeSha]);
-    fs.mkdirSync(path.join(cwd, '.rigour'), { recursive: true });
+    sharedStateDir(cwd);
     fs.writeFileSync(path.join(cwd, OUTCOMES_FILE), JSON.stringify(store, null, 2) + '\n');
     return { outcomes: result, read, ...(stopped ? { stopped } : {}) };
 }

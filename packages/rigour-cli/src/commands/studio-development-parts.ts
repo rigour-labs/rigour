@@ -2,7 +2,8 @@
  * The four moments of an agent's development loop (briefed, each edit checked, the stop review when it says done, the
  * push), one record each, from the two places Rigour writes them:
  * - the task threads in the git common folder (every worktree, with the branch and, where the hook knows it, the agent);
- * - each checkout's .rigour/events.jsonl (what the check said: the findings, whether the edit was blocked, what held the stop).
+ * - each checkout's events.jsonl, in its git directory (what the check said: the findings, whether the edit was
+ *   blocked, what held the stop).
  * A hook writes both at the same moment, so a check in both is one check: the thread's record, with the event's detail.
  * An event no thread holds (written before threads were kept, or on a detached head) is counted from the event alone.
  */

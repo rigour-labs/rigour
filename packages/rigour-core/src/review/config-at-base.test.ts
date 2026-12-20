@@ -11,6 +11,7 @@ import { installFakeJudges, makeRepo, type FakeJudges } from './reviewer/__tests
 import { Logger } from '../utils/logger.js';
 import yaml from 'yaml';
 import { reviewChange } from './review.js';
+import { localStateDir } from '../utils/local-state.js';
 
 const yml = (registry: string) => `version: 1\ngates:\n  deprecated_dependencies:\n    enabled: true\n    registry: ${registry}\n`;
 const mergeBase = (repo: string) => execFileSync('git', ['merge-base', 'main', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
@@ -62,7 +63,7 @@ describe('an address from the checkout\'s rigour.yml, under RIGOUR_OFFLINE=1', (
             await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
             expect(fetches.some(url => url.startsWith('https://npm.internal/'))).toBe(true); // the base has the same registry
             fetches.length = 0;
-            fs.rmSync(path.join(repo, '.rigour', 'deprecated-dependencies.json'), { force: true }); // nothing answered from the day's cache
+            fs.rmSync(path.join(localStateDir(repo), 'deprecated-dependencies.json'), { force: true }); // nothing answered from the day's cache
             // The diff was had, the base's commit was not (as in a shallow clone).
             const diff = execFileSync('git', ['diff', 'main...HEAD'], { cwd: repo, encoding: 'utf8' });
             await reviewChange({ cwd: repo, config, diff, source: { mode: 'base', base: 'no-such-ref' } });

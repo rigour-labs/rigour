@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import path from 'path';
 import type { ExecutionReceipt } from './types.js';
 import { getRepositoryControlId, getTrustedControlDir } from './trusted-control.js';
+import { localStatePath } from '../utils/local-state.js';
 
 async function receiptKey(cwd: string, controlRoot?: string): Promise<Buffer> {
     const dir = getTrustedControlDir(cwd, controlRoot);
@@ -73,10 +74,10 @@ export async function appendExecutionReceipt(
         await fs.appendFile(logPath, `${JSON.stringify(receipt)}\n`, { mode: 0o600 });
         // Studio consumes this untrusted projection. Enforcement always reads the
         // signed log outside the repository, never this workspace-owned copy.
-        const projectionDir = path.join(cwd, '.rigour');
+        const projection = localStatePath(cwd, 'execution-receipts.jsonl');
         try {
-            await fs.ensureDir(projectionDir);
-            await fs.appendFile(path.join(projectionDir, 'execution-receipts.jsonl'), `${JSON.stringify(receipt)}\n`);
+            await fs.ensureDir(path.dirname(projection));
+            await fs.appendFile(projection, `${JSON.stringify(receipt)}\n`);
         } catch {
             // A read-only agent sandbox may block the optional Studio projection.
             // The canonical trusted receipt is already durable and remains valid.

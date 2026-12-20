@@ -12,6 +12,7 @@ import { deepProvider } from './deep-provider.js';
 import { UsageError } from './review-config.js';
 import { scoreNote } from './score-note.js';
 import { assertOwnRepository } from '@rigour-labs/core/profile';
+import { localStatePath } from '@rigour-labs/core';
 
 export interface CheckOptions {
     ci?: boolean;
@@ -36,9 +37,8 @@ export interface CheckOptions {
 async function logStudioEvent(cwd: string, event: any) {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, ".rigour");
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, "events.jsonl");
+        const eventsPath = localStatePath(cwd, "events.jsonl");
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry = JSON.stringify({
             id: randomUUID(),
             timestamp: new Date().toISOString(),

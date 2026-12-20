@@ -12,6 +12,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface ScoreEntry {
     timestamp: string;
@@ -39,7 +40,7 @@ const MAX_ENTRIES = 100;
 const HISTORY_FILE = 'score-history.jsonl';
 
 function getHistoryPath(cwd: string): string {
-    return path.join(cwd, '.rigour', HISTORY_FILE);
+    return localStatePath(cwd, HISTORY_FILE);
 }
 
 /**
@@ -59,10 +60,7 @@ export function recordScore(cwd: string, report: {
 }): void {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, '.rigour');
-        if (!fs.existsSync(rigourDir)) {
-            fs.mkdirSync(rigourDir, { recursive: true });
-        }
+        fs.mkdirSync(path.dirname(getHistoryPath(cwd)), { recursive: true });
 
         const entry: ScoreEntry = {
             timestamp: new Date().toISOString(),

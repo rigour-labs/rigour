@@ -1,11 +1,13 @@
 /**
- * Quality history: every gate run's failures by provenance, kept in .rigour/adaptive-history.json, and the
- * trends read from it (Z-score of recent runs against the earlier baseline), overall and per provenance.
+ * Quality history: every gate run's failures by provenance, kept in adaptive-history.json in this machine's local
+ * state (utils/local-state.ts), and the trends read from it (Z-score of recent runs against the earlier baseline),
+ * overall and per provenance.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import { Logger } from '../utils/logger.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export type QualityTrend = 'improving' | 'stable' | 'degrading';
 
@@ -28,7 +30,7 @@ export interface ProvenanceTrends {
     securityZScore: number;
 }
 
-// Historical failure data (persisted to .rigour/adaptive-history.json)
+// Historical failure data (persisted to adaptive-history.json in the local state)
 interface FailureHistory {
     runs: {
         timestamp: string;
@@ -85,7 +87,7 @@ function trendFromZScore(z: number): QualityTrend {
 function loadHistory(cwd: string): FailureHistory {
     if (cachedHistory) return cachedHistory;
 
-    const historyPath = path.join(cwd, '.rigour', 'adaptive-history.json');
+    const historyPath = localStatePath(cwd, 'adaptive-history.json');
     try {
         if (fs.existsSync(historyPath)) {
             cachedHistory = JSON.parse(fs.readFileSync(historyPath, 'utf-8'));
@@ -103,11 +105,8 @@ function loadHistory(cwd: string): FailureHistory {
  * Save failure history to disk
  */
 function saveHistory(cwd: string, history: FailureHistory): void {
-    const rigourDir = path.join(cwd, '.rigour');
-    if (!fs.existsSync(rigourDir)) {
-        fs.mkdirSync(rigourDir, { recursive: true });
-    }
-    const historyPath = path.join(rigourDir, 'adaptive-history.json');
+    const historyPath = localStatePath(cwd, 'adaptive-history.json');
+    fs.mkdirSync(path.dirname(historyPath), { recursive: true });
     fs.writeFileSync(historyPath, JSON.stringify(history, null, 2));
     cachedHistory = history;
 }
@@ -238,7 +237,7 @@ export function getProvenanceTrends(cwd: string): ProvenanceTrends {
  */
 export function clearAdaptiveHistory(cwd: string): void {
     cachedHistory = null;
-    const historyPath = path.join(cwd, '.rigour', 'adaptive-history.json');
+    const historyPath = localStatePath(cwd, 'adaptive-history.json');
     if (fs.existsSync(historyPath)) {
         fs.unlinkSync(historyPath);
     }

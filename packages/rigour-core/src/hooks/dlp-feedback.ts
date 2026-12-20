@@ -5,6 +5,7 @@
 import { createHash } from 'crypto';
 import fs from 'fs-extra';
 import path from 'path';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface DLPFeedbackEntry {
     fingerprint: string;
@@ -83,11 +84,11 @@ function extractValueShape(match: string): string {
 }
 
 function feedbackPath(cwd: string): string {
-    return path.join(cwd, '.rigour', 'dlp-feedback.json');
+    return localStatePath(cwd, 'dlp-feedback.json');
 }
 
 export function lastBlockPath(cwd: string): string {
-    return path.join(cwd, '.rigour', 'dlp-last-block.json');
+    return localStatePath(cwd, 'dlp-last-block.json');
 }
 
 async function loadStore(cwd: string): Promise<DLPFeedbackStore> {

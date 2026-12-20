@@ -9,7 +9,7 @@
  * @since v4.2.0 — AI Agent DLP layer
  */
 
-import { scanInputForCredentials, formatDLPAlert, createDLPAuditEntry, generateDLPHookFiles } from '@rigour-labs/core';
+import { scanInputForCredentials, formatDLPAlert, createDLPAuditEntry, generateDLPHookFiles, localStatePath } from '@rigour-labs/core';
 import type { HookTool } from '@rigour-labs/core';
 import fs from 'fs-extra';
 import path from 'path';
@@ -48,9 +48,8 @@ export async function handleInputScan(
     // Log to audit trail
     if (result.status !== 'clean') {
         try {
-            const rigourDir = path.join(cwd, '.rigour');
-            await fs.ensureDir(rigourDir);
-            const eventsPath = path.join(rigourDir, 'events.jsonl');
+            const eventsPath = localStatePath(cwd, 'events.jsonl');
+            await fs.ensureDir(path.dirname(eventsPath));
             const auditEntry = createDLPAuditEntry(result, {
                 agent: agent ?? 'mcp',
             });
@@ -136,7 +135,7 @@ export async function handleDLPAudit(
     limit: number = 20,
 ): Promise<ToolResult> {
     try {
-        const eventsPath = path.join(cwd, '.rigour', 'events.jsonl');
+        const eventsPath = localStatePath(cwd, 'events.jsonl');
 
         if (!await fs.pathExists(eventsPath)) {
             return {

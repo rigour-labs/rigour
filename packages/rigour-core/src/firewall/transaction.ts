@@ -9,6 +9,7 @@ import { execa } from 'execa';
 import type { PolicyEvaluation, TransactionBudgets, TransactionRecord, TransactionStatus } from './types.js';
 import { hashPolicy } from './policy-hash.js';
 import { assertWritesInScope } from './scope-enforcement.js';
+import { localStatePath } from '../utils/local-state.js';
 
 const DEFAULT_BUDGETS: TransactionBudgets = {
     maxFiles: 20,
@@ -70,7 +71,7 @@ export class TransactionRunner {
      * Create an ephemeral git worktree for isolated writes.
      */
     async start(): Promise<TransactionRecord> {
-        const worktreesRoot = path.join(this.cwd, '.rigour', 'worktrees');
+        const worktreesRoot = localStatePath(this.cwd, 'worktrees');
         await fs.ensureDir(worktreesRoot);
         const worktreePath = path.join(worktreesRoot, this.record.id);
         const branch = `rigour-tx-${this.record.id.slice(0, 8)}`;
@@ -189,10 +190,10 @@ export class TransactionRunner {
     }
 
     private async persist(): Promise<void> {
-        const dir = path.join(this.cwd, '.rigour', 'transactions');
+        const dir = localStatePath(this.cwd, 'transactions');
         await fs.ensureDir(dir);
         await fs.writeJson(path.join(dir, `${this.record.id}.json`), this.record, { spaces: 2 });
-        await fs.writeJson(path.join(this.cwd, '.rigour', 'transaction-current.json'), this.record, { spaces: 2 });
+        await fs.writeJson(localStatePath(this.cwd, 'transaction-current.json'), this.record, { spaces: 2 });
     }
 }
 
@@ -218,7 +219,7 @@ export async function listChangedFiles(dir: string): Promise<string[]> {
 }
 
 export async function loadCurrentTransaction(cwd: string): Promise<TransactionRecord | null> {
-    const p = path.join(cwd, '.rigour', 'transaction-current.json');
+    const p = localStatePath(cwd, 'transaction-current.json');
     if (!(await fs.pathExists(p))) return null;
     try {
         return await fs.readJson(p);
@@ -228,7 +229,7 @@ export async function loadCurrentTransaction(cwd: string): Promise<TransactionRe
 }
 
 export async function listTransactions(cwd: string): Promise<TransactionRecord[]> {
-    const dir = path.join(cwd, '.rigour', 'transactions');
+    const dir = localStatePath(cwd, 'transactions');
     if (!(await fs.pathExists(dir))) return [];
     const files = (await fs.readdir(dir)).filter(f => f.endsWith('.json'));
     const out: TransactionRecord[] = [];

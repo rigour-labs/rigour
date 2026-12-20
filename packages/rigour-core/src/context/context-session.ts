@@ -1,12 +1,13 @@
 /**
  * Per-project context session tracking.
- * Persists file reads and token estimates to .rigour/context-session.json.
+ * Persists file reads and token estimates to context-session.json in the local state (utils/local-state.ts).
  */
 
 import { randomUUID } from 'crypto';
 import fs from 'fs-extra';
 import path from 'path';
 import { hashContent } from './cache-engine.js';
+import { localStatePath } from '../utils/local-state.js';
 
 function estimateTokens(text: string): number {
     if (!text) return 0;
@@ -29,7 +30,7 @@ export interface ContextSession {
 }
 
 function getSessionPath(cwd: string): string {
-    return path.join(cwd, '.rigour', 'context-session.json');
+    return localStatePath(cwd, 'context-session.json');
 }
 
 async function loadSession(cwd: string): Promise<ContextSession | null> {

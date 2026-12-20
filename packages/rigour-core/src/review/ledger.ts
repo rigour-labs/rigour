@@ -5,14 +5,15 @@
  * Entries are keyed by the function's content hash, so any edit after the
  * review makes the entry stale: a ledger can say "this exact code was looked
  * at", never "this function is fine forever". The local log is append-only
- * (.rigour/review-ledger.jsonl); `exportReviewed` writes the shareable form
+ * (review-ledger.jsonl in this machine's local state); `exportReviewed` writes the shareable form
  * (.rigour/reviewed.json: hashes and verdicts only, no code, no notes) that a
  * team may commit so the PR bot skips what was already reviewed.
  */
 import fs from 'fs';
 import path from 'path';
+import { localStatePath, sharedStateDir } from '../utils/local-state.js';
 
-const LOG = path.join('.rigour', 'review-ledger.jsonl');
+const LOG = 'review-ledger.jsonl';
 export const REVIEWED_FILE = path.join('.rigour', 'reviewed.json');
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 
@@ -37,7 +38,7 @@ export interface ReviewedKey {
 
 export function recordReview(cwd: string, entry: Omit<LedgerEntry, 'at'>, at = new Date().toISOString()): LedgerEntry {
     const full: LedgerEntry = { ...entry, at };
-    const file = path.join(cwd, LOG);
+    const file = localStatePath(cwd, LOG);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, JSON.stringify(full) + '\n');
     if (fs.statSync(file).size > MAX_LOG_BYTES) {
@@ -49,7 +50,7 @@ export function recordReview(cwd: string, entry: Omit<LedgerEntry, 'at'>, at = n
 
 export function readLedger(cwd: string): LedgerEntry[] {
     try {
-        return fs.readFileSync(path.join(cwd, LOG), 'utf8').split('\n').filter(Boolean)
+        return fs.readFileSync(localStatePath(cwd, LOG), 'utf8').split('\n').filter(Boolean)
             .flatMap(line => { try { return [JSON.parse(line) as LedgerEntry]; } catch { return []; } });
     } catch {
         return [];
@@ -73,7 +74,7 @@ export function exportReviewed(cwd: string): { path: string; entries: number } {
         .map(e => ({ file: e.file, function: e.function, hash: e.hash, reviewer: e.reviewer, verdict: e.verdict }))
         .sort((a, b) => a.file.localeCompare(b.file) || a.function.localeCompare(b.function) || a.hash.localeCompare(b.hash));
     const out = path.join(cwd, REVIEWED_FILE);
-    fs.mkdirSync(path.dirname(out), { recursive: true });
+    sharedStateDir(cwd);
     fs.writeFileSync(out, JSON.stringify({ version: 1, entries }, null, 2) + '\n');
     return { path: REVIEWED_FILE, entries: entries.length };
 }

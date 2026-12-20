@@ -12,14 +12,14 @@ import { askTelemetryOnce } from './telemetry-consent.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { jsonText } from './json-file.js';
 import { assertOwnRepository } from '@rigour-labs/core/profile';
+import { localStatePath } from '@rigour-labs/core';
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, ".rigour");
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, "events.jsonl");
+        const eventsPath = localStatePath(cwd, "events.jsonl");
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry = JSON.stringify({
             id: randomUUID(),
             timestamp: new Date().toISOString(),
@@ -32,7 +32,7 @@ async function logStudioEvent(cwd: string, event: any) {
 }
 
 /** What setup adds to .gitignore: Rigour's state stays local except what a team shares (dismissals, the functions reviewed before the PR, the backtest ledger). Uninstall removes exactly these. */
-export const GITIGNORE_PATTERNS = ['rigour-report.json', 'rigour-fix-packet.json', '.rigour/*', '!.rigour/dismissed.json', '!.rigour/dismissed-review-items.json', '!.rigour/reviewed.json', '!.rigour/backtest.json'];
+export const GITIGNORE_PATTERNS = ['rigour-report.json', 'rigour-fix-packet.json', '.rigour/*', '!.rigour/dismissed.json', '!.rigour/dismissed-review-items.json', '!.rigour/reviewed.json', '!.rigour/backtest.json', '!.rigour/rules/'];
 
 export interface InitOptions {
     preset?: string;
@@ -218,7 +218,7 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
     if (others.length) console.log(chalk.dim(`   Set up for ${agents.join(', ')}. Another agent later: rigour hooks init --tool ${others.join('|')}`));
 
     // 5. Update .gitignore: Rigour's state stays out of git, except what the team shares (the
-    //    dismissals and the backtest ledger). A whole-directory `.rigour/` would hide those too,
+    //    dismissals, the backtest ledger, learned rules). A whole-directory `.rigour/` would hide those too,
     //    since git cannot re-include a file under an excluded directory, so it becomes `.rigour/*`.
     const gitignorePath = path.join(cwd, '.gitignore');
     const ignorePatterns = GITIGNORE_PATTERNS;
@@ -245,10 +245,9 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
 
     console.log(chalk.blue('\nRigour is ready. Run `rigour review` to check your work.'));
 
-    // Bootstrap initial memory for the Studio
-    const rigourDir = path.join(cwd, ".rigour");
-    await fs.ensureDir(rigourDir);
-    const memPath = path.join(rigourDir, "memory.json");
+    // Bootstrap initial memory for the Studio, in this checkout's local state (never the working tree)
+    const memPath = localStatePath(cwd, "memory.json");
+    await fs.ensureDir(path.dirname(memPath));
     if (!(await fs.pathExists(memPath))) {
         await fs.writeJson(memPath, {
             memories: {

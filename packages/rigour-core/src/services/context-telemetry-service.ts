@@ -24,6 +24,7 @@ import {
 } from './model-pricing.js';
 import { fetchCursorUsagePages, type CursorUsageSyncOptions } from './cursor-usage-client.js';
 import { CURSOR_ADMIN_API_SOURCE, centsToUsd, isCursorAdminApiEvent, normalizeCursorUsageEvent } from './cursor-usage-normalizer.js';
+import { localStatePath } from '../utils/local-state.js';
 
 /** Heuristic token counter (~4 chars per token for code/text) */
 export function estimateTokenCount(text: string): number {
@@ -595,7 +596,7 @@ export async function countCursorAdminImportedEvents(cwd?: string): Promise<numb
  */
 export async function getContextScopeSummary(cwd?: string): Promise<ContextScopeSummary> {
     const projectRoot = cwd || process.cwd();
-    const sessionPath = path.join(projectRoot, '.rigour', 'agent-session.json');
+    const sessionPath = localStatePath(projectRoot, 'agent-session.json');
 
     let overlappingScopesResolved = 0;
     const overlappingScopePairs: string[] = [];

@@ -1,6 +1,7 @@
 import fs from 'fs-extra';
 import path from 'path';
 import type { PatternIndex } from '../pattern-index/types.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface DependencyGraph {
     version: 1;
@@ -57,7 +58,7 @@ export async function buildDependencyGraph(cwd: string, index: PatternIndex): Pr
         nodes: [...files],
         edges,
     };
-    const graphPath = path.join(cwd, '.rigour', 'dependency-graph.json');
+    const graphPath = localStatePath(cwd, 'dependency-graph.json');
     await fs.ensureDir(path.dirname(graphPath));
     await fs.writeJson(graphPath, graph, { spaces: 2 });
     return graph;
@@ -90,7 +91,7 @@ export async function updateDependencyGraph(
         }
     }
     const graph: DependencyGraph = { version: 1, generatedAt: new Date().toISOString(), nodes: [...files], edges };
-    await fs.writeJson(path.join(cwd, '.rigour', 'dependency-graph.json'), graph, { spaces: 2 });
+    await fs.outputJson(localStatePath(cwd, 'dependency-graph.json'), graph, { spaces: 2 });
     return graph;
 }
 

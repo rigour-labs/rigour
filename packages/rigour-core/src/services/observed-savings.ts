@@ -5,8 +5,10 @@
  * scoped file whole, and does not read them afterwards anyway. Neither is
  * measured. Here both sides are observed:
  *
- *   .rigour/context-scopes.jsonl   files rigour_context_scope summarised, with their tokens
- *   .rigour/agent-activity.jsonl   every tool call the agent's hook saw (and the file it read)
+ *   context-scopes.jsonl   files rigour_context_scope summarised, with their tokens
+ *   agent-activity.jsonl   every tool call the agent's hook saw (and the file it read)
+ *
+ * both in this checkout's local state (utils/local-state.ts).
  *
  * A scope is tracked when the hook recorded any agent activity after it, so
  * "the agent read nothing" is told apart from "no hook is installed". For a
@@ -16,6 +18,7 @@
 import fs from 'fs';
 import path from 'path';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
 const SCOPES = 'context-scopes.jsonl';
 const ACTIVITY = 'agent-activity.jsonl';
@@ -94,9 +97,8 @@ function normalize(cwd: string, file: string): string {
 function append(cwd: string, name: string, entry: object): void {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const dir = path.join(cwd, '.rigour');
-        fs.mkdirSync(dir, { recursive: true });
-        const file = path.join(dir, name);
+        const file = localStatePath(cwd, name);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.appendFileSync(file, JSON.stringify(entry) + '\n');
         if (fs.statSync(file).size > MAX_LOG_BYTES) {
             const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n');
@@ -109,7 +111,7 @@ function append(cwd: string, name: string, entry: object): void {
 
 function readLog<T>(cwd: string, name: string): T[] {
     try {
-        return fs.readFileSync(path.join(cwd, '.rigour', name), 'utf8').split('\n').filter(Boolean)
+        return fs.readFileSync(localStatePath(cwd, name), 'utf8').split('\n').filter(Boolean)
             .flatMap(line => { try { return [JSON.parse(line) as T]; } catch { return []; } });
     } catch {
         return [];

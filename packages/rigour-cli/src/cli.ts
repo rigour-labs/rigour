@@ -223,6 +223,7 @@ program
     .option('--hooks', 'Also show the brief Claude Code\'s edit hook gives before the agent\'s first edit of a file')
     .option('--speed <speed>', 'Pacing: fast, normal, slow (default: normal)', 'normal')
     .option('--repo <url>', 'Clone a real GitHub repository and run the brief and the review on a change the demo writes there')
+    .option('--keep', 'Keep the sample project (or the clone) afterwards and print where it is; by default the demo removes it')
     .addHelpText('after', `
 Examples:
   $ rigour demo                                              # Setup, brief, review, learn on a sample project
@@ -230,6 +231,7 @@ Examples:
   $ rigour demo --cinematic --speed slow                     # Slower pacing for presentations
   $ rigour demo --repo https://github.com/fastapi/fastapi    # Brief and review on a clone of a real repository
   $ rigour demo --hooks                                      # Include the edit hook's per-file brief
+  $ rigour demo --keep                                       # Keep the sample project afterwards to look around
   $ npx @rigour-labs/cli demo                                # Try without installing
     `)
     .action(async (options: any) => {
@@ -238,6 +240,7 @@ Examples:
             hooks: !!options.hooks,
             speed: options.speed || 'normal',
             repo: options.repo,
+            keep: !!options.keep,
         });
     });
 
@@ -537,7 +540,7 @@ DLP false-positive learning:
   When a hook warns about your prompt incorrectly, teach Rigour once:
   $ rigour hooks check --dlp-allow-last
 
-  Learned patterns are stored per-project in .rigour/dlp-feedback.json.
+  Learned patterns are stored per-project in .git/rigour/dlp-feedback.json (this machine only).
   Real secrets (provider API keys, AWS keys) are never learned away.
 
 Examples:
@@ -756,7 +759,7 @@ Examples:
 
 DLP learning:
   After a false-positive warning, run --dlp-allow-last to store a safe fingerprint
-  in .rigour/dlp-feedback.json. Future scans allow matching generic patterns.
+  in .git/rigour/dlp-feedback.json. Future scans allow matching generic patterns.
   Provider keys and high-confidence secrets are never learned away.
     `)
     .action(async (options: any) => {

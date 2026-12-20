@@ -7,11 +7,12 @@ import path from 'path';
 import { Logger } from '../../utils/logger.js';
 import { ZodError } from 'zod';
 import { LearnedRuleSchema, type LearnedRule } from './types.js';
+import { sharedStateDir } from '../../utils/local-state.js';
 
 export const LEARNED_RULES_DIR = path.join('.rigour', 'rules');
 
 export function saveLearnedRule(cwd: string, rule: LearnedRule): string {
-    const dir = path.join(cwd, LEARNED_RULES_DIR);
+    const dir = path.join(sharedStateDir(cwd), 'rules');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${rule.id}.json`);
     fs.writeFileSync(file, `${JSON.stringify(LearnedRuleSchema.parse(rule), null, 2)}\n`);

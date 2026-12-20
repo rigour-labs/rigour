@@ -22,6 +22,7 @@ import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
 import { isCi } from '../utils/ci.js';
+import { sharedStateDir } from '../utils/local-state.js';
 
 const STORE = path.join('.rigour', 'review-lessons.json');
 const MAX_TEXT = 220;
@@ -565,6 +566,7 @@ function withStoreLock<T>(cwd: string, work: () => T): T {
 
 /** Writes the whole store at once: a reader sees the old file or the new one, never half of one. */
 function writeStore(cwd: string, lessons: ReviewLesson[]): void {
+    if (lessonsPath(cwd) === path.join(cwd, STORE)) sharedStateDir(cwd);
     writeJsonAtomic(lessonsPath(cwd), { version: 1, lessons });
 }
 

@@ -35,11 +35,13 @@ describe('demoCommand', () => {
     const exitCode = process.exitCode;
 
     beforeAll(async () => {
-        plain = await run({ speed: 'fast' });
+        // Kept, so the tests below can look inside the sample project.
+        plain = await run({ speed: 'fast', keep: true });
     }, 120_000);
 
     afterAll(() => {
         process.exitCode = exitCode;
+        for (const dir of plain?.dirs ?? []) fs.rmSync(dir, { recursive: true, force: true });
     });
 
     it('shows nothing of the old product: no ecosystem advertising, stale commands, versions or gate counts', () => {
@@ -95,10 +97,20 @@ describe('demoCommand', () => {
     });
 
     it('with --hooks, shows the brief the edit hook gives before the first edit of src/http.ts', async () => {
-        const { out } = await run({ hooks: true, speed: 'fast' });
+        const { out, dirs } = await run({ hooks: true, speed: 'fast' });
         expect(out).toContain('Rigour, before you edit src/http.ts: what this team asks of this file.');
         expect(plain.out).not.toContain('Rigour, before you edit');
+        // Without --keep the sample project is gone when the demo ends, and the demo never pointed at it.
+        expect(dirs).toEqual([]);
+        expect(out).toContain('in a temporary folder, removed when the demo ends (--keep keeps it)');
+        expect(out).not.toContain(os.tmpdir());
     }, 120_000);
+
+    it('with --keep, keeps the sample project and says where it is, before the closing line', () => {
+        expect(plain.dirs).toHaveLength(1);
+        expect(plain.out).toContain(`Kept in ${plain.dirs[0]} (--keep): delete the folder when you are done with it.`);
+        expect(plain.out.trimEnd().split('\n').pop()).toBe(TRY_IT);
+    });
 
     it('with --cinematic at fast speed, runs the same loop with typed narration', async () => {
         const { out } = await run({ cinematic: true, speed: 'fast' });

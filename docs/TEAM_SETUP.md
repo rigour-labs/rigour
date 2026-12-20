@@ -69,7 +69,8 @@ adds keep everything else local.
 | `.rigour/dismissed-review-items.json` | Yes, if your team allows reviewer dismissals | The same for the model reviewer's findings, with who dismissed each. |
 | `.rigour/reviewed.json` | Yes, if you use the pull request bot | Risky functions already reviewed before the pull request (hashes and verdicts only), so the bot does not pay to review them again. Written by `rigour review-export`. |
 | `.rigour/backtest.json` | Yes, if you measure Rigour | Your team's own review points, used to score Rigour ([Backtest](./BACKTEST.md)). |
-| Everything else in `.rigour/` | No | Local caches, logs and per-person state. |
+| `.rigour/rules/` | Yes, once reviewed | Rules `rigour learn` took from a fix; the semantic-bugs check runs them. |
+| Everything else in `.rigour/` | No | Per-person state written by a command (learned review lessons, check outcomes). Rigour's caches and logs are not in the working tree at all: they are in `.git/rigour/`. |
 | `rigour-report.json`, `rigour-fix-packet.json` | No | Per-run output. |
 
 ## Team decisions in `rigour.yml`

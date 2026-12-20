@@ -88,8 +88,9 @@ async function personalSetup(cwd: string, brief: boolean): Promise<void> {
 }
 
 async function teamSetup(cwd: string, options: SetupOptions): Promise<void> {
-    // A personal switch here would run the machine hooks beside the committed ones.
-    disableHere(cwd, false);
+    // A personal switch here would run the machine hooks beside the committed ones; and its .rigour/ line in
+    // .git/info/exclude would hide what the team commits there (dismissals, learned rules) from git add.
+    disableHere(cwd, true);
     if (fs.existsSync(path.join(cwd, 'rigour.yml'))) {
         // The same options the team's install was written with, so a teammate's setup changes no committed file.
         await hooksInitCommand(cwd, { block: true, dlp: true, brief: options.brief !== false });
@@ -125,7 +126,7 @@ function setGateMode(cwd: string, team: boolean, report: boolean): void {
  * them, so a person's setup changes none of them, and personal hooks beside them would run every check twice.
  */
 async function leaveTeamInstall(cwd: string, committed: string[], instructions: boolean): Promise<void> {
-    disableHere(cwd, false);
+    disableHere(cwd, true);
     const text = committed.map(file => fs.readFileSync(path.join(cwd, file), 'utf8')).join('\n');
     const pins = [...new Set([...text.matchAll(/@rigour-labs\/cli@([0-9A-Za-z.-]+)/g)].map(m => m[1]))];
     const installed = getCliVersion();

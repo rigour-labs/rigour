@@ -187,7 +187,7 @@ gates:
     rules: [credential-redirect]   # optional; the default set when omitted
 ```
 
-**Rules learned from your fixes.** `rigour learn <commit>` (or `--before <file> --after <file>`) turns a fix into a rule for the same bug. A candidate rule is kept only if it fires on the code before the fix, is silent after it, and fires on at most `--max-hits` (default 3) other places in the code as it is now (listed for review). Kept rules are saved in `.rigour/rules/`, reviewed and committed like code, and run by this gate as `learned/<id>`. Use `--dry-run` to see what would be learned.
+**Rules learned from your fixes.** `rigour learn <commit>` (or `--before <file> --after <file>`) turns a fix into a rule for the same bug. A candidate rule is kept only if it fires on the code before the fix, is silent after it, and fires on at most `--max-hits` (default 3) other places in the code as it is now (listed for review). Kept rules are saved in `.rigour/rules/` and run by this gate as `learned/<id>`. In a team setup they are reviewed and committed like code; a personal setup keeps `.rigour/` out of git, so there they run on this machine only until you `git add -f .rigour/rules` (`rigour learn` says which applies). Use `--dry-run` to see what would be learned.
 
 - **They advise by default.** A learned rule proved itself on one fix, so its findings are `likely`: `rigour review` lists them by default under "From a past fix here, never blocks", apart from the folded notes, and they never block a review, the stop hook or a push. `rigour learn --block` saves rules that block (their findings are `proven`), and so does setting `"blocking": true` in a rule's file.
 - **They apply where the fix happened.** A rule covers the package of the fixed file: the nearest folder above it with a `package.json` (short of the repository root), else the file's top-level folder (`src`), else the whole repository for a file at the root. The folder is saved in the rule as `within`. `--within <dir>` picks another folder, and `--within .` the whole repository. Rules saved before `within` existed apply to the whole repository.
@@ -195,7 +195,7 @@ gates:
 - **They are checked against today's code at every run.** A rule that requires an option says nothing where the callee's parameter type no longer has that option (it was renamed or removed since the fix). It reports only an option it can see is missing: no options argument, or an object literal without it (directly or through a variable it can follow). Options passed through a variable it cannot follow, a parameter, a call result or a spread it cannot resolve are not reported (a rule narrowed to the one fixed call, a regression guard, still reports them there).
 - **A dismissal survives edits.** A learned finding's key is the rule, the enclosing function and the call's text, never its line, so `rigour dismiss` keeps working when code above it moves.
 
-**Rules learned from agent fixes.** When a review reports a finding and a later review of the same file no longer does, the file before and after is kept in `.rigour/agent-fixes/`. `rigour learn --agent-fixes` turns those into rules with the same validation.
+**Rules learned from agent fixes.** When a review reports a finding and a later review of the same file no longer does, the file before and after is kept on this machine in `.git/rigour/agent-fixes/`. `rigour learn --agent-fixes` turns those into rules with the same validation.
 
 ## Typed checks
 
@@ -261,7 +261,7 @@ files (not tests) that import its module (two calls deep, four in `rigour check`
 import; not a type; a default export by any name) is followed to the writes it feeds (importers and what each calls
 into, through helpers and barrels: two imports deep and 20 files in the edit hook, six and 200 in `rigour check` and a
 review), reported on the changed line naming every write; what lies past a bound (unless nothing it reaches can write), or a write reached but not judged, is a write not
-judged on the change. `.vue`, `.svelte` and `.astro` files are not read. The edit hook also has 300 ms, reads importers from git and keeps them in `.rigour/import-graph.json` for
+judged on the change. `.vue`, `.svelte` and `.astro` files are not read. The edit hook also has 300 ms, reads importers from git and keeps them in `.git/rigour/import-graph.json` for
 the commit (files changed since are read again; not files marked assume-unchanged or skip-worktree, nor submodules). A
 read that fails is retried after a minute (doubling on repeats, to ten; ten when git fails), and the line says how to
 judge now; with nothing reached, it only says importers were not searched. The client is traced to `createClient(url,
@@ -409,7 +409,7 @@ When a finding is not a bug, dismiss it by the key printed with it:
 rigour dismiss 3f9a1c0b7d2e4a61 --reason "small lookup table, no index needed"
 ```
 
-The key is built from the gate, the file and the message, never the line, so the dismissal survives edits. `rigour dismiss` takes only a key Rigour has reported in this checkout (it remembers the last 2,000 in `.rigour/reported-findings.json`) and a reason of at least five characters; for a key from a pull request comment, run `rigour review --base <branch>` here first. Dismissals are stored in `.rigour/dismissed.json`; in a team setup, commit it so the finding stays quiet for everyone (a personal setup keeps `.rigour/` out of git, so there it stays on your machine). Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
+The key is built from the gate, the file and the message, never the line, so the dismissal survives edits. `rigour dismiss` takes only a key Rigour has reported in this checkout (it remembers the last 2,000 in `.git/rigour/reported-findings.json`) and a reason of at least five characters; for a key from a pull request comment, run `rigour review --base <branch>` here first. Dismissals are stored in `.rigour/dismissed.json`; in a team setup, commit it so the finding stays quiet for everyone (a personal setup keeps `.rigour/` out of git, so there it stays on your machine). Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
 
 ### Quiet the checks your team rejects
 

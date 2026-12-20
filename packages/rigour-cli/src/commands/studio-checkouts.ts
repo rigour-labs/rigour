@@ -1,13 +1,14 @@
 /**
  * One repository, every checkout of it: agents often work in git worktrees, and each checkout
- * keeps its own .rigour/. Studio and doctor read them together so "this repository" means all of
- * them; a folder that is not a git repository is read alone.
+ * keeps its own state (in its git directory, or the .rigour/ an earlier version wrote). Studio and
+ * doctor read them together so "this repository" means all of them; a folder that is not a git
+ * repository is read alone.
  */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { listOpenFindings, readAgentEvents, readLedger, readStories, type AgentEvent, type LedgerEntry, type Story } from '@rigour-labs/core';
+import { listOpenFindings, localStateDir, readAgentEvents, readLedger, readStories, type AgentEvent, type LedgerEntry, type Story } from '@rigour-labs/core';
 
 export function checkoutRoots(cwd: string): string[] {
     const list = spawnSync('git', ['-C', cwd, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
@@ -16,7 +17,7 @@ export function checkoutRoots(cwd: string): string[] {
         : [];
     // One spelling per folder: git lists C:/x on Windows where Node holds C:\x (or a short 8.3 name),
     // and a checkout listed twice would count everything in it twice.
-    return [...new Set([cwd, ...roots.filter(root => fs.existsSync(path.join(root, '.rigour')))].map(realPath))];
+    return [...new Set([cwd, ...roots.filter(root => fs.existsSync(localStateDir(root)) || fs.existsSync(path.join(root, '.rigour')))].map(realPath))];
 }
 
 function realPath(dir: string): string {

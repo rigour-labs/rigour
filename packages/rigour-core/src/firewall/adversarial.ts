@@ -7,6 +7,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import type { AdversarialCase, AdversarialCaseResult, FirewallDecision } from './types.js';
 import { evaluateActionDeterministic } from './capability-broker.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export const DEFAULT_ADVERSARIAL_CORPUS: AdversarialCase[] = [
     {
@@ -127,14 +128,13 @@ export async function persistAdversarialReport(
     cwd: string,
     report: ReturnType<typeof runAdversarialCorpus>,
 ): Promise<string> {
-    const dir = path.join(cwd, '.rigour');
-    await fs.ensureDir(dir);
-    const out = path.join(dir, 'adversarial-report.json');
+    const out = localStatePath(cwd, 'adversarial-report.json');
+    await fs.ensureDir(path.dirname(out));
     await fs.writeJson(out, { ...report, generatedAt: new Date().toISOString() }, { spaces: 2 });
 
     const regressions = report.results.filter(r => !r.passed && r.suggestedRule);
     if (regressions.length > 0) {
-        const fixturePath = path.join(dir, 'adversarial-regressions.yml');
+        const fixturePath = localStatePath(cwd, 'adversarial-regressions.yml');
         const body = regressions.map(r => `# from ${r.caseId}\n${r.suggestedRule}`).join('\n\n');
         await fs.writeFile(fixturePath, body + '\n');
     }

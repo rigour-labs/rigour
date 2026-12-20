@@ -10,6 +10,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
 /** Where a problem was caught: while the agent wrote, when it asked to review, when it tried to finish, at the PR. */
 export type CatchStage = 'edit' | 'review' | 'stop' | 'pr';
@@ -29,7 +30,7 @@ export interface Story {
     diff: string[];
 }
 
-export const STORIES_FILE = path.join('.rigour', 'stories.jsonl');
+export const STORIES_FILE = 'stories.jsonl';
 /** Kept on disk; older entries are dropped when the log is rewritten. */
 const MAX_STORIES = 500;
 const CONTEXT_LINES = 2;
@@ -39,7 +40,7 @@ const MAX_LINE_CHARS = 200;
 export function appendStory(cwd: string, story: Omit<Story, 'id'>): void {
     if (!assertOwnRepository(cwd)) return;
     const entry: Story = { id: crypto.createHash('sha256').update(`${story.at}\0${story.file}\0${story.rule}`).digest('hex').slice(0, 16), ...story };
-    const file = path.join(cwd, STORIES_FILE);
+    const file = localStatePath(cwd, STORIES_FILE);
     try {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.appendFileSync(file, JSON.stringify(entry) + '\n');
@@ -53,7 +54,7 @@ export function appendStory(cwd: string, story: Omit<Story, 'id'>): void {
 export function readStories(cwd: string, since?: Date): Story[] {
     let lines: string[];
     try {
-        lines = fs.readFileSync(path.join(cwd, STORIES_FILE), 'utf8').split('\n');
+        lines = fs.readFileSync(localStatePath(cwd, STORIES_FILE), 'utf8').split('\n');
     } catch {
         return [];
     }

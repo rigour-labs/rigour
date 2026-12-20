@@ -9,6 +9,7 @@ import fs from 'fs-extra';
 import type { PolicyEvaluation } from './types.js';
 import { hashPolicy } from './policy-hash.js';
 import { isSensitiveScope, isUnaliasedScopeFile, readExactScopeGrant } from './exact-scope-grant.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface AgentScopeRecord {
     agentId: string;
@@ -158,7 +159,7 @@ export function evaluateWriteScope(
 }
 
 export async function loadAgentScopesFromDisk(cwd: string): Promise<AgentScopeRecord[]> {
-    const sessionPath = path.join(cwd, '.rigour', 'agent-session.json');
+    const sessionPath = localStatePath(cwd, 'agent-session.json');
     if (!(await fs.pathExists(sessionPath))) return [];
     try {
         const raw = await fs.readJson(sessionPath);

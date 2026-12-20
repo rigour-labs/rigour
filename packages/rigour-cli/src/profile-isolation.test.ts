@@ -94,7 +94,7 @@ describe("what an agent saves under one profile", () => {
         // On disk: the user memory and the lesson are in acme's home, the repository memory (and the agent's calls, in
         // its event log) in acme's own checkout; no file of globex's home, the default home or another checkout has any.
         expect(holding(m.root, 'ACME-USER-MEMORY')).toContain('homes/acme/.rigour/memory.json');
-        expect(holding(m.root, 'ACME-REPO-MEMORY')).toContain('work/acme/api/.rigour/memory.json');
+        expect(holding(m.root, 'ACME-REPO-MEMORY')).toContain('work/acme/api/.git/rigour/memory.json');
         expect(holding(m.root, 'ACME-').filter(f => !f.startsWith('homes/acme/') && !f.startsWith('work/acme/api/'))).toEqual([]);
         expect(m.stateFiles(homes.acme)).toContain('rigour.db');
         expect(m.stateFiles(homes.globex)).not.toContain('memory.json');
@@ -143,7 +143,7 @@ describe('a repository moved from one profile to another', () => {
         const [recall] = await mcpCalls(m, acme, [['rigour_recall', {}]]);
         expect(recall).not.toContain(USER_MEMORY);
         expect(recall).not.toContain(LESSON);
-        expect(recall).toContain(REPO_MEMORY); // the checkout's own .rigour/memory.json moves with the checkout
+        expect(recall).toContain(REPO_MEMORY); // the checkout's own memory (.git/rigour/memory.json) moves with the checkout
         expect(studioData(acme)).not.toContain('ACME-LESSON-5d8e');
 
         // A server of acme's (started for another acme repository) is asked about the moved checkout: it refuses.

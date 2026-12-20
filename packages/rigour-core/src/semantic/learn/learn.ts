@@ -9,7 +9,6 @@
  */
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { analyzeFiles } from '../engine.js';
 import { NOT_SOURCE, sourceFiles } from './source-files.js';
@@ -19,6 +18,7 @@ import { extractEdits, type ProposedEdit, type TreeFile } from './extract.js';
 import { endLineOf, forEachNode, lineOf } from '../ast.js';
 import { functionKeyOf, isInvocation } from './identity.js';
 import type { LearnedPattern, LearnedRule } from './types.js';
+import { scratchDir } from '../../utils/scratch-dir.js';
 
 export interface LearnInput {
     beforeDir: string;
@@ -83,7 +83,8 @@ export async function learnFromFix(input: LearnInput): Promise<LearnReport> {
 
 /** Learn from one file's before and after (e.g. an agent's fix), validated against the repository at `repoDir`. */
 export async function learnFromFileChange(repoDir: string, file: string, before: string, after: string, maxHits?: number, within?: string): Promise<LearnReport> {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-learn-'));
+    const scratch = scratchDir('rigour-learn-');
+    const root = scratch.dir;
     try {
         const place = (tree: string, content: string) => {
             const target = path.join(root, tree, file);
@@ -93,7 +94,7 @@ export async function learnFromFileChange(repoDir: string, file: string, before:
         };
         return await learnFromFix({ beforeDir: place('before', before), afterDir: place('after', after), repoDir, files: [file], maxHits, within });
     } finally {
-        fs.rmSync(root, { recursive: true, force: true });
+        scratch.remove();
     }
 }
 

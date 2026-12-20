@@ -22,6 +22,7 @@ import type { Failure } from '../types/index.js';
 import { checkId, isMuted, readOutcomes, recordOutcome, reportedCheck } from './check-outcomes.js';
 import { readStateFile } from './trusted-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
+import { sharedStateDir } from '../utils/local-state.js';
 
 const PROVEN_GATES = new Set(['compiled-lesson', 'semantic-bugs', 'hallucinated-imports', 'security-patterns', 'deep-analysis', 'diff-tests', 'unused-export', 'orphan-file', 'offset-paging', 'unbounded-window', 'duplicate-function', 'partial-fix', 'partial-wiring', 'migration-order',
     'duplicate-null-filter', 'nullable-filtered-column', 'optional-always-supplied', 'write-only-property', 'typed-checks-unavailable',
@@ -115,7 +116,7 @@ export function dismissFinding(cwd: string, key: string, reason: string, at = ne
     const check = reportedCheck(cwd, key);
     entries.push({ key, reason: reason.trim(), at, ...(check ? { check } : {}) });
     if (check) recordOutcome(cwd, check, 'dismissed');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    sharedStateDir(cwd);
     fs.writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2) + '\n');
     return true;
 }
