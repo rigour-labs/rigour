@@ -7,35 +7,21 @@
     },
     "license": "MIT",
     "homepage": "https://github.com/rigour-labs/rigour#readme",
+    "bugs": {
+        "url": "https://github.com/rigour-labs/rigour/issues"
+    },
     "icon": "https://raw.githubusercontent.com/rigour-labs/rigour/main/docs/assets/icon.svg",
     "keywords": [
-        "ai",
-        "llm",
         "mcp",
-        "mcp-app",
         "mcp-server",
         "model-context-protocol",
-        "ai-agent",
-        "ai-code-governance",
-        "real-time-hooks",
-        "security-patterns",
-        "hallucinated-imports",
-        "vibe-coding",
-        "claude",
-        "cursor",
-        "cline",
-        "windsurf",
-        "codex",
-        "quality-gates",
-        "fix-packets",
-        "agent-governance",
-        "drift-detection",
-        "code-quality",
-        "claude-code",
         "coding-agent",
-        "agent-memory",
+        "claude-code",
+        "codex",
+        "cursor",
         "code-review",
-        "github-action"
+        "agent-memory",
+        "review-lessons"
     ],
     "type": "module",
     "mcpName": "io.github.rigour-labs/rigour",
@@ -51,7 +37,8 @@
     },
     "repository": {
         "type": "git",
-        "url": "https://github.com/rigour-labs/rigour"
+        "url": "https://github.com/rigour-labs/rigour",
+        "directory": "packages/rigour-mcp"
     },
     "publishConfig": {
         "access": "public",
