@@ -16,12 +16,8 @@ export const GatesSchema = z.object({
     file_size: z.object({ block: z.boolean().optional().default(false) }).optional().default({}),
     forbid_todos: z.boolean().optional().default(true),
     forbid_fixme: z.boolean().optional().default(true),
-    required_files: z.array(z.string()).optional().default([
-        'docs/SPEC.md',
-        'docs/ARCH.md',
-        'docs/DECISIONS.md',
-        'docs/TASKS.md',
-    ]),
+    /** Files the repository's own rigour.yml asks for. None by default: Rigour does not ask a repository for documents it never chose. */
+    required_files: z.array(z.string()).optional().default([]),
     ast: z.object({
         complexity: z.number().optional().default(10),
         max_methods: z.number().optional().default(10),

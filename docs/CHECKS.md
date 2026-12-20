@@ -154,7 +154,7 @@ At push, the tests that import changed files also run; see the toolchain below.
 | Style drift | A changed or new file whose naming or error-handling style deviates by more than 25% from its language's code committed on the main branch (outside Git, a baseline file built on the first full scan). A one-word lowercase name (`run`, `data`) or a dunder (`__init__`) counts as neither camelCase nor snake_case; a private name is read without its leading underscores (`_load_rows` is snake_case). | Languages with an adapter | `style-drift` | On | Note |
 | File size | Files over `max_file_lines` (500). In a review, the edit hook, the stop hook and the push gate, only a file the change took over the limit (or a new long file) is the change's. | Any | `file-size` | On | Note; a change that crosses the limit blocks with `gates.file_size.block: true` |
 | Forbidden markers | `TODO` and `FIXME` comments (`forbid_todos`, `forbid_fixme`). | Code, shell, YAML, JSON | `content-check` | On | Note |
-| Required files | Files in `required_files` that do not exist. | Any | `structure-check` | On | Note |
+| Required files | Files in `required_files` that do not exist. Nothing is required unless the repository's rigour.yml lists files. | Any | `structure-check` | Off (empty list) | Note |
 | Environment | A required tool missing or at the wrong version, a required environment variable missing. | Any | `environment-alignment` | On | Note |
 | Merge conflict | The branch no longer merges cleanly into main. Stop and push only. | Any | `merge-conflict` | On | Yes (branch check) |
 
