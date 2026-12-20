@@ -35,7 +35,6 @@ export interface LearnOptions {
 export async function learnCommand(cwd: string, commit: string | undefined, options: LearnOptions): Promise<void> {
     const problem = usageProblem(commit, options);
     if (problem) return fail(problem);
-    if (commit && !isGitRepository(cwd)) return fail('a fix commit needs a git repository: run it inside one, or give --before and --after');
     if (options.within !== undefined && !fs.existsSync(path.join(cwd, options.within))) return fail(`--within ${options.within}: no such folder in this repository`);
     const maxHits = options.maxHits === undefined ? undefined : Number(options.maxHits);
     const within = options.within;
@@ -73,6 +72,7 @@ function usageProblem(commit: string | undefined, options: LearnOptions): string
 }
 
 async function fromCommit(cwd: string, commit: string, maxHits: number | undefined, within: string | undefined) {
+    if (!isGitRepository(cwd)) throw new Error('a fix commit needs a git repository: run it inside one, or give --before and --after');
     const trees = extractFixTrees(cwd, commit);
     try {
         // The fix is judged as it was made: other hits are counted in the repository at the fix, and today's hits are
