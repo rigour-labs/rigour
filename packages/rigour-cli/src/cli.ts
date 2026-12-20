@@ -275,7 +275,7 @@ program
             console.error('Choose one: --report-only or --block.');
             process.exit(2);
         }
-        await setupCommand(process.cwd(), options);
+        process.exitCode = await setupCommand(process.cwd(), options);
     });
 
 program

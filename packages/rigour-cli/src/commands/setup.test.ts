@@ -200,3 +200,22 @@ describe("a team install's committed hooks", () => {
         expect(fs.readFileSync(path.join(repo, '.gitignore'), 'utf8')).toMatch(/^\.rigour\/\*$[\s\S]*^!\.rigour\/bin\/$/m);
     });
 });
+
+describe('rigour setup outside a git repository', () => {
+    it('says it needs one in one line, writes nothing and exits non-zero, personal or team', async () => {
+        const plain = path.join(root, 'plain');
+        fs.mkdirSync(plain);
+        for (const options of [{ semantic: false }, { semantic: false, team: true }]) {
+            const errors = vi.mocked(console.error);
+            errors.mockClear();
+            expect(await setupCommand(plain, options)).toBe(1);
+            expect(errors.mock.calls.map(call => String(call[0]))).toEqual([expect.stringContaining('rigour setup needs a git repository')]);
+        }
+        expect(fs.readdirSync(plain)).toEqual([]);
+        expect(fs.existsSync(path.join(home, '.claude', 'settings.json'))).toBe(false);
+    });
+
+    it('exits 0 inside one', async () => {
+        expect(await setupCommand(repo, { semantic: false })).toBe(0);
+    });
+});

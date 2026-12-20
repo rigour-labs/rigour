@@ -15,6 +15,7 @@
  * same checks as `rigour doctor`, and are taken back out by `rigour uninstall`.
  */
 import chalk from 'chalk';
+import { gitSourceProblem } from '@rigour-labs/core';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -44,7 +45,14 @@ export interface SetupOptions {
     block?: boolean;
 }
 
-export async function setupCommand(cwd = process.cwd(), options: SetupOptions = {}): Promise<void> {
+/** Sets Rigour up here and returns the exit code: 1, with one line and nothing written, outside a git repository. */
+export async function setupCommand(cwd = process.cwd(), options: SetupOptions = {}): Promise<number> {
+    // Rigour switches on per repository, and both setups write into one (its git directory, or its working tree).
+    const outside = gitSourceProblem(cwd, { command: 'rigour setup' });
+    if (outside) {
+        console.error(chalk.red(outside));
+        return 1;
+    }
     const team = !!options.team;
     const committed = team ? [] : committedRigourHooks(cwd);
     const mode = team ? 'team: committed to this repository' : committed.length ? "the team's install: nothing in your working tree" : 'personal: nothing in your working tree';
@@ -67,6 +75,7 @@ export async function setupCommand(cwd = process.cwd(), options: SetupOptions = 
     await printRepoSetup(cwd);
     console.log(`See what Rigour does as your agents work: ${chalk.cyan('rigour studio')}`);
     console.log(chalk.dim(`Take it back out: rigour uninstall${team ? '' : ' (this repository) or rigour uninstall --machine (everywhere)'}\n`));
+    return 0;
 }
 
 async function personalSetup(cwd: string, brief: boolean): Promise<void> {
