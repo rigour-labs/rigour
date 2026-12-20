@@ -325,7 +325,7 @@ A summary sized for a CI log or a job summary, built from `failures`. `rigour re
 | `excluded_outside_changed_lines` | number | `total_failures` minus `findings_count`, `unlocated_omitted`, and the file findings (never below 0). Advisory findings are counted here. |
 | `unlocated_omitted` | number | Findings with no file plus `file_findings`. |
 | `severity` | `{critical, high, medium, low}` | Counts. An `info` finding is counted as `medium`. |
-| `findings` | object[] | The first five findings, by severity, then file, line and rule. Each has `rule`, `severity`, `file`, `line` (1 when unknown), `reason` and `next_step`. |
+| `findings` | object[] | The first five findings, by severity, then file, line and rule. Each has `rule`, `severity`, `file`, `line` (1 when unknown), `reason` and `next_step`. A `reason` is a fixed sentence for its rule; a `hallucinated-imports` one names the import, kept to the characters a module specifier is written with. |
 | `truncated` | number | Findings left out of `findings`. |
 
 ### Exit codes and errors

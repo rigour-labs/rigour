@@ -3,6 +3,16 @@
  * Each function returns true if the given import path is part of that language's stdlib.
  */
 
+/**
+ * A specifier with a scheme (`cloudflare:sockets`, `node:fs`, `bun:sqlite`, `deno:`, `npm:x`, `jsr:@std/path`,
+ * `astro:content`, `virtual:pwa-register`, `https://…`): a module the runtime or a bundler plugin supplies, or one the
+ * runtime fetches itself. No npm package name holds a `:`, so it can never be a missing package.json dependency. The
+ * scheme is two characters or more, so a Windows drive (`C:`) is not one.
+ */
+export function isSchemeSpecifier(specifier: string): boolean {
+    return /^[A-Za-z][A-Za-z0-9+.-]+:/.test(specifier);
+}
+
 export function isNodeBuiltin(name: string): boolean {
     // Fast path: node: protocol prefix
     if (name.startsWith('node:')) return true;

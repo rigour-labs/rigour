@@ -5,7 +5,7 @@
  * - Relative imports with file resolution
  * - TypeScript path alias resolution (tsconfig.json)
  * - Workspace package discovery (pnpm, npm, yarn, lerna)
- * - Node.js builtin checking
+ * - Node.js builtin checking, and modules a runtime or bundler supplies by scheme (`cloudflare:sockets`, `bun:sqlite`)
  * - node_modules dependency verification, or the lockfile when node_modules is absent
  */
 
@@ -13,7 +13,8 @@ import fs from 'fs-extra';
 import path from 'path';
 import ts from 'typescript';
 import { HallucinatedImport } from './index.js';
-import { isNodeBuiltin } from '../hallucinated-imports-stdlib.js';
+import { isNodeBuiltin, isSchemeSpecifier } from '../hallucinated-imports-stdlib.js';
+import { unbuiltOutputFolder } from './build-output.js';
 import { resolveTsPathTarget } from './ts-path-target.js';
 import { isNuxtProvided, isSvelteKitProvided, resolveSvelteKitLib, type NuxtRoots, type SvelteKitRoots } from './framework-modules.js';
 import { loadTsPathConfig, type TsPathConfig, type TsPathRule } from './tsconfig-paths.js';
@@ -63,11 +64,16 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
             // A bare specifier in an alias form (`~/db`, `$lib/x`, `#internal`, `@/x`) may be a path alias from a tsconfig
             // that was not here to read: a note. Anything that could be a package name, whatever its case, still blocks.
             const unread = !importPath.startsWith('.') && aliasShaped(importPath) && ctx.unreadExtends;
+            // A relative import into build output (`../dist/index.js`) that is not built here: a note, never a block.
+            const unbuilt = importPath.startsWith('.') ? unbuiltOutputFolder(ctx.cwd, file, importPath) : null;
+            const uncertainWhy = unread
+                ? `the tsconfig extends ${unread}, which is not installed, so a path alias it defines could not be read`
+                : unbuilt ? `it points into ${unbuilt}/, build output that is not checked in; build the project to check it` : undefined;
             ctx.hallucinated.push({
-                file, line, importPath,
+                file, line, importPath: spec.importPath,
                 type: importPath.startsWith('.') ? 'relative' : 'package',
                 reason,
-                ...(unread ? { uncertain: true, uncertainWhy: `the tsconfig extends ${unread}, which is not installed, so a path alias it defines could not be read` } : {}),
+                ...(uncertainWhy ? { uncertain: true, uncertainWhy } : {}),
             });
         }
     }
@@ -99,13 +105,15 @@ export function typesPackageFor(pkgName: string): string {
 }
 
 /**
- * Bundler conventions: a query on a relative import (`./logo.svg?raw`, `./worker.ts?worker`)
- * names a transform of that file, so the file is what must exist; a `virtual:` module or a
- * bare specifier with a query (`page.tsx?tsr-split=component`) is produced by a plugin at
+ * Bundler and runtime conventions: a query or hash on a relative import (`./logo.svg?raw`,
+ * `./table.csv?url&no-inline`, `./worker.ts?worker`) names a transform of that file, so the file is what
+ * must exist; a module with a scheme (`virtual:`, `astro:content`, `cloudflare:sockets`, `node:fs`,
+ * `bun:sqlite`, `npm:x`, `jsr:@std/path`) is supplied by the runtime or a plugin and is no package.json
+ * dependency; a bare specifier with a query (`page.tsx?tsr-split=component`) is produced by a plugin at
  * build time and cannot be checked. Returns the path to check, or null to skip.
  */
 export function bundlerSpecifier(importPath: string): string | null {
-    if (!importPath || importPath.startsWith('virtual:') || importPath.startsWith('\0')) return null;
+    if (!importPath || isSchemeSpecifier(importPath) || importPath.startsWith('\0')) return null;
     const query = importPath.search(/[?#]/);
     if (query < 0) return importPath;
     return importPath.startsWith('.') ? importPath.slice(0, query) : null;
@@ -113,6 +121,9 @@ export function bundlerSpecifier(importPath: string): string | null {
 
 async function checkRelativeImport(file: string, importPath: string, ctx: JsImportContext): Promise<string | null> {
     if (ctx.resolveRelativeImport(file, importPath, ctx.projectFiles)) return null;
+    // Any file the change leaves on disk, a new one included, whatever its kind (`./table.csv`, `./data.txt`): the
+    // project list holds source files only.
+    if (await resolveTsPathTarget(path.dirname(path.resolve(ctx.cwd, file)), importPath, ctx.cwd, ctx.projectFiles)) return null;
     const config = await resolveTsPathConfigForFile(file, ctx.cwd, ctx.tsPathCacheByDir);
     if (config?.rootDirs.length && await resolveThroughRootDirs(file, importPath, config.rootDirs, ctx)) return null;
     return `File not found: ${importPath}`;
