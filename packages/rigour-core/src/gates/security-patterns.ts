@@ -46,7 +46,7 @@ function fileKind(file: string): string {
  * The fix for this kind of finding, after what was found; a secret is shown by its first characters only. A hard-coded
  * secret's fix says to rotate the key only when its line is in a commit (`committed`), never for code not yet committed.
  */
-export function securityHint(vuln: Pick<SecurityVulnerability, 'type' | 'match'>, committed?: boolean): string {
+function securityHint(vuln: Pick<SecurityVulnerability, 'type' | 'match'>, committed?: boolean): string {
     const found = vuln.type === 'hardcoded_secrets' || vuln.type === 'secret_assignment' ? `${vuln.match.slice(0, 4)}…` : `${vuln.match.slice(0, 60)}…`;
     const fix = FIX_BY_TYPE[vuln.type] ?? FIX_UNKNOWN;
     if (vuln.type !== 'hardcoded_secrets') return `Found: "${found}". ${fix}`;

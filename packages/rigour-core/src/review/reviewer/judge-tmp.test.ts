@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { judgeTmpPrefix } from './throwaway-copy.js';
+import { judgeTmpPrefix } from './judge-tmp.js';
 import { claudeTmp } from './cli-leftovers.js';
 
 describe("a judge's temporary base", () => {

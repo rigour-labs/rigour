@@ -47,7 +47,7 @@ export async function briefCommand(start: string, goal: string | undefined, opti
 }
 
 /** Why a briefing is empty: outside git there is no repository to read; inside, nothing applies yet. */
-export function nothingToBrief(cwd: string, files: string[]): string {
+function nothingToBrief(cwd: string, files: string[]): string {
     if (!isGitRepository(cwd)) return 'Nothing to brief: this folder is not a git repository. rigour brief reads a repository\'s rules, review lessons and git history: run it inside one.';
     return `Nothing to brief: no rule, lesson, build script or history of this repository applies to ${files.length ? files.join(', ') : 'this task'} yet.`;
 }

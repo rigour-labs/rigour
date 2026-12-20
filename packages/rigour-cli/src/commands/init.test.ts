@@ -2,7 +2,7 @@
  * Tests for init command — IDE detection, config generation, auto-hook integration.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { initCommand, isEmptyProject } from './init.js';
+import { initCommand } from './init.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -41,11 +41,12 @@ describe('initCommand', () => {
         await initCommand(testDir);
         const said = (console.log as any).mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
         expect(said).not.toContain('create-next-app');
-        expect(isEmptyProject(testDir)).toBe(false);
         const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'init-empty-'));
         try {
             fs.mkdirSync(path.join(empty, '.git'));
-            expect(isEmptyProject(empty)).toBe(true);
+            (console.log as any).mockClear();
+            await initCommand(empty);
+            expect((console.log as any).mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain('create-next-app) BEFORE rigour setup');
         } finally {
             fs.rmSync(empty, { recursive: true, force: true });
         }

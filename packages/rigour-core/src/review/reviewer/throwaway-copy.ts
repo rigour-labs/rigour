@@ -13,6 +13,7 @@ import path from 'path';
 import { GH_TIMEOUT_MS, type Exec } from './exec.js';
 import { ownerState, thisProcess, type Owner } from './owner-process.js';
 import { shareDependencies } from './throwaway-worktree.js';
+import { judgeTmpPrefix } from './judge-tmp.js';
 
 const COPY_PREFIX = 'rigour-judge-copy-';
 /** A review's own input folder (reviewer.ts): owned the same way, so a killed review's is swept too. */
@@ -31,21 +32,6 @@ export function copyPrefix(): string {
  */
 export interface Copy { root: string; dir: string; tmp: string }
 interface FolderOwner extends Owner { uid: number; tmp?: string }
-
-/** The longest TMPDIR Claude Code uses as given, `<tmp>/claude-<uid>`: a Unix socket's path must fit under it. */
-const CLAUDE_TMPDIR_MAX = 30;
-
-/**
- * Where a judge's temporary base is made: `<os.tmpdir()>/rgr-`, when that keeps Claude Code's `<base>/claude-<uid>`
- * within its 30 bytes (and always on Windows, which has no /tmp and no such limit); else `/tmp/rgr-` on a Unix whose
- * temporary directory is longer (macOS's /var/folders/…), so the judge still gets a TMPDIR of its own.
- */
-export function judgeTmpPrefix(platform: NodeJS.Platform = process.platform, tmpdir: string = os.tmpdir(), uid: number = process.getuid?.() ?? 0, exists: (dir: string) => boolean = fs.existsSync): string {
-    if (platform === 'win32') return path.win32.join(tmpdir, 'rgr-');
-    const base = tmpdir.replace(/\/+$/, '') || '/';
-    const longest = path.posix.join(base, 'rgr-XXXXXX', `claude-${uid}`);
-    return longest.length <= CLAUDE_TMPDIR_MAX || !exists('/tmp') ? path.posix.join(base, 'rgr-') : '/tmp/rgr-';
-}
 
 /** This machine's prefix, once: making, recognizing and sweeping a judge's temporary base all use it. */
 const JUDGE_TMP_PREFIX = judgeTmpPrefix();

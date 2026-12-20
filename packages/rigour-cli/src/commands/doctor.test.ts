@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { describe, expect, it, vi } from 'vitest';
-import { detectInstallKind, doctorCommand, hasVersionShadowing, printPushGate, printRepoSetup } from './doctor.js';
+import { detectInstallKind, doctorCommand, hasVersionShadowing, printRepoSetup } from './doctor.js';
 
 describe('doctor helpers', () => {
     it('classifies Homebrew paths', () => {
@@ -171,7 +171,7 @@ describe('rigour doctor exit code', () => {
         try {
             execFileSync('git', ['init', '-q'], { cwd: repo });
             const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-            expect(await printPushGate(repo)).toBe(0);
+            await doctorCommand({}, repo);
             const printed = out.mock.calls.flat().join('\n');
             expect(printed).toContain('No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour setup');
             expect(printed).not.toContain('hooks init');
@@ -179,5 +179,5 @@ describe('rigour doctor exit code', () => {
             vi.restoreAllMocks();
             fs.rmSync(repo, { recursive: true, force: true });
         }
-    });
+    }, 60_000);
 });

@@ -7,7 +7,7 @@ import { RetryLoopBreakerGate } from './retry-loop-breaker.js';
 import { ContentGate } from './content.js';
 import { ConfigSchema } from '../types/index.js';
 import { blockingGates, reportNotes } from '../services/report-notes.js';
-import { renderFullReport, renderGateGrid, wrap } from '../services/terminal-renderer.js';
+import { renderFullReport, renderGateGrid } from '../services/terminal-renderer.js';
 
 /** Only the content check (a TODO is advice): every other gate off, so the verdict is the content check's alone. */
 function config(extra: Record<string, unknown> = {}) {
@@ -102,7 +102,14 @@ describe('the gates box', () => {
         expect(strip(renderGateGrid(gates)).split('\n').slice(1, 3)).toEqual(['  ✗ content-check      ✗ file-size', '  ✗ ast-analysis       ✗ duplication-drift']);
     });
 
-    it('wraps a line too long for the box at a space, indented under its text', () => {
-        expect(wrap('   index.ts:1   Security: Frontend Secret Exposure in a long title', 30)).toEqual(['   index.ts:1   Security:', '     Frontend Secret Exposure', '     in a long title']);
+    it('wraps a line too long for the box at a space, inside its border, indented under its text', () => {
+        const title = 'Security: Frontend Secret Exposure — GitHub Personal Access Token, in a title far too long for one line';
+        const report = { status: 'FAIL', summary: { x: 'FAIL' }, failures: [{ id: 'x', title, details: 'd', severity: 'critical', files: ['src/components/Token.tsx'], line: 1 }], stats: { duration_ms: 1, score: 80 } } as any;
+        const lines = strip(renderFullReport(report)).split('\n');
+        const boxed = lines.filter(line => line.startsWith('\u2502'));
+        for (const line of boxed) expect(line.length).toBe(60); // the border, 58 columns, the border
+        const at = boxed.findIndex(line => line.includes('src/components/Token.tsx:1'));
+        expect(boxed[at + 1]).toMatch(/^\u2502 {5}\S/); // the rest of the title, indented under it
+        expect(boxed.slice(at, at + 3).join(' ').replace(/[\u2502]/g, ' ').replace(/\s+/g, ' ')).toContain('in a title far too long for one line');
     });
 });

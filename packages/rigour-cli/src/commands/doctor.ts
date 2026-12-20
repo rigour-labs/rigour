@@ -204,7 +204,7 @@ const size = (bytes: number) => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` :
 
 /** The database's size, and the cache rows nothing reads any more, with the command that removes them. */
 /** When this repository has the git pre-push hook: prove it with a real push to a scratch remote, since "it printed blocked" is not evidence. */
-export async function printPushGate(cwd: string): Promise<number> {
+async function printPushGate(cwd: string): Promise<number> {
     const target = pushHookTarget(cwd);
     if (!target) return 0;
     console.log(chalk.bold('Push Gate'));

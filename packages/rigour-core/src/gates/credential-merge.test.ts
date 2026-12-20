@@ -2,8 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BUNDLED_NOTE, mergeCredentialFindings } from './credential-merge.js';
-import { FrontendSecretExposureGate, isCommonJsModule } from './frontend-secret-exposure.js';
+import { mergeCredentialFindings } from './credential-merge.js';
+import { FrontendSecretExposureGate } from './frontend-secret-exposure.js';
 import { SecurityPatternsGate } from './security-patterns.js';
 import { GateRunner } from './runner.js';
 import { ConfigSchema, type Failure } from '../types/index.js';
@@ -37,7 +37,7 @@ describe('one credential, one finding', () => {
         const merged = mergeCredentialFindings(await both());
         expect(merged).toHaveLength(1);
         expect(merged[0].id).toBe('security-patterns');
-        expect(merged[0].hint).toContain(BUNDLED_NOTE);
+        expect(merged[0].hint).toContain('This file ships to the browser, so anyone who loads the page can read the key.');
     });
 
     it('does it in a run too: the review and rigour check see one finding for the line', async () => {
@@ -54,11 +54,14 @@ describe('one credential, one finding', () => {
 });
 
 describe('what counts as server code to the frontend check', () => {
-    it('reads a CommonJS module with no ES import or export as Node code', () => {
-        expect(isCommonJsModule("const fs = require('fs');\nmodule.exports = {};\n")).toBe(true);
-        expect(isCommonJsModule('exports.handler = () => 1;\n')).toBe(true);
-        expect(isCommonJsModule("import x from 'y';\nconst z = require('z');\n")).toBe(false);
-        expect(isCommonJsModule('export const a = 1;\n')).toBe(false);
+    it('reads a CommonJS module with no ES import or export as Node code, and an ES module as possibly bundled', async () => {
+        const secretRef = 'const key = process.env.STRIPE_SECRET_KEY;\n';
+        put('src/a.js', `${secretRef}module.exports = { key };\n`);
+        put('src/b.js', `${secretRef}exports.key = key;\n`);
+        put('src/c.js', `import x from 'y';\n${secretRef}const z = require('z');\nexport { key };\n`);
+        put('src/d.js', `${secretRef}export const a = key;\n`);
+        const files = (await new FrontendSecretExposureGate({}).run({ cwd: dir } as any)).map(f => f.files?.[0]).sort();
+        expect(files).toEqual(['src/c.js', 'src/d.js']);
     });
 
     it('reports no secret-named variable in such a file, and calls a literal key there a key in source', async () => {

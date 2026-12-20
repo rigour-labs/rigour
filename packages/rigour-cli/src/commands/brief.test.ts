@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readThread } from '@rigour-labs/core';
-import { briefCommand, briefFileArgumentRefusal, hooksBriefCommand, hooksBriefFileCommand, nothingToBrief } from './brief.js';
+import { briefCommand, briefFileArgumentRefusal, hooksBriefCommand, hooksBriefFileCommand } from './brief.js';
 import { hooksCheckCommand, hooksInitCommand } from './hooks.js';
 
 let repo: string;
@@ -67,12 +67,19 @@ describe('the prompt hook', () => {
 });
 
 describe('an empty briefing', () => {
-    it('says outside git that there is no repository to read, and inside one that nothing applies yet', () => {
+    it('says outside git that there is no repository to read, and inside one that nothing applies yet', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-empty-'));
+        const said = async () => {
+            const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            await briefCommand(dir, 'fix the retry', { files: 'src/a.ts' });
+            const text = out.mock.calls.flat().join('\n').replace(/\x1b\[[0-9;]*m/g, '');
+            out.mockRestore();
+            return text;
+        };
         try {
-            expect(nothingToBrief(dir, [])).toMatch(/^Nothing to brief: this folder is not a git repository\./);
+            expect(await said()).toMatch(/^Nothing to brief: this folder is not a git repository\./);
             execFileSync('git', ['init', '-q'], { cwd: dir });
-            expect(nothingToBrief(dir, ['src/a.ts'])).toBe('Nothing to brief: no rule, lesson, build script or history of this repository applies to src/a.ts yet.');
+            expect(await said()).toBe('Nothing to brief: no rule, lesson, build script or history of this repository applies to src/a.ts yet.');
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }

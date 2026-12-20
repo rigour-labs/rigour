@@ -12,7 +12,7 @@ const FRONTEND_GATE = 'frontend-secret-exposure';
 const SECRET_TITLE = 'Security: HARDCODED SECRETS';
 
 /** The browser note added to the kept finding's hint when the dropped one was in a definite frontend file. */
-export const BUNDLED_NOTE = 'This file ships to the browser, so anyone who loads the page can read the key.';
+const BUNDLED_NOTE = 'This file ships to the browser, so anyone who loads the page can read the key.';
 
 const where = (f: Failure) => `${f.files?.[0] ?? ''}:${f.line ?? 0}`;
 

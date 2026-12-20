@@ -118,7 +118,7 @@ function agentsToSetUp(cwd: string, asked?: string): DetectedIDE[] {
  * A folder with nothing in it yet but git and dotfiles: where a framework's scaffolding tool (create-next-app and the
  * like) would refuse to run once Rigour's files are there. The tip about running it first is for such a folder only.
  */
-export function isEmptyProject(cwd: string): boolean {
+function isEmptyProject(cwd: string): boolean {
     try {
         return fs.readdirSync(cwd).every(name => name.startsWith('.'));
     } catch {

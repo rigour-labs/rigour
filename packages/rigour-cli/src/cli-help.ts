@@ -11,7 +11,7 @@ const EVERYDAY_COMMANDS = ['demo', 'setup', 'brief', 'review', 'learn', 'dismiss
 export const TAGLINE = "Rigour briefs your coding agent before it edits, using your team's own review history, then reviews the change and learns a rule from each fix.";
 
 /** Where the documentation starts. */
-export const DOCS_URL = 'https://github.com/rigour-labs/rigour#readme';
+const DOCS_URL = 'https://github.com/rigour-labs/rigour#readme';
 
 /**
  * What `rigour` alone prints: what it does and the three commands to try first. `base` is this repository's default

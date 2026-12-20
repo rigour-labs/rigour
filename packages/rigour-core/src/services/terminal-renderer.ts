@@ -214,7 +214,7 @@ function box(content: string): string {
 }
 
 /** `text` in lines of at most `width`, broken at spaces where it can; later lines indented under the first's text. */
-export function wrap(text: string, width: number): string[] {
+function wrap(text: string, width: number): string[] {
     const indent = ' '.repeat(Math.min((text.match(/^ */)?.[0].length ?? 0) + 2, Math.floor(width / 2)));
     const lines: string[] = [];
     let rest = text;

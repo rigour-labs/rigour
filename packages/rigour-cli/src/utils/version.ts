@@ -75,7 +75,7 @@ async function fetchLatestVersion(): Promise<string | null> {
  * (7.6.0-rc.1 < 7.6.0), and its identifiers compare numerically when both are numbers (rc.2 < rc.10).
  * Build metadata (`+…`) is ignored. A version that does not parse is never called newer.
  */
-export function isNewerVersion(current: string, latest: string): boolean {
+function isNewerVersion(current: string, latest: string): boolean {
     const a = parseVersion(current);
     const b = parseVersion(latest);
     if (!a || !b) return false;

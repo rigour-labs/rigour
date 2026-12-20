@@ -369,7 +369,7 @@ export class FrontendSecretExposureGate extends Gate {
 const NODE_BUILTINS = /(?:from\s+|require\(\s*|import\(\s*)['"](?:node:[\w/]+|fs|fs\/promises|fs-extra|child_process|os|net|tls|worker_threads|cluster|module|execa|cross-spawn)['"]/;
 
 /** A CommonJS module (require / module.exports) with no ES import or export: Node code, whatever its path. */
-export function isCommonJsModule(content: string): boolean {
+function isCommonJsModule(content: string): boolean {
     return /\brequire\s*\(\s*['"]|\bmodule\.exports\b|^\s*exports\.\w+\s*=/m.test(content) && !/^\s*(?:import|export)\b[\s{*]/m.test(content);
 }
 
