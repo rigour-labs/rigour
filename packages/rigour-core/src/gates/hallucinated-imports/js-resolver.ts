@@ -101,7 +101,7 @@ function missingNames(file: string, spec: { importPath: string; resolved: string
     if (!exported) return;
     for (const name of names) {
         if (exported.has(name)) continue;
-        ctx.hallucinated.push({ file, line: spec.line, importPath: spec.importPath, type: 'relative', reason: `'${name}' is not exported by ${target}` });
+        ctx.hallucinated.push({ file, line: spec.line, importPath: spec.importPath, type: 'relative', name, reason: `'${name}' is not exported by ${target}` });
     }
 }
 

@@ -101,11 +101,11 @@ describe('named imports from the repository\'s own modules', () => {
             "export { gone } from './shapes';",
         ].join('\n') + '\n');
         const failures = await new HallucinatedImportsGate({ enabled: true }).run({ cwd: repo, patterns: ['src/app.ts'] });
-        expect(failures.map(f => [f.line, f.hint?.match(/'([^']+)' is not exported by (\S+)/)?.slice(1, 3)])).toEqual([
-            [1, ['nope', 'src/util.js.']],
-            [3, ['Kind', 'src/barrel.ts.']],
-            [3, ['missing', 'src/barrel.ts.']],
-            [6, ['gone', 'src/shapes.ts.']],
+        expect(failures.map(f => [f.line, f.hint?.match(/is not exported by (\S+)/)?.[1], f.title])).toEqual([
+            [1, 'src/util.js.', "Import 'nope' from './util.js' does not exist"],
+            [3, 'src/barrel.ts.', "Import 'Kind' from './barrel' does not exist"],
+            [3, 'src/barrel.ts.', "Import 'missing' from './barrel' does not exist"],
+            [6, 'src/shapes.ts.', "Import 'gone' from './shapes' does not exist"],
         ]);
         expect(failures.every(f => mustFix(f))).toBe(true);
     });
