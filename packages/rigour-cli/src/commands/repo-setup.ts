@@ -158,7 +158,8 @@ function hookBinaryCheck(cwd: string, hooks: string, setup: string): SetupCheck 
     const problems: string[] = [];
     let found = false;
     for (const match of hooks.matchAll(/\bnode\s+(?:"([^"]+)"|([^\s"-][^\s"]*))\s+hooks\s/g)) {
-        const script = match[1] ?? match[2];
+        // Read from settings.json's text, a Windows path keeps JSON's doubled backslashes: undo them.
+        const script = (match[1] ?? match[2]).replace(/\\\\/g, '\\');
         if (!/rigour/i.test(script)) continue;
         found = true;
         if (!fs.existsSync(script)) problems.push(`hooks run ${script}, which is gone: every hook and push there fails`);
