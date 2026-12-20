@@ -34,7 +34,7 @@ export const LOCAL_STATE_ENTRIES = [
 const LOCAL = new Set<string>(LOCAL_STATE_ENTRIES);
 
 /** The working tree's Rigour folder: what a team may share. */
-export const SHARED_STATE_DIR = '.rigour';
+const SHARED_STATE_DIR = '.rigour';
 
 interface GitPlace {
     /** The checkout's own git directory (a linked worktree has its own, under the shared one). */
