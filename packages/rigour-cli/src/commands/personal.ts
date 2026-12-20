@@ -47,10 +47,61 @@ const EXCLUDE_LINE = '.rigour/';
 
 export { enabledHere };
 
+/** The repositories a personal setup wrote into on this machine (a marker, git's pre-push hook): `--machine` takes them back out. */
+const REPOSITORIES = 'repositories.json';
+
+function repositoriesFile(): string {
+    return path.join(rigourUserDir(), REPOSITORIES);
+}
+
+/** The repositories setup recorded, by their working tree, as it recorded them. */
+export function recordedRepositories(): string[] {
+    try {
+        const list = JSON.parse(fs.readFileSync(repositoriesFile(), 'utf8'));
+        return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+/** Notes a repository setup wrote into (its working tree's top), so `rigour uninstall --machine` finds it again. */
+export function recordRepository(cwd: string): void {
+    const top = gitTop(cwd);
+    if (!top) return;
+    const list = recordedRepositories();
+    if (list.includes(top)) return;
+    try {
+        fs.mkdirSync(rigourUserDir(), { recursive: true });
+        fs.writeFileSync(repositoriesFile(), `${JSON.stringify([...list, top], null, 2)}\n`);
+    } catch {
+        // a read-only home: uninstall --machine then covers the repository it runs in
+    }
+}
+
+/** Takes a repository off the list, once uninstall has taken Rigour out of it. */
+export function forgetRepository(top: string): void {
+    const list = recordedRepositories();
+    if (!list.includes(top)) return;
+    try {
+        fs.writeFileSync(repositoriesFile(), `${JSON.stringify(list.filter(entry => entry !== top), null, 2)}\n`);
+    } catch {
+        // read-only: the next --machine finds nothing of Rigour's there and says nothing
+    }
+}
+
+export function gitTop(cwd: string): string | undefined {
+    try {
+        return execaSync('git', ['rev-parse', '--show-toplevel'], { cwd, reject: false }).stdout?.toString().trim() || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /** Switches Rigour on here: the marker and the exclude line, both inside the git directory. */
 export function enableHere(cwd: string): boolean {
     const common = gitCommonDir(cwd);
     if (!common) return false;
+    recordRepository(cwd);
     fs.writeFileSync(path.join(common, MARKER), 'Rigour is on for this repository (rigour setup). `rigour uninstall` switches it off.\n');
     const exclude = path.join(common, 'info', 'exclude');
     const text = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
@@ -186,10 +237,14 @@ export function registerUserMcp(server: { command: string; args: string[] }): { 
 /**
  * `rigour uninstall --machine`: the user-level hooks and MCP server out of every agent's config
  * (the person's other settings stay; a file Rigour created and left empty goes), Rigour's own
- * Cline hook scripts, and the shared semantic search runtime.
+ * Cline hook scripts, the shared semantic search runtime, and what Rigour's home holds only for the
+ * install (the install record, the launcher, the list of repositories, the update check's cache).
+ * With `all`, Rigour's whole home: what it learned on this machine and your settings too. Without it,
+ * those are named as kept.
  */
-export function uninstallMachine(dryRun: boolean): string[] {
+export function uninstallMachine(dryRun: boolean, all = false): { changes: string[]; kept: string[] } {
     const changes: string[] = [];
+    const kept: string[] = [];
     const act = (change: string, run: () => void) => {
         if (!dryRun) run();
         changes.push(change);
@@ -224,5 +279,22 @@ export function uninstallMachine(dryRun: boolean): string[] {
     }
     const runtime = path.join(rigourUserDir(), 'runtime');
     if (fs.existsSync(runtime)) act('delete the shared semantic search runtime', () => fs.rmSync(runtime, { recursive: true, force: true }));
-    return changes;
+    const own = rigourUserDir();
+    const shown = `~/${path.relative(agentHome(), own).split(path.sep).join('/')}`;
+    // Rigour's home is a folder named .rigour: never anything else, whatever RIGOUR_HOME says.
+    if (all && path.basename(own) === '.rigour' && fs.existsSync(own)) {
+        act(`delete ${shown.startsWith('~/..') ? own : shown}/ (what Rigour learned on this machine, your settings, its caches)`, () => fs.rmSync(own, { recursive: true, force: true }));
+        return { changes, kept };
+    }
+    // What the home holds only for the install: the record (its files are gone now), the launcher, the repositories, the version cache.
+    for (const rel of ['installed.json', path.join('bin', 'rigour.mjs'), REPOSITORIES, 'version-cache.json']) {
+        const file = path.join(own, rel);
+        if (fs.existsSync(file)) act(`delete ${shown}/${rel.split(path.sep).join('/')}`, () => fs.rmSync(file, { force: true }));
+    }
+    const left = fs.existsSync(own) ? fs.readdirSync(own).filter(name => !['installed.json', REPOSITORIES, 'version-cache.json', 'runtime'].includes(name) && !(name === 'bin' && fs.readdirSync(path.join(own, 'bin')).every(entry => entry === 'rigour.mjs'))) : [];
+    if (left.length) kept.push(`${shown}/: ${left.sort().join(', ')} (what Rigour learned on this machine, your settings and caches; --machine --all removes it)`);
+    if (!dryRun) {
+        try { fs.rmdirSync(path.join(own, 'bin')); } catch { /* not empty, or gone */ }
+    }
+    return { changes, kept };
 }

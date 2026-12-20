@@ -668,8 +668,8 @@ backtestCmd
 program
     .command('uninstall')
     .description('Take Rigour back out of this repository: switched off (personal), or its hook entries and MCP server out of the committed configs (team; your other settings stay), the files it created that you have not edited, and its git pre-push hook. Keeps rigour.yml and .rigour/ unless --all; --machine also removes it from this machine')
-    .option('--all', 'Also remove rigour.yml, .rigour/ (dismissals, ledger) and Rigour\'s .gitignore lines')
-    .option('--machine', 'Also remove Rigour from this machine: the user-level agent hooks and MCP server, and the shared semantic search runtime')
+    .option('--all', 'Also remove rigour.yml, .rigour/ (dismissals, ledger), Rigour\'s .gitignore lines and its state in the git directory (.git/rigour*); with --machine, Rigour\'s whole home (~/.rigour)')
+    .option('--machine', 'Also remove Rigour from this machine: every other repository setup switched on here, the user-level agent hooks and MCP server, the shared semantic search runtime, and what ~/.rigour holds for the install')
     .option('--dry-run', 'Say what would be removed, change nothing')
     .action((options: { all?: boolean; dryRun?: boolean; machine?: boolean }) => process.exit(uninstallCommand(process.cwd(), options)));
 

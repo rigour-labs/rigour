@@ -111,6 +111,7 @@ At push, Rigour also runs your repository's own formatter, linter, type checker 
 | `team-cache.key` | The local encryption key (below), mode `0600` |
 | `telemetry.json`, `telemetry-counters.json` | Your telemetry choice, a random install id, and the day's local counts |
 | `version-cache.json` | The last version the update check saw |
+| `repositories.json` | The repositories a personal `rigour setup` switched on or gave a pre-push hook on this machine, so `rigour uninstall --machine` takes Rigour out of each |
 | `bin/rigour.mjs` | Rigour's launcher for the hooks only this machine reads: the path of the install `rigour setup` ran from, and the version to fetch with npx when that is gone |
 | `models/`, `bin/llama-b5604/` | Local model files and the llama.cpp engine |
 | `runtime/semantic/` | The semantic search library, shared by every Rigour version on the machine |

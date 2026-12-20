@@ -72,11 +72,11 @@ rigour uninstall --dry-run    # what would be removed
 rigour uninstall              # remove it
 ```
 
-In a personal install this switches Rigour off for the repository and removes its git hook; the machine-level hooks stay, silent everywhere you have not switched Rigour on. `rigour uninstall --machine` removes those too, with the user-level MCP server and the shared semantic search, leaving your agents' configs as they were before.
+In a personal install this switches Rigour off for the repository and removes its git hook; the machine-level hooks stay, silent everywhere you have not switched Rigour on. `rigour uninstall --machine` removes those too: the switch and git hook of every other repository you set up on this machine (setup keeps a list of them in `~/.rigour/repositories.json`), the agents' user-level hooks and MCP server, the shared semantic search, and what `~/.rigour` holds for the install (its install record, the launcher, that list). Rigour's own entries leave your agents' configs as they were before; fields the `claude` CLI itself wrote while registering the server stay, as it wrote them. What Rigour learned on this machine and your settings (`~/.rigour/rigour.db`, `settings.json` and the like) are named as kept; `rigour uninstall --machine --all` removes them too.
 
 In a team install it removes Rigour's hook entries and MCP server from the committed configs (everything else in them stays), the files it created that you have not edited since, and its git hook. A file it created that you have edited is kept and named.
 
-Either way, `.rigour/` (your dismissals and backtest ledger) and any `rigour.yml` stay unless you add `--all`.
+Either way, `.rigour/` (your dismissals, backtest ledger and learned rules), any `rigour.yml` (the team's settings), Rigour's `.gitignore` lines and its state in the git directory (`.git/rigour/`, `.git/rigour-reviewer/`: review verdicts, threads, the push log) stay unless you add `--all`, and the run, `--dry-run` included, names each one it keeps.
 
 ---
 

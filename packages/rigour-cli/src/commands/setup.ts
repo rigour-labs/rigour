@@ -23,7 +23,7 @@ import { describePushGate, installGitPushHook, pushHookTarget } from './hooks-gi
 import { hooksInitCommand, installMachineHooks, localCliCommand, pinnedCliCommand, projectHookPaths } from './hooks.js';
 import { initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
 import { writeAgentInstructions } from './init-handshake.js';
-import { disableHere, enableHere, MCP_NAME_TAKEN, registerUserMcp } from './personal.js';
+import { disableHere, enableHere, MCP_NAME_TAKEN, recordRepository, registerUserMcp } from './personal.js';
 import { applyConfigMigrations, isOldEditHook } from './setup-migrations.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { setupSemantic } from './semantic.js';
@@ -139,6 +139,7 @@ async function leaveTeamInstall(cwd: string, committed: string[], instructions: 
         console.log(chalk.yellow(`  These hooks pin Rigour ${pins.join(', ')}; they keep running that version${caveat} until someone runs \`rigour setup --team\` and commits the result. Installed here: ${installed}.`));
     } else console.log(chalk.dim('  To change it for everyone: rigour setup --team, then commit the result.'));
     // This clone's own: git's pre-push hook lives in the git directory, never in the working tree.
+    recordRepository(cwd); // so `rigour uninstall --machine` finds the hook again
     const push = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() }, { workingTree: false });
     const gate = describePushGate(push, pinnedCliCommand());
     if (gate) console.log(gate.ok ? chalk.green(`✔ ${gate.text}; the only thing installed here`) : chalk.yellow(gate.text));

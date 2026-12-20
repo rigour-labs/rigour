@@ -127,6 +127,7 @@ rigour uninstall --all
 ```
 
 Removes Rigour's hook entries and MCP server from the committed configs (everything else in them
-stays), the files it created that nobody has edited since, its git hook, `rigour.yml`, `.rigour/` and
-its `.gitignore` lines. Commit the result. A file Rigour created that someone has since edited is kept
+stays), the files it created that nobody has edited since (the launcher `.rigour/bin/rigour.mjs` among them), its git
+hook, `rigour.yml`, `.rigour/`, its `.gitignore` lines and its state in your git directory (`.git/rigour*`). Commit the
+result. A file Rigour created that someone has since edited is kept
 and named.
