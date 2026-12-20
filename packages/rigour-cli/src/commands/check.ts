@@ -2,7 +2,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import yaml from 'yaml';
-import { GateRunner, ConfigSchema, normalizeScopePatterns, noteLine, reportNotes, unjudgedLines, type Report, deepAnalysisError, Failure, recordScore, getScoreTrend, resolveDeepOptions, loadSettings, generateTemporalDriftReport, getProvenanceTrends, getQualityTrend, IncrementalCache, renderFullReport, type RenderOptions } from '@rigour-labs/core';
+import { GateRunner, ConfigSchema, findingSummary, normalizeScopePatterns, noteLine, reportNotes, unjudgedLines, type Report, deepAnalysisError, Failure, recordScore, getScoreTrend, resolveDeepOptions, loadSettings, generateTemporalDriftReport, getProvenanceTrends, getQualityTrend, IncrementalCache, renderFullReport, type RenderOptions } from '@rigour-labs/core';
 import type { DeepOptions } from '@rigour-labs/core';
 import { input, select, Separator } from '@inquirer/prompts';
 import { randomUUID } from 'crypto';
@@ -436,9 +436,8 @@ function renderDeepOutput(
                 fileLocation = failure.files[0];
             }
 
-            // Description: up to 120 chars
-            const description = failure.details ? failure.details.substring(0, 120) : failure.title.substring(0, 120);
-            const descDisplay = description.length > 120 ? description.substring(0, 117) + '...' : description;
+            // Description: its first sentence, whole; only one past CLIP_AT characters is cut, at a word.
+            const descDisplay = findingSummary(failure.details || failure.title);
 
             // Suggestion from hint
             const suggestion = failure.hint || failure.suggestion || '';

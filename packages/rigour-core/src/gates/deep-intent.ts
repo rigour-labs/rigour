@@ -15,6 +15,7 @@ import { loadProjectConfig, programBatches } from '../semantic/program.js';
 import { findParallelReads, type ParallelReadSite } from '../semantic/intent/parallel-reads.js';
 import { classifyReads, findingsFor, yesNoModel } from '../semantic/intent/intent-check.js';
 import type { SemanticFinding } from '../semantic/types.js';
+import { clipAtWord } from '../utils/finding-text.js';
 
 /** Each read costs two model calls; bound the cost of one review. */
 const MAX_SITES = 10;
@@ -53,7 +54,7 @@ function findSites(cwd: string, files: string[]): ParallelReadSite[] {
 function toFailure(finding: SemanticFinding): Failure {
     return {
         id: 'deep-analysis',
-        title: `[${finding.rule}] ${finding.message.split('. ')[0]}`.slice(0, 120),
+        title: clipAtWord(`[${finding.rule}] ${finding.message.split('. ')[0]}`),
         details: `${finding.message}\n${finding.evidence.map(e => `  at ${e}`).join('\n')}`,
         files: [finding.file],
         line: finding.line,

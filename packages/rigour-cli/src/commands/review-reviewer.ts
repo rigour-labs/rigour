@@ -7,7 +7,7 @@
  */
 import chalk from 'chalk';
 import { execFileSync } from 'child_process';
-import { branchBase, coverageLine, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice } from '@rigour-labs/core';
+import { branchBase, coverageLine, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice } from '@rigour-labs/core';
 
 /** The base a branch review runs against: the one named, else where the branch left main. */
 export function reviewerBase(cwd: string, named: string | undefined): string | undefined {
@@ -43,7 +43,7 @@ export function printReviewer(result: ReviewerResult, options: { notes?: boolean
         console.log(chalk.yellow(`  Skipped: ${result.reason}`));
         return;
     }
-    for (const { item, evidence } of result.resolved) console.log(chalk.green(`  resolved  ${item.file ?? ''}${item.line ? `:${item.line}` : ''} ${item.issue.slice(0, 120)}`) + chalk.dim(`\n            ${evidence}`));
+    for (const { item, evidence } of result.resolved) console.log(chalk.green(`  resolved  ${item.file ?? ''}${item.line ? `:${item.line}` : ''} ${findingSummary(item.issue)}`) + chalk.dim(`\n            ${evidence}`));
     for (const item of result.items) {
         console.log(`  ${chalk.red('OPEN')}  ${itemLine(item)}`);
         if (item.kind !== 'prior' && result.dismissable) console.log(chalk.dim(`        not a bug? rigour dismiss ${item.id} --reason "…"`));

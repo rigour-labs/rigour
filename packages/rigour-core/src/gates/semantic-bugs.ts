@@ -13,6 +13,7 @@ import { ALL_RULES, analyzeFiles, BUILT_IN_RULES } from '../semantic/engine.js';
 import { compileLearnedRule, LEARNED_PREFIX } from '../semantic/learn/compile.js';
 import { loadLearnedRules } from '../semantic/learn/store.js';
 import type { SemanticFinding, SemanticRule } from '../semantic/types.js';
+import { clipAtWord } from '../utils/finding-text.js';
 
 export interface SemanticBugsConfig {
     enabled?: boolean;
@@ -57,7 +58,7 @@ export class SemanticBugsGate extends Gate {
             `${finding.message}\n${finding.evidence.map(e => `  at ${e}`).join('\n')}`,
             [finding.file],
             finding.hint,
-            `[${finding.rule}] ${finding.message.split('. ')[0]}`.slice(0, 120),
+            clipAtWord(`[${finding.rule}] ${finding.message.split('. ')[0]}`),
             finding.line,
             finding.endLine,
             finding.severity,

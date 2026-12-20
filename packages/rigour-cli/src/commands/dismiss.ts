@@ -6,7 +6,7 @@
  * this: dismissing is a human decision.
  */
 import chalk from 'chalk';
-import { DISMISSED_FILE, dismissedKeys, dismissFinding, dismissReviewerFinding, reportedCheck, resolveReviewer, REVIEW_DISMISSALS } from '@rigour-labs/core';
+import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissReviewerFinding, reportedCheck, resolveReviewer, REVIEW_DISMISSALS } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 
 /** The shortest reason a dismissal keeps: a few words for whoever reads it next, never "ok". */
@@ -21,7 +21,7 @@ export async function dismissCommand(cwd: string, key: string, options: { reason
     if (/^[0-9a-f]{10}$/.test(key)) {
         const { item, error } = await dismissReviewerFinding(cwd, key, reason, resolveReviewer(await loadConfig(cwd, {})).dismissals);
         if (error) return fail(error);
-        console.log(chalk.green(`✔ Dismissed the reviewer's finding ${key}: ${item!.issue.slice(0, 100)}`));
+        console.log(chalk.green(`✔ Dismissed the reviewer's finding ${key}: ${findingSummary(item!.issue)}`));
         console.log(chalk.dim(`  It, or the same finding re-worded on ${item!.file ?? 'that file'}, never blocks again, and the next judges are told. Commit ${REVIEW_DISMISSALS} to share it.`));
         return;
     }
