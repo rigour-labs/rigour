@@ -3,7 +3,7 @@
  *
  * Handlers for: rigour_remember, rigour_forget (rigour_recall is in memory-recall.ts)
  *
- * Three scopes: `repo` (.rigour/memory.json in this checkout), `user`
+ * Three scopes: `repo` (memory.json in this checkout's local state, inside its git directory), `user`
  * (~/.rigour/memory.json, every repository) and `team` (stored for the repo and
  * shared as a team lesson candidate; teammates' agents receive it once a
  * person promotes it).
@@ -34,13 +34,14 @@ import { buildTelemetryMeta, type GuidanceMeta, type ToolResult } from '../utils
 import { appendContextFooter } from '../utils/context-footer.js';
 import fs from 'fs-extra';
 import path from 'path';
+import { localStatePath } from '@rigour-labs/core';
 
 /**
- * Append a DLP audit event to .rigour/events.jsonl
+ * Append a DLP audit event to the checkout's event log (events.jsonl in its local state)
  */
 export async function appendDLPAudit(cwd: string, entry: Record<string, unknown>): Promise<void> {
     try {
-        const eventsPath = path.join(cwd, '.rigour', 'events.jsonl');
+        const eventsPath = localStatePath(cwd, 'events.jsonl');
         await fs.ensureDir(path.dirname(eventsPath));
         await fs.appendFile(eventsPath, JSON.stringify(entry) + '\n');
     } catch {

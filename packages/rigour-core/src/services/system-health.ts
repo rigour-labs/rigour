@@ -1,10 +1,10 @@
 import fs from 'fs-extra';
-import path from 'path';
 import { getAutomaticIndexStatus } from '../context/automatic-index.js';
 import { getDefaultIndexPath, loadPatternIndex } from '../pattern-index/indexer.js';
 import { listContextCacheRecords } from '../storage/context-telemetry.js';
 import { countInteractionEvidence, listLessons } from '../storage/lessons.js';
 import { getTeamModeStatus } from '../storage/team-store.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface SystemHealth {
     schemaVersion: 1;
@@ -25,7 +25,7 @@ export async function getSystemHealth(cwd: string): Promise<SystemHealth> {
         listLessons(cwd, 10_000).catch(() => []),
         countInteractionEvidence(cwd).catch(() => 0),
         getTeamModeStatus(),
-        fs.readJson(path.join(cwd, '.rigour', 'dependency-graph.json')).catch(() => null),
+        fs.readJson(localStatePath(cwd, 'dependency-graph.json')).catch(() => null),
     ]);
     const layers = { static: 0, component: 0, semantic: 0, checkpoint: 0 };
     for (const record of cacheRecords) layers[record.cacheType]++;

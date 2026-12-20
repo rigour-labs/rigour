@@ -22,8 +22,9 @@ import { checkId, recordOutcome } from './check-outcomes.js';
 import { appendStory, compactDiff, type CatchStage } from './stories.js';
 import { dismissedKeys, findingKey } from './quiet.js';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
-const DIR = path.join('.rigour', 'agent-fixes');
+const DIR = 'agent-fixes';
 const MAX_FILE_BYTES = 200_000;
 const OPEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -179,7 +180,7 @@ function openNew(cwd: string, open: Record<string, OpenFinding>, current: Map<st
 }
 
 export function listResolvedFixes(cwd: string): ResolvedFix[] {
-    const dir = path.join(cwd, DIR, 'resolved');
+    const dir = path.join(localStatePath(cwd, DIR), 'resolved');
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir).filter(n => n.endsWith('.json')).sort().flatMap(name => {
         try {
@@ -191,7 +192,7 @@ export function listResolvedFixes(cwd: string): ResolvedFix[] {
 }
 
 export function removeResolvedFix(cwd: string, id: string): void {
-    fs.rmSync(path.join(cwd, DIR, 'resolved', `${id}.json`), { force: true });
+    fs.rmSync(path.join(localStatePath(cwd, DIR), 'resolved', `${id}.json`), { force: true });
 }
 
 export function openFindingCount(cwd: string): number {
@@ -209,7 +210,7 @@ export function listOpenFindings(cwd: string): Array<Omit<OpenFinding, 'before'>
 
 function readOpen(cwd: string): Record<string, OpenFinding> {
     try {
-        return JSON.parse(fs.readFileSync(path.join(cwd, DIR, 'open.json'), 'utf8'));
+        return JSON.parse(fs.readFileSync(path.join(localStatePath(cwd, DIR), 'open.json'), 'utf8'));
     } catch {
         return {};
     }
@@ -217,8 +218,8 @@ function readOpen(cwd: string): Record<string, OpenFinding> {
 
 function writeOpen(cwd: string, open: Record<string, OpenFinding>): void {
     try {
-        fs.mkdirSync(path.join(cwd, DIR), { recursive: true });
-        fs.writeFileSync(path.join(cwd, DIR, 'open.json'), JSON.stringify(open));
+        fs.mkdirSync(localStatePath(cwd, DIR), { recursive: true });
+        fs.writeFileSync(path.join(localStatePath(cwd, DIR), 'open.json'), JSON.stringify(open));
     } catch {
         // Capture is best-effort; it must never break a review.
     }
@@ -228,8 +229,8 @@ function writeResolved(cwd: string, entry: OpenFinding, after: string): Resolved
     const id = crypto.createHash('sha256').update(`${entry.rule}\0${entry.file}\0${entry.before}\0${after}`).digest('hex').slice(0, 16);
     const fix: ResolvedFix = { id, file: entry.file, rule: entry.rule, title: entry.title, details: entry.details, before: entry.before, after, resolvedAt: new Date().toISOString(), ...(entry.stage ? { stage: entry.stage } : {}), openedAt: entry.openedAt };
     try {
-        fs.mkdirSync(path.join(cwd, DIR, 'resolved'), { recursive: true });
-        fs.writeFileSync(path.join(cwd, DIR, 'resolved', `${id}.json`), JSON.stringify(fix));
+        fs.mkdirSync(path.join(localStatePath(cwd, DIR), 'resolved'), { recursive: true });
+        fs.writeFileSync(path.join(localStatePath(cwd, DIR), 'resolved', `${id}.json`), JSON.stringify(fix));
     } catch {
         // Best-effort, as above.
     }

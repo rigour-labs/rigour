@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { issueArbitrationToken, signArbitrationDecision } from '@rigour-labs/core';
+import { issueArbitrationToken, localStatePath, signArbitrationDecision } from '@rigour-labs/core';
 import { pollArbitration } from './arbitration-poll.js';
 import { handleRun, handleRunSupervised } from './execution-handlers.js';
 
@@ -22,7 +22,7 @@ afterEach(() => {
     fs.rmSync(home, { recursive: true, force: true });
 });
 
-const log = (event: object) => fs.appendFileSync(path.join(cwd, '.rigour/events.jsonl'), JSON.stringify(event) + '\n');
+const log = (event: object) => fs.appendFileSync(localStatePath(cwd, 'events.jsonl'), JSON.stringify(event) + '\n');
 
 describe('pollArbitration', () => {
     it('ignores an approval any process appended to the event log', async () => {
@@ -40,7 +40,7 @@ describe('pollArbitration', () => {
 
 describe('supervised command approval', () => {
     async function approve(requestId: string) {
-        const events = path.join(cwd, '.rigour/events.jsonl');
+        const events = localStatePath(cwd, 'events.jsonl'); // the checkout's event log, in its git directory once it is one
         const request = await vi.waitFor(() => {
             const lines = fs.readFileSync(events, 'utf8').trim().split('\n');
             const event = lines.map(line => JSON.parse(line)).find(event =>

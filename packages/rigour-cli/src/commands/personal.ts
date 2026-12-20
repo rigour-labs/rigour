@@ -14,7 +14,7 @@ import { execaSync } from 'execa';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { rigourUserDir } from '@rigour-labs/core';
+import { excludeSharedStateDir, rigourUserDir } from '@rigour-labs/core';
 import { ENABLED_MARKER, enabledHere, gitCommonDir } from '../enabled-marker.js';
 import { jsonText } from './json-file.js';
 import { isEmptyConfig, isRigourMcpEntry, namesRigourMcp, readInstallRecord, recordCreated, unchangedSinceInstall, withoutRigour } from './install-record.js';
@@ -52,12 +52,7 @@ export function enableHere(cwd: string): boolean {
     const common = gitCommonDir(cwd);
     if (!common) return false;
     fs.writeFileSync(path.join(common, MARKER), 'Rigour is on for this repository (rigour setup). `rigour uninstall` switches it off.\n');
-    const exclude = path.join(common, 'info', 'exclude');
-    const text = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
-    if (!text.split('\n').some(line => line.trim() === EXCLUDE_LINE)) {
-        fs.mkdirSync(path.dirname(exclude), { recursive: true });
-        fs.writeFileSync(exclude, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${EXCLUDE_LINE}\n`);
-    }
+    excludeSharedStateDir(cwd);
     return true;
 }
 

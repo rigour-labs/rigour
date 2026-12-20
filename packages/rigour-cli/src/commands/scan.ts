@@ -17,6 +17,7 @@ import {
 } from '@rigour-labs/core';
 import { buildDeepOpts, renderDeepScanResults } from './scan-deep.js';
 import { detectStackSignals, type StackSignals } from './scan-stack.js';
+import { localStatePath } from '@rigour-labs/core';
 
 // Exit codes per spec
 const EXIT_PASS = 0;
@@ -206,7 +207,7 @@ function renderScanResults(report: Report, stackSignals: StackSignals, reportPat
 
     // Try to get Brain pattern count
     try {
-        const dbPath = path.join(cwd, '.rigour', 'rigour.db');
+        const dbPath = localStatePath(cwd, 'rigour.db');
         if (fs.existsSync(dbPath)) {
             renderOpts.brainPatterns = 1; // Indicate Brain is active (exact count comes from SQLite)
         }
@@ -269,7 +270,8 @@ export function extractHallucinatedImports(failures: Failure[]): string[] {
 
 
 /**
- * Always write a comprehensive last-scan.json to .rigour/ for tooling and MCP consumption.
+ * Always write a comprehensive last-scan.json to the checkout's local state (core utils/local-state.ts) for tooling
+ * and MCP consumption.
  * This file is written regardless of --json, --ci, or --deep flags.
  */
 async function writeLastScanJson(
@@ -279,9 +281,8 @@ async function writeLastScanJson(
     report: Report,
     isDeep: boolean,
 ): Promise<void> {
-    const rigourDir = path.join(cwd, '.rigour');
-    await fs.ensureDir(rigourDir);
-    const lastScanPath = path.join(rigourDir, 'last-scan.json');
+    const lastScanPath = localStatePath(cwd, 'last-scan.json');
+    await fs.ensureDir(path.dirname(lastScanPath));
 
     const severity = report.stats.severity_breakdown || {};
     const provenance = (report.stats as any).provenance_breakdown || {};

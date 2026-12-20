@@ -139,7 +139,7 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "rigour_mcp_get_settings",
-        description: "Get Rigour MCP runtime settings for this repository (.rigour/mcp-settings.json).",
+        description: "Get Rigour MCP runtime settings for this repository (mcp-settings.json in Rigour's local state, .git/rigour/).",
         inputSchema: {
             type: "object",
             properties: cwdParam(),
@@ -689,7 +689,7 @@ export const TOOL_DEFINITIONS = [
     // ─── Pattern Index & Scoped Context ──────────────────
     {
         name: "rigour_index",
-        description: "Build or update the Rigour pattern index (.rigour/patterns.json). CALL THIS when the index is missing or stale — before rigour_context_scope or rigour_check_pattern. One AST pass extracts functions, classes, routes, and signatures for reuse, embedded locally so rigour_check_pattern can match by intent; semantic=false skips the embeddings.",
+        description: "Build or update the Rigour pattern index (.git/rigour/patterns.json). CALL THIS when the index is missing or stale — before rigour_context_scope or rigour_check_pattern. One AST pass extracts functions, classes, routes, and signatures for reuse, embedded locally so rigour_check_pattern can match by intent; semantic=false skips the embeddings.",
         inputSchema: {
             type: "object",
             properties: {

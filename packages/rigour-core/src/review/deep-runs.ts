@@ -1,14 +1,15 @@
 /**
  * Deep runs, as they happened: model, tokens, cost, what the router sent and
- * skipped. Every deep review appends one line (.rigour/deep-runs.jsonl), so
+ * skipped. Every deep review appends one line (deep-runs.jsonl in the local state), so
  * Studio reports observed spend, never an estimate of what a run might cost.
  */
 import fs from 'fs';
 import path from 'path';
 import type { Report } from '../types/index.js';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
-const LOG = path.join('.rigour', 'deep-runs.jsonl');
+const LOG = 'deep-runs.jsonl';
 const MAX_LOG_BYTES = 1024 * 1024;
 
 export type DeepRunStats = NonNullable<Report['stats']['deep']>;
@@ -35,7 +36,7 @@ export interface DeepRunSummary {
 export function appendDeepRun(cwd: string, stats: DeepRunStats, at = new Date().toISOString()): void {
     if (!stats.enabled || stats.status === 'error' || !assertOwnRepository(cwd)) return;
     try {
-        const file = path.join(cwd, LOG);
+        const file = localStatePath(cwd, LOG);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.appendFileSync(file, JSON.stringify({ at, ...stats }) + '\n');
         if (fs.statSync(file).size > MAX_LOG_BYTES) {
@@ -49,7 +50,7 @@ export function appendDeepRun(cwd: string, stats: DeepRunStats, at = new Date().
 
 export function readDeepRuns(cwd: string): DeepRun[] {
     try {
-        return fs.readFileSync(path.join(cwd, LOG), 'utf8').split('\n').filter(Boolean)
+        return fs.readFileSync(localStatePath(cwd, LOG), 'utf8').split('\n').filter(Boolean)
             .flatMap(line => { try { return [JSON.parse(line) as DeepRun]; } catch { return []; } });
     } catch {
         return [];

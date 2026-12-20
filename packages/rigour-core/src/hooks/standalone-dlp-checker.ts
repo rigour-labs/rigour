@@ -18,6 +18,7 @@
 import { scanInputForCredentials, formatDLPAlert, createDLPAuditEntry } from './input-validator.js';
 import fs from 'fs-extra';
 import path from 'path';
+import { localStatePath } from '../utils/local-state.js';
 
 async function main() {
     const args = process.argv.slice(2);
@@ -75,9 +76,8 @@ async function main() {
         // Append to audit trail
         try {
             const cwd = process.cwd();
-            const rigourDir = path.join(cwd, '.rigour');
-            await fs.ensureDir(rigourDir);
-            const eventsPath = path.join(rigourDir, 'events.jsonl');
+            const eventsPath = localStatePath(cwd, 'events.jsonl');
+            await fs.ensureDir(path.dirname(eventsPath));
             const auditEntry = createDLPAuditEntry(result, { agent });
             await fs.appendFile(eventsPath, JSON.stringify(auditEntry) + '\n');
         } catch {

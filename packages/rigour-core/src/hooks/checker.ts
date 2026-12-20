@@ -21,6 +21,7 @@ import { lazyDatabases, type Databases, type WriteJudgement } from '../gates/wri
 import type { Sources } from '../gates/write-contract/sources.js';
 import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
 import { changedLines } from './changed-lines.js';
+import { inLocalState } from '../utils/local-state.js';
 
 /**
  * What the checks read a file with: the write contract's databases and sources (`judged` collects its judgement of
@@ -172,8 +173,8 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
             }
 
             const relPath = normalizeRelPath(cwd, filePath);
-            // Before scan exclusions: .rigour/ state remains protected by the hook.
-            if (isRigourState(relPath)) {
+            // Before scan exclusions: .rigour/ and the local state in the git directory remain protected by the hook.
+            if (isRigourState(relPath) || inLocalState(cwd, filePath)) {
                 failures.push(rigourStateFailure(relPath));
                 continue;
             }
@@ -447,7 +448,8 @@ function checkCommandInjection(
 
 /**
  * .rigour/ holds what decides a review: dismissals, check outcomes, learned rules, the review
- * ledger, operator scopes. Rigour writes it through its own commands and tools, never through
+ * ledger, operator scopes; the local state in the git directory (utils/local-state.ts) holds agent
+ * sessions and the event log. Rigour writes both through its own commands and tools, never through
  * the agent's edit tool, so an agent edit there is refused whatever rigour.yml says.
  */
 function isRigourState(relPath: string): boolean {
@@ -572,7 +574,7 @@ function checkGovernance(
         failures.push({
             gate: 'governance',
             file: relPath,
-            message: `BLOCKED: Agent writing to native memory path "${relPath}". Use rigour_remember instead — it DLP-scans and persists safely to .rigour/memory.json`,
+            message: `BLOCKED: Agent writing to native memory path "${relPath}". Use rigour_remember instead — it DLP-scans and persists safely to Rigour's memory (.git/rigour/memory.json)`,
             severity: 'critical',
         });
     }

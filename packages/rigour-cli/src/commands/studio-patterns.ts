@@ -1,12 +1,12 @@
 /**
  * Studio's "Patterns": what Rigour knows about this codebase and what it handed agents. The function index
- * (.rigour/patterns.json, written by `rigour index` and kept fresh as agents edit), the kinds of problem Rigour's
- * checks keep finding (the local store's reinforced patterns), and the existing code agents were pointed to instead
+ * (patterns.json in the checkout's local state, written by `rigour index` and kept fresh as agents edit), the kinds
+ * of problem Rigour's checks keep finding (the local store's reinforced patterns), and the existing code agents were pointed to instead
  * of writing it again (reuse_suggested events). Read-only: nothing here writes.
  */
 import fs from 'fs';
 import path from 'path';
-import { getRepositoryId, getStrongPatterns, openDatabase, type AgentEvent, type PatternRecord } from '@rigour-labs/core';
+import { getRepositoryId, getStrongPatterns, localStatePath, openDatabase, type AgentEvent, type PatternRecord } from '@rigour-labs/core';
 import { checkoutRoots, eventsAcross } from './studio-checkouts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -29,7 +29,7 @@ export interface StudioIndex {
     entries: IndexEntry[];
     /** Entries past ENTRY_CAP, counted and not sent. */
     more: number;
-    /** Whether matching by meaning is on (.rigour/index-status.json); null before any index run recorded it. */
+    /** Whether matching by meaning is on (index-status.json in the local state); null before any index run recorded it. */
     meaning: 'on' | 'off' | 'warming' | 'degraded' | null;
 }
 
@@ -85,9 +85,9 @@ function buildIndex(raw: RawIndex | null, status: { semantic?: string } | null):
 }
 
 function readIndex(roots: string[]): StudioIndex {
-    const root = roots.find(r => fs.existsSync(path.join(r, '.rigour', 'patterns.json'))) ?? roots[0];
-    const status = root ? readJson<{ semantic?: string }>(path.join(root, '.rigour', 'index-status.json')) : null;
-    return buildIndex(root ? readJson<RawIndex>(path.join(root, '.rigour', 'patterns.json')) : null, status);
+    const root = roots.find(r => fs.existsSync(localStatePath(r, 'patterns.json'))) ?? roots[0];
+    const status = root ? readJson<{ semantic?: string }>(localStatePath(root, 'index-status.json')) : null;
+    return buildIndex(root ? readJson<RawIndex>(localStatePath(root, 'patterns.json')) : null, status);
 }
 
 function toRecurring(rows: PatternRecord[]): RecurringPattern[] {

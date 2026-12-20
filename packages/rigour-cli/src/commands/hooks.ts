@@ -31,7 +31,7 @@ import {
     recordAgentWrites,
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
-import { rigourUserDir } from '@rigour-labs/core';
+import { localStatePath, rigourUserDir } from '@rigour-labs/core';
 import { checkRepositories, foreignShellWrites, recordEditCatches } from './hooks-check-repos.js';
 import { PUSH_HOOK_TIMEOUT_S } from './hook-timeouts.js';
 import { assertOwnRepository, hookProfileConflict } from '@rigour-labs/core/profile';
@@ -94,9 +94,8 @@ const MAX_EVENT_LOG_LINES = 2000;
 async function logStudioEvent(cwd: string, event: Record<string, unknown>): Promise<void> {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, '.rigour');
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, 'events.jsonl');
+        const eventsPath = localStatePath(cwd, 'events.jsonl');
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry = JSON.stringify({
             id: randomUUID(),
             timestamp: new Date().toISOString(),

@@ -18,7 +18,7 @@ export function guideCommand() {
     console.log(chalk.bold('Hooks & DLP Learning:'));
     console.log(chalk.dim('  1. Run ') + chalk.cyan('rigour hooks init') + chalk.dim(' to wire Cursor/Claude/Cline/Windsurf hooks.'));
     console.log(chalk.dim('  2. When DLP warns about a prompt falsely, run ') + chalk.cyan('rigour hooks check --dlp-allow-last'));
-    console.log(chalk.dim('     to teach Rigour that pattern is safe (stored in ') + chalk.cyan('.rigour/dlp-feedback.json') + chalk.dim(').'));
+    console.log(chalk.dim('     to teach Rigour that pattern is safe (stored in ') + chalk.cyan('.git/rigour/dlp-feedback.json') + chalk.dim(').'));
     console.log(chalk.dim('  3. Real provider keys (OpenAI, AWS, etc.) cannot be learned away.\n'));
 
     console.log(chalk.bold('Workflow Integration:'));

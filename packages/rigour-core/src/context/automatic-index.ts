@@ -5,6 +5,7 @@ import type { PatternIndex } from '../pattern-index/types.js';
 import { EMBEDDING_TEXT_VERSION } from '../pattern-index/embeddings.js';
 import { affectedDependents, buildDependencyGraph, updateDependencyGraph, type DependencyGraph } from './dependency-graph.js';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export type SemanticIndexStatus = 'disabled' | 'warming' | 'ready' | 'degraded';
 
@@ -44,12 +45,12 @@ export function mergeSemanticEmbeddings(latest: PatternIndex, enriched: PatternI
 }
 
 function statusPath(cwd: string): string {
-    return path.join(cwd, '.rigour', 'index-status.json');
+    return localStatePath(cwd, 'index-status.json');
 }
 
 async function writeStatus(cwd: string, status: AutomaticIndexStatus): Promise<void> {
     if (!assertOwnRepository(cwd)) return;
-    await fs.ensureDir(path.join(cwd, '.rigour'));
+    await fs.ensureDir(path.dirname(statusPath(cwd)));
     await fs.writeJson(statusPath(cwd), status, { spaces: 2 });
 }
 
@@ -137,7 +138,7 @@ export async function ensureAutomaticIndex(
     if (!assertOwnRepository(cwd)) return index; // another profile's repository: indexed for this call, never kept
 
     if (!existing) await savePatternIndex(index, indexPath);
-    if (!(await fs.pathExists(path.join(cwd, '.rigour', 'dependency-graph.json')))) {
+    if (!(await fs.pathExists(localStatePath(cwd, 'dependency-graph.json')))) {
         await buildDependencyGraph(cwd, index);
     }
 
@@ -158,7 +159,7 @@ export async function updateAutomaticIndexForFiles(cwd: string, changedFiles: st
     if (!existing || !assertOwnRepository(cwd)) return { index: await ensureAutomaticIndex(cwd), affectedFiles: normalizedChangedFiles };
     const previousStatus = await getAutomaticIndexStatus(cwd);
     let graph: DependencyGraph | null = null;
-    try { graph = await fs.readJson(path.join(cwd, '.rigour', 'dependency-graph.json')); } catch { /* baseline below */ }
+    try { graph = await fs.readJson(localStatePath(cwd, 'dependency-graph.json')); } catch { /* baseline below */ }
     const affectedFiles = graph ? affectedDependents(graph, normalizedChangedFiles) : normalizedChangedFiles;
     const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
     const index = await indexer.updateFiles(existing, affectedFiles);

@@ -20,6 +20,7 @@ export { diffInScope } from './review/scoped-diff.js';
 export { deepAnalysisError } from './utils/deep-status.js';
 export { findingSummary } from './utils/finding-text.js';
 export { scratchDir } from './utils/scratch-dir.js';
+export { localStateDir, localStatePath, isLocalStateFile, inLocalState, isTeamSetup, sharedStateDir, excludeSharedStateDir, LOCAL_STATE_ENTRIES } from './utils/local-state.js';
 export { homeFor, rigourUserDir, repoStateDir, legacyStateNote, planStateMerge, applyStateMerge, type StateMergeStep } from './utils/user-state.js';
 export { locateTransformers, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, semanticRuntimeInstalled, TRANSFORMERS_SPEC } from './pattern-index/semantic-runtime.js';
 export { testChangeText, type TestComparison, type TestChange } from './review/verification-integrity.js';

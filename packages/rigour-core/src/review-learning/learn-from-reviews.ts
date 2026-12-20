@@ -23,6 +23,7 @@ import type { NotRequestReason } from './requests.js';
 import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
 import { rulesFromReviews, type RuleWriter } from './rules-from-reviews.js';
 import { githubApiOfflineRefusal } from '../utils/github-offline.js';
+import { sharedStateDir } from '../utils/local-state.js';
 
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
@@ -308,6 +309,7 @@ function auditRules(cwd: string, points: ReviewLesson[], kept: ReviewLesson[]): 
         return JSON.stringify({ at, pr: e.pr, author: e.author, said: p.text, rule: rule && rule.text !== p.text ? rule.text : rule ? '(kept as said)' : null });
     });
     const file = path.join(path.dirname(lessonsPath(cwd)), 'review-rules-log.jsonl');
+    if (path.dirname(file) === path.join(cwd, '.rigour')) sharedStateDir(cwd);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${lines.join('\n')}\n`);
 }

@@ -16,6 +16,7 @@ import {
     getTaskCheckpointCache,
     estimateTokenCount,
     updateAutomaticIndexForFiles,
+    localStatePath,
 } from '@rigour-labs/core';
 import {
     loadPatternIndex,
@@ -155,7 +156,7 @@ export async function handleAgentRegister(
         }
     }
 
-    const sessionPath = path.join(cwd, '.rigour', 'agent-session.json');
+    const sessionPath = localStatePath(cwd, 'agent-session.json');
     let session = { agents: [] as any[], startedAt: new Date().toISOString() };
 
     if (await fs.pathExists(sessionPath)) {
@@ -202,7 +203,7 @@ export async function handleAgentRegister(
         }
     }
 
-    await fs.ensureDir(path.join(cwd, '.rigour'));
+    await fs.ensureDir(path.dirname(sessionPath));
     await fs.writeFile(sessionPath, JSON.stringify(session, null, 2));
 
     await logStudioEvent(cwd, { type: "agent_registered", requestId, agentId, taskScope, conflicts, indexBinding });
@@ -246,7 +247,7 @@ export async function handleCheckpoint(
     agentId = 'default-agent',
     taskId = 'default-task',
 ): Promise<ToolResult> {
-    const checkpointPath = path.join(cwd, '.rigour', 'checkpoint-session.json');
+    const checkpointPath = localStatePath(cwd, 'checkpoint-session.json');
     let session = {
         sessionId: `chk-session-${Date.now()}`,
         startedAt: new Date().toISOString(),
@@ -286,7 +287,7 @@ export async function handleCheckpoint(
         progressPct, filesChanged, summary, qualityScore, warnings,
     });
 
-    await fs.ensureDir(path.join(cwd, '.rigour'));
+    await fs.ensureDir(path.dirname(checkpointPath));
     await fs.writeFile(checkpointPath, JSON.stringify(session, null, 2));
 
     await setTaskCheckpointCache({
@@ -364,7 +365,7 @@ export async function handleHandoff(
     }
 
     const handoffId = `handoff-${randomUUID()}`;
-    const handoffPath = path.join(cwd, '.rigour', 'handoffs.jsonl');
+    const handoffPath = localStatePath(cwd, 'handoffs.jsonl');
     const commitSha = await getWorkspaceCommitSha(cwd);
 
     const checkpointPacket = await getTaskCheckpointCache(taskId, fromAgentId, `progress-100`, cwd)
@@ -392,7 +393,7 @@ export async function handleHandoff(
         status: 'pending',
     };
 
-    await fs.ensureDir(path.join(cwd, '.rigour'));
+    await fs.ensureDir(path.dirname(handoffPath));
     withFileLock(handoffPath, 'Handoff store', () => {
         fs.appendFileSync(handoffPath, JSON.stringify(handoff) + '\n', { mode: 0o600 });
     });
@@ -423,7 +424,7 @@ export async function handleHandoff(
 // ─── Agent Deregister ─────────────────────────────────────────────
 
 export async function handleAgentDeregister(cwd: string, agentId: string, requestId: string): Promise<ToolResult> {
-    const sessionPath = path.join(cwd, '.rigour', 'agent-session.json');
+    const sessionPath = localStatePath(cwd, 'agent-session.json');
 
     if (!await fs.pathExists(sessionPath)) {
         return { content: [{ type: "text", text: `❌ No active agent session found.` }] };
@@ -461,7 +462,7 @@ export async function handleHandoffAccept(cwd: string, handoffId: string | undef
         || (handoffId !== undefined && !validId(handoffId)) || (taskId !== undefined && !validId(taskId))) {
         return { content: [{ type: 'text', text: 'Provide agentId and exactly one of handoffId or taskId.' }], isError: true };
     }
-    const handoffPath = path.join(cwd, '.rigour', 'handoffs.jsonl');
+    const handoffPath = localStatePath(cwd, 'handoffs.jsonl');
 
     const resolved = withFileLock(handoffPath, 'Handoff store', () => {
         const fail = (text: string, isError = true): { result: ToolResult } => ({

@@ -1,9 +1,9 @@
 /**
  * `rigour review-stats`: is the agent review loop working in this repository?
- * Read from the local event log (.rigour/events.jsonl); nothing is sent anywhere.
+ * Read from the local event log (events.jsonl in the checkout's git directory, .git/rigour/); nothing is sent anywhere.
  */
 import chalk from 'chalk';
-import { computeEffectiveness, listResolvedFixes, openFindingCount, readAgentEvents } from '@rigour-labs/core';
+import { computeEffectiveness, listResolvedFixes, localStatePath, openFindingCount, readAgentEvents } from '@rigour-labs/core';
 
 export function reviewStatsCommand(cwd: string, options: { json?: boolean } = {}): void {
     const stats = { ...computeEffectiveness(readAgentEvents(cwd)), openFindings: openFindingCount(cwd), fixesToLearn: listResolvedFixes(cwd).length };
@@ -12,7 +12,7 @@ export function reviewStatsCommand(cwd: string, options: { json?: boolean } = {}
         return;
     }
     const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : 'n/a');
-    console.log(chalk.bold('\nAgent review loop (from .rigour/events.jsonl)\n'));
+    console.log(chalk.bold(`\nAgent review loop (from ${localStatePath(cwd, 'events.jsonl')})\n`));
     console.log(`  Reviews:                 ${stats.reviews} (${stats.failedReviews} with findings)`);
     console.log(`  Findings resolved:       ${stats.findingsResolved}/${stats.findingsReported} (${pct(stats.findingsResolved, stats.findingsReported)})`);
     console.log(`  Stop checks:             ${stats.stopChecks} (${stats.stopBlocks} blocked)`);

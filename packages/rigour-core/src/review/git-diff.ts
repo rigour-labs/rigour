@@ -7,8 +7,12 @@
  *   including uncommitted changes (what a pull request contains).
  * - since: everything after `commit`, committed or not, plus untracked files
  *   (what an agent session wrote, even if it committed along the way).
+ *
+ * An untracked file an earlier version of Rigour left in `.rigour/` as its own
+ * machine-local state (an event log, a cache) is never part of the change.
  */
 import { spawnSync } from 'child_process';
+import { isLocalStateFile } from '../utils/local-state.js';
 
 /** Readers of this diff expect a/ and b/; a user's diff.noprefix or diff.mnemonicPrefix would change them. */
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
@@ -30,7 +34,7 @@ export function diffFromGit(cwd: string, source: DiffSource = { mode: 'working' 
 }
 
 function untrackedFiles(cwd: string): string[] {
-    return git(cwd, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
+    return git(cwd, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(file => file && !isLocalStateFile(file));
 }
 
 /** `git diff --no-index` exits 1 when the files differ, which for a new file is always. */

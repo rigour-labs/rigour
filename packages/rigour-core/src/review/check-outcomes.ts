@@ -7,9 +7,10 @@
  * muted once the evidence is clear; proven checks are never muted, because
  * quiet must not cost correctness.
  *
- * Local files under .rigour/: check-outcomes.json (the counts) and
- * reported-findings.json (which check each recent finding key came from, so a
- * dismissal by key can be attributed).
+ * Files: .rigour/check-outcomes.json (the counts, a team may share them) and
+ * reported-findings.json in this machine's local state (utils/local-state.ts:
+ * which check each recent finding key came from, so a dismissal by key can be
+ * attributed).
  */
 import fs from 'fs';
 import path from 'path';
@@ -17,9 +18,10 @@ import { telemetryCheckId } from '../telemetry/check-ids.js';
 import { countUsage } from '../telemetry/telemetry.js';
 import { readStateFile } from './trusted-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath, sharedStateDir } from '../utils/local-state.js';
 
 const OUTCOMES_FILE = path.join('.rigour', 'check-outcomes.json');
-const REPORTED_FILE = path.join('.rigour', 'reported-findings.json');
+const REPORTED_FILE = 'reported-findings.json';
 const MAX_REPORTED = 2000;
 
 /** Outcomes a check needs before it can be muted, and the posterior mean below which it is. */
@@ -64,6 +66,7 @@ export function recordOutcome(cwd: string, check: string, kind: keyof CheckOutco
     const outcomes = readOutcomes(cwd);
     const current = outcomes[check] ?? { fixed: 0, dismissed: 0 };
     outcomes[check] = { ...current, [kind]: current[kind] + 1 };
+    try { sharedStateDir(cwd); } catch { /* writeJson below is best-effort too */ }
     writeJson(path.join(cwd, OUTCOMES_FILE), outcomes);
     // The same outcome, counted for opt-in telemetry by the check's gate id only, and only if it is one of Rigour's own.
     countUsage(`finding_${kind}:${telemetryCheckId(gateOf(check))}`);
@@ -84,17 +87,17 @@ export function checkPrecisions(cwd: string): CheckPrecision[] {
 /** Remember which check each reported finding key came from (most recent kept). */
 export function rememberReported(cwd: string, entries: Array<{ key: string; check: string }>): void {
     if (entries.length === 0) return;
-    const reported: Record<string, string> = readJson(path.join(cwd, REPORTED_FILE)) ?? {};
+    const reported: Record<string, string> = readJson(localStatePath(cwd, REPORTED_FILE)) ?? {};
     for (const { key, check } of entries) {
         delete reported[key];
         reported[key] = check;
     }
     const kept = Object.entries(reported).slice(-MAX_REPORTED);
-    writeJson(path.join(cwd, REPORTED_FILE), Object.fromEntries(kept));
+    writeJson(localStatePath(cwd, REPORTED_FILE), Object.fromEntries(kept));
 }
 
 export function reportedCheck(cwd: string, key: string): string | undefined {
-    return (readJson(path.join(cwd, REPORTED_FILE)) as Record<string, string> | undefined)?.[key];
+    return (readJson(localStatePath(cwd, REPORTED_FILE)) as Record<string, string> | undefined)?.[key];
 }
 
 function readJson(file: string): any {

@@ -12,14 +12,14 @@ import { askTelemetryOnce } from './telemetry-consent.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { jsonText } from './json-file.js';
 import { assertOwnRepository } from '@rigour-labs/core/profile';
+import { localStatePath } from '@rigour-labs/core';
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, ".rigour");
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, "events.jsonl");
+        const eventsPath = localStatePath(cwd, "events.jsonl");
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry = JSON.stringify({
             id: randomUUID(),
             timestamp: new Date().toISOString(),
@@ -245,10 +245,9 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
 
     console.log(chalk.blue('\nRigour is ready. Run `rigour review` to check your work.'));
 
-    // Bootstrap initial memory for the Studio
-    const rigourDir = path.join(cwd, ".rigour");
-    await fs.ensureDir(rigourDir);
-    const memPath = path.join(rigourDir, "memory.json");
+    // Bootstrap initial memory for the Studio, in this checkout's local state (never the working tree)
+    const memPath = localStatePath(cwd, "memory.json");
+    await fs.ensureDir(path.dirname(memPath));
     if (!(await fs.pathExists(memPath))) {
         await fs.writeJson(memPath, {
             memories: {

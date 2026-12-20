@@ -657,7 +657,7 @@ those lines before merging, are recorded on the candidate and decide nothing: pe
 and agents apply review comments on their own. A candidate becomes a **lesson** only on evidence:
 
 - **a person's correction**: they changed what an agent wrote. The after-edit hook keeps each file as
-  the agent left it (in `.rigour/agent-writes/`, ignored by git); at the stop and the push, a file that
+  the agent left it (in `.git/rigour/agent-writes/`, never part of the repository); at the stop and the push, a file that
   now reads differently, other than by whitespace or a git checkout or pull, becomes a lesson with the
   change as its words. The rule writer then states the rule behind it, or finds none in a cosmetic edit;
 - **a person's decision**: `--promote <id>` (with `--why`), or **Promote** on the candidate's card in Studio's **How it

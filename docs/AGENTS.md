@@ -211,7 +211,7 @@ upgrading to move them to the new one.
 
 For the other agents the DLP hooks **warn and never block**: the hook command carries no `--block`.
 The hook prints the warning (for Cursor, as a message on the prompt; for Cline, in the agent's
-context) and records it in `.rigour/events.jsonl`.
+context) and records it in the event log, `.git/rigour/events.jsonl`.
 
 A warning that is wrong can be taught once:
 
@@ -219,7 +219,7 @@ A warning that is wrong can be taught once:
 rigour hooks check --dlp-allow-last
 ```
 
-This stores a fingerprint of the value's shape (not the value) in `.rigour/dlp-feedback.json`.
+This stores a fingerprint of the value's shape (not the value) in `.git/rigour/dlp-feedback.json`, on this machine only.
 Provider keys, private keys, tokens and high-entropy secrets are never learned away.
 
 ## Instructions
@@ -311,7 +311,7 @@ name.
 | Review | `rigour_reviewer_verdict` | Read what the model [reviewer](./REVIEWER.md) last decided for the branch: items to fix, disputed items, and whether the verdict is for the current commit. Read-only. |
 | Review | `rigour_check` | By default the agent's change, judged as the stop hook and push gate judge it (fail means something to fix in the change). With `files`: those files. `scope: "repo"`: the whole repository, for an audit. |
 | Review | `rigour_get_fix_packet` | After a failed `rigour_check`: the change's must-fix items, then its notes, a page at a time (5 by default, at most 10), each with `file:line` and the fix. See [Fix packet](./FIX_PACKET.md). |
-| Reuse and context | `rigour_index` | Build or update the pattern index (`.rigour/patterns.json`): functions, classes, routes and signatures, embedded locally so they can be found by intent. |
+| Reuse and context | `rigour_index` | Build or update the pattern index (`.git/rigour/patterns.json`): functions, classes, routes and signatures, embedded locally so they can be found by intent. |
 | Reuse and context | `rigour_context_scope` | Before reading source files: a small edit scope (3 to 10 files) with signatures, for a plain-language description of the task. |
 | Reuse and context | `rigour_check_pattern` | Before writing a new function, component, hook or class: whether one already exists (by name, intent or signature), and known vulnerabilities. Refuses writes to protected paths such as `.github/` and `rigour.yml`. |
 | Before writing | `rigour_brief` | Once at the start of a task: the team's rules, verified lessons and settled points for the files it will touch, the repository's build and test commands, and its git history for those files (past fixes, files that change with them), at most 10, each cited. See [The briefing](./BRIEF.md). |

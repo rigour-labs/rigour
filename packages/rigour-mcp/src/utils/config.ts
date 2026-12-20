@@ -10,7 +10,7 @@ import fs from "fs-extra";
 import path from "path";
 import yaml from "yaml";
 import { randomUUID } from "crypto";
-import { ConfigSchema, rigourUserDir } from "@rigour-labs/core";
+import { ConfigSchema, localStatePath, rigourUserDir } from "@rigour-labs/core";
 import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // ─── Config Loading ───────────────────────────────────────────────
@@ -59,13 +59,13 @@ export function resolveCwd(args: unknown): string {
     return typeof given === 'string' && given ? given : process.env.RIGOUR_CWD || process.cwd();
 }
 
-/** Where memories live: `repo` in this checkout's .rigour/, `user` in ~/.rigour/ for every repository. */
+/** Where memories live: `repo` in this checkout's local state (in its git directory), `user` in ~/.rigour/ for all. */
 export type LocalMemoryScope = 'repo' | 'user';
 
 export async function getMemoryPath(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<string> {
-    const rigourDir = scope === 'user' ? rigourUserDir() : path.join(cwd, ".rigour");
-    await fs.ensureDir(rigourDir);
-    return path.join(rigourDir, "memory.json");
+    const file = scope === 'user' ? path.join(rigourUserDir(), "memory.json") : localStatePath(cwd, "memory.json");
+    await fs.ensureDir(path.dirname(file));
+    return file;
 }
 
 export async function loadMemory(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<MemoryStore> {
@@ -101,9 +101,9 @@ const DEFAULT_MCP_SETTINGS: McpSettings = {
 };
 
 export async function getMcpSettingsPath(cwd: string): Promise<string> {
-    const rigourDir = path.join(cwd, ".rigour");
-    await fs.ensureDir(rigourDir);
-    return path.join(rigourDir, "mcp-settings.json");
+    const file = localStatePath(cwd, "mcp-settings.json");
+    await fs.ensureDir(path.dirname(file));
+    return file;
 }
 
 export async function loadMcpSettings(cwd: string): Promise<McpSettings> {
@@ -134,9 +134,8 @@ export async function saveMcpSettings(cwd: string, settings: McpSettings): Promi
 export async function logStudioEvent(cwd: string, event: any): Promise<boolean> {
     if (!assertOwnRepository(cwd)) return false;
     try {
-        const rigourDir = path.join(cwd, ".rigour");
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, "events.jsonl");
+        const eventsPath = localStatePath(cwd, "events.jsonl");
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry =
             JSON.stringify({
                 id: randomUUID(),

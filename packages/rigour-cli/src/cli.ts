@@ -537,7 +537,7 @@ DLP false-positive learning:
   When a hook warns about your prompt incorrectly, teach Rigour once:
   $ rigour hooks check --dlp-allow-last
 
-  Learned patterns are stored per-project in .rigour/dlp-feedback.json.
+  Learned patterns are stored per-project in .git/rigour/dlp-feedback.json (this machine only).
   Real secrets (provider API keys, AWS keys) are never learned away.
 
 Examples:
@@ -756,7 +756,7 @@ Examples:
 
 DLP learning:
   After a false-positive warning, run --dlp-allow-last to store a safe fingerprint
-  in .rigour/dlp-feedback.json. Future scans allow matching generic patterns.
+  in .git/rigour/dlp-feedback.json. Future scans allow matching generic patterns.
   Provider keys and high-confidence secrets are never learned away.
     `)
     .action(async (options: any) => {

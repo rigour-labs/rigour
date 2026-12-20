@@ -13,6 +13,7 @@ import type {
 import { hashPolicy } from './policy-hash.js';
 import { evaluateTypedCommand } from './typed-command.js';
 import { isPathInScope, type AgentScopeRecord } from './scope-enforcement.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface BrokerConfig {
     defaultTtlMs: number;
@@ -259,9 +260,8 @@ export class CapabilityBroker {
     }
 
     async persistDecisions(cwd: string): Promise<void> {
-        const dir = path.join(cwd, '.rigour');
-        await fs.ensureDir(dir);
-        const file = path.join(dir, 'firewall-decisions.jsonl');
+        const file = localStatePath(cwd, 'firewall-decisions.jsonl');
+        await fs.ensureDir(path.dirname(file));
         const lines = this.decisions.map(d => JSON.stringify(d)).join('\n');
         if (lines) {
             await fs.appendFile(file, lines + '\n');

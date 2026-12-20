@@ -7,7 +7,7 @@
  * @since v3.0.0 — real-time hooks for AI coding tools
  * @since v4.2.0 — AI Agent DLP warning layer
  */
-import { runHookChecker, generateHookFiles, updateAutomaticIndexForFiles } from "@rigour-labs/core";
+import { runHookChecker, generateHookFiles, updateAutomaticIndexForFiles, localStatePath } from "@rigour-labs/core";
 import { scanInputForCredentials, formatDLPAlert, createDLPAuditEntry, generateDLPHookFiles } from "@rigour-labs/core";
 import type { HookTool } from "@rigour-labs/core";
 import fs from "fs-extra";
@@ -43,9 +43,8 @@ export async function handleHooksCheck(
         // Log to audit trail (with rotation to prevent unbounded growth)
         if (result.status !== 'clean') {
             try {
-                const rigourDir = path.join(cwd, '.rigour');
-                await fs.ensureDir(rigourDir);
-                const eventsPath = path.join(rigourDir, 'events.jsonl');
+                const eventsPath = localStatePath(cwd, 'events.jsonl');
+                await fs.ensureDir(path.dirname(eventsPath));
                 const auditEntry = createDLPAuditEntry(result, {
                     agent: agent ?? 'mcp',
                 });
