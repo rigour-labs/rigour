@@ -62,3 +62,16 @@ describe('the trees of a fix, unpacked into a temporary folder', () => {
         expect(leftovers()).toEqual([]);
     });
 });
+
+describe('a commit with no fix to read', () => {
+    it('says in one line that the commit is not found', () => {
+        expect(() => extractFixTrees(repo, 'deadbeef')).toThrow(/^deadbeef: commit not found in this repository/);
+        expect(leftovers()).toEqual([]);
+    });
+
+    it('says a root commit has no parent to compare with', () => {
+        const root = git('rev-list', '--max-parents=0', 'HEAD');
+        expect(() => extractFixTrees(repo, root)).toThrow(`${root} is a root commit: it has no parent to compare with`);
+        expect(leftovers()).toEqual([]);
+    });
+});

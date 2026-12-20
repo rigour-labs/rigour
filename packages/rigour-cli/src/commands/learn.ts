@@ -15,7 +15,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-    extractFixTrees, learnFromFix, learnFromFileChange, listResolvedFixes, removeResolvedFix, replaceLearnedRule,
+    extractFixTrees, isGitRepository, learnFromFix, learnFromFileChange, listResolvedFixes, removeResolvedFix, replaceLearnedRule,
     LEARNED_RULES_DIR, type LearnReport, type LearnedRule,
 } from '@rigour-labs/core';
 import { EXIT_CONFIG_ERROR } from './exit-codes.js';
@@ -35,6 +35,7 @@ export interface LearnOptions {
 export async function learnCommand(cwd: string, commit: string | undefined, options: LearnOptions): Promise<void> {
     const problem = usageProblem(commit, options);
     if (problem) return fail(problem);
+    if (commit && !isGitRepository(cwd)) return fail('a fix commit needs a git repository: run it inside one, or give --before and --after');
     if (options.within !== undefined && !fs.existsSync(path.join(cwd, options.within))) return fail(`--within ${options.within}: no such folder in this repository`);
     const maxHits = options.maxHits === undefined ? undefined : Number(options.maxHits);
     const within = options.within;

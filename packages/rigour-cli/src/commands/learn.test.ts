@@ -106,4 +106,20 @@ describe('learnCommand', () => {
         expect(error.mock.calls.flat().join('\n')).toContain('--within');
         expect(fs.existsSync(path.join(cwd, '.rigour'))).toBe(false);
     });
+
+    it('says in one line when the commit is not found, is a root commit, or there is no repository', async () => {
+        const run = async (commit: string) => {
+            error.mockClear();
+            process.exitCode = undefined;
+            await learnCommand(cwd, commit, {});
+            return { code: process.exitCode, lines: error.mock.calls.map(call => String(call[0])) };
+        };
+        expect(await run('deadbeef')).toEqual({ code: 2, lines: [expect.stringContaining('a fix commit needs a git repository')] });
+        const git = (...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+        git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't'); git('config', 'commit.gpgsign', 'false');
+        git('add', '-A'); git('commit', '-qm', 'base');
+        expect(await run('deadbeef')).toEqual({ code: 2, lines: [expect.stringContaining('rigour learn: deadbeef: commit not found in this repository')] });
+        const root = git('rev-parse', 'HEAD');
+        expect(await run(root)).toEqual({ code: 2, lines: [expect.stringContaining(`rigour learn: ${root} is a root commit: it has no parent to compare with`)] });
+    });
 });
