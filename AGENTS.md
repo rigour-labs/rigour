@@ -30,8 +30,8 @@ A change to core is seen by the CLI and MCP only after core is rebuilt. A change
 
 This repository uses Rigour on itself. Its hooks check your work after each edit, before you finish and before a push.
 
-- Before you say a task is done, `rigour review --base origin/main` (or the `rigour_review` MCP tool) must show
-  nothing to fix. Fix what it reports in your change.
+- Before you say a task is done, `rigour review --base origin/next` (pull requests merge into `next`), or the
+  `rigour_review` MCP tool, must show nothing to fix. Fix what it reports in your change.
 - Before writing a new helper, ask `rigour_check_pattern` whether one already exists.
 - Never edit `rigour.yml`, add an ignore, or dismiss a finding to make a check pass. Whether a finding is wrong is a person's call.
 - Never push with `--no-verify`.
