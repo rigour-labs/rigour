@@ -123,7 +123,7 @@ Use `rigour review` for changes and pull requests ([CI.md](CI.md)). `rigour chec
 
 | Check | What it finds | Languages | Gate id | Default | Blocks |
 |:---|:---|:---|:---|:---|:---|
-| Hallucinated import | An import of a package, file or module that does not exist in the project, its manifests or the standard library. A Rust file is checked against its own crate's Cargo.toml and its workspace; a Go file against go.mod, including the modules it requires. With no manifest found, an unresolved import is a note, not a block. | JS/TS, Python, Go, Ruby, C#, Rust, Java, Kotlin | `hallucinated-imports` | On | Yes |
+| Hallucinated import | An import of a package, file or module that does not exist in the project, its manifests or the standard library. A Rust file is checked against its own crate's Cargo.toml and its workspace; a Go file against go.mod, including the modules it requires. With no manifest found, an unresolved import is a note, not a block. In JS/TS, a bare package must be a built-in, declared in the nearest package.json or the workspace root's, a workspace package, or installed; nothing is fetched. A module with a scheme (`node:fs`, `bun:sqlite`, `cloudflare:sockets`, `astro:content`, `virtual:x`, `npm:x`, `jsr:x`, a URL) is the runtime's or a bundler's and is never reported; a relative import is resolved without its `?query` or `#hash` (`./table.csv?url&no-inline`), against any file on disk, a new one included; one into build output that is absent or git-ignored (`dist`, `build`, `out`, `.svelte-kit`, `.next` and the like) is a note. Each finding is one import, and names it, its file and its line. | JS/TS, Python, Go, Ruby, C#, Rust, Java, Kotlin | `hallucinated-imports` | On | Yes |
 | Phantom API | A call to a method that does not exist on a known standard-library module (`fs.readFileAsync`, `path.combine`). | JS/TS, Python, Go, C#, Java, Kotlin | `phantom-apis` | On | Note |
 | Deprecated API | A removed or superseded API (not the security ones above). | JS/TS, Python, Go, C#, Java | `deprecated-apis` | On | Note |
 | Context window artifacts | A long file whose quality falls from top to bottom: fewer comments, shorter names, sparser error handling. | Languages with an adapter | `context-window-artifacts` | On | Note |
@@ -364,7 +364,8 @@ The edit hook runs a fast subset on each file an agent writes, with a default ti
 
 - protected paths (`safety.protected_paths`) and agent memory and skill paths (`governance`);
 - file size (`max_file_lines`);
-- hallucinated imports and promise safety, for JS/TS files;
+- hallucinated imports, for JS/TS files: the review's resolver on the one file, so a made-up package (declared in no package.json, in no workspace, installed nowhere) blocks at the edit; an import it cannot judge, into build output not built here, is a note. Off when `gates.hallucinated_imports.enabled` is false;
+- promise safety, for JS/TS files;
 - security patterns, for every language;
 - the write contract, for JS/TS files: a note unless `gates.write_contract.block` is on, which Claude Code is given as context beside the edit.
 
@@ -381,7 +382,7 @@ Files matching `ignore` in rigour.yml are skipped. If the time limit runs out be
 A review reports what the change introduced, not what the code already had.
 
 1. **Changed files only.** The gates run on the files the diff touches. Generated files (names such as `*.gen.ts`, `generated/`, lockfiles, or a `@generated` / `DO NOT EDIT` marker in the first kilobyte) are left out.
-2. **Changed lines only.** A finding is listed when its line is one the change added or modified, or when the change deleted lines inside it. A model finding on an unchanged line inside a changed function is placed on the nearest changed line. A check that lists a file's violations as one finding (hallucinated imports, deprecated APIs, phantom APIs, async safety, test quality) is listed when any of them is on a changed line, placed on the first such line. Other findings in a changed file are counted.
+2. **Changed lines only.** A finding is listed when its line is one the change added or modified, or when the change deleted lines inside it. A model finding on an unchanged line inside a changed function is placed on the nearest changed line. A check that lists a file's violations as one finding (deprecated APIs, phantom APIs, async safety, test quality) is listed when any of them is on a changed line, placed on the first such line. Other findings in a changed file are counted.
 3. **Pre-existing findings are counted, not listed.** Rigour runs the same gates on the repository as it was at the base commit (a read-only copy made with `git archive`). A finding the base already had is not reported, even if its numbers moved (a function at complexity 105 that reaches 109 is the same problem). Findings in files the change adds always count as new. Model findings are never compared this way; the model only reviews the change. The output says how many were left out.
 4. **Proven or note.** The rule in [What blocks](#what-blocks) splits what is left into blocking findings and notes.
 

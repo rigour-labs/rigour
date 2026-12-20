@@ -772,9 +772,8 @@ require_relative 'models/user'
 
         const failures = await gate.run(context);
         // Both require_relative should fail since no matching .rb files exist
-        expect(failures).toHaveLength(1); // grouped into 1 failure by file
-        expect(failures[0].details).toContain('lib/helpers');
-        expect(failures[0].details).toContain('models/user');
+        // One finding per import, each naming its own specifier and line.
+        expect(failures.map(f => [f.title, f.line])).toEqual([["Import 'lib/helpers' does not resolve", 2], ["Import 'models/user' does not resolve", 3]]);
     });
 
     it('should NOT flag require_relative that resolves to project files', async () => {

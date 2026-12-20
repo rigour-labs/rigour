@@ -30,12 +30,21 @@ function safeLabel(value: string, max = 120): string {
     return value.replace(/[^a-zA-Z0-9_./: -]/g, '_').slice(0, max);
 }
 
+/**
+ * The import a hallucinated-imports finding is about, as its details name it (`  L20: import 'x' — …`), limited to the
+ * characters a module specifier is written with, so the summary says which import without carrying other text.
+ */
+function importNamed(failure: Failure): string | undefined {
+    const named = /^\s*L\d+: import '(.+?)' — /m.exec(failure.details ?? '')?.[1];
+    return named ? named.replace(/[^a-zA-Z0-9@/._:?&=#~$+-]/g, '_').slice(0, 120) : undefined;
+}
+
 function severityOf(failure: Failure): Severity {
     const shown = shownSeverity(failure);
     return SEVERITIES.includes(shown as Severity) ? shown as Severity : 'medium';
 }
 
-function guidance(rule: string): { reason: string; next_step: string } {
+function guidance(rule: string, specifier?: string): { reason: string; next_step: string } {
     if (rule === 'logic-drift') return {
         reason: 'Behavior differs from the fixed Git base; this is a review signal, not proof of a defect.',
         next_step: 'Confirm the intended boundary behavior and its tests.',
@@ -49,7 +58,7 @@ function guidance(rule: string): { reason: string; next_step: string } {
         next_step: 'Trace the input and sink; verify the risk before merging.',
     };
     if (rule === 'hallucinated-imports') return {
-        reason: 'An imported path or package could not be resolved in the project.',
+        reason: specifier ? `The import \`${specifier}\` could not be resolved in the project.` : 'An imported path or package could not be resolved in the project.',
         next_step: 'Check the source file, package manifest, and runtime resolution.',
     };
     if (rule === 'frontend-secret-exposure') return {
@@ -85,7 +94,7 @@ export function buildCiReviewSummary(
             severity: severityOf(failure),
             file: safeLabel(failure.files?.[0] || '', 200),
             line: failure.line ?? 1,
-            ...guidance(rule),
+            ...guidance(rule, rule === 'hallucinated-imports' ? importNamed(failure) : undefined),
         };
     }).sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
         || a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule));
