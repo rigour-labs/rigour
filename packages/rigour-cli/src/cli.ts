@@ -580,7 +580,7 @@ hooksCmd
 
 hooksCmd
     .command('brief-file')
-    .description('Edit hook: the team\'s word on a file the first time a session edits it (installed by rigour hooks init --brief); reads the hook payload on stdin')
+    .description('Edit hook: the team\'s word on a file the first time a session edits it, and its git history where that leaves room (installed by rigour hooks init --brief); reads the hook payload on stdin')
     .option('--if-enabled', IF_ENABLED)
     .action(async () => {
         const stdin = await hookStdin();
@@ -602,7 +602,7 @@ hooksCmd
 
 program
     .command('brief [goal]')
-    .description('The briefing for the task in this checkout: the repository\'s rules, the team\'s verified lessons and settled points for the files it will likely touch, at most 10, each cited. Goal: the argument, else the pull request\'s title and description, else the branch')
+    .description('The briefing for the task in this checkout: the repository\'s rules, the team\'s verified lessons and settled points for the files it will likely touch, its build and test commands, and git history for those files (past fixes, files that change with them), at most 10, each cited. Goal: the argument, else the pull request\'s title and description, else the branch')
     .option('--files <list>', 'The files the task will touch, comma separated (default: the branch\'s changes and files the goal names)')
     .option('--json', 'Output the briefing in JSON format')
     .action(async (goal: string | undefined, options: any) => {

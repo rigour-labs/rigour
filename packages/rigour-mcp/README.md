@@ -4,7 +4,7 @@
 
 **Rigour briefs your coding agent before it edits, using your team's own review history.**
 
-- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, each with its source. [Briefing](https://github.com/rigour-labs/rigour/blob/main/docs/BRIEF.md)
+- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, and on a repository with no review history yet its past fixes and the files that change with it, each with its source. [Briefing](https://github.com/rigour-labs/rigour/blob/main/docs/BRIEF.md)
 - **After the merge:** a later fix on the same lines, or a revert, is brought to a person as evidence. The person decides what becomes a lesson; nothing is promoted on its own. [Outcomes](https://github.com/rigour-labs/rigour/blob/main/docs/OUTCOMES.md)
 - **In your own database:** team lessons are shared through a PostgreSQL database you run. It holds lessons and decisions, not your code. [Team database](https://github.com/rigour-labs/rigour/blob/main/docs/TEAM_DATABASE.md)
 
@@ -52,7 +52,7 @@ the directory the server started in.
 | `rigour_reviewer_verdict` | What the reviewer last decided for the branch (read-only) |
 | `rigour_check`, `rigour_get_fix_packet` | Run the checks, and get the violations a page at a time |
 | `rigour_index`, `rigour_context_scope`, `rigour_check_pattern` | Find the few files a task needs, and whether a helper already exists |
-| `rigour_brief` | The team's briefing for a task before writing: rules, verified lessons, settled points; at most 10, each cited |
+| `rigour_brief` | The team's briefing for a task before writing: rules, verified lessons, settled points, the repository's build and test commands, and git history for the task's files; at most 10, each cited |
 | `rigour_recall`, `rigour_remember` | Recall and store conventions and lessons |
 
 More groups (agent teams, context, telemetry) are listed with `RIGOUR_MCP_TOOLS`. Every tool:

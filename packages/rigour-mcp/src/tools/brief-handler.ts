@@ -14,9 +14,9 @@ export function handleBrief(cwd: string, config: Config, args: { goal?: string; 
     // Files and no goal: the agent is about to edit them; the team's word on each, like the edit hook (at most three each, ten in all).
     if (!args.goal?.trim() && files?.length) {
         const texts = files.slice(0, 10).map(file => fileBriefingText(briefFile(cwd, file, { agent, ...(lessons ? { lessons } : {}) }))).filter(Boolean);
-        return { content: [{ type: 'text', text: texts.join('\n\n') || `Nothing to brief for ${files.join(', ')}: no rule or lesson of this repository names them yet.` }] };
+        return { content: [{ type: 'text', text: texts.join('\n\n') || `Nothing to brief for ${files.join(', ')}: no rule, lesson or history of this repository names them yet.` }] };
     }
     const briefing = briefTask(cwd, { goal: args.goal, ...(files?.length ? { files } : {}), limit: config.brief?.max_items ?? 10, agent, ...(lessons ? { lessons } : {}) });
-    const text = briefingText(briefing) || `Nothing to brief: no rule or verified lesson of this repository applies to ${briefing.files.length ? briefing.files.join(', ') : 'this task'} yet.`;
+    const text = briefingText(briefing) || `Nothing to brief: no rule, lesson, build script or history of this repository applies to ${briefing.files.length ? briefing.files.join(', ') : 'this task'} yet.`;
     return { content: [{ type: 'text', text }] };
 }
