@@ -163,6 +163,7 @@ export class HallucinatedImportsGate extends Gate {
                     'low'
                 ),
                 advisory: true,
+                keyDetails: `unchecked import '${h.importPath}'`,
             };
         }
         return {
@@ -176,6 +177,8 @@ export class HallucinatedImportsGate extends Gate {
                 'critical'
             ),
             lines: [h.line],
+            // Keyed on the specifier, never its line: a dismissal holds when lines are added above the import.
+            keyDetails: `unresolved import '${h.importPath}'`,
         };
     }
 

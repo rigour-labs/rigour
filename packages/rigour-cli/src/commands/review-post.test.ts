@@ -129,6 +129,15 @@ describe('postReview', () => {
         expect(state.issue).toHaveLength(1);
     });
 
+    it('never re-posts a finding commented on under the key it had before keys left out lines', async () => {
+        const moved: ReviewReport = { ...report, failures: report.failures.map((f, i) => ({ ...f, key: `${'a'.repeat(15)}${i}`, legacy_key: findingKey(f) })) };
+        const state = { review: [] as any[], issue: [] as any[] };
+        await postReview(report, target, 2, fakeGitHub(state).fetchImpl); // posted with the old keys
+        const second = await postReview(moved, target, 2, fakeGitHub(state).fetchImpl);
+        expect(second.skippedAlreadyPosted).toBe(2);
+        expect(second.inline).toBe(1);
+    });
+
     it('finds its summary on a later page of a long conversation, and edits it instead of adding one', async () => {
         const chatter = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, body: `comment ${i}`, user: { login: 'someone' } }));
         chatter[120] = { id: 121, body: '<!-- rigour:summary -->\nold', user: BOT };

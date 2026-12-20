@@ -17,7 +17,8 @@ import { deepAnalysisError } from '../utils/deep-status.js';
 import { splitByChangedLines } from './changed-lines.js';
 import { changedFunctionSpans } from './changed-function-spans.js';
 import { isGeneratedFile, withoutGenerated } from './generated-files.js';
-import { findingKey, isProven, quietSplit, shownSeverity } from './quiet.js';
+import { findingKey, findingKeys, isProven, legacyFindingKey, quietSplit, shownSeverity, upgradeDismissals } from './quiet.js';
+import { identifyFindings } from './finding-identity.js';
 import { checkId, rememberReported } from './check-outcomes.js';
 import { diffFromGit, type DiffSource } from './git-diff.js';
 import { diffTestFailures, diffTestsRefusal, withDiffTestCertainty } from './diff-test-findings.js';
@@ -142,8 +143,10 @@ export interface ReviewFinding {
     line: number | null;
     /** For a finding inside a changed function but off the changed lines: the changed line to post it on. */
     anchor_line?: number;
-    /** Stable across runs: `rigour dismiss <key>` silences this finding for good. */
+    /** Stable across runs and edits elsewhere in the file: `rigour dismiss <key>` silences this finding for good. */
     key: string;
+    /** The key this finding had before keys left out lines and counts, when it differs: a dismissal or comment made with it still matches. */
+    legacy_key?: string;
     suggestion?: string;
     /** How sure the rule is the defect exists, when it says: only `proven` blocks (quiet.ts mustFix). */
     certainty?: 'proven' | 'likely' | 'possible';
@@ -229,7 +232,11 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const goalFindings = checkedGoal ? goalFailures(checkedGoal, changedLines, diff, file => isGeneratedFile(input.cwd, file), whole) : [];
     for (const f of goalFindings) owner.set(f, 'goal');
     if (checkedGoal) report.summary.goal = goalFindings.length ? 'FAIL' : 'PASS';
-    const quiet = quietSplit(input.cwd, [...split.findings, ...goalFindings], input.config.review?.include_heuristics, input.trustedRef);
+    // What each finding is apart from its line, before anything is keyed on it (finding-identity.ts).
+    split.findings = identifyFindings(input.cwd, split.findings);
+    split.fileFindings = identifyFindings(input.cwd, split.fileFindings);
+    split.contextFindings = identifyFindings(input.cwd, split.contextFindings);
+    const quiet = quietSplit(input.cwd, [...split.findings, ...identifyFindings(input.cwd, goalFindings)], input.config.review?.include_heuristics, input.trustedRef);
     if (testChanges) {
         let mutedTestChanges = 0;
         const notes: Failure[] = testChanges.changes.map(change => {
@@ -249,12 +256,18 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
             quiet.muted += mutedTestChanges;
             quiet.dismissed += visible.dismissed;
             Object.assign(quiet.dismissedByGate, visible.dismissedByGate);
+            quiet.legacyDismissals.push(...visible.legacyDismissals);
         }
         for (const file of testChanges.files) changedLines[file] ??= new Set();
         report.summary['verification-integrity'] = testChanges.changes.length || mutedTestChanges ? 'NOTE' : testChanges.incomplete.length ? 'SKIP' : 'PASS';
     }
     // What this checkout's reviews reported, for its own dismissals: never written into a checkout a review keeps nothing of.
-    if (input.record !== false && !untrusted) rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].map(f => ({ key: findingKey(f), check: checkId(f) })));
+    // A key from before keys left out lines (a pull request comment posted then) is remembered too, so it can be dismissed.
+    if (input.record !== false && !untrusted) {
+        rememberReported(input.cwd, [...quiet.speaking, ...quiet.advisory].flatMap(f => findingKeys(f).map(key => ({ key, check: checkId(f) }))));
+        // A dismissal recorded with a finding's legacy key is carried over to its key now, before code above it moves.
+        if (!input.trustedRef) upgradeDismissals(input.cwd, quiet.legacyDismissals);
+    }
     const gateErrors = crashedGates(report);
     // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
     const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));
@@ -381,6 +394,7 @@ export function toReviewFinding(failure: Failure): ReviewFinding {
         provenance: failure.provenance || 'traditional',
         message: failure.details,
         key: findingKey(failure),
+        ...(legacyFindingKey(failure) !== findingKey(failure) ? { legacy_key: legacyFindingKey(failure) } : {}),
         file: failure.files?.[0] || '',
         line: failure.line ?? null,
         ...(failure.anchorLine !== undefined ? { anchor_line: failure.anchorLine } : {}),

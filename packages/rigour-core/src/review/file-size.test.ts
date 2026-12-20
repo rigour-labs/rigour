@@ -5,6 +5,8 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { fileSizeFailures } from './file-size.js';
+import { findingKey } from './quiet.js';
+import { checkId } from './check-outcomes.js';
 
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
@@ -36,6 +38,17 @@ describe('a file the change took over the size limit', () => {
         expect(noted.map(f => [f.files?.[0], f.line, f.certainty])).toEqual([['near.ts', 496, 'likely'], ['new.ts', 1, 'likely']]);
         expect(noted[0].details).toContain('from 495 to 505 lines');
         expect(fileSizeFailures(repo, changed, base, config(true)).map(f => f.certainty)).toEqual(['proven', 'proven']);
+    });
+
+    it('keeps its dismissal key as the file grows: the counts are in the message, never in the key', () => {
+        const base = git('rev-parse', 'HEAD');
+        write('near.ts', 505);
+        const [first] = fileSizeFailures(repo, { 'near.ts': new Set([496]) }, base, config());
+        write('near.ts', 560);
+        const [grown] = fileSizeFailures(repo, { 'near.ts': new Set([1, 540]) }, base, config());
+        expect(grown.details).not.toBe(first.details);
+        expect(findingKey(grown)).toBe(findingKey(first));
+        expect(checkId(grown)).toBe(checkId(first));
     });
 
     it('is never guessed without a base, and never raised for a file the change shrinks', () => {

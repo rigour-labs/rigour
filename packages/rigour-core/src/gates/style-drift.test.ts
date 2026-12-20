@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { StyleDriftGate } from './style-drift.js';
+import { findingKey } from '../review/quiet.js';
 
 describe('StyleDriftGate', () => {
     let cwd: string;
@@ -61,6 +62,17 @@ describe('StyleDriftGate in a git checkout', () => {
         expect(await flagged()).toEqual(fresh);
         expect(fresh).toEqual([]);
         expect(fs.existsSync(path.join(cwd, '.rigour', 'style-baseline.json'))).toBe(false);
+    });
+
+    it('keeps a drifting file\'s dismissal key when its share of off-style names changes', async () => {
+        const run = () => new StyleDriftGate().run({ cwd });
+        write('drift.py', camel(1));
+        const before = await run();
+        write('drift.py', camel(1) + camel(2) + 'def load_more(file_path):\n    return file_path\n');
+        const after = await run();
+        expect(before.length).toBeGreaterThan(0);
+        expect(after.map(f => f.details)).not.toEqual(before.map(f => f.details));
+        expect(after.map(findingKey).sort()).toEqual(before.map(findingKey).sort());
     });
 
     it('compares only the files that differ from the base: a new one, never the committed code', async () => {

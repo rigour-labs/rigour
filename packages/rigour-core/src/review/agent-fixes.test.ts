@@ -6,6 +6,8 @@ import type { Failure } from '../types/index.js';
 import { listOpenFindings, listResolvedFixes, openFindingCount, recheckOpenFindings, recordReviewOutcome } from './agent-fixes.js';
 import { readOutcomes } from './check-outcomes.js';
 import { readStories } from './stories.js';
+import { identifyFinding, lineReader } from './finding-identity.js';
+import { dismissFinding, findingKey, legacyFindingKey } from './quiet.js';
 
 const finding = (file: string): Failure => ({ id: 'semantic-bugs', title: 't', details: 'd', files: [file], line: 2 } as Failure);
 
@@ -24,6 +26,16 @@ describe('recordReviewOutcome', () => {
         const [fix] = listResolvedFixes(cwd);
         expect(fix).toMatchObject({ file: 'a.ts', rule: 'semantic-bugs', before: 'before\n', after: 'after\n' });
         expect(openFindingCount(cwd)).toBe(0);
+    });
+
+    it('keys an open finding as the review does, and counts a dismissal under either of its keys as not fixed', () => {
+        const named: Failure = { id: 'STALENESS_NO_VAR', title: 'var', details: "Use 'const' instead of 'var' in a.ts:1", files: ['a.ts'], line: 1 } as Failure;
+        recordReviewOutcome(cwd, [named], ['a.ts']);
+        const [open] = listOpenFindings(cwd);
+        expect(open.key).toBe(findingKey(identifyFinding(named, lineReader(cwd))));
+        expect(open.legacyKey).toBe(legacyFindingKey(named));
+        expect(dismissFinding(cwd, open.legacyKey!, 'old dismissal, kept')).toBe(true);
+        expect(listOpenFindings(cwd)).toEqual([]);
     });
 
     it('keeps a finding open when its file was not part of the review (committed, not fixed)', () => {

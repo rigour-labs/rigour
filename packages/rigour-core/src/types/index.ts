@@ -635,10 +635,16 @@ export const FailureSchema = z.object({
     /** Every line a finding that groups a file's violations names: one on a changed line puts it in the change, anchored there (review/changed-lines.ts). */
     lines: z.array(z.number()).optional(),
     /**
-     * A grouped finding narrowed to the change's lines: its details as the check wrote them, which its key is built
-     * from, so a dismissal holds whichever of its lines a later change touches (review/quiet.ts findingKey).
+     * What the finding is about, without where it is: the material its dismissal key is built from instead of its
+     * details (review/quiet.ts findingKey), set by a check that knows its subject (an import specifier, a function, a
+     * rule and its call) or by review/finding-identity.ts. Never a line number, count or percentage.
      */
     keyDetails: z.string().optional(),
+    /**
+     * The material its key was built from before keys left out lines and counts, when that was not its details (a
+     * learned rule's key, a grouped finding's whole message): a dismissal recorded then still matches (legacyFindingKey).
+     */
+    legacyKeyDetails: z.string().optional(),
 });
 export type Failure = z.infer<typeof FailureSchema>;
 

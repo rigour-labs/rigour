@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Failure } from '../types/index.js';
-import { dismissFinding, findingKey, mustFix, quietSplit, shownSeverity } from './quiet.js';
+import { dismissedKeys, dismissFinding, findingKey, findingKeys, isDismissed, legacyFindingKey, mustFix, quietSplit, shownSeverity, upgradeDismissals } from './quiet.js';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-')); });
@@ -61,5 +61,40 @@ describe('quiet by default', () => {
         expect(quietSplit(dir, [moved, finding('semantic-bugs')])).toMatchObject({ dismissed: 1, dismissedByGate: { 'security-patterns': 1 }, speaking: [expect.objectContaining({ id: 'semantic-bugs' })] });
         expect(JSON.parse(fs.readFileSync(path.join(dir, '.rigour/dismissed.json'), 'utf8')).entries).toHaveLength(1);
         expect(dismissFinding(dir, 'not-a-key', 'x')).toBe(false);
+    });
+
+    it('still honours a dismissal recorded with the key a finding had before keys left out lines and counts', () => {
+        // Recorded by an earlier version: the key was the message, line and count included.
+        const grown = finding('file-size', '`a.ts` went from 495 to 505 lines in this change, over `max_file_lines` (500).');
+        const legacy = legacyFindingKey(grown);
+        expect(findingKey(grown)).not.toBe(legacy);
+        expect(dismissFinding(dir, legacy, 'generated file, kept long on purpose')).toBe(true);
+        const quiet = quietSplit(dir, [grown]);
+        expect([quiet.dismissed, quiet.speaking.length + quiet.advisory.length]).toEqual([1, 0]);
+        expect(quiet.legacyDismissals).toEqual([{ legacy, key: findingKey(grown) }]);
+    });
+
+    it('carries an old dismissal over to the key a finding has now, so it holds once the count moves', () => {
+        const grown = finding('file-size', '`a.ts` went from 495 to 505 lines in this change, over `max_file_lines` (500).');
+        dismissFinding(dir, legacyFindingKey(grown), 'generated file, kept long on purpose');
+        expect(upgradeDismissals(dir, quietSplit(dir, [grown]).legacyDismissals)).toBe(1);
+        expect(upgradeDismissals(dir, quietSplit(dir, [grown]).legacyDismissals)).toBe(0); // matched by its key now
+        const entries = JSON.parse(fs.readFileSync(path.join(dir, '.rigour/dismissed.json'), 'utf8')).entries;
+        expect(entries.map((e: any) => [e.key, e.reason])).toEqual([
+            [legacyFindingKey(grown), 'generated file, kept long on purpose'],
+            [findingKey(grown), 'generated file, kept long on purpose'],
+        ]);
+        const later = finding('file-size', '`a.ts` went from 505 to 540 lines in this change, over `max_file_lines` (500).');
+        expect(legacyFindingKey(later)).not.toBe(legacyFindingKey(grown));
+        expect(quietSplit(dir, [later]).dismissed).toBe(1);
+        expect(isDismissed(dismissedKeys(dir), later)).toBe(true);
+    });
+
+    it('writes nothing when no dismissal needs carrying over, and keeps the key a finding with nothing volatile always had', () => {
+        expect(upgradeDismissals(dir, [{ legacy: 'a'.repeat(16), key: 'b'.repeat(16) }])).toBe(0);
+        expect(fs.existsSync(path.join(dir, '.rigour/dismissed.json'))).toBe(false);
+        const plain = finding('security-patterns', 'Hardcoded token in `client`');
+        expect(findingKeys(plain)).toEqual([findingKey(plain)]);
+        expect(findingKey(plain)).toBe(legacyFindingKey(plain));
     });
 });

@@ -18,6 +18,13 @@ describe('blockingByCheck', () => {
         expect(blockingByCheck([{ ...first }], [first, second], owner)).toEqual({ 'compiled-lessons': 1, 'query-patterns': 1 });
     });
 
+    it('ties a copy keyed on its line\'s code, or one violation of a grouped finding, to the check that produced it', () => {
+        const produced = failure('promise-safety', 'Unsafe async/error patterns in src/a.ts:\n  L3: [unhandled-then] no catch\n  L9: [unhandled-then] no catch');
+        const owner = new Map([[produced, 'promise-checks']]);
+        const violation = { ...produced, details: 'Unsafe async/error patterns in src/a.ts:\n  L9: [unhandled-then] no catch', line: 9, lines: [9], legacyKeyDetails: produced.details, keyDetails: 'L: [unhandled-then] no catch\u0000p.then(f);' };
+        expect(blockingByCheck([violation], [produced], owner)).toEqual({ 'promise-checks': 1 });
+    });
+
     it('counts a finding no check owns under its own rule id', () => {
         expect(blockingByCheck([failure('diff-tests', 'changed output')], [], new Map())).toEqual({ 'diff-tests': 1 });
     });
