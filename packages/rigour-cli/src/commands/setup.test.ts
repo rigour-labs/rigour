@@ -170,3 +170,18 @@ describe('rigour setup writes JSON in the style of the repository', () => {
         expect(fs.readFileSync(path.join(repo, '.mcp.json'), 'utf8')).toMatch(/^\{\n  "mcpServers"/); // created by setup
     });
 });
+
+describe('rigour setup --team after a personal setup', () => {
+    it("takes .rigour/ back out of .git/info/exclude, so what the team shares there (rules, dismissals) can be committed", async () => {
+        await setupCommand(repo, { semantic: false });
+        const exclude = () => fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8').split('\n');
+        expect(exclude()).toContain('.rigour/');
+        await setupCommand(repo, { team: true, semantic: false });
+        expect(exclude()).not.toContain('.rigour/');
+        fs.mkdirSync(path.join(repo, '.rigour', 'rules'), { recursive: true });
+        fs.writeFileSync(path.join(repo, '.rigour', 'rules', 'r.json'), '{}\n');
+        fs.writeFileSync(path.join(repo, '.rigour', 'review-lessons.json'), '{}\n');
+        const status = execFileSync('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=all', '--', '.rigour'], { encoding: 'utf8' });
+        expect(status.trim().split('\n')).toEqual(['?? .rigour/rules/r.json']);
+    });
+});

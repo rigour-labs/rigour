@@ -7,6 +7,7 @@
  * Rules are validated before they are kept (fires before the fix, silent
  * after it, at most --max-hits places in the repository) and saved to
  * .rigour/rules/, where the semantic-bugs gate runs them. No model is used.
+ * A team setup commits them; a personal one keeps them on this machine (rulesSharing).
  */
 import chalk from 'chalk';
 import fs from 'fs';
@@ -17,6 +18,7 @@ import {
     LEARNED_RULES_DIR, type LearnReport, type LearnedRule,
 } from '@rigour-labs/core';
 import { EXIT_CONFIG_ERROR } from './exit-codes.js';
+import { rulesSharing } from './learn-sharing.js';
 
 export interface LearnOptions {
     before?: string;
@@ -50,7 +52,7 @@ export async function learnCommand(cwd: string, commit: string | undefined, opti
         console.log(JSON.stringify({ source, ...report, rejected: report.rejected.map(r => ({ ...r.edit, reason: r.reason })), saved }, null, 2));
         return;
     }
-    printReport(source, report, options.dryRun === true);
+    printReport(cwd, source, report, options.dryRun === true);
 }
 
 function usageProblem(commit: string | undefined, options: LearnOptions): string | null {
@@ -100,7 +102,7 @@ async function fromAgentFixes(cwd: string, maxHits: number | undefined, dryRun: 
     return { report, source: `${fixes.length} fix(es) agents made to Rigour findings` };
 }
 
-function printReport(source: string, report: LearnReport, dryRun: boolean): void {
+function printReport(cwd: string, source: string, report: LearnReport, dryRun: boolean): void {
     console.log(chalk.bold(`\nLearning from ${source}\n`));
     for (const rule of report.learned) printLearned(rule, dryRun);
     for (const group of groupRejections(report)) {
@@ -114,7 +116,7 @@ function printReport(source: string, report: LearnReport, dryRun: boolean): void
     const kept = report.learned.length;
     const summary = `${kept} rule(s) learned, ${report.rejected.length} rejected, ${report.unsupported.length} function(s) unsupported.`;
     console.log(`\n${kept > 0 ? chalk.green(summary) : summary}`);
-    if (kept > 0 && !dryRun) console.log(chalk.dim(`Review the rules in ${LEARNED_RULES_DIR}/ and commit them; the semantic-bugs gate runs them.`));
+    if (kept > 0 && !dryRun) console.log(chalk.dim(rulesSharing(cwd, path.join(LEARNED_RULES_DIR, `${report.learned[0].id}.json`))));
 }
 
 /** Rejections with the same function and reason, reported once. */
