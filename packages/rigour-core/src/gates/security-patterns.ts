@@ -18,7 +18,8 @@ import { Gate, GateContext } from './base.js';
 import { Failure, Provenance } from '../types/index.js';
 import { FileScanner } from '../utils/scanner.js';
 import { Logger } from '../utils/logger.js';
-import { FIX_BY_TYPE, FIX_UNKNOWN, VULNERABILITY_PATTERNS } from './security-patterns-data.js';
+import { FIX_BY_TYPE, FIX_UNKNOWN, ROTATE_BY_STATE, VULNERABILITY_PATTERNS } from './security-patterns-data.js';
+import { isLineCommitted } from '../utils/committed-line.js';
 import { isPlaceholderSecret, secretValueOf } from './secret-values.js';
 import { findUnsafeShellCalls } from './security-command-execution.js';
 import fs from 'fs-extra';
@@ -41,10 +42,15 @@ function fileKind(file: string): string {
     return /^\.env(?:\.|$)/.test(path.basename(file)) ? 'env' : path.extname(file).slice(1);
 }
 
-/** The fix for this kind of finding, after what was found; a secret is shown by its first characters only. */
-function securityHint(vuln: Pick<SecurityVulnerability, 'type' | 'match'>): string {
+/**
+ * The fix for this kind of finding, after what was found; a secret is shown by its first characters only. A hard-coded
+ * secret's fix says to rotate the key only when its line is in a commit (`committed`), never for code not yet committed.
+ */
+export function securityHint(vuln: Pick<SecurityVulnerability, 'type' | 'match'>, committed?: boolean): string {
     const found = vuln.type === 'hardcoded_secrets' || vuln.type === 'secret_assignment' ? `${vuln.match.slice(0, 4)}…` : `${vuln.match.slice(0, 60)}…`;
-    return `Found: "${found}". ${FIX_BY_TYPE[vuln.type] ?? FIX_UNKNOWN}`;
+    const fix = FIX_BY_TYPE[vuln.type] ?? FIX_UNKNOWN;
+    if (vuln.type !== 'hardcoded_secrets') return `Found: "${found}". ${fix}`;
+    return `Found: "${found}". ${fix} ${ROTATE_BY_STATE[committed === undefined ? 'unknown' : committed ? 'committed' : 'uncommitted']}`;
 }
 
 /** The gate's id: in a review's summary, and among its `gateErrors` when it crashed (the credential check could not run). */
@@ -183,7 +189,7 @@ export class SecurityPatternsGate extends Gate {
                     ...this.createFailure(
                         `[${vuln.cwe}] ${vuln.description}`,
                         [vuln.file],
-                        securityHint(vuln),
+                        securityHint(vuln, vuln.type === 'hardcoded_secrets' ? isLineCommitted(context.cwd, vuln.file, vuln.line) : undefined),
                         typeTitle(vuln.type),
                         vuln.line,
                         vuln.line,

@@ -163,8 +163,11 @@ export class FrontendSecretExposureGate extends Gate {
                 if (/import\s+['"]server-only['"]/.test(content)) continue;
                 // A file outside any frontend path that imports Node built-ins cannot be bundled for a browser.
                 if (fileContext === 'ambiguous' && importsNodeBuiltins(content)) continue;
+                // A CommonJS module outside any frontend path is Node code: a secret-named variable there is the
+                // server's own, never exposed. A literal key in it is still reported, as a key in source, not a bundle.
+                const envRefs = !(fileContext === 'ambiguous' && isCommonJsModule(content));
 
-                this.scanFile(content, file, fileContext as 'frontend' | 'ambiguous', exposures);
+                this.scanFile(content, file, fileContext as 'frontend' | 'ambiguous', exposures, envRefs);
             } catch {
                 // Unreadable — skip silently
             }
@@ -208,6 +211,7 @@ export class FrontendSecretExposureGate extends Gate {
         file: string,
         fileContext: 'frontend' | 'ambiguous',
         out: SecretExposure[],
+        envRefs = true,
     ): void {
         const lines = content.split('\n');
 
@@ -225,7 +229,7 @@ export class FrontendSecretExposureGate extends Gate {
             ) continue;
 
             // 1. Env-var name detection (process.env / import.meta.env)
-            if (this.cfg.check_process_env || this.cfg.check_import_meta_env) {
+            if (envRefs && (this.cfg.check_process_env || this.cfg.check_import_meta_env)) {
                 const single = extractEnvVarName(
                     line,
                     this.cfg.check_process_env,
@@ -334,15 +338,17 @@ export class FrontendSecretExposureGate extends Gate {
         for (const exp of unique) {
             if (SEVERITY_ORDER[exp.severity] > blockThreshold) continue;
 
-            const ctx = exp.fileContext === 'frontend' ? '[definite frontend]' : '[possible frontend]';
             const kind = exp.kind === 'literal' ? 'literal key' : 'env var ref';
+            // A literal key in a file not known to ship to a browser is a key in source: said so, never called frontend.
+            const inSource = exp.kind === 'literal' && exp.fileContext !== 'frontend';
+            const place = exp.fileContext === 'frontend' ? 'in [definite frontend] file' : inSource ? 'in a source file' : 'in [possible frontend] file';
 
             failures.push({ ...this.createFailure(
-                `[${exp.cwe}] ${exp.serviceLabel} (${kind}) in ${ctx} file — ` +
+                `[${exp.cwe}] ${exp.serviceLabel} (${kind}) ${place} — ` +
                 `\`${exp.varName}\` at line ${exp.line}`,
                 [exp.file],
-                exp.hint,
-                `Security: Frontend Secret Exposure — ${exp.serviceLabel}`,
+                inSource ? `A live ${exp.serviceLabel} written in the code. Read it from an environment variable or a secrets manager instead, and rotate it if it was ever committed or shared.` : exp.hint,
+                inSource ? `Security: Secret Key in Source — ${exp.serviceLabel}` : `Security: Frontend Secret Exposure — ${exp.serviceLabel}`,
                 exp.line,
                 exp.line,
                 exp.severity,
@@ -361,6 +367,11 @@ export class FrontendSecretExposureGate extends Gate {
 }
 
 const NODE_BUILTINS = /(?:from\s+|require\(\s*|import\(\s*)['"](?:node:[\w/]+|fs|fs\/promises|fs-extra|child_process|os|net|tls|worker_threads|cluster|module|execa|cross-spawn)['"]/;
+
+/** A CommonJS module (require / module.exports) with no ES import or export: Node code, whatever its path. */
+export function isCommonJsModule(content: string): boolean {
+    return /\brequire\s*\(\s*['"]|\bmodule\.exports\b|^\s*exports\.\w+\s*=/m.test(content) && !/^\s*(?:import|export)\b[\s{*]/m.test(content);
+}
 
 /** Imports a Node-only module (a built-in, or a package that spawns processes): server code, whatever its path. */
 export function importsNodeBuiltins(content: string): boolean {

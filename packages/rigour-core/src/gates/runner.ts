@@ -39,6 +39,7 @@ import { Logger } from '../utils/logger.js';
 import { FileSystemCache } from '../services/filesystem-cache.js';
 import { onChangedLines, settledChecks } from '../review/settled-checks.js';
 import { mustFix } from '../review/quiet.js';
+import { mergeCredentialFindings } from './credential-merge.js';
 
 /** The gate each finding of a run came from (a gate may give its findings other ids, such as `AST_COMPLEXITY`). */
 const GATE_OF = new WeakMap<Failure, string>();
@@ -288,7 +289,8 @@ export class GateRunner {
 
         // Severity-weighted scoring with per-gate cap and deduplication
         // Step 1: Deduplicate — the same rule on the same file and line should not stack
-        const deduped = dedupeFailures(failures);
+        // One credential, one finding: the frontend check's copy of a hard-coded secret on the same line goes (credential-merge.ts).
+        const deduped = dedupeFailures(mergeCredentialFindings(failures));
         failures.length = 0;
         failures.push(...deduped);
 
