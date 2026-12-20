@@ -20,7 +20,6 @@
  * Any other Bash command, or `git push --dry-run`, passes untouched.
  */
 import { spawnSync } from 'child_process';
-import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
@@ -29,11 +28,10 @@ import {
     appendTaskEvent, branchBase, branchFailures, isCredentialFinding, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     Logger, type Config, type Failure, type ReviewerResult,
 } from '@rigour-labs/core';
-import { loadHookConfig } from './hooks-stop.js';
+import { loadHookConfig, writeHookLog } from './hooks-stop.js';
 import { recordToolStart, toolCallId } from './shell-writes.js';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 import { HEAD_PUSH, pushedCredentialLines, pushedCredentials, type PushedRange } from './push-history.js';
-import { gitCommonDir } from '../enabled-marker.js';
 
 /** The typed checks' time limit at push: a minute, since a person waits on it. */
 const PUSH_TYPED_TIMEOUT_MS = 60_000;
@@ -141,16 +139,7 @@ function pushedCommitCredentials(repo: string, pushed: PushedRange, config: Conf
 
 /** The gates' log, in the git directory, overwritten on each push; undefined when it cannot be written. */
 function writePushLog(repo: string, sections: string[]): string | undefined {
-    const common = gitCommonDir(repo);
-    if (!common) return undefined;
-    const file = path.join(common, 'rigour', PUSH_LOG);
-    try {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, `${sections.join('\n\n')}\n`);
-        return file;
-    } catch {
-        return undefined; // a read-only git directory: the verdict still says everything that blocks
-    }
+    return writeHookLog(repo, PUSH_LOG, sections);
 }
 
 /** The push gate's log file, in the repository's `.git/rigour/`. */
