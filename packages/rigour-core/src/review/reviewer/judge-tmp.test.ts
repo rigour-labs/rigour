@@ -25,7 +25,6 @@ describe("a judge's temporary base", () => {
 describe("Claude Code's own temporary folder", () => {
     it('defaults to /tmp on Unix and to the system temporary directory on Windows', () => {
         const uid = process.getuid?.() ?? 0;
-        if (process.platform !== 'win32') expect(claudeTmp({}, 'linux')).toBe(path.join(fs.realpathSync('/tmp'), `claude-${uid}`));
-        expect(claudeTmp({}, 'win32')).toBe(path.join(fs.realpathSync(os.tmpdir()), `claude-${uid}`));
+        expect(claudeTmp({})).toBe(path.join(fs.realpathSync(process.platform === 'win32' ? os.tmpdir() : '/tmp'), `claude-${uid}`));
     });
 });

@@ -34,7 +34,7 @@ function listed(parts: string[]): string {
  * by name; an older record has only `rules`, the items that were not lessons, said as "from the repository" since it
  * may hold commands and history too.
  */
-export function briefToldText(items: number, rules = 0, kinds?: Partial<BriefKinds>): string {
+export function briefToldText(items: number, rules: number, kinds: Partial<BriefKinds> | undefined): string {
     if (kinds && Object.values(kinds).some(n => typeof n === 'number' && n > 0)) {
         const parts = [
             kinds.rules ? count(kinds.rules, 'rule') : '',

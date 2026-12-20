@@ -338,21 +338,8 @@ export class FrontendSecretExposureGate extends Gate {
         for (const exp of unique) {
             if (SEVERITY_ORDER[exp.severity] > blockThreshold) continue;
 
-            const kind = exp.kind === 'literal' ? 'literal key' : 'env var ref';
-            // A literal key in a file not known to ship to a browser is a key in source: said so, never called frontend.
-            const inSource = exp.kind === 'literal' && exp.fileContext !== 'frontend';
-            const place = exp.fileContext === 'frontend' ? 'in [definite frontend] file' : inSource ? 'in a source file' : 'in [possible frontend] file';
-
-            failures.push({ ...this.createFailure(
-                `[${exp.cwe}] ${exp.serviceLabel} (${kind}) ${place} — ` +
-                `\`${exp.varName}\` at line ${exp.line}`,
-                [exp.file],
-                inSource ? `A live ${exp.serviceLabel} written in the code. Read it from an environment variable or a secrets manager instead, and rotate it if it was ever committed or shared.` : exp.hint,
-                inSource ? `Security: Secret Key in Source — ${exp.serviceLabel}` : `Security: Frontend Secret Exposure — ${exp.serviceLabel}`,
-                exp.line,
-                exp.line,
-                exp.severity,
-            ), certainty: this.certaintyOf(exp) });
+            const said = describeExposure(exp);
+            failures.push({ ...this.createFailure(said.details, [exp.file], said.hint, said.title, exp.line, exp.line, exp.severity), certainty: this.certaintyOf(exp) });
         }
 
         if (unique.length > 0 && failures.length === 0) {
@@ -367,6 +354,24 @@ export class FrontendSecretExposureGate extends Gate {
 }
 
 const NODE_BUILTINS = /(?:from\s+|require\(\s*|import\(\s*)['"](?:node:[\w/]+|fs|fs\/promises|fs-extra|child_process|os|net|tls|worker_threads|cluster|module|execa|cross-spawn)['"]/;
+
+/**
+ * A finding's words. A literal key in a file not known to ship to a browser is a key in source: said so, never called
+ * frontend. Otherwise where it is, definite or possible frontend, and the pattern's own hint.
+ */
+function describeExposure(exp: SecretExposure): { title: string; details: string; hint: string } {
+    const kind = exp.kind === 'literal' ? 'literal key' : 'env var ref';
+    const where = `\`${exp.varName}\` at line ${exp.line}`;
+    if (exp.kind === 'literal' && exp.fileContext !== 'frontend') {
+        return {
+            title: `Security: Secret Key in Source — ${exp.serviceLabel}`,
+            details: `[${exp.cwe}] ${exp.serviceLabel} (${kind}) in a source file — ${where}`,
+            hint: `A live ${exp.serviceLabel} written in the code. Read it from an environment variable or a secrets manager instead, and rotate it if it was ever committed or shared.`,
+        };
+    }
+    const ctx = exp.fileContext === 'frontend' ? '[definite frontend]' : '[possible frontend]';
+    return { title: `Security: Frontend Secret Exposure — ${exp.serviceLabel}`, details: `[${exp.cwe}] ${exp.serviceLabel} (${kind}) in ${ctx} file — ${where}`, hint: exp.hint };
+}
 
 /** A CommonJS module (require / module.exports) with no ES import or export: Node code, whatever its path. */
 function isCommonJsModule(content: string): boolean {

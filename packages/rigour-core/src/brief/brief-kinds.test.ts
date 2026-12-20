@@ -14,7 +14,7 @@ describe('what a briefing told the agent, by kind', () => {
     });
 
     it('says "from the repository" for an older record that counted only what was not a lesson', () => {
-        expect(briefToldText(3, 2)).toBe('2 from the repository and 1 lesson');
-        expect(briefToldText(3, 0)).toBe('3 items');
+        expect(briefToldText(3, 2, undefined)).toBe('2 from the repository and 1 lesson');
+        expect(briefToldText(3, 0, undefined)).toBe('3 items');
     });
 });

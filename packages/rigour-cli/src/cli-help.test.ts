@@ -72,6 +72,6 @@ describe('rigour with no command', () => {
     });
 
     it('names a placeholder when the default branch is not known', () => {
-        expect(welcomeText()).toContain('rigour review --base <your default branch>');
+        expect(welcomeText(undefined)).toContain('rigour review --base <your default branch>');
     });
 });

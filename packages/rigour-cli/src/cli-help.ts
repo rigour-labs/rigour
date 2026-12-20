@@ -17,7 +17,7 @@ const DOCS_URL = 'https://github.com/rigour-labs/rigour#readme';
  * What `rigour` alone prints: what it does and the three commands to try first. `base` is this repository's default
  * branch when git knows it (`origin/main`), so the review line can be run as printed.
  */
-export function welcomeText(base?: string): string {
+export function welcomeText(base: string | undefined): string {
     const review = `rigour review --base ${base ?? '<your default branch>'}`;
     const rows: Array<[string, string]> = [
         ['rigour demo', 'the whole loop on a sample project, in a temporary folder'],
