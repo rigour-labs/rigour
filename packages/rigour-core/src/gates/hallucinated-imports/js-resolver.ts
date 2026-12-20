@@ -18,6 +18,7 @@ import { unbuiltOutputFolder } from './build-output.js';
 import { resolveTsPathTarget } from './ts-path-target.js';
 import { isNuxtProvided, isSvelteKitProvided, resolveSvelteKitLib, type NuxtRoots, type SvelteKitRoots } from './framework-modules.js';
 import { loadTsPathConfig, type TsPathConfig, type TsPathRule } from './tsconfig-paths.js';
+import { exportsOf, namedImports, type NamedImport } from './named-exports.js';
 
 /** Everything a JS/TS import check needs besides the file itself. */
 export interface JsImportContext {
@@ -33,11 +34,15 @@ export interface JsImportContext {
     /** Without node_modules: the package the tsconfig extends but is not here, whose path aliases could not be read. */
     unreadExtends?: string;
     hallucinated: HallucinatedImport[];
+    /** Per module, what it exports (undefined: not known whole), read once per review. */
+    exportsCache?: Map<string, Set<string> | undefined>;
     tsPathCacheByDir: Map<string, TsPathConfig | null>;
     kitRoots: SvelteKitRoots;
     nuxtRoots?: NuxtRoots;
     shouldIgnore: (importPath: string) => boolean;
     resolveRelativeImport: (fromFile: string, importPath: string, projectFiles: Set<string>) => boolean;
+    /** The project file a relative import names, when it is one of `projectFiles`. */
+    resolveRelativeFile?: (fromFile: string, importPath: string, projectFiles: Set<string>) => string | undefined;
     extractPackageName: (importPath: string) => string;
 }
 
@@ -49,6 +54,7 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
     const kitRoot = await ctx.kitRoots.rootFor(file);
     const nuxtRoot = await ctx.nuxtRoots?.rootFor(file);
     const typeOnly = typeOnlySpecifiers(content, file);
+    let named: NamedImport[] | undefined;
 
     for (const spec of collectJSImportSpecs(content, file)) {
         const { line } = spec;
@@ -60,6 +66,7 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
         const reason = importPath.startsWith('.')
             ? await checkRelativeImport(file, importPath, ctx)
             : await checkBareImport(file, importPath, depsForFile, kitRoot, ctx, typeOnly.has(spec.importPath));
+        if (!reason && importPath.startsWith('.')) missingNames(file, spec.importPath, importPath, line, named ??= namedImports(content, file), ctx);
         if (reason) {
             // A bare specifier in an alias form (`~/db`, `$lib/x`, `#internal`, `@/x`) may be a path alias from a tsconfig
             // that was not here to read: a note. Anything that could be a package name, whatever its case, still blocks.
@@ -76,6 +83,23 @@ export async function checkJSImports(content: string, file: string, ctx: JsImpor
                 ...(uncertainWhy ? { uncertain: true, uncertainWhy } : {}),
             });
         }
+    }
+}
+
+/** Names a file imports from a module of the repository that the module does not export (named-exports.ts). */
+function missingNames(file: string, written: string, importPath: string, line: number, wanted: NamedImport[], ctx: JsImportContext): void {
+    const target = ctx.resolveRelativeFile?.(file, importPath, ctx.projectFiles);
+    if (!target) return;
+    const names = wanted.filter(n => n.importPath === written && n.line === line).flatMap(n => n.names);
+    if (names.length === 0) return;
+    const resolve = (from: string, specifier: string) => ctx.resolveRelativeFile?.(from, specifier, ctx.projectFiles);
+    const cache = ctx.exportsCache ??= new Map();
+    const exported = cache.has(target) ? cache.get(target) : exportsOf(ctx.cwd, target, resolve);
+    cache.set(target, exported);
+    if (!exported) return;
+    for (const name of names) {
+        if (exported.has(name)) continue;
+        ctx.hallucinated.push({ file, line, importPath: written, type: 'relative', reason: `'${name}' is not exported by ${target}` });
     }
 }
 

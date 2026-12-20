@@ -231,8 +231,14 @@ export class HallucinatedImportsGate extends Gate {
             nuxtRoots: new NuxtRoots(cwd),
             shouldIgnore: (importPath) => this.shouldIgnore(importPath),
             resolveRelativeImport: (fromFile, importPath, files) => this.resolveRelativeImport(fromFile, importPath, files),
+            resolveRelativeFile: (fromFile, importPath, files) => this.resolveRelativeFile(fromFile, importPath, files),
             extractPackageName: (importPath) => this.extractPackageName(importPath),
         };
+    }
+
+    private resolveRelativeFile(fromFile: string, importPath: string, projectFiles: Set<string>): string | undefined {
+        const resolved = path.join(path.dirname(fromFile), importPath).replace(/\\/g, '/');
+        return this.buildImportCandidates(resolved).find(c => projectFiles.has(c));
     }
 
     private resolveRelativeImport(fromFile: string, importPath: string, projectFiles: Set<string>): boolean {
