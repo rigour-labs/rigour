@@ -455,7 +455,7 @@ export const TOOL_DEFINITIONS = [
         },
     },
 
-    // ─── Real-Time Hooks + DLP (v3.0 / v4.2) ───────────────
+    // ─── Real-Time Hooks + DLP ───────────────
     {
         name: "rigour_hooks_check",
         description: "Run the fast hook checker on specific files. Same checks that run inside IDE hooks (Claude, Cursor, Cline, Windsurf). Catches: hardcoded secrets, hallucinated imports, command injection, file size. Completes in <100ms. NEW: Pass 'text' param for DLP mode — scans user input for credentials (AWS keys, API tokens, database URLs, private keys, JWTs) before agent processing.",

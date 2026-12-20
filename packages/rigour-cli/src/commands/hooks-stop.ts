@@ -24,8 +24,9 @@ import yaml from 'yaml';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 import {
     alreadyReviewed, appendAgentEvent, appendTaskEvent, clearStopAttempts, ConfigSchema, countUsage, nextStopAttempt, recordFixLessons, recordReviewed, recordReviewOutcome, workFingerprint,
-    sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, type Config,
+    sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, Logger, type Config,
 } from '@rigour-labs/core';
+import { gitCommonDir } from '../enabled-marker.js';
 
 export type StopTool = 'claude' | 'cursor';
 
@@ -61,7 +62,12 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
     if (attempt > STOP_MAX_ATTEMPTS) return '';
     try {
         const loaded = config ?? await loadHookConfig(cwd);
-        const review = await stopReview(cwd, loaded, attempt, sessionBaseline(cwd, session));
+        // The gates' progress lines go to a log file in the git directory, as the push gate's do: the agent's terminal
+        // shows the verdict only (RIGOUR_VERBOSE: on stderr as they happen).
+        const run = () => stopReview(cwd, loaded, attempt, sessionBaseline(cwd, session));
+        const logged: string[] = [];
+        const review = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
+        if (logged.length) writeHookLog(cwd, STOP_LOG, [`## log\n${logged.join('\n')}`]);
         // A team's first week: what would have held the agent is said, and the agent finishes (report-only.ts).
         const reporting = review.block && reportOnly(cwd, loaded);
         if (reporting) process.stderr.write(`${REPORT_ONLY_PREFIX} the agent would have been held to fix:\n${review.message}\n`);
@@ -114,6 +120,26 @@ function parsePayload(stdin: string): StopPayload {
         return parsed && typeof parsed === 'object' ? parsed : {};
     } catch {
         return {};
+    }
+}
+
+/** The stop review's log file, in the repository's `.git/rigour/`. */
+const STOP_LOG = 'stop-review.log';
+
+/**
+ * A hook's log, written over in the repository's `.git/rigour/` (shared by the stop and push hooks); its path, or
+ * undefined where the git directory cannot be written (the verdict still says everything that blocks).
+ */
+export function writeHookLog(repo: string, name: string, sections: string[]): string | undefined {
+    const common = gitCommonDir(repo);
+    if (!common) return undefined;
+    const file = path.join(common, 'rigour', name);
+    try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, `${sections.join('\n\n')}\n`);
+        return file;
+    } catch {
+        return undefined;
     }
 }
 

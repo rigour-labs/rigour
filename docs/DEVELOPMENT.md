@@ -11,7 +11,7 @@ one before.
 | Moment | What runs | What happens on a problem |
 | --- | --- | --- |
 | **After every edit** | Fast checks on each file the agent just changed, whichever tool changed it: in Claude Code an Edit or Write, a notebook edit, or a shell command (a heredoc, a redirect, `sed -i`, a formatter). Secrets, imports and APIs that do not exist, unsafe promises, security patterns. Under a second or two. | The agent sees the finding at once and fixes it in the same turn. |
-| **Before the agent says "done"** | The whole branch against main: findings on the lines it changed, code nothing uses, risky query shapes, a merge conflict with main. | The agent is told what to fix and keeps working, at most three times, so it can never loop forever. |
+| **Before the agent says "done"** | The whole branch against main: findings on the lines it changed, code nothing uses, risky query shapes, a merge conflict with main. | The agent is told what to fix and keeps working, at most three times, so it can never loop forever. Nothing else is printed; what the checks logged is in `.git/rigour/stop-review.log`. |
 | **Before `git push`** | The same branch review, plus your own formatter, linter, type check and the tests that touch the change, and every pushed commit read on its own for credentials. Optionally the model [reviewer](./REVIEWER.md). | The push is refused, with one line per problem. Nothing else is printed; what the checks logged is in `.git/rigour/push-gates.log`, named when a push fails. |
 
 ### Which agent gets which moment

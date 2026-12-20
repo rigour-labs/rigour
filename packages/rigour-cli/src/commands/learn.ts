@@ -15,7 +15,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-    extractFixTrees, learnFromFix, learnFromFileChange, listResolvedFixes, removeResolvedFix, replaceLearnedRule,
+    extractFixTrees, isGitRepository, learnFromFix, learnFromFileChange, listResolvedFixes, removeResolvedFix, replaceLearnedRule,
     LEARNED_RULES_DIR, type LearnReport, type LearnedRule,
 } from '@rigour-labs/core';
 import { EXIT_CONFIG_ERROR } from './exit-codes.js';
@@ -72,6 +72,7 @@ function usageProblem(commit: string | undefined, options: LearnOptions): string
 }
 
 async function fromCommit(cwd: string, commit: string, maxHits: number | undefined, within: string | undefined) {
+    if (!isGitRepository(cwd)) throw new Error('a fix commit needs a git repository: run it inside one, or give --before and --after');
     const trees = extractFixTrees(cwd, commit);
     try {
         // The fix is judged as it was made: other hits are counted in the repository at the fix, and today's hits are

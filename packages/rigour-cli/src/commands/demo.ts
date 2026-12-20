@@ -11,7 +11,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import chalk from 'chalk';
 import { execFileSync } from 'child_process';
-import { Logger, LogLevel, scratchDir } from '@rigour-labs/core';
+import { defaultBaseRef, Logger, LogLevel, scratchDir } from '@rigour-labs/core';
 import type { DemoOptions } from './demo-helpers.js';
 export type { DemoOptions } from './demo-helpers.js';
 import { pause } from './demo-helpers.js';
@@ -23,7 +23,8 @@ import { briefCommand } from './brief.js';
 import { enableHere } from './personal.js';
 import { getCliVersion } from '../utils/cli-version.js';
 
-export async function demoCommand(options: DemoOptions = {}) {
+/** `cwd`: where the person ran it, whose default branch the closing line names. */
+export async function demoCommand(options: DemoOptions = {}, cwd = process.cwd()) {
     // The commands' own output only, as a person sees it from the CLI: no gate's progress lines.
     Logger.setLevel(LogLevel.WARN);
     printBanner(getCliVersion());
@@ -39,7 +40,7 @@ export async function demoCommand(options: DemoOptions = {}) {
         if (options.keep) console.log(chalk.dim(`\nKept in ${scratch.dir} (--keep): delete the folder when you are done with it.`));
         else scratch.remove();
     }
-    if (!failed) await printClosing(options);
+    if (!failed) await printClosing(options, defaultBaseRef(cwd));
 }
 
 /** Where the demo works: the folder itself when --keep keeps it, else a temporary one the demo removes. */
@@ -77,7 +78,7 @@ async function runRepoDemo(scratch: string, options: DemoOptions): Promise<void>
 
     const injections = await isPythonRepo(dir) ? PYTHON_INJECTIONS : TS_INJECTIONS;
     const files = injections.map(i => i.filename).join(',');
-    const goal = 'Add a data loader and a request handler';
+    const goal = 'Add a data loader';
     await printStep(2, 'Brief before work', options);
     await printCommand(`rigour brief "${goal}" --files ${files}`, options);
     await briefCommand(dir, goal, { files });
@@ -89,7 +90,11 @@ async function runRepoDemo(scratch: string, options: DemoOptions): Promise<void>
         await writeDemoFile(dir, injection.filename, injection.code);
         await pause(300, options);
     }
-    await review(dir, options);
+    const result = await review(dir, options);
+    // Only what the review reported is claimed: a mistake it did not flag in this repository is said so.
+    const flagged = new Set(result.findings.flatMap(finding => finding.files ?? []));
+    const missed = injections.filter(injection => !flagged.has(injection.filename)).map(injection => injection.filename);
+    if (missed.length) await narrate(`In this repository the review flagged nothing in ${missed.join(', ')}.`, options);
 }
 
 /** The clone's folder name: the repository's own, or `repo` where that is no plain name (`..`, empty). */

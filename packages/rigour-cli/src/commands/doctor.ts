@@ -10,6 +10,7 @@ import { pushGateLine, pushHookTarget, runsFromWorkingTree, selfTestCommandFor, 
 import { pinnedCliCommand } from './hooks.js';
 import { semanticStatusLine } from './semantic.js';
 import { printEgress } from './doctor-egress.js';
+import { machineLauncherPath, readLauncher } from './launcher.js';
 
 function runText(command: string, args: string[]): string {
     try {
@@ -19,13 +20,59 @@ function runText(command: string, args: string[]): string {
     }
 }
 
-function listRigourPaths(): string[] {
-    if (process.platform === 'win32') {
-        const output = runText('where', ['rigour']);
-        return output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+/** Every `name` on PATH, in PATH order (on Windows, with each PATHEXT extension). */
+function onPath(name: string): string[] {
+    const extensions = process.platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean) : [''];
+    const found: string[] = [];
+    for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+        for (const extension of extensions) {
+            const file = path.join(dir, name + extension.toLowerCase());
+            try {
+                // As `which` does: a file this user can run (on Windows, its extension says that).
+                if (fs.statSync(file).isFile()) fs.accessSync(file, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+                else continue;
+                found.push(file);
+            } catch {
+                // not here, or not runnable
+            }
+        }
     }
-    const output = runText('which', ['-a', 'rigour']);
-    return output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return found;
+}
+
+function listRigourPaths(): string[] {
+    return onPath('rigour');
+}
+
+/**
+ * What runs Rigour here without a `rigour` on PATH, for the hooks and for a person: the install the machine's launcher
+ * names, Rigour in this repository's node_modules, and npx (which the launchers fall back to). Empty when nothing can.
+ */
+function runnersWithoutPath(cwd: string): string[] {
+    const runners: string[] = [];
+    try {
+        const recorded = readLauncher(fs.readFileSync(machineLauncherPath(), 'utf8'))?.recorded;
+        if (recorded && fs.existsSync(recorded)) runners.push(`the hooks' launcher (${recorded})`);
+    } catch {
+        // no machine launcher: no personal setup on this machine
+    }
+    const top = runText('git', ['-C', cwd, 'rev-parse', '--show-toplevel']) || cwd;
+    if (fs.existsSync(path.join(top, 'node_modules', '@rigour-labs', 'cli', 'dist', 'bin.js'))) runners.push("this repository's node_modules");
+    if (onPath('npx').length) runners.push('npx @rigour-labs/cli');
+    return runners;
+}
+
+/** No `rigour` on PATH: a warning when the hooks or npx still run it, a failed check (1) only when nothing can. */
+function printNotOnPath(cwd: string): number {
+    const runners = runnersWithoutPath(cwd);
+    if (runners.length) {
+        console.log(chalk.yellow(`⚠ rigour is not on PATH; Rigour still runs through ${runners.join(', ')}.`));
+        console.log(chalk.dim('  To type rigour yourself: npm i -g @rigour-labs/cli OR brew install rigour-labs/tap/rigour\n'));
+        return 0;
+    }
+    console.log(chalk.red('✘ rigour not found in PATH, and nothing else here can run it (no installed Rigour for the hooks, no npx)'));
+    console.log(chalk.dim('  Install with: npm i -g @rigour-labs/cli OR brew install rigour-labs/tap/rigour\n'));
+    return 1;
 }
 
 function getRigourVersionFromPath(binaryPath: string): string {
@@ -90,13 +137,21 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     await printEgress(cwd);
     await printDatabaseHealth();
 
-    const paths = Array.from(new Set(listRigourPaths()));
-    if (paths.length === 0) {
-        console.log(chalk.red('✘ rigour not found in PATH'));
-        console.log(chalk.dim('  Install with: npm i -g @rigour-labs/cli OR brew install rigour-labs/tap/rigour\n'));
-        return doctorVerdict(failed + 1);
-    }
+    failed += printCliPaths(cwd);
+    await printDeepReadiness();
+    console.log(chalk.bold('Recommended Baseline'));
+    console.log(chalk.dim('  1) rigour doctor'));
+    console.log(chalk.dim('  2) rigour deep pull [--pro]'));
+    console.log(chalk.dim('  3) rigour check <changed files> --deep'));
+    console.log(chalk.dim('  4) rigour check --deep -k <KEY> --provider <name>'));
+    console.log('');
+    return doctorVerdict(failed);
+}
 
+/** Every rigour on PATH, its version and install, and whether one shadows another. Returns 1 when nothing can run Rigour. */
+function printCliPaths(cwd: string): number {
+    const paths = Array.from(new Set(listRigourPaths()));
+    if (paths.length === 0) return printNotOnPath(cwd);
     console.log(chalk.bold('CLI Path Check'));
     const entries = paths.map((p) => ({
         path: p,
@@ -121,7 +176,10 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     } else {
         console.log(chalk.green('  ✓ PATH order/version state looks consistent.\n'));
     }
+    return 0;
+}
 
+async function printDeepReadiness(): Promise<void> {
     console.log(chalk.bold('Deep Mode Readiness'));
     const settings = loadSettings();
     const resolved = resolveDeepOptions({});
@@ -156,14 +214,6 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     const legacy = legacyStateNote();
     if (legacy) console.log(chalk.yellow(`  ${legacy}`));
     console.log('');
-
-    console.log(chalk.bold('Recommended Baseline'));
-    console.log(chalk.dim('  1) rigour doctor'));
-    console.log(chalk.dim('  2) rigour deep pull [--pro]'));
-    console.log(chalk.dim('  3) rigour check <changed files> --deep'));
-    console.log(chalk.dim('  4) rigour check --deep -k <KEY> --provider <name>'));
-    console.log('');
-    return doctorVerdict(failed);
 }
 
 /** The last line: how many checks failed, when any did. */

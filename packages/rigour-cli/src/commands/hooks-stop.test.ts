@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { localStateDir, readAgentEvents, readThread, recordSessionBaseline } from '@rigour-labs/core';
+import { localStateDir, Logger, LogLevel, readAgentEvents, readThread, recordSessionBaseline } from '@rigour-labs/core';
 import { hooksStopCommand } from './hooks-stop.js';
 import { setReportOnlyHere } from './report-only.js';
 
@@ -130,6 +130,15 @@ describe('rigour hooks stop', () => {
         expect(first.reason).not.toContain('billing');
         write('src/load.ts', `${HEURISTIC}// the agent checked it\n`);
         expect(await hooksStopCommand('claude', payload, '/')).toBe(''); // asked once: never a loop
+    });
+
+    it("prints none of the gates' progress lines, and keeps them in a log in the git directory", async () => {
+        write('src/load.ts', HEURISTIC);
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        Logger.setLevel(LogLevel.INFO); // the default: every progress line would print
+        await hooksStopCommand('claude', JSON.stringify({ cwd: repo, session_id: 'quiet' }), '/');
+        expect(errors.mock.calls.flat().join('\n')).not.toContain('Scanning');
+        expect(fs.readFileSync(path.join(repo, '.git', 'rigour', 'stop-review.log'), 'utf8')).toContain('Scanning');
     });
 
     it('lets the agent stop when only heuristic findings remain', async () => {

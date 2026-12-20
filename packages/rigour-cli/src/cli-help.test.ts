@@ -48,6 +48,17 @@ describe('rigour help', () => {
         expect(p.commands.map(c => c.name())).toContain('firewall');
     });
 
+    it('ends with where the docs are, with --all too', () => {
+        for (const argv of [['node', 'rigour', '--help'], ['node', 'rigour', 'help', '--all']]) {
+            const p = program();
+            let text = '';
+            p.configureOutput({ writeOut: chunk => { text += chunk; } });
+            configureHelp(p, argv);
+            p.outputHelp();
+            expect(text.trimEnd().split('\n').pop()).toBe('Docs: https://github.com/rigour-labs/rigour/tree/main/docs');
+        }
+    });
+
     it('leaves --all alone for any other command', () => {
         expect(configureHelp(program(), ['node', 'rigour', 'review', '--all'])).toEqual(['node', 'rigour', 'review', '--all']);
     });
