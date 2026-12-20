@@ -42,4 +42,12 @@ describe('the package manager a project installs with', () => {
         fs.mkdirSync(path.join(dir, 'node_modules'));
         expect(dependenciesMissing(dir)).toBe(false);
     });
+
+    it("counts a Yarn Plug'n'Play install, which has no node_modules, as installed", () => {
+        write('package.json', JSON.stringify({ devDependencies: { typescript: '^5' } }));
+        write('yarn.lock');
+        expect(dependenciesMissing(dir)).toBe(true);
+        write('.pnp.cjs', 'module.exports = {};\n');
+        expect(dependenciesMissing(dir)).toBe(false);
+    });
 });

@@ -48,5 +48,6 @@ export function dependenciesMissing(cwd: string): boolean {
         return false;
     }
     const declares = Object.keys(manifest?.dependencies ?? {}).length + Object.keys(manifest?.devDependencies ?? {}).length > 0;
-    return declares && !fs.existsSync(path.join(cwd, 'node_modules'));
+    // Yarn Plug'n'Play installs without node_modules: its .pnp.cjs (or .pnp.js) is the sign that it did.
+    return declares && !['node_modules', '.pnp.cjs', '.pnp.js'].some(name => fs.existsSync(path.join(cwd, name)));
 }
