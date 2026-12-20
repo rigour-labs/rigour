@@ -45,9 +45,10 @@ Two settings change the picture:
 | Typed checks (redundancy) | Yes | No |
 | `commands:` from rigour.yml | No (they run at push) | Yes; a command that exits non-zero is a finding |
 | Which findings count | Only those on changed lines that the base did not already have | Every finding |
-| What fails | Blocking findings only (the rule above) | Any finding of any severity, except the write contract's, which are notes unless `write_contract.block` is on |
+| What fails | Blocking findings only (the rule above) | The same rule: a finding `rigour review` would block, plus a `commands:` entry that exits non-zero, a gate that crashed and the retry loop breaker. Every other finding is a note: listed, never a fail. `--strict` fails on any finding (the write contract's notes aside, unless `write_contract.block` is on) |
 | Dismissals and muting | Applied | Not applied |
-| Exit codes | 0 pass, 1 fail, 3 a check could not run | 0 pass, 1 fail, 2 config error, 3 model review asked for but could not run |
+| Without a rigour.yml | Rigour's defaults | Rigour's defaults; the report goes to Rigour's folder for the repository (`~/.rigour/repos/<id>/`), not the working tree |
+| Exit codes | 0 pass, 1 fail, 3 a check could not run | 0 pass, 1 fail, 2 config error (an invalid rigour.yml, or a `-c` file that is not there), 3 model review asked for but could not run |
 
 Use `rigour review` for changes and pull requests ([CI.md](CI.md)). `rigour check` is a whole-repository audit; on an existing codebase it will report the code's history, not your change.
 
@@ -128,7 +129,7 @@ Use `rigour review` for changes and pull requests ([CI.md](CI.md)). `rigour chec
 | Deprecated API | A removed or superseded API (not the security ones above). | JS/TS, Python, Go, C#, Java | `deprecated-apis` | On | Note |
 | Context window artifacts | A long file whose quality falls from top to bottom: fewer comments, shorter names, sparser error handling. | Languages with an adapter | `context-window-artifacts` | On | Note |
 | Context drift | A new variation of an existing environment-variable name, or naming and import styles that differ from the project's dominant style. | Most code files | `context-drift` | On | Note |
-| Retry loop | The same operation has failed `max_retries` times in a row; tells the agent to stop and read the documentation. | Any | `retry_loop_breaker` | On | Counted in a review (no file); fails `rigour check` |
+| Retry loop | The same operation has failed `max_retries` times in a row; tells the agent to stop and read the documentation. | Any | `retry_loop_breaker` | On | Counted in a review (no file); fails `rigour check` whatever its severity |
 | Protected file changed | A modified file under `safety.protected_paths` (default `.github/**`, `docs/**`, `rigour.yml`). | Any | `file-guard` | On | Note |
 | Dependency issues | A forbidden package, an unused dependency, a heavy package with a lighter alternative, two packages for one purpose. | package.json; forbidden packages also requirements.txt | `dependency-guardian` | On | Note |
 | Deprecated dependency | A dependency whose installed version npm marks deprecated. Asks the registry; cached for a day; an unreachable registry means no findings. | package.json | `deprecated-dependencies` | Off | Note |
@@ -311,8 +312,9 @@ gates:
 ```
 
 `enabled: false` turns it off. `rigour check`, the whole-repository audit, lists its findings as notes and passes
-(exit code 0) when they are the only ones; with `block: true` they fail it like any other finding. While they are
-notes, the check's status in the run's summary is `NOTE`, not `FAIL`: `rigour check` shows it with its own symbol,
+(exit code 0) when they are the only ones; with `block: true` they fail it like any other blocking finding. While they are
+notes, the check's status in the run's summary is `NOTE`, not `FAIL` (as for any check whose findings are all
+advice): `rigour check` shows it with its own symbol,
 `--json` and `--ci` say `NOTE`, `rigour explain` lists them as notes, not blocking, and the MCP `rigour_check` and
 `rigour_explain` tools give the agent each note with its file and line.
 

@@ -37,6 +37,9 @@ export class RetryLoopBreakerGate extends Gate {
 
     protected get provenance(): Provenance { return 'governance'; }
 
+    /** It tells an agent to stop and read the documentation: never advice to list and pass. */
+    get decisive(): boolean { return true; }
+
     async run(context: GateContext): Promise<Failure[]> {
         const state = await this.loadState(context.cwd);
         const failures: Failure[] = [];

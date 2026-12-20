@@ -38,6 +38,7 @@ import { execa } from 'execa';
 import { Logger } from '../utils/logger.js';
 import { FileSystemCache } from '../services/filesystem-cache.js';
 import { onChangedLines, settledChecks } from '../review/settled-checks.js';
+import { mustFix } from '../review/quiet.js';
 
 /** The gate each finding of a run came from (a gate may give its findings other ids, such as `AST_COMPLEXITY`). */
 const GATE_OF = new WeakMap<Failure, string>();
@@ -180,12 +181,18 @@ export class GateRunner {
         this.gates.push(gate);
     }
 
-    /** `record: false` leaves no trace (no local memory, no adaptive history): a comparison run, not a review. */
-    async run(cwd: string, patterns?: string[], deepOptions?: DeepOptions & { onProgress?: (msg: string) => void }, runOptions: { record?: boolean; trustedRef?: string; untrusted?: boolean; configBase?: { ref?: string } } = {}): Promise<Report> {
+    /**
+     * `record: false` leaves no trace (no local memory, no adaptive history): a comparison run, not a review.
+     * `markNotes: false` leaves findings and the summary as the gates reported them (a review decides by its own rule).
+     * `strict`: every finding that is not a gate's note decides the run, advice included (`rigour check --strict`).
+     */
+    async run(cwd: string, patterns?: string[], deepOptions?: DeepOptions & { onProgress?: (msg: string) => void }, runOptions: RunOptions = {}): Promise<Report> {
         const start = Date.now();
         const failures: Failure[] = [];
         /** Findings of an advisory gate: listed, never deciding the run's status. */
         const notes = new Set<Failure>();
+        /** A gate that crashed, a decisive gate's finding or a command of the team's that failed: never advice. */
+        const decisive = new Set<Failure>();
         const summary: Record<string, Status> = {};
         const skips: Record<string, string> = {};
         const unjudged: NonNullable<Report['unjudged']> = {};
@@ -216,6 +223,7 @@ export class GateRunner {
                 if (gateFailures.length > 0) {
                     for (const f of gateFailures) GATE_OF.set(f, gate.id);
                     if (gate.advisory) for (const f of gateFailures) notes.add(f);
+                    else if (gate.decisive) for (const f of gateFailures) decisive.add(f);
                     failures.push(...gateFailures);
                     summary[gate.id] = gate.advisory ? 'NOTE' : 'FAIL';
                 } else if (skipped !== undefined) {
@@ -227,14 +235,16 @@ export class GateRunner {
             } catch (error: any) {
                 Logger.error(`Gate ${gate.id} failed with error: ${error.message}`);
                 summary[gate.id] = 'ERROR';
-                failures.push({
+                const crashed: Failure = {
                     id: gate.id,
                     title: `Gate Error: ${gate.title}`,
                     details: error.message,
                     severity: 'medium',
                     provenance: 'traditional',
                     hint: 'There was an internal error running this gate. Check the logs.',
-                });
+                };
+                decisive.add(crashed);
+                failures.push(crashed);
             }
         }
 
@@ -254,14 +264,14 @@ export class GateRunner {
                     summary[key] = 'PASS';
                 } catch (error: any) {
                     summary[key] = 'FAIL';
-                    failures.push({
+                    failures.push(decisiveFailure(decisive, {
                         id: key,
                         title: `${key.toUpperCase()} Check Failed`,
                         details: error.stderr || error.stdout || error.message,
                         severity: 'medium',
                         provenance: 'traditional',
                         hint: `Fix the issues reported by \`${cmd}\`. Use rigorous standards (SOLID, DRY) in your resolution.`,
-                    });
+                    }));
                 }
             }
         }
@@ -276,13 +286,18 @@ export class GateRunner {
             deepStats = deep.stats;
         }
 
-        const status: RunStatus = failures.some(f => !notes.has(f)) ? 'FAIL' : 'PASS';
-
         // Severity-weighted scoring with per-gate cap and deduplication
         // Step 1: Deduplicate — the same rule on the same file and line should not stack
         const deduped = dedupeFailures(failures);
         failures.length = 0;
         failures.push(...deduped);
+
+        // The verdict follows the review's rule (quiet.ts mustFix): advice is listed, never a FAIL. A crashed gate and a
+        // failing team command always decide; a team that wants heuristics back (review.include_heuristics) gets them here too.
+        const includeHeuristics = this.config.review?.include_heuristics === true;
+        const decides = (f: Failure) => !notes.has(f) && (runOptions.strict === true || decisive.has(f) || includeHeuristics || mustFix(f));
+        const status: RunStatus = failures.some(decides) ? 'FAIL' : 'PASS';
+        if (runOptions.markNotes !== false) markNotes(failures, summary, decides);
 
         // Step 2: Calculate per-gate deductions with dynamic cap
         // Cap scales with number of failing gates so score doesn't floor at 0 too easily
@@ -405,6 +420,37 @@ export class GateRunner {
         }
 
         return report;
+    }
+}
+
+export interface RunOptions {
+    record?: boolean;
+    trustedRef?: string;
+    untrusted?: boolean;
+    configBase?: { ref?: string };
+    markNotes?: boolean;
+    strict?: boolean;
+}
+
+/** A finding that decides the run whatever its severity: recorded, then returned for the list. */
+function decisiveFailure(decisive: Set<Failure>, failure: Failure): Failure {
+    decisive.add(failure);
+    return failure;
+}
+
+/**
+ * Marks each finding that does not decide the run as a note, and a gate whose findings are all notes as NOTE in the
+ * summary, so every reader of the report (the terminal, --ci, explain, MCP) lists them apart from what must be fixed.
+ */
+function markNotes(failures: Failure[], summary: Record<string, Status>, decides: (f: Failure) => boolean): void {
+    const deciding = new Set<string>();
+    for (const f of failures) {
+        if (decides(f)) deciding.add(GATE_OF.get(f) ?? f.id);
+        else f.note = true;
+    }
+    for (const f of failures) {
+        const gate = GATE_OF.get(f) ?? f.id;
+        if (f.note && summary[gate] === 'FAIL' && !deciding.has(gate)) summary[gate] = 'NOTE';
     }
 }
 

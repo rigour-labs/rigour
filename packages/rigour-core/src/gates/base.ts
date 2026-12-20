@@ -41,6 +41,12 @@ export abstract class Gate {
      */
     get advisory(): boolean { return false; }
 
+    /**
+     * A gate whose every finding decides `rigour check`, whatever its severity: one that stops an agent rather than
+     * judging code (the retry loop breaker). Every other gate's findings decide by the review's rule (quiet.ts mustFix).
+     */
+    get decisive(): boolean { return false; }
+
     /** Default provenance for this gate — subclasses override */
     protected get provenance(): Provenance { return 'traditional'; }
 

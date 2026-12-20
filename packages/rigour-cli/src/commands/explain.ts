@@ -2,13 +2,16 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import { noteLine, reportNotes } from '@rigour-labs/core';
+import { checkOutputs } from './check-outputs.js';
 
 export async function explainCommand(cwd: string) {
     const configPath = path.join(cwd, 'rigour.yml');
-    let reportPath = path.join(cwd, 'rigour-report.json');
+    const hasConfigFile = await fs.pathExists(configPath);
+    // Where `rigour check` wrote it: the repository with a rigour.yml, else Rigour's own folder for this repository.
+    let reportPath = checkOutputs(cwd, 'rigour-report.json', hasConfigFile).report;
 
     // Try to read custom path from config
-    if (await fs.pathExists(configPath)) {
+    if (hasConfigFile) {
         try {
             const yaml = await import('yaml');
             const configContent = await fs.readFile(configPath, 'utf-8');

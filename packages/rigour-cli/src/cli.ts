@@ -123,6 +123,7 @@ program
     .option('--model-name <name>', 'Override cloud model name')
     .option('--agents <count>', 'Number of parallel agents for deep scan (cloud-only, default: 1)', '1')
     .option('--no-cache', 'Force full scan even if no files changed')
+    .option('--strict', 'Fail on every finding, advice included (by default only what rigour review would block fails the check)')
     .addHelpText('after', `
 Examples:
   $ rigour check                                          # AST only. Instant. Free.

@@ -1,17 +1,19 @@
 /**
- * The notes in a run's report: findings of a check whose summary says NOTE (a gate that does not block until the
- * team opts in). Listed with the run, never deciding it; every reader of a report shows them the same way.
+ * The notes in a run's report: findings the run marked as notes (advice `rigour review` would not block either, and a
+ * gate's own notes), else, in a report from before that mark, findings of a check whose summary says NOTE. Listed with
+ * the run, never deciding it; every reader of a report shows them the same way.
  */
 import type { Failure, Report } from '../types/index.js';
 import { unjudgedSummary } from '../gates/write-contract/unjudged.js';
 
 export function reportNotes(report: Pick<Report, 'summary' | 'failures'>): Failure[] {
-    return report.failures.filter(failure => report.summary?.[failure.id] === 'NOTE');
+    return report.failures.filter(failure => failure.note ?? report.summary?.[failure.id] === 'NOTE');
 }
 
 /** The gates whose findings decide the run: every gate with a finding, except those whose findings are notes. */
 export function blockingGates(report: Pick<Report, 'summary' | 'failures'>): string[] {
-    return [...new Set(report.failures.filter(failure => report.summary?.[failure.id] !== 'NOTE').map(failure => failure.id))];
+    const notes = new Set(reportNotes(report));
+    return [...new Set(report.failures.filter(failure => !notes.has(failure)).map(failure => failure.id))];
 }
 
 /** A note as one line: where it is, then what it says. */

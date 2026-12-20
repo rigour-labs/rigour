@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { repoStateDir } from '@rigour-labs/core';
 import { checkCommand } from './check.js';
 import { explainCommand } from './explain.js';
 
@@ -86,5 +87,45 @@ describe('rigour check and a check that does not block', () => {
         const { code, report } = await check();
         expect(report.status).toBe('FAIL');
         expect(code).toBe(1);
+    });
+});
+
+describe('rigour check on advice alone, and with no rigour.yml', () => {
+    it('passes on a TODO, as review does, and fails on it with --strict', async () => {
+        write('rigour.yml', 'version: 1\n');
+        write('src/todo.ts', '// TODO: handle overflow\nexport const add = (a: number, b: number) => a + b;\n');
+        const { code, report } = await check();
+        const todo = report.failures.find((f: any) => f.id === 'content-check');
+        expect(todo?.note).toBe(true);
+        expect(report.status).toBe('PASS');
+        expect(code).toBe(0);
+        const ci = await checkCi(false);
+        expect(ci.code).toBe(0);
+        expect(ci.out).toMatch(/^PASS/);
+        expect(ci.out).toContain("  - [NOTE] [content-check] src/todo.ts:1: Forbidden placeholder 'TODO' found");
+        let strictCode: number | undefined;
+        vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.spyOn(process, 'exit').mockImplementation(((c?: number) => { strictCode ??= c; throw new Error('exit'); }) as never);
+        await checkCommand(repo, [], { ci: true, cache: false, strict: true }).catch(() => undefined);
+        expect(strictCode).toBe(1);
+    });
+
+    it("checks with the defaults, as review does, writing its report outside the working tree for explain to read", async () => {
+        const { code, report } = await check();
+        expect(code).toBe(0);
+        expect(report.status).toBe('PASS');
+        expect(fs.existsSync(path.join(repo, 'rigour-report.json'))).toBe(false);
+        expect(fs.existsSync(path.join(repoStateDir(repo), 'rigour-report.json'))).toBe(true);
+        expect(await explain()).toContain('Status: ✅ PASS');
+    });
+
+    it('still refuses a config file named with -c that is not there', async () => {
+        let out = '';
+        let code: number | undefined;
+        vi.spyOn(console, 'log').mockImplementation((line: string) => { out += line; });
+        vi.spyOn(process, 'exit').mockImplementation(((c?: number) => { code ??= c; throw new Error('exit'); }) as never);
+        await checkCommand(repo, [], { json: true, config: 'missing.yml' }).catch(() => undefined);
+        expect(code).toBe(2);
+        expect(JSON.parse(out)).toEqual({ error: 'CONFIG_ERROR', message: expect.stringContaining('missing.yml') });
     });
 });
