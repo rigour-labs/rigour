@@ -396,7 +396,7 @@ When a finding is not a bug, dismiss it by the key printed with it:
 rigour dismiss 3f9a1c0b7d2e4a61 --reason "small lookup table, no index needed"
 ```
 
-The key is built from the gate, the file and the message, never the line, so the dismissal survives edits. `rigour dismiss` takes only a key Rigour has reported in this checkout (it remembers the last 2,000 in `.rigour/reported-findings.json`) and a reason of at least five characters; for a key from a pull request comment, run `rigour review --base <branch>` here first. Dismissals are stored in `.rigour/dismissed.json`; commit it so the finding stays quiet for everyone. Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
+The key is built from the gate, the file and the message, never the line, so the dismissal survives edits. `rigour dismiss` takes only a key Rigour has reported in this checkout (it remembers the last 2,000 in `.rigour/reported-findings.json`) and a reason of at least five characters; for a key from a pull request comment, run `rigour review --base <branch>` here first. Dismissals are stored in `.rigour/dismissed.json`; in a team setup, commit it so the finding stays quiet for everyone (a personal setup keeps `.rigour/` out of git, so there it stays on your machine). Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
 
 ### Quiet the checks your team rejects
 

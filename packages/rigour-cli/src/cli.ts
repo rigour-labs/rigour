@@ -389,7 +389,7 @@ program
 
 program
     .command('dismiss <key>')
-    .description('Mark a finding as not a bug, a check\'s or the reviewer\'s: it never blocks again here (commit .rigour/dismissed.json and .rigour/dismissed-review-items.json to share)')
+    .description('Mark a finding as not a bug, a check\'s or the reviewer\'s: it never blocks again here (kept in .rigour/dismissed.json and .rigour/dismissed-review-items.json: commit them to share in a team setup; a personal setup keeps them on this machine)')
     .requiredOption('--reason <reason>', 'Why it is not a bug')
     .action(async (key: string, options: any) => {
         await dismissCommand(process.cwd(), key, options);

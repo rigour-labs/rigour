@@ -70,3 +70,18 @@ describe('rigour dismiss', () => {
         expect(dismissedKeys(repo).size).toBe(0);
     });
 });
+
+describe('rigour dismiss and where the dismissal goes', () => {
+    it('says to commit the file when git tracks .rigour/ (a team setup)', async () => {
+        const result = await run(REPORTED, 'test fixture, never deployed');
+        expect(result.stdout).toContain(`Commit ${path.join('.rigour', 'dismissed.json')} so it stays quiet for everyone.`);
+    });
+
+    it('says it stays on this machine when a personal setup excludes .rigour/ from git, never to commit it', async () => {
+        fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '\n.rigour/\n');
+        const result = await run(REPORTED, 'test fixture, never deployed');
+        expect(result.stdout).toContain('Kept on this machine: git ignores .rigour/ here');
+        expect(result.stdout).toContain('git add -f');
+        expect(result.stdout).not.toContain('so it stays quiet for everyone');
+    });
+});

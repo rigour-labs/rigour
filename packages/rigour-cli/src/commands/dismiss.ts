@@ -1,10 +1,12 @@
 /**
  * `rigour dismiss <key>`: a person judged a finding not a bug. It is never
  * reported again in this repository (.rigour/dismissed.json for a check's
- * finding, .rigour/dismissed-review-items.json for a reviewer's; commit them to
- * share the judgement with the team and the PR bot). Agents are not offered
- * this: dismissing is a human decision.
+ * finding, .rigour/dismissed-review-items.json for a reviewer's; in a team
+ * setup, commit them to share the judgement with the team and the PR bot; a
+ * personal setup keeps .rigour/ out of git, so there it stays on this machine).
+ * Agents are not offered this: dismissing is a human decision.
  */
+import { spawnSync } from 'child_process';
 import chalk from 'chalk';
 import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissReviewerFinding, reportedCheck, resolveReviewer, REVIEW_DISMISSALS } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
@@ -22,7 +24,7 @@ export async function dismissCommand(cwd: string, key: string, options: { reason
         const { item, error } = await dismissReviewerFinding(cwd, key, reason, resolveReviewer(await loadConfig(cwd, {})).dismissals);
         if (error) return fail(error);
         console.log(chalk.green(`✔ Dismissed the reviewer's finding ${key}: ${findingSummary(item!.issue)}`));
-        console.log(chalk.dim(`  It, or the same finding re-worded on ${item!.file ?? 'that file'}, never blocks again, and the next judges are told. Commit ${REVIEW_DISMISSALS} to share it.`));
+        console.log(chalk.dim(`  It, or the same finding re-worded on ${item!.file ?? 'that file'}, never blocks again, and the next judges are told. ${sharing(cwd, REVIEW_DISMISSALS)}`));
         return;
     }
     if (!/^[0-9a-f]{16}$/.test(key)) return fail(`Not a finding key: ${key} (16 hex characters for a check's finding, 10 for a reviewer's, shown with each).`);
@@ -32,7 +34,17 @@ export async function dismissCommand(cwd: string, key: string, options: { reason
         return fail(`No finding with key ${key} has been reported in this repository. Copy the key from what \`rigour review\` printed here; a key from a pull request comment counts once \`rigour review --base <branch>\` reports that finding in this checkout.`);
     }
     if (!dismissFinding(cwd, key, reason)) return fail(`Could not dismiss ${key}: this checkout is not a repository of the Rigour profile in use (see \`rigour profile which\`).`);
-    console.log(chalk.green(`✔ Dismissed ${key}. Commit ${DISMISSED_FILE} so it stays quiet for everyone.`));
+    console.log(chalk.green(`✔ Dismissed ${key}.`) + chalk.dim(` ${sharing(cwd, DISMISSED_FILE)}`));
+}
+
+/**
+ * How the dismissal reaches the team, as this checkout actually stands: a team setup commits the file; a personal one
+ * puts .rigour/ in .git/info/exclude, so there it stays on this machine unless the person adds it on purpose.
+ */
+function sharing(cwd: string, file: string): string {
+    const ignored = spawnSync('git', ['check-ignore', '-q', '--', file], { cwd }).status === 0;
+    if (!ignored) return `Commit ${file} so it stays quiet for everyone.`;
+    return `Kept on this machine: git ignores .rigour/ here (a personal setup keeps it out of the repository). To share it anyway: git add -f ${file}, then commit.`;
 }
 
 function fail(message: string): void {
