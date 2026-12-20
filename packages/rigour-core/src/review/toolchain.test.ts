@@ -34,11 +34,27 @@ describe('runToolchain', () => {
         expect(results.map(r => [r.tool, r.status])).toEqual([['format', 'skipped'], ['lint', 'skipped'], ['overlay', 'skipped'], ['typecheck', 'skipped'], ['test', 'skipped'], ['knip', 'skipped']]);
     });
 
-    it('fails, not skips, a tool the project declares but has not installed: a checkout without its dependencies proves nothing', async () => {
+    it("says a tool the project declares but has not installed could not run, naming the project's own install", async () => {
         fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ devDependencies: { eslint: '^9', typescript: '^5' } }));
+        fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+        fs.mkdirSync(path.join(dir, 'node_modules')); // installed, but without these two
         const results = await runToolchain(dir, ['src/a.ts'], config());
-        expect(results.map(r => [r.tool, r.status])).toEqual([['format', 'skipped'], ['lint', 'fail'], ['overlay', 'skipped'], ['typecheck', 'fail'], ['test', 'skipped'], ['knip', 'skipped']]);
-        expect(results.find(r => r.tool === 'lint')).toMatchObject({ command: 'eslint is in package.json but not installed', output: expect.stringContaining('install the dependencies') });
+        expect(results.map(r => [r.tool, r.status])).toEqual([['format', 'skipped'], ['lint', 'unavailable'], ['overlay', 'skipped'], ['typecheck', 'unavailable'], ['test', 'skipped'], ['knip', 'skipped']]);
+        expect(results.find(r => r.tool === 'lint')!.command).toBe('eslint is in package.json but not installed; run `pnpm install` to have it check the change');
+    });
+
+    it("with no dependencies installed, runs none of the project's tools and says so once per tool, by the lockfile's install; a team's own command still runs", async () => {
+        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { typecheck: 'tsc' }, devDependencies: { eslint: '^9', typescript: '^5' } }));
+        fs.writeFileSync(path.join(dir, 'yarn.lock'), '');
+        const results = await runToolchain(dir, ['src/a.ts'], config({ test: 'node -e "process.exit(0)"' }));
+        expect(results.map(r => [r.tool, r.status])).toEqual([['format', 'unavailable'], ['lint', 'unavailable'], ['overlay', 'unavailable'], ['typecheck', 'unavailable'], ['test', 'pass'], ['knip', 'unavailable']]);
+        expect(results[0].command).toBe("the project's dependencies are not installed (no node_modules); run `yarn install` to have its own tools check the change");
+        expect(calls()).toBe(''); // nothing was started
+    });
+
+    it('says a program that is not there could not run, rather than failing the change', async () => {
+        const results = await runToolchain(dir, ['src/a.ts'], config({ typecheck: 'rigour-no-such-program --noEmit' }));
+        expect(results.find(r => r.tool === 'typecheck')).toMatchObject({ status: 'unavailable', command: expect.stringContaining('rigour-no-such-program --noEmit could not run') });
     });
 
     it('runs type-checked rules the project does not enable, blocking on changed lines only, with the project\'s own eslint and config', async () => {
@@ -101,6 +117,13 @@ describe('runToolchain', () => {
         const results = await runToolchain(dir, ['src/a.ts', '.rigour/scan-cache.json', 'rigour-report.json'], config());
         expect(results.find(r => r.tool === 'typecheck')).toMatchObject({ status: 'fail', command: expect.stringContaining('npm') });
         expect(calls()).toContain('prettier --check --ignore-unknown src/a.ts\n');
+    });
+
+    it("runs the check script with the package manager the lockfile names, never npm in a pnpm repository", async () => {
+        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { typecheck: 'node -e "process.exit(3)"' } }));
+        fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+        const typecheck = (await runToolchain(dir, ['src/a.ts'], config())).find(r => r.tool === 'typecheck')!;
+        expect(typecheck).toMatchObject({ status: 'fail', command: 'pnpm run --silent typecheck' });
     });
 
     it('finds svelte-check by its binary, generating SvelteKit types first, with no svelte.config file', async () => {

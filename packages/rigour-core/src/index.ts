@@ -8,6 +8,7 @@ export { Gate, GateContext } from './gates/base.js';
 export { RetryLoopBreakerGate } from './gates/retry-loop-breaker.js';
 export { SideEffectAnalysisGate } from './gates/side-effect-analysis/index.js';
 export { FrontendSecretExposureGate } from './gates/frontend-secret-exposure.js';
+export { isCredentialFinding, SECURITY_PATTERNS_GATE } from './gates/security-patterns.js';
 export * from './utils/logger.js';
 export { envProxyState, proxyVariable, useEnvProxy, type EnvProxy } from './utils/env-proxy.js';
 export { isOffline, offlineRefusal, OfflineRefused, refuseWhenOffline } from './utils/offline.js';
@@ -37,6 +38,7 @@ export { costBucket, countUsage, doNotTrack, updateCheckOff, durationBucket, flu
 export { buildReviewTask, type ReviewTask, type ReviewTaskItem } from './review/review-task.js';
 export { buildQualityReceipt, receiptReport, type QualityReceipt, type ReceiptGap, type ReceiptOptions } from './review/receipt.js';
 export { runToolchain, type ToolResult, type ToolStatus } from './review/toolchain.js';
+export { dependenciesMissing, installCommandOf, packageManagerOf, scriptCommand, type PackageManager } from './utils/package-manager.js';
 export { branchFailures, mergeConflicts, staleReferences } from './review/branch-checks.js';
 export { runReviewer, reviewerCapReached, reviewerBlocks, itemLine, defaultExec, githubReader, githubToken, type ReviewerOptions, type ReviewerResult, type ReviewerOutcome, type OpenItem } from './review/reviewer.js';
 export { startBackgroundReview, backgroundReview, reviewStatus, type ReviewStatus } from './review/reviewer/background.js';

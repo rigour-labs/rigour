@@ -160,7 +160,7 @@ describe('rigour hooks init --brief', () => {
         // DLP on (the default): the DLP hook, which already runs before every tool, briefs too; no second process per edit.
         const pre = JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8')).hooks.PreToolUse;
         expect(pre.some((h: any) => h.matcher === 'Write|Edit|MultiEdit')).toBe(false);
-        expect(pre.find((h: any) => h.matcher === '.*').hooks[0].command).toMatch(/--mode dlp --stdin --brief$/);
+        expect(pre.find((h: any) => h.matcher === 'Write|Edit|MultiEdit|NotebookEdit|Bash|Read').hooks[0].command).toMatch(/--mode dlp --stdin --brief$/);
         // DLP off: an edit hook of its own.
         await hooksInitCommand(repo, { tool: 'claude', brief: true, dlp: false, force: true });
         const own = JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8')).hooks.PreToolUse.find((h: any) => h.matcher === 'Write|Edit|MultiEdit');

@@ -188,7 +188,7 @@ describe('hooksInitCommand — DLP integration', () => {
         const settingsPath = path.join(testDir, '.claude', 'settings.json');
         const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
         expect(settings.hooks.PostToolUse).toBeDefined();
-        const dlp = settings.hooks.PreToolUse.find((h: any) => h.matcher === '.*');
+        const dlp = settings.hooks.PreToolUse.find((h: any) => h.matcher === 'Write|Edit|MultiEdit|NotebookEdit|Bash|Read'); // what writes, runs or reads: not every tool call
         expect(dlp.hooks[0].command).toContain('--mode dlp');
         expect(dlp.hooks[0].command).toMatch(/npx --yes @rigour-labs\/cli@\d+\.\d+\.\d+/);
         const push = settings.hooks.PreToolUse.find((h: any) => h.matcher === 'Bash');

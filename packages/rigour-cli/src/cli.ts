@@ -20,7 +20,7 @@ import { outcomesCommand } from './commands/outcomes.js';
 import { briefCommand, hooksBriefCommand, hooksBriefFileCommand } from './commands/brief.js';
 import { hooksPushCommand, pushHookOutput } from './commands/hooks-push.js';
 import { hooksReviewBackgroundCommand } from './commands/hooks-review-background.js';
-import { gitPushGateCommand, selfTestCommand, selfTestGitPushHook } from './commands/hooks-git.js';
+import { gitPushGateCommand, selfTestCommandFor, selfTestGitPushHook } from './commands/hooks-git.js';
 import { profileAddCommand, profileListCommand, profileWhichCommand } from './commands/profile.js';
 import { uninstallCommand } from './commands/uninstall.js';
 import { settingsShowCommand, settingsSetKeyCommand, settingsRemoveKeyCommand, settingsSetCommand, settingsGetCommand, settingsResetCommand, settingsPathCommand } from './commands/settings.js';
@@ -708,9 +708,9 @@ hooksCmd
 
 hooksCmd
     .command('selftest')
-    .description('Prove the git pre-push hook: in a scratch clone of a scratch remote, a push the gate must refuse is refused and the fixed push lands, read from the remote\'s refs')
+    .description('Prove the git pre-push hook: in a scratch clone of a scratch remote, with the command this repository\'s installed hook runs (else the one setup would install), a push the gate must refuse is refused and the fixed push lands, read from the remote\'s refs')
     .action(async () => {
-        const result = await selfTestGitPushHook(selfTestCommand());
+        const result = await selfTestGitPushHook(selfTestCommandFor(process.cwd()));
         for (const step of result.steps) console.log(`  ${step}`);
         console.log(result.ok ? chalk.green('  The push gate holds.') : chalk.red('  The push gate does not hold.'));
         process.exit(result.ok ? 0 : 1);

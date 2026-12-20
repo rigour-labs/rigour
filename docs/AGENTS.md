@@ -14,7 +14,7 @@ tool, and what to do when something does not fire. Setting Rigour up is covered 
 
 | Agent | After every edit | Before "done" | Before push | Credential warnings (DLP) | MCP server written by setup |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | yes | yes | yes, in the agent and through git | yes, before every tool call | yes, in a new or an existing repository |
+| Claude Code | yes | yes | yes, in the agent and through git | yes, before every write, shell command or read | yes, in a new or an existing repository |
 | Cursor | yes | yes | yes, through git | yes, before a prompt is sent | yes |
 | Cline | yes | no | yes, through git | yes, before every tool call | no |
 | Windsurf (Devin Desktop): `.devin/hooks.json` or `.windsurf/hooks.json` | yes | no | yes, through git | yes, before code is written | no |
@@ -23,8 +23,13 @@ tool, and what to do when something does not fire. Setting Rigour up is covered 
 "Through git" is git's own `pre-push` hook, which Rigour installs in the clone. It applies to every
 tool and to a push from your terminal. Claude Code also checks a push before the command reaches git.
 
-Every hook runs the CLI pinned to the version that wrote it: `npx --yes @rigour-labs/cli@<version>`.
-Node 22.13 or later is required.
+A hook only your machine reads (a personal install's agent hooks, git's `pre-push` hook in `.git/hooks`)
+runs the Rigour that `rigour setup` ran from, by its absolute path: `node /…/@rigour-labs/cli/dist/bin.js`. It
+needs no download or registry, so it works offline, and an upgrade of that install reaches it without a new setup.
+A hook a team commits (project hook files, a tracked Husky script) runs the CLI pinned to the version that wrote it,
+`npx --yes @rigour-labs/cli@<version>`, so it runs on every clone; so does a local hook when setup itself ran from
+npx's cache (which is cleared at any time) and the repository installs no Rigour of the same version.
+Node 22.13 or later is required, as `node` on the agent's `PATH`.
 
 ## Where the hooks go
 
@@ -68,8 +73,10 @@ the new ones and everything else is kept. A file that is not valid JSON is left 
 
 ## Hooks for each agent
 
-`<cli>` stands for `npx --yes @rigour-labs/cli@<version>`. In a personal install each command is
-wrapped in the guard described above.
+`<cli>` stands for `npx --yes @rigour-labs/cli@<version>` in a team's files, and for
+`node /…/@rigour-labs/cli/dist/bin.js` (the installed Rigour) in a personal install, where each command also
+carries the guard described above. The guard answers before the rest of Rigour loads: in a repository you have not
+switched on, a hook costs one `git rev-parse`.
 
 ### Claude Code
 
@@ -80,7 +87,7 @@ File: `.claude/settings.json` (team) or `~/.claude/settings.json` (personal).
 | `PostToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash` | `<cli> hooks check --stdin`, plus `--block` when asked | Fast checks on every file just written, whichever tool wrote it. For a shell command, the files are found from the working tree, not the command: those git shows as changed or new and written since the call started (the `PreToolUse` Bash hook records when). A shell command that writes nothing costs one `git status` and says nothing. |
 | `Stop` | none | `<cli> hooks stop --tool claude` (timeout 120 s) | Reviews the branch against main before the agent finishes. At most three stops, then the agent may finish and the finding still blocks the push. |
 | `PreToolUse` | `Bash` | `<cli> hooks push --stdin` (timeout 1800 s); the CLI passes a command that is not a push straight through, after noting when the call started (for the edit check after it) | The push gate. A failure exits 2 and the agent is told each problem. `git push --dry-run` and every other command pass untouched. |
-| `PreToolUse` | `.*` | `<cli> hooks check --mode dlp --stdin` | Credentials in the input of every tool call: a real secret's format denies the call, anything else is a warning the agent sees. |
+| `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash\|Read` | `<cli> hooks check --mode dlp --stdin` | Credentials in what the agent writes or runs: a real secret's format denies the call, anything else is a warning the agent sees. A read is recorded, for the context savings Studio measures. Other tool calls (a search, a web fetch, an MCP tool) start no process and are not scanned. |
 
 ### Cursor
 
@@ -133,7 +140,9 @@ Agent hooks only cover their agent. Git's `pre-push` hook covers every push from
 `rigour setup` and `rigour hooks init` install it where git looks for hooks (`core.hooksPath`
 included):
 
-- No `pre-push` hook yet: Rigour writes one that runs `<cli> hooks push --git "$@"`.
+- No `pre-push` hook yet: Rigour writes one that runs `<cli> hooks push --git "$@"`, with the installed Rigour
+  (above). When it runs through npx and npx cannot fetch Rigour (offline), the hook says so in one line after
+  npm's own error, and the push is refused. An earlier setup's npx line is moved to the installed Rigour.
 - A `pre-push` hook another tool wrote: Rigour appends a comment and that one line, ending in
   `|| exit $?`. It never replaces that hook, and when the hook hands over with `exec` (a line after it
   would never run) Rigour leaves it as it is and prints the line to add yourself.
@@ -157,9 +166,17 @@ and push from there. Pushing several refs that all point at the checked-out comm
 It also refuses a push while tracked files have uncommitted changes, for the same reason. Deleting a
 remote branch passes. A failure exits 1 and git does not push.
 
+What the gate refuses, through git or in the agent: the review's findings that must be fixed, the branch checks, and
+the project's own tools ([CHECKS.md](CHECKS.md#the-push-time-toolchain)). A check that could not run (a gate that
+crashed, a program that is not there, dependencies not installed) is listed as one that could not run and does not
+block the push; the credential check is the exception and fails closed, since a push cannot be taken back. In
+report-only every failure is said and the push goes ahead, except a real credential the push would add (a provider's
+key format or a private key, as the security gate finds them), which is still refused.
+
 The hook lives in `.git/hooks`, which a clone does not carry, so each person runs `rigour setup` once
 per clone. `rigour hooks selftest` proves the hook with a real push: in a scratch clone of a scratch
-remote, a push with an export nothing uses must be refused and the fixed push must land, read from the
+remote, with the command this clone's installed hook runs (or, with none installed, the one setup would
+install), a push with an export nothing uses must be refused and the fixed push must land, read from the
 remote's refs.
 
 ## Credential warnings (DLP)
@@ -169,7 +186,7 @@ them with a reference before they leave your machine. They are written with ever
 
 | Agent | Hook | What is scanned |
 | --- | --- | --- |
-| Claude Code | `PreToolUse`, every tool | The tool call's input |
+| Claude Code | `PreToolUse`, on Write, Edit, MultiEdit, NotebookEdit, Bash and Read | The tool call's input |
 | Cursor | `beforeSubmitPrompt` | Your prompt |
 | Cline | `PreToolUse` | The text values of the tool input |
 | Windsurf | `pre_write_code` | The hook input before code is written |
@@ -390,8 +407,8 @@ so and whether Rigour's line is in the script it runs (`✘` with the line to ad
   `push`. Check that the clone has the git hook (`rigour doctor`); if your hooks directory is outside
   the repository, or a personal install found it committed in the repository, add the line setup
   printed to your own `pre-push` hook.
-- **The first run is slow.** Every hook runs the pinned CLI through `npx`, which downloads it on first
-  use. Cline's after-edit script gives the check 5 seconds.
+- **The first run is slow.** A hook that runs the pinned CLI through `npx` (a team's committed hooks) downloads
+  it on first use, and fails offline until it has. Cline's after-edit script gives the check 5 seconds.
 
 ### The MCP server is not listed
 

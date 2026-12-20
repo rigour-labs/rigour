@@ -6,7 +6,7 @@ import { applyStateMerge, cleanContextCache, deadCacheRows, judgesUnderProfile, 
 import { appliedProfile } from '@rigour-labs/core/profile';
 import { checkRepoSetup, type SetupState } from './repo-setup.js';
 import { blockOptIns, configMigrations, sharedBotWarnings, toolNameWarnings } from './setup-migrations.js';
-import { pushGateLine, pushHookTarget, selfTestCommand, selfTestGitPushHook } from './hooks-git.js';
+import { pushGateLine, pushHookTarget, runsFromWorkingTree, selfTestCommandFor, selfTestGitPushHook } from './hooks-git.js';
 import { pinnedCliCommand } from './hooks.js';
 import { semanticStatusLine } from './semantic.js';
 import { printEgress } from './doctor-egress.js';
@@ -188,7 +188,7 @@ async function printPushGate(cwd: string): Promise<void> {
     if (!target) return;
     console.log(chalk.bold('Push Gate'));
     const present = fs.existsSync(target.file) && fs.readFileSync(target.file, 'utf8').includes('hooks push --git');
-    if (target.managed === 'husky' || target.managed === 'working tree') {
+    if (runsFromWorkingTree(target)) {
         // A tool runs the tracked script: the gate is the Rigour line in it, never a file Rigour writes beside it.
         const by = target.managed === 'husky' ? 'husky' : 'core.hooksPath';
         const where = path.relative(cwd, target.file);
@@ -201,7 +201,7 @@ async function printPushGate(cwd: string): Promise<void> {
         console.log(chalk.yellow('  ⚠ No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour hooks init\n'));
         return;
     }
-    const test = await selfTestGitPushHook(selfTestCommand());
+    const test = await selfTestGitPushHook(selfTestCommandFor(cwd));
     for (const step of test.steps) console.log(chalk.dim(`  - ${step}`));
     console.log(test.ok ? chalk.green('  ✓ The push gate holds under a real git push.\n') : chalk.red('  ✘ The push gate does not hold.\n'));
 }
