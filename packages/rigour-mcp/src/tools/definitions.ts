@@ -201,7 +201,7 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "rigour_brief",
-        description: "Before writing: with goal, the team's rules, lessons and settled points for the task (max 10, cited); with only files, its word on each file you will edit. A [must] you break blocks at review.",
+        description: "Before writing: with goal, the team's rules, lessons and settled points for the task, the repo's build and test commands and its git history for the files (max 10, cited); with only files, the word on each file you will edit. A [must] you break blocks at review.",
         inputSchema: {
             type: "object",
             properties: {

@@ -58,9 +58,12 @@ describe('the briefing', () => {
         // A team whose reviewer is shown candidates (review_lessons: all) is briefed with them too.
         expect(buildBriefing(repo, { goal: 'retry the partner job with backoff', files: ['src/jobs/retry.ts'], lessons: 'all' }).items.some(i => i.text.includes('debug level'))).toBe(true);
         expect(briefing.items.some(i => i.text.includes('integer cents'))).toBe(false); // billing's rule, not this task's folder
-        // A rule that only shares words with the task, naming none of its paths or identifiers, is not briefed.
+        // A rule that only shares words with the task, naming none of its paths or identifiers, is not briefed as a rule the
+        // reviewer enforces: it comes last, as the repository's advice, cited to its line, never marked [must].
         write('AGENTS.md', fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8') + '\nEvery partner retry job must log its backoff and the partner it retried for, always.\n');
-        expect(buildBriefing(repo, { goal: 'retry the partner job with backoff', files: ['src/jobs/retry.ts'] }).items.some(i => i.text.includes('log its backoff'))).toBe(false);
+        const advised = buildBriefing(repo, { goal: 'retry the partner job with backoff', files: ['src/jobs/retry.ts'] }).items;
+        expect(advised.at(-1)).toMatchObject({ kind: 'rule', cite: 'AGENTS.md:5', text: 'Every partner retry job must log its backoff and the partner it retried for, always.' });
+        expect(advised.at(-1)!.requirement).toBeUndefined();
         const text = briefingText(briefing);
         expect(text.split('\n')[1]).toMatch(/^1\. \[must\] Every job in `src\/jobs\/` must take `withLock\(\)`.* \(AGENTS\.md\)$/);
         expect(text).toContain('[settled] settled against, do not do or raise it: Wrap `retryJob` in a second try/catch. (learned in PR #14)');
@@ -126,10 +129,10 @@ describe('a briefing asked for from a subfolder', () => {
 });
 
 describe("a file's briefing, on the agent's first edit of it", () => {
-    it("gives at most three items: the file's requirement rules, its lessons and settled points; never guidance or another file's", () => {
+    it("gives at most three items: the file's requirement rules, its lessons and settled points first; never another file's", () => {
         const briefing = buildFileBriefing(repo, 'src/jobs/retry.ts');
         expect(briefing.items.map(i => [i.kind, i.cite])).toEqual([['rule', 'AGENTS.md'], ['lesson', 'learned in PR #12'], ['settled', 'learned in PR #14']]);
-        expect(briefing.items.some(i => i.text.includes('fetchWithTimeout'))).toBe(false); // guidance waits for review
+        expect(briefing.items.some(i => i.text.includes('fetchWithTimeout'))).toBe(false); // guidance only where the team's word leaves room
         expect(fileBriefingText(briefing).split('\n')[0]).toBe('Rigour, before you edit src/jobs/retry.ts: what this team asks of this file.');
         expect(buildFileBriefing(repo, 'services/billing/charge.ts').items.map(i => i.cite)).toEqual(['services/billing/AGENTS.md, for services/billing/']);
         expect(buildFileBriefing(repo, 'README.md').items).toEqual([]);
@@ -156,3 +159,72 @@ describe("a file's briefing, on the agent's first edit of it", () => {
     });
 });
 
+
+describe('a briefing on a repository with no Rigour record yet', () => {
+    let cold: string;
+    const run = (...args: string[]) => execFileSync('git', ['-C', cold, ...args], { encoding: 'utf8' }).trim();
+    const put = (file: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(cold, file)), { recursive: true });
+        fs.writeFileSync(path.join(cold, file), text);
+    };
+    const commit = (subject: string, files: string[]) => {
+        for (const file of files) put(file, `${fs.existsSync(path.join(cold, file)) ? fs.readFileSync(path.join(cold, file), 'utf8') : ''}${subject}\n`);
+        run('add', '-A');
+        run('commit', '-qm', subject);
+    };
+    beforeEach(() => {
+        cold = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-cold-'));
+        run('init', '-q', '-b', 'main');
+        run('config', 'user.email', 't@example.com');
+        run('config', 'user.name', 't');
+        run('config', 'commit.gpgsign', 'false');
+        put('package.json', JSON.stringify({ scripts: { build: 'tsc', test: 'vitest run', lint: 'eslint .' } }));
+        put('pnpm-lock.yaml', '');
+        put('.github/copilot-instructions.md', '- Never import from `dist/`; import the sources so a build is never needed to run the tests.\n- Every new option must be documented in the reference before it ships.\n');
+        commit('feat: the css plugin', ['src/plugins/css.ts', 'src/plugins/css.test.ts', 'test/fixtures/css/a.css']);
+        commit('fix(css): keep url() paths relative', ['src/plugins/css.ts', 'src/plugins/css.test.ts']);
+        commit('feat: the server', ['src/server.ts']);
+        commit('fix(css): do not inline large assets', ['src/plugins/css.ts', 'src/plugins/css.test.ts']);
+        commit('docs: readme', ['README.md']);
+    });
+    afterEach(() => fs.rmSync(cold, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+    it("briefs from what the repository holds: its commands, the task's past fixes and companion files, its rules summarized; each cited", () => {
+        const briefing = buildBriefing(cold, { goal: 'fix the css url handling' });
+        // The code the goal names and history keeps changing comes before a fixture that only shares a name.
+        expect(briefing.files.slice(0, 2)).toEqual(['src/plugins/css.ts', 'src/plugins/css.test.ts']);
+        expect(briefing.files).toContain('test/fixtures/css/a.css');
+        expect(briefing.items.map(i => [i.kind, i.cite])).toEqual([
+            ['commands', 'package.json scripts, pnpm-lock.yaml'],
+            ['fix', 'git log of `src/plugins/css.ts`, last 5 commits'],
+            ['co-change', 'git log of `src/plugins/css.ts`, last 5 commits'],
+            ['rule', '.github/copilot-instructions.md:2'],
+        ]);
+        expect(briefing.items[1].text).toMatch(/^Past fixes here, read them before changing this code: `[0-9a-f]+` fix\(css\): do not inline large assets \(\d{4}-\d\d-\d\d\); `[0-9a-f]+` fix\(css\): keep url\(\) paths relative/);
+        expect(briefing.items[2].text).toBe('Usually changes together with `src/plugins/css.ts`: `src/plugins/css.test.ts` (3 of 3 commits). Check whether your change needs them too.');
+        // The rule that names a path is about that path, not advice for every task.
+        expect(briefing.items.some(i => i.text.includes('dist/'))).toBe(false);
+        expect(briefingText(briefing).split('\n')).toHaveLength(5);
+        // Studio counts none of it as a lesson the team learned: it is all the repository's own word.
+        briefTask(cold, { goal: 'fix the css url handling' });
+        const [served] = readAgentEvents(cold).filter(e => e.type === 'lessons_served');
+        expect(served).toMatchObject({ via: 'brief', rules: 4 });
+        expect(served.lessons).toHaveLength(4);
+    });
+
+    it("reads no files from the default branch's name, and still gives the commands and rules for any task", () => {
+        const briefing = buildBriefing(cold);
+        expect(briefing.goal).toBe('main');
+        expect(briefing.files).toEqual([]);
+        expect(briefing.items.map(i => i.kind)).toEqual(['commands', 'rule']);
+    });
+
+    it("gives a file's past fixes and companion files on its first edit, when no rule or lesson names it", () => {
+        const briefing = buildFileBriefing(cold, 'src/plugins/css.ts');
+        expect(briefing.items.map(i => i.kind)).toEqual(['fix', 'co-change']);
+        expect(fileBriefingText(briefing).split('\n')[0]).toBe('Rigour, before you edit src/plugins/css.ts: what this team asks of this file, and what its history shows.');
+        expect(fileBriefingText(briefing)).toContain('2. Usually changes together with `src/plugins/css.ts`: `src/plugins/css.test.ts`');
+        expect(buildFileBriefing(cold, 'src/brand-new.ts').items.map(i => i.kind)).toEqual(['fix']); // its folder's fixes
+        expect(buildFileBriefing(cold, 'README.md').items).toEqual([]);
+    });
+});

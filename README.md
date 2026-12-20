@@ -4,7 +4,7 @@
 
 <img src="docs/assets/demo.svg" alt="A terminal recording: rigour learn-reviews reads a reviewer's comment on pull request 12 as a candidate, a person promotes it to a lesson, rigour brief shows it for src/jobs/retry.js with its source, the agent edits the file, and rigour review --base origin/main reports nothing to fix." width="100%">
 
-- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, each with its source (`AGENTS.md`, `learned in PR #12`). [Briefing](docs/BRIEF.md)
+- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, and on a repository with no review history yet its past fixes and the files that change with it, each with its source (`AGENTS.md`, `learned in PR #12`, `git log`). [Briefing](docs/BRIEF.md)
 - **After the merge:** a later fix on the same lines, or a revert, is brought to a person as evidence. The person decides what becomes a lesson; nothing is promoted on its own. [Outcomes](docs/OUTCOMES.md)
 - **In your own database:** team lessons are shared through a PostgreSQL database you run. It holds lessons and decisions, not your code. [Team database](docs/TEAM_DATABASE.md)
 
