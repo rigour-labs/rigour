@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readThread } from '@rigour-labs/core';
-import { briefCommand, briefFileArgumentRefusal, hooksBriefCommand, hooksBriefFileCommand } from './brief.js';
+import { briefCommand, briefFileArgumentRefusal, hooksBriefCommand, hooksBriefFileCommand, nothingToBrief } from './brief.js';
 import { hooksCheckCommand, hooksInitCommand } from './hooks.js';
 
 let repo: string;
@@ -63,6 +63,19 @@ describe('the prompt hook', () => {
         write('rigour.yml', 'version: 1\nbrief:\n  max_items: 3\n');
         const text = JSON.parse(await hooksBriefCommand(payload('s3', 'retry job'), '/')).hookSpecificOutput.additionalContext as string;
         expect(text.split('\n').filter(l => /^\d+\. /.test(l))).toHaveLength(3);
+    });
+});
+
+describe('an empty briefing', () => {
+    it('says outside git that there is no repository to read, and inside one that nothing applies yet', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-empty-'));
+        try {
+            expect(nothingToBrief(dir, [])).toMatch(/^Nothing to brief: this folder is not a git repository\./);
+            execFileSync('git', ['init', '-q'], { cwd: dir });
+            expect(nothingToBrief(dir, ['src/a.ts'])).toBe('Nothing to brief: no rule, lesson, build script or history of this repository applies to src/a.ts yet.');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 

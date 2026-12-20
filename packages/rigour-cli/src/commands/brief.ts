@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
-import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, threadsDir, type Briefing } from '@rigour-labs/core';
+import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, isGitRepository, threadsDir, type Briefing } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { loadHookConfig } from './hooks-stop.js';
 
@@ -42,8 +42,14 @@ export async function briefCommand(start: string, goal: string | undefined, opti
     // One briefing, rendered once: the JSON carries the same items and the very text the plain output prints.
     const text = briefingText(briefing);
     if (options.json) console.log(JSON.stringify({ ...briefing, text }, null, 2));
-    else console.log(text || chalk.dim(`Nothing to brief: no rule, lesson, build script or history of this repository applies to ${briefing.files.length ? briefing.files.join(', ') : 'this task'} yet.`));
+    else console.log(text || chalk.dim(nothingToBrief(cwd, briefing.files)));
     return 0;
+}
+
+/** Why a briefing is empty: outside git there is no repository to read; inside, nothing applies yet. */
+export function nothingToBrief(cwd: string, files: string[]): string {
+    if (!isGitRepository(cwd)) return 'Nothing to brief: this folder is not a git repository. rigour brief reads a repository\'s rules, review lessons and git history: run it inside one.';
+    return `Nothing to brief: no rule, lesson, build script or history of this repository applies to ${files.length ? files.join(', ') : 'this task'} yet.`;
 }
 
 /**
