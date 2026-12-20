@@ -154,7 +154,7 @@ function writePushLog(repo: string, sections: string[]): string | undefined {
 }
 
 /** The push gate's log file, in the repository's `.git/rigour/`. */
-export const PUSH_LOG = 'push-gates.log';
+const PUSH_LOG = 'push-gates.log';
 
 /**
  * A team's first week: the push goes ahead, and the agent and the terminal are told what would have stopped it. A real

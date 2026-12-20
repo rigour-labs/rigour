@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { credentialsInLog, pushedCredentialLines, pushedCredentials } from './push-history.js';
+import { pushedCredentialLines, pushedCredentials } from './push-history.js';
 
 // Built at run time: no credential-shaped literal is kept in the repository.
 const KEY = 'AKIA' + 'Z9X8C7V6B5N4M3L2';
@@ -90,26 +90,19 @@ describe('the commits a push sends, each read for credentials', () => {
         expect(pushedCredentials(repo, { tips: ['HEAD'], exclude: [] }, 1)).toMatchObject({ checked: 1, unchecked: 1 });
     });
 
+    it("counts the file's own line numbers across a commit's hunks, and passes over removed lines", () => {
+        commit('base', { 'src/k.ts': Array.from({ length: 12 }, (_, i) => `export const v${i} = ${i};`).join('\n') + '\n' });
+        git('push', '-q', 'origin', 'main');
+        const lines = fs.readFileSync(path.join(repo, 'src/k.ts'), 'utf8').split('\n');
+        lines[1] = `export const k1 = '${KEY}';`; // replaces line 2
+        lines.splice(10, 0, `export const k2 = '${KEY}';`); // a new line 11, in a hunk of its own
+        commit('two keys', { 'src/k.ts': lines.join('\n') });
+        expect(pushedCredentials(repo).found.map(found => found.line)).toEqual([2, 11]);
+        commit('drop them', { 'src/k.ts': Array.from({ length: 12 }, (_, i) => `export const v${i} = ${i};`).join('\n') + '\n' });
+        expect(pushedCredentials(repo).found.map(found => found.subject)).toEqual(['two keys', 'two keys']); // a removal adds nothing
+    });
+
     it('fails when git cannot list the pushed commits: the caller fails closed', () => {
         expect(() => pushedCredentials(repo, { tips: ['no-such-ref'], exclude: [] })).toThrow(/git rev-list failed/);
-    });
-});
-
-describe("reading git log's patches", () => {
-    it('counts the new file\'s line numbers across hunks, and skips removed and "no newline" lines', () => {
-        const log = [
-            '\0abc1234abc1234abc1234abc1234abc1234abc12\0def\0subject',
-            'diff --git a/src/k.ts b/src/k.ts',
-            '--- a/src/k.ts',
-            '+++ b/src/k.ts',
-            '@@ -1 +1,2 @@',
-            `-const old = '${KEY}';`,
-            '+const a = 1;',
-            `+const k = '${KEY}';`,
-            '\\ No newline at end of file',
-            '@@ -9,0 +10 @@ function f()',
-            `+const again = '${KEY}';`,
-        ].join('\n');
-        expect(credentialsInLog(log).map(found => found.line)).toEqual([2, 10]);
     });
 });

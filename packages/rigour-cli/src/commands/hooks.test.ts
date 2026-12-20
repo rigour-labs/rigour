@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
 import { readThread } from '@rigour-labs/core';
-import { hooksInitCommand, hooksCheckCommand, parseStdinFiles, reportOnlyEditNote } from './hooks.js';
+import { hooksInitCommand, hooksCheckCommand, parseStdinFiles } from './hooks.js';
 import { Readable } from 'stream';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -334,10 +334,17 @@ describe('hooksCheckCommand', () => {
         process.exitCode = originalExitCode;
     });
 
-    it('in report-only, says a real credential is still refused at push rather than that nothing is', () => {
-        const key = { gate: 'security-patterns', file: 'k.ts', line: 1, severity: 'critical', message: 'AWS Access Key in code' };
-        expect(reportOnlyEditNote([key])).toContain('A credential is still refused at push, in report-only too: remove it before you commit.');
-        expect(reportOnlyEditNote([{ ...key, message: 'Possible hardcoded secret or API key' }])).not.toContain('still refused');
+    it('in report-only, says a real credential is still refused at push rather than that nothing is', async () => {
+        fs.writeFileSync(path.join(testDir, 'rigour.yml'), 'version: 1\nhooks:\n  report_only: true\n');
+        fs.writeFileSync(path.join(testDir, 'key.ts'), `export const id = '${'AKIA' + 'Q7XJ4P2M8K3L5N9R'}';\n`); // built at run time
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        const originalExitCode = process.exitCode;
+        process.exitCode = undefined;
+        await hooksCheckCommand(testDir, { files: 'key.ts', block: true });
+        expect(process.exitCode).toBeUndefined();
+        expect(stderrSpy.mock.calls.map(call => String(call[0])).join('')).toContain('A credential is still refused at push, in report-only too: remove it before you commit.');
+        process.exitCode = originalExitCode;
     });
 
     it('records a block on the edit check only when the hook ran with --block', async () => {

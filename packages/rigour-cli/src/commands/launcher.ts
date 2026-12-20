@@ -25,7 +25,7 @@ import { rigourUserDir } from '@rigour-labs/core';
 import type { CliCommand } from './hook-cli.js';
 
 /** The launcher's file name, in `bin/` of Rigour's home and of a repository's `.rigour/`. */
-export const LAUNCHER = 'rigour.mjs';
+const LAUNCHER = 'rigour.mjs';
 
 /** The repository's copy, relative to its root: committed with the hooks that run it. */
 export const REPO_LAUNCHER = '.rigour/bin/rigour.mjs';

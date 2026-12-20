@@ -75,7 +75,7 @@ function ownScript(): string | undefined {
  * reads them on every system, and a POSIX shell would read a backslash as an escape), or npx when no install can be
  * found. `found` is where this process runs from and the name it was invoked by.
  */
-export function installedCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'invoked'> = { own: ownScript(), invoked: process.argv[1] }): CliCommand {
+function installedCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'invoked'> = { own: ownScript(), invoked: process.argv[1] }): CliCommand {
     const version = hookCliVersion();
     const script = installedCliScript({ ...found, ...(repo ? { repo } : {}), version });
     return script ? { command: 'node', args: [script.replace(/\\/g, '/')] } : npxCli(version);

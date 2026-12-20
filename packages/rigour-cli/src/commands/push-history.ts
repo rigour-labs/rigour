@@ -26,7 +26,7 @@ export interface PushedCredentials {
 }
 
 /** The newest commits of a push that are read: a first push of a whole history stays bounded. */
-export const PUSHED_COMMIT_LIMIT = 1000;
+const PUSHED_COMMIT_LIMIT = 1000;
 
 /** An agent's push, before git says what it sends: the checked-out commit, less what any remote has. */
 export const HEAD_PUSH: PushedRange = { tips: ['HEAD'], exclude: [] };
@@ -54,7 +54,7 @@ export function pushedCredentials(repo: string, range: PushedRange = HEAD_PUSH, 
 }
 
 /** The credentials in `git log -p --cc -U0 --format=%x00%H%x00%P%x00%s` output, in log order. */
-export function credentialsInLog(output: string): PushedCredential[] {
+function credentialsInLog(output: string): PushedCredential[] {
     const found: PushedCredential[] = [];
     let commit = { sha: '', subject: '', root: false };
     let file: string | undefined;

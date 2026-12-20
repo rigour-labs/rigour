@@ -95,7 +95,7 @@ export function isDocumentedExampleKey(match: string): boolean {
 }
 
 /** Files the credential and pattern scans pass over: tests, fixtures, examples, build output, .env templates. */
-export function isSkippedSecurityFile(file: string): boolean {
+function isSkippedSecurityFile(file: string): boolean {
     const normalized = file.replace(/\\/g, '/');
     // Skip common non-source directories
     if (/\/(?:examples|studio-dist|dist|build|coverage|target|out)\//.test(`/${normalized}`)) return true;

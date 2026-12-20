@@ -153,7 +153,7 @@ function throughNpx(cwd: string, pin: string | undefined): boolean {
  * another Node version under nvm, a cleaned store) is named, with what the hooks do instead. Undefined when no hook
  * runs Rigour by a path.
  */
-export function hookBinaryCheck(cwd: string, hooks: string, setup: string): SetupCheck | undefined {
+function hookBinaryCheck(cwd: string, hooks: string, setup: string): SetupCheck | undefined {
     const name = 'Hooks find the Rigour they run';
     const problems: string[] = [];
     let found = false;

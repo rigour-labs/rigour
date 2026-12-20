@@ -166,7 +166,7 @@ export function pinnedCliCommand(): string {
 }
 
 /** How a hook a team commits runs Rigour: the repository's committed launcher (launcher.ts). */
-export function repoCliCommand(): string {
+function repoCliCommand(): string {
     return cliCommandLine(repoCli());
 }
 
@@ -1064,7 +1064,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
  * What a report-only edit check says: the edit was not blocked. A credential among the findings is not let through for
  * good: the push gate still refuses a push that adds one, so the agent is told to take it out now, not that nothing is.
  */
-export function reportOnlyEditNote(failures: HookCheckerResult['failures']): string {
+function reportOnlyEditNote(failures: HookCheckerResult['failures']): string {
     // A vendor's key format (core hooks/checker.ts `checkVendorKeys`: "<kind> in code"), not a guess from a variable's name.
     const credential = failures.some(f => f.gate === 'security-patterns' && / in code$/.test(f.message));
     const note = `${REPORT_ONLY_PREFIX} the edit would have been blocked for the above.`;

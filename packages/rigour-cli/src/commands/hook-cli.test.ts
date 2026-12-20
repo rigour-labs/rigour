@@ -4,13 +4,24 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cliCommandLine, hookCliVersion, installedCli, localCli, npxCli, runsThroughNpx } from './hook-cli.js';
+import { cliCommandLine, hookCliVersion, localCli, npxCli, runsThroughNpx } from './hook-cli.js';
 import { launcherOf, machineLauncherPath, readLauncher } from './launcher.js';
 
-/** The installed script a local hook would run, or undefined when it falls back to npx. */
-function installedScript(found: { own?: string; invoked?: string }, repo?: string): string | undefined {
-    const cli = installedCli(repo, found);
-    return cli.command === 'node' ? cli.args[0] : undefined;
+/**
+ * The installed script a local hook would run, or undefined when it falls back to npx: the one the machine's launcher
+ * names, or (`unsafeHome`: Rigour's home at a path no shell reads the same, so no launcher) the one run by its path.
+ */
+function installedScript(found: { own?: string; invoked?: string }, repo?: string, unsafeHome?: string): string | undefined {
+    const saved = process.env.RIGOUR_HOME;
+    if (unsafeHome) process.env.RIGOUR_HOME = unsafeHome;
+    try {
+        const cli = localCli(repo, found);
+        const launcher = launcherOf(cliCommandLine(cli));
+        if (launcher?.kind === 'machine') return readLauncher(fs.readFileSync(launcher.file, 'utf8'))?.recorded || undefined;
+        return cli.command === 'node' ? cli.args[0] : undefined;
+    } finally {
+        process.env.RIGOUR_HOME = saved;
+    }
 }
 const slash = (p: string) => p.replace(/\\/g, '/');
 
@@ -45,11 +56,15 @@ describe('the Rigour a local hook runs', () => {
     it("is never npx's cache, which is cleared at any time: then the repository's own install of the same version, else none", () => {
         const cached = rigourAt(path.join(dir, '.npm', '_npx', 'abc123', 'node_modules', '@rigour-labs', 'cli'), V);
         const repo = path.join(dir, 'repo');
+        // The launcher names none; it looks in the repository and on PATH when a hook runs (launcher.test.ts).
         expect(installedScript({ own: cached }, repo)).toBeUndefined();
+        // Without a launcher (Rigour's home at a path no shell reads the same), the repository's install is run by its path.
+        const unsafe = path.join(dir, '%HOME%');
+        expect(installedScript({ own: cached }, repo, unsafe)).toBeUndefined();
         rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), '0.0.1');
-        expect(installedScript({ own: cached }, repo)).toBeUndefined(); // another version: npx keeps the pin
+        expect(installedScript({ own: cached }, repo, unsafe)).toBeUndefined(); // another version: npx keeps the pin
         const local = rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), V);
-        expect(installedScript({ own: cached }, repo)).toBe(slash(local));
+        expect(installedScript({ own: cached }, repo, unsafe)).toBe(slash(local));
     });
 
     it('is never a path a shell would expand', () => {
@@ -66,7 +81,13 @@ describe('the Rigour a local hook runs', () => {
     });
 
     it('falls back to npx, pinned, when run from source with no install to find', () => {
-        expect(installedCli()).toEqual({ command: 'npx', args: ['--yes', expect.stringMatching(/^@rigour-labs\/cli@\d+\.\d+\.\d+/)] });
+        const saved = process.env.RIGOUR_HOME;
+        process.env.RIGOUR_HOME = path.join(dir, '$HOME');
+        try {
+            expect(localCli()).toEqual({ command: 'npx', args: ['--yes', expect.stringMatching(/^@rigour-labs\/cli@\d+\.\d+\.\d+/)] });
+        } finally {
+            process.env.RIGOUR_HOME = saved;
+        }
     });
 
     it("runs through the machine's launcher, which names the install setup ran from (none from npx's cache)", () => {
