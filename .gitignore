@@ -1,5 +1,6 @@
 # Dependencies
 node_modules
+.pnpm-store
 .pnpm-debug.log*
 
 # Build outputs
@@ -13,7 +14,6 @@ coverage
 
 # Reports
 rigour-report.json
-vibeguard-report.json
 
 # IDEs
 .vscode
