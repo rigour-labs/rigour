@@ -47,6 +47,9 @@ export function judgeTmpPrefix(platform: NodeJS.Platform = process.platform, tmp
     return longest.length <= CLAUDE_TMPDIR_MAX || !exists('/tmp') ? path.posix.join(base, 'rgr-') : '/tmp/rgr-';
 }
 
+/** This machine's prefix, once: making, recognizing and sweeping a judge's temporary base all use it. */
+const JUDGE_TMP_PREFIX = judgeTmpPrefix();
+
 /** The TMPDIR a judge's commands get in its temporary base: Claude Code's per-user folder there, made private. */
 export const judgeTmpDir = (tmp: string) => path.join(tmp, `claude-${process.getuid?.() ?? 0}`);
 
@@ -60,7 +63,7 @@ function ownedDir(prefix: string, tmp: string, extra: { tmp?: string } = {}): st
 
 /** The judge's temporary base, private (Claude Code uses it only then), with its TMPDIR inside. */
 function newJudgeTmp(): string {
-    const tmp = fs.mkdtempSync(judgeTmpPrefix());
+    const tmp = fs.mkdtempSync(JUDGE_TMP_PREFIX);
     try {
         // Its owner too, for a review that keeps its copies elsewhere (another TMPDIR): never swept while it runs.
         fs.writeFileSync(path.join(tmp, 'owner.json'), JSON.stringify({ ...thisProcess(), uid: process.getuid?.() ?? -1 }));
@@ -151,8 +154,10 @@ export function removeCopy(copy: Copy): void {
 
 /** Whether `tmp` is one of Rigour's judge temporary bases (by its prefix) and this user's. */
 function ourJudgeTmp(tmp: string | undefined): tmp is string {
-    if (!tmp?.startsWith(JUDGE_TMP_PREFIX) || tmp.slice(JUDGE_TMP_PREFIX.length).includes('/')) return false;
-    return fs.statSync(tmp, { throwIfNoEntry: false })?.uid === process.getuid?.();
+    if (!tmp?.startsWith(JUDGE_TMP_PREFIX) || /[\\/]/.test(tmp.slice(JUDGE_TMP_PREFIX.length))) return false;
+    const stat = fs.statSync(tmp, { throwIfNoEntry: false });
+    // Windows has no user ids (a stat's uid is 0): its temporary directory is the user's own.
+    return !!stat && (process.getuid ? stat.uid === process.getuid() : true);
 }
 
 /** Removes a judge's temporary base: only ever one of Rigour's, and only this user's. */
