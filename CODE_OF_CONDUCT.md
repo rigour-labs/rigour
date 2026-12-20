@@ -59,10 +59,16 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement by opening an
-issue at https://github.com/rigour-labs/rigour/issues. If the report should not
-be public, open an issue that asks a maintainer to contact you privately and
-leave the details out of it.
+reported to the community leaders responsible for enforcement.
+
+<!-- OWNER: add a private conduct contact here, for example
+     "Email <conduct address>; only the maintainers read it." No address is published yet.
+     Once it is added, remove the issue route below for private reports. -->
+
+If the report can be public, open an issue at
+https://github.com/rigour-labs/rigour/issues. If it should not be public, open an
+issue that only asks a maintainer to contact you privately, with no details and
+no names in it; a maintainer will reply there with a private way to talk.
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
