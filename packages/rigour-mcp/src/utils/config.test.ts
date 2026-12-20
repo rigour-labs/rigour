@@ -17,6 +17,15 @@ describe('loadConfig', () => {
         expect(fs.readdirSync(dir)).toEqual([]);
     });
 
+    it('names the scoped package and the current command, never the unscoped `rigour` package someone else owns', async () => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-config-'));
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await loadConfig(dir);
+        const said = logged.mock.calls.map(call => String(call[0])).join('\n');
+        expect(said).toContain('npx @rigour-labs/cli setup');
+        expect(said).not.toMatch(/npx rigour\b|\binit\b/);
+    });
+
     it("reads the repository's rigour.yml when it has one", async () => {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-config-'));
         fs.writeFileSync(path.join(dir, 'rigour.yml'), 'version: 1\ngates:\n  semantic_bugs:\n    enabled: true\n');

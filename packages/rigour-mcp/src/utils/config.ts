@@ -16,8 +16,8 @@ import { assertOwnRepository } from '@rigour-labs/core/profile';
 // ─── Config Loading ───────────────────────────────────────────────
 /**
  * The repository's rigour.yml, or Rigour's defaults when it has none. A tool
- * call never writes into the user's repository to create one (run `rigour init`
- * for that), so the first call in a new repository behaves like `rigour review`.
+ * call never writes into the user's repository to create one (`rigour setup --team`
+ * writes one), so the first call in a new repository behaves like `rigour review`.
  */
 export async function loadConfig(cwd: string) {
     const configPath = path.join(cwd, "rigour.yml");
@@ -34,7 +34,7 @@ const notedMissingConfig = new Set<string>();
 function noteMissingConfig(cwd: string): void {
     if (notedMissingConfig.has(cwd)) return;
     notedMissingConfig.add(cwd);
-    console.error(`[RIGOUR] No rigour.yml in ${cwd}; using defaults. Run \`npx rigour init\` to configure gates and hooks.`);
+    console.error(`[RIGOUR] No rigour.yml in ${cwd}; using defaults. To set up hooks run \`npx @rigour-labs/cli setup\`; \`npx @rigour-labs/cli setup --team\` also writes a rigour.yml to tune the checks.`);
 }
 
 // ─── Memory Persistence ───────────────────────────────────────────

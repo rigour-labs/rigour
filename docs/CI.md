@@ -415,7 +415,7 @@ Notes on the workflow:
 - **A provider named without a key is an error,** not a quiet switch to another model. That is why the
   workflow adds `--provider` only when the secret is set.
 - **Install Rigour as a devDependency instead, if you prefer.** Then `npm ci` installs the version your
-  lockfile pins, it goes through your normal dependency review, and you run `npx rigour` in the two
+  lockfile pins, it goes through your normal dependency review, and you run `npx --no-install rigour` in the two
   steps instead of the install above. The enforcing check below should not do this
   ([why](#make-it-a-required-check)).
 
@@ -543,7 +543,7 @@ With `--independent` the review trusts nothing the pull request wrote:
   enforcing check.
 
 **2. Use the pinned install, first, by absolute path.** Keep the "Install Rigour" step before the project's
-install and call Rigour by its absolute path, not `rigour` or `npx rigour`: the pull request's own lockfile, its
+install and call Rigour by its absolute path, not `rigour` or `npx --no-install rigour`: the pull request's own lockfile, its
 install scripts and its `PATH` should not choose the binary that judges it. Remove the project's install step: an
 enforcing job installs nothing from the pull request.
 
