@@ -212,8 +212,8 @@ function gitHookScript(rigourCommand: string): string {
 }
 
 /**
- * `rigour hooks push --git`: git's pre-push, on the commit git is about to send. Exit 1 refuses the push. The gate checks
- * the checked-out tree, so every ref the push sends must be HEAD: `git push origin other-branch` would otherwise pass on
+ * `rigour hooks push --git`: git's pre-push, on the commit git is about to send. Exit 1 refuses the push. Every commit
+ * the push sends is read for credentials (push-history.ts); the rest of the gate checks the checked-out tree, so every ref the push sends must be HEAD: `git push origin other-branch` would otherwise pass on
  * code it never checked.
  */
 export async function gitPushGateCommand(stdin: string, cwd: string, gate: typeof pushGate = pushGate): Promise<{ exitCode: 0 | 1; message: string }> {
@@ -225,7 +225,9 @@ export async function gitPushGateCommand(stdin: string, cwd: string, gate: typeo
     if (notHead) return { exitCode: 1, message: notHead };
     const dirty = gitOutput(cwd, ['status', '--porcelain', '--untracked-files=no']);
     if (dirty) return { exitCode: 1, message: `Push refused: the tree has uncommitted changes to tracked files, and the gate checks what the push sends (HEAD). Commit or stash them, then push again:\n${dirty.split('\n').slice(0, 8).map(l => `  ${l}`).join('\n')}` };
-    const result = await gate(cwd);
+    // What the push sends: every pushed commit is read for credentials, less what the remote's refs already hold.
+    const pushed = { tips: refs.map(([, sha]) => sha), exclude: refs.map(([, , , remote]) => remote).filter(sha => !/^0+$/.test(sha)) };
+    const result = await gate(cwd, pushed);
     return { exitCode: result.exitCode === 0 ? 0 : 1, message: result.message };
 }
 

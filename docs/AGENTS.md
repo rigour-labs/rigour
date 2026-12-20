@@ -171,7 +171,21 @@ the project's own tools ([CHECKS.md](CHECKS.md#the-push-time-toolchain)). A chec
 crashed, a program that is not there, dependencies not installed) is listed as one that could not run and does not
 block the push; the credential check is the exception and fails closed, since a push cannot be taken back. In
 report-only every failure is said and the push goes ahead, except a real credential the push would add (a provider's
-key format or a private key, as the security gate finds them), which is still refused.
+key format or a private key, as the security gate finds them), which is still refused. The refusal says which it is:
+the credential was blocked, and the other checks are listed apart as ones that would have blocked the push and did not.
+
+The credential check reads every commit the push sends, each for the lines it adds, not only the branch's net change:
+a key one commit adds and a later commit removes is still in the history the push carries to the remote. Through git,
+the pushed commits are those git names (less what the remote's refs hold); in the agent, the checked-out commit's
+history less what any remote-tracking branch holds. The refusal names the commit, the file and the line, and says how
+to take the key out of history (`git rebase -i <commit>~1`, mark the commit `edit` and remove it, or squash the
+branch) and to rotate it. It reads the files the review reads for credentials, with the same exceptions (tests,
+fixtures, examples, documented example keys), and the newest 1000 commits of a push; older ones are listed as not
+read, not blocking. `gates.security.hardcoded_secrets: false` turns it off with the review's own credential check.
+
+The gate prints its verdict and its findings, nothing else. What the checks log as they run goes to
+`.git/rigour/push-gates.log`, written again on each push, and a failed push names it. `RIGOUR_VERBOSE=1` prints that
+logging on the terminal as it happens.
 
 The hook lives in `.git/hooks`, which a clone does not carry, so each person runs `rigour setup` once
 per clone. `rigour hooks selftest` proves the hook with a real push: in a scratch clone of a scratch

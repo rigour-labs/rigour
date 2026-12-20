@@ -8,7 +8,7 @@ export { Gate, GateContext } from './gates/base.js';
 export { RetryLoopBreakerGate } from './gates/retry-loop-breaker.js';
 export { SideEffectAnalysisGate } from './gates/side-effect-analysis/index.js';
 export { FrontendSecretExposureGate } from './gates/frontend-secret-exposure.js';
-export { isCredentialFinding, SECURITY_PATTERNS_GATE } from './gates/security-patterns.js';
+export { findCredentials, isCredentialFinding, SECURITY_PATTERNS_GATE, type CredentialMatch } from './gates/security-patterns.js';
 export * from './utils/logger.js';
 export { envProxyState, proxyVariable, useEnvProxy, type EnvProxy } from './utils/env-proxy.js';
 export { isOffline, offlineRefusal, OfflineRefused, refuseWhenOffline } from './utils/offline.js';

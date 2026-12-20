@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
 import { readThread } from '@rigour-labs/core';
-import { hooksInitCommand, hooksCheckCommand, parseStdinFiles } from './hooks.js';
+import { hooksInitCommand, hooksCheckCommand, parseStdinFiles, reportOnlyEditNote } from './hooks.js';
 import { Readable } from 'stream';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -324,8 +324,17 @@ describe('hooksCheckCommand', () => {
         process.exitCode = undefined;
         await hooksCheckCommand(testDir, { files: 'bad.ts', block: true });
         expect(process.exitCode).toBeUndefined();
-        expect(stderrSpy.mock.calls.map(call => String(call[0])).join('')).toContain('Rigour (report only; nothing was blocked');
+        const said = stderrSpy.mock.calls.map(call => String(call[0])).join('');
+        expect(said).toContain('Rigour (report only: not blocked;');
+        expect(said).not.toContain('nothing was blocked');
+        expect(said).not.toContain('still refused at push'); // a guess from a variable's name is no credential the push refuses
         process.exitCode = originalExitCode;
+    });
+
+    it('in report-only, says a real credential is still refused at push rather than that nothing is', () => {
+        const key = { gate: 'security-patterns', file: 'k.ts', line: 1, severity: 'critical', message: 'AWS Access Key in code' };
+        expect(reportOnlyEditNote([key])).toContain('A credential is still refused at push, in report-only too: remove it before you commit.');
+        expect(reportOnlyEditNote([{ ...key, message: 'Possible hardcoded secret or API key' }])).not.toContain('still refused');
     });
 
     it('records a block on the edit check only when the hook ran with --block', async () => {
