@@ -1,0 +1,49 @@
+/**
+ * What a briefing told the agent, by kind, for Studio's lines ("Briefed before writing: 2 rules, 1 lesson and 1 from
+ * git history"): the repository's rules, the team's lessons (and points settled against), its git history (past fixes,
+ * files that change together) and its build and test commands. A command or a past fix is never called a rule.
+ */
+export interface BriefKinds {
+    rules: number;
+    lessons: number;
+    history: number;
+    commands: number;
+}
+
+/** The kind of each briefing item, counted. */
+export function briefKinds(items: Array<{ kind: string }>): BriefKinds {
+    const kinds: BriefKinds = { rules: 0, lessons: 0, history: 0, commands: 0 };
+    for (const { kind } of items) {
+        if (kind === 'lesson' || kind === 'settled') kinds.lessons++;
+        else if (kind === 'fix' || kind === 'co-change') kinds.history++;
+        else if (kind === 'commands') kinds.commands++;
+        else kinds.rules++;
+    }
+    return kinds;
+}
+
+const count = (n: number, noun: string, plural = `${noun}s`) => `${n} ${n === 1 ? noun : plural}`;
+
+/** "a, b and c". */
+function listed(parts: string[]): string {
+    return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/**
+ * What a briefing of `items` told the agent, in words. With `kinds` (recorded since briefings counted them), each kind
+ * by name; an older record has only `rules`, the items that were not lessons, said as "from the repository" since it
+ * may hold commands and history too.
+ */
+export function briefToldText(items: number, rules = 0, kinds?: Partial<BriefKinds>): string {
+    if (kinds && Object.values(kinds).some(n => typeof n === 'number' && n > 0)) {
+        const parts = [
+            kinds.rules ? count(kinds.rules, 'rule') : '',
+            kinds.lessons ? count(kinds.lessons, 'lesson') : '',
+            kinds.history ? `${kinds.history} from git history` : '',
+            kinds.commands ? 'the build and test commands' : '',
+        ].filter(Boolean);
+        return listed(parts);
+    }
+    if (rules > 0 && rules <= items) return listed([`${rules} from the repository`, items - rules ? count(items - rules, 'lesson') : ''].filter(Boolean));
+    return count(items, 'item');
+}
