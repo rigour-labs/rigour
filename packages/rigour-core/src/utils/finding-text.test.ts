@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CLIP_AT, clipAtWord, findingSummary, firstSentence } from './finding-text.js';
+import { clipAtWord, findingSummary } from './finding-text.js';
+
+const CLIP_AT = 160;
 
 describe('finding text in a terminal', () => {
     it('keeps the whole first sentence, even past 120 characters', () => {
@@ -17,8 +19,8 @@ describe('finding text in a terminal', () => {
     });
 
     it('never ends a sentence inside a code span or at a dotted name', () => {
-        expect(firstSentence('Calling `a.b. c` here leaks. Fix it.')).toBe('Calling `a.b. c` here leaks.');
-        expect(firstSentence('config.timeout is never read. Remove it.')).toBe('config.timeout is never read.');
+        expect(findingSummary('Calling `a.b. c` here leaks. Fix it.')).toBe('Calling `a.b. c` here leaks.');
+        expect(findingSummary('config.timeout is never read. Remove it.')).toBe('config.timeout is never read.');
     });
 
     it('cuts one very long word rather than showing nothing', () => {

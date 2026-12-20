@@ -26,13 +26,3 @@ export function scratchDir(prefix: string): ScratchDir {
         },
     };
 }
-
-/** Runs `work` in a scratch folder and removes it afterwards, whether `work` returns or throws. */
-export async function withScratchDir<T>(prefix: string, work: (dir: string) => Promise<T>): Promise<T> {
-    const scratch = scratchDir(prefix);
-    try {
-        return await work(scratch.dir);
-    } finally {
-        scratch.remove();
-    }
-}

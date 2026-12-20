@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { errorLine, reportUncaught } from './cli-error.js';
+import { reportUncaught } from './cli-error.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -21,7 +21,11 @@ describe('a command that throws', () => {
     });
 
     it('reads a thrown string or an empty message', () => {
-        expect(errorLine('offline')).toBe('offline');
-        expect(errorLine(new TypeError(''))).toBe('TypeError');
+        const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        reportUncaught('offline', {});
+        reportUncaught(new TypeError(''), {});
+        const printed = err.mock.calls.flat().map(String).join('\n');
+        expect(printed).toContain('rigour: offline');
+        expect(printed).toContain('rigour: TypeError');
     });
 });

@@ -5,7 +5,7 @@
 import chalk from 'chalk';
 
 /** The error's message, first line only: what a person reads to know what failed. */
-export function errorLine(error: unknown): string {
+function errorLine(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error);
     return message.split('\n')[0].trim() || (error instanceof Error ? error.name : 'unknown error');
 }

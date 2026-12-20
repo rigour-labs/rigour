@@ -2,10 +2,10 @@
  * Finding text as a person reads it in a terminal: never cut mid-sentence. A finding's first sentence is shown whole;
  * only one longer than CLIP_AT characters is shortened, at the last word that fits, with an ellipsis.
  */
-export const CLIP_AT = 160;
+const CLIP_AT = 160;
 
 /** The first line's first sentence (up to its `.`, `!` or `?` before a space or the end), never one inside a code span. */
-export function firstSentence(text: string): string {
+function firstSentence(text: string): string {
     const line = text.split('\n')[0].trim();
     let code = false;
     for (let i = 0; i < line.length; i++) {
