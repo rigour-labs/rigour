@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Failure } from '../types/index.js';
-import { dismissedKeys, dismissFinding, findingKey, findingKeys, isDismissed, legacyFindingKey, mustFix, quietSplit, shownSeverity, upgradeDismissals } from './quiet.js';
+import { dismissFinding, findingKey, findingKeys, legacyFindingKey, mustFix, quietSplit, shownSeverity, upgradeDismissals } from './quiet.js';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-')); });
@@ -87,7 +87,6 @@ describe('quiet by default', () => {
         const later = finding('file-size', '`a.ts` went from 505 to 540 lines in this change, over `max_file_lines` (500).');
         expect(legacyFindingKey(later)).not.toBe(legacyFindingKey(grown));
         expect(quietSplit(dir, [later]).dismissed).toBe(1);
-        expect(isDismissed(dismissedKeys(dir), later)).toBe(true);
     });
 
     it('writes nothing when no dismissal needs carrying over, and keeps the key a finding with nothing volatile always had', () => {

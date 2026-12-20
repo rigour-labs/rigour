@@ -30,7 +30,7 @@ const WAS_NOW = /\bwas \d+(?:\.\d+)?, now \d+(?:\.\d+)?\b/gi;
 const COUNTED = new RegExp(String.raw`\b\d+(?:\.\d+)?\s?(?=(?:[A-Za-z-]+\s)?(?:lines?|LOC|chars?|characters|bytes?|[KMG]i?B|ms|seconds?|minutes?|mins?|hours?|days?|times|places|files?|copies|strategies|occurrences|statements?|branch(?:es)?|parameters?|params|methods?|functions?|calls?|usages?|references?|tokens?|items?|entries|agents?)\b)`, 'gi');
 
 /** `message` without the line references in it: the same text wherever the finding moves to. */
-export function withoutLines(message: string): string {
+function withoutLines(message: string): string {
     return message.replace(L_REF, 'L').replace(FILE_LINE, '$1').replace(WORD_LINE, '$1');
 }
 

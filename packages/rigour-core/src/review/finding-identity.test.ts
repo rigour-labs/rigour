@@ -3,20 +3,20 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Failure } from '../types/index.js';
-import { identifyFinding, identifyFindings, lineReader, stableKeyMaterial, withoutLines } from './finding-identity.js';
+import { identifyFinding, identifyFindings, lineReader, stableKeyMaterial } from './finding-identity.js';
 import { findingKey, legacyFindingKey } from './quiet.js';
 
 describe('key material', () => {
     it('leaves out every way a message names a line', () => {
-        expect(withoutLines('Hallucinated imports in src/b.ts:\n  L3: import \'x\' — not installed')).toBe('Hallucinated imports in src/b.ts:\n  L: import \'x\' — not installed');
-        expect(withoutLines("Use 'const' instead of 'var' in src/a.ts:12")).toBe("Use 'const' instead of 'var' in src/a.ts");
-        expect(withoutLines('at src/notify.ts:2:14 fetch(url)')).toBe('at src/notify.ts fetch(url)');
-        expect(withoutLines('High complexity detected in app.py at line 40')).toBe('High complexity detected in app.py at line');
-        expect(withoutLines('lines 3-9 repeat lines 20 to 26')).toBe('lines repeat lines');
+        expect(stableKeyMaterial('Hallucinated imports in src/b.ts:\n  L3: import \'x\' — not installed')).toBe('Hallucinated imports in src/b.ts:\n  L: import \'x\' — not installed');
+        expect(stableKeyMaterial("Use 'const' instead of 'var' in src/a.ts:12")).toBe("Use 'const' instead of 'var' in src/a.ts");
+        expect(stableKeyMaterial('at src/notify.ts:2:14 fetch(url)')).toBe('at src/notify.ts fetch(url)');
+        expect(stableKeyMaterial('High complexity detected in app.py at line 40')).toBe('High complexity detected in app.py at line');
+        expect(stableKeyMaterial('lines 3-9 repeat lines 20 to 26')).toBe('lines repeat lines');
     });
 
     it('keeps what names the subject: a URL\'s port, a version, an identifier with digits', () => {
-        expect(withoutLines('calls https://api.example.com:8080/v1 over http')).toBe('calls https://api.example.com:8080/v1 over http');
+        expect(stableKeyMaterial('calls https://api.example.com:8080/v1 over http')).toBe('calls https://api.example.com:8080/v1 over http');
         expect(stableKeyMaterial("md5 and sha256 in 'lodash4' 1.2.3")).toBe("md5 and sha256 in 'lodash4' 1.2.3");
     });
 

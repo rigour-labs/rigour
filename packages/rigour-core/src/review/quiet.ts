@@ -84,7 +84,7 @@ export function findingKeys(failure: Failure): string[] {
     return legacy === key ? [key] : [key, legacy];
 }
 
-export function isDismissed(dismissed: Set<string>, failure: Failure): boolean {
+function isDismissed(dismissed: Set<string>, failure: Failure): boolean {
     return findingKeys(failure).some(key => dismissed.has(key));
 }
 

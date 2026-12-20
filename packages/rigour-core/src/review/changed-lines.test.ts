@@ -15,7 +15,7 @@ const grouped = (lines: number[]): Failure => ({
 } as Failure);
 
 describe('a finding that groups a file\'s violations', () => {
-    it('becomes one finding per violation on a line the change touched', () => {
+    it('keeps only the violations on lines the change touched', () => {
         // One note listed 104 pre-existing tests of a touched file, and 1 the change added.
         const before = Array.from({ length: 104 }, (_, i) => 10 + i * 5);
         const split = splitByChangedLines([grouped([...before, 700])], { 'tests/test_proxy.py': new Set([698, 699, 700]) });
