@@ -1,182 +1,86 @@
 /**
  * rigour demo
  *
- * Creates a temp project (or clones a real repo) with intentional
- * AI-generated code issues, runs Rigour against it in real time.
- * @since v2.17.0 (extended v3.0.0, repo mode v3.1.0)
+ * The loop Rigour runs around a coding agent, on a sample project in a temporary folder: setup, the briefing before
+ * the agent writes, the review of what it wrote, and the rule `rigour learn` takes from its fix, which catches the
+ * same bug in the next change. Every briefing, review and learned rule shown is Rigour's own output; only the agent's
+ * edits are scripted. With --repo, the same briefing and review on a clone of a real repository.
  */
-
 import path from 'path';
 import fs from 'fs-extra';
 import os from 'os';
 import chalk from 'chalk';
 import { execFileSync } from 'child_process';
+import { Logger, LogLevel } from '@rigour-labs/core';
 import type { DemoOptions } from './demo-helpers.js';
 export type { DemoOptions } from './demo-helpers.js';
-import { pause, typewrite } from './demo-helpers.js';
-import { printBanner, printPlantedIssues, printClosing, simulateCodeWrite, simulateHookCatch } from './demo-display.js';
-import { runHooksDemo, runFullGates, runBeforeAfterDemo, scaffoldDemoProject } from './demo-scenarios.js';
-import { TS_INJECTIONS, PYTHON_INJECTIONS, TS_FIXES, detectInjectionSet } from './demo-injections.js';
+import { pause } from './demo-helpers.js';
+import { narrate, printBanner, printClosing, printCommand, printStep, simulateCodeWrite } from './demo-display.js';
+import { runBriefStep, runLearnStep, runNextChangeStep, runReviewStep, runSetupStep, review } from './demo-scenarios.js';
+import { scaffoldDemoProject, writeDemoFile } from './demo-scaffold.js';
+import { TS_INJECTIONS, PYTHON_INJECTIONS } from './demo-injections.js';
+import { briefCommand } from './brief.js';
+import { enableHere } from './personal.js';
+import { getCliVersion } from '../utils/cli-version.js';
 
 export async function demoCommand(options: DemoOptions = {}) {
-    const isCinematic = !!options.cinematic;
-    const showHooks = !!options.hooks || isCinematic;
-
-    printBanner(isCinematic);
-
-    if (options.repo) {
-        await runRepoDemo(options);
+    // The commands' own output only, as a person sees it from the CLI: no gate's progress lines.
+    Logger.setLevel(LogLevel.WARN);
+    printBanner(getCliVersion());
+    try {
+        if (options.repo) await runRepoDemo(options);
+        else await runSampleDemo(options);
+    } catch (error: unknown) {
+        console.error(chalk.red(`Demo error: ${error instanceof Error ? error.message : String(error)}`));
         return;
     }
-
-    // Original synthetic demo flow
-    await runSyntheticDemo(options, isCinematic, showHooks);
+    await printClosing(options);
 }
 
-async function runSyntheticDemo(options: DemoOptions, isCinematic: boolean, showHooks: boolean) {
-    if (isCinematic) {
-        await typewrite(chalk.bold('Rigour Demo — Watch AI code governance in real time.\n'), options);
-        await pause(800, options);
-    } else {
-        console.log(chalk.bold('Rigour Demo — See AI code governance in action.\n'));
-    }
-
-    const demoDir = path.join(os.tmpdir(), `rigour-demo-${Date.now()}`);
-    await fs.ensureDir(demoDir);
-
-    if (isCinematic) {
-        await typewrite(chalk.dim(`Setting up demo project...`), options);
-        await pause(400, options);
-    } else {
-        console.log(chalk.dim(`Creating demo project at ${demoDir}...\n`));
-    }
-
-    await scaffoldDemoProject(demoDir);
-    console.log(chalk.green('✓ Demo project scaffolded.\n'));
-
-    if (showHooks) {
-        await runHooksDemo(demoDir, options);
-    } else {
-        printPlantedIssues();
-    }
-
-    await runFullGates(demoDir, options);
-
-    if (isCinematic) {
-        await runBeforeAfterDemo(demoDir, options);
-    }
-
-    printClosing(isCinematic);
+async function runSampleDemo(options: DemoOptions): Promise<void> {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rigour-demo-'));
+    await scaffoldDemoProject(dir);
+    await narrate('Rigour demo: brief a coding agent, review its change, learn from the fix.', options);
+    console.log(chalk.dim(`Sample project: a small billing service with an AGENTS.md, in ${dir}`));
+    await runSetupStep(dir, options);
+    await runBriefStep(dir, options);
+    await runReviewStep(dir, options);
+    await runLearnStep(dir, options);
+    await runNextChangeStep(dir, options);
 }
 
-async function runRepoDemo(options: DemoOptions) {
+async function runRepoDemo(options: DemoOptions): Promise<void> {
     const repoUrl = options.repo!;
-    const repoName = extractRepoName(repoUrl);
-
-    await typewrite(
-        chalk.bold(`Rigour Live Demo — Real repo, real issues, real-time.\n`),
-        options,
-    );
-    await pause(600, options);
-
-    // 1. Clone
-    const demoDir = path.join(os.tmpdir(), `rigour-demo-${repoName}-${Date.now()}`);
-    await typewrite(chalk.dim(`Cloning ${repoUrl}...`), options);
     if (!/^https?:\/\/[^\s;|&]+$/.test(repoUrl)) {
         console.error(chalk.red('Invalid repo URL. Use https://github.com/owner/repo format.'));
         return;
     }
+    const dir = path.join(os.tmpdir(), `rigour-demo-${extractRepoName(repoUrl)}-${Date.now()}`);
+    await narrate(`Rigour demo on ${repoUrl}: brief an agent, then review its change.`, options);
     // No shell: the URL is one argument, so $(…), backticks and redirects in it are never run.
-    execFileSync('git', ['clone', '--depth', '1', '--', repoUrl, demoDir], { stdio: 'pipe' });
-    console.log(chalk.green(`✓ Cloned ${repoName}\n`));
-    await pause(400, options);
+    execFileSync('git', ['clone', '--depth', '1', '--', repoUrl, dir], { stdio: 'pipe' });
+    console.log(chalk.dim(`Cloned into ${dir}`));
 
-    // 2. Detect language, ensure rigour.yml, pick injections
-    const isPython = await detectPythonRepo(demoDir);
-    const injections = isPython ? PYTHON_INJECTIONS : TS_INJECTIONS;
+    await printStep(1, 'Setup', options);
+    await printCommand('rigour setup', options);
+    if (enableHere(dir)) console.log(chalk.green('✔ Switched on for this repository (a marker and .rigour/ in .git/info/exclude; nothing to commit)'));
+    console.log(chalk.dim('  The demo installs no agent hooks and no push hook: it changes nothing outside the clone.'));
 
-    // Ensure a rigour.yml exists (real repos may not have one)
-    if (!await fs.pathExists(path.join(demoDir, 'rigour.yml'))) {
-        const { buildDemoConfig } = await import('./demo-scaffold.js');
-        const yaml = await import('yaml');
-        await fs.writeFile(path.join(demoDir, 'rigour.yml'), yaml.default.stringify(buildDemoConfig()));
-    }
+    const injections = await isPythonRepo(dir) ? PYTHON_INJECTIONS : TS_INJECTIONS;
+    const files = injections.map(i => i.filename).join(',');
+    const goal = 'Add a data loader and a request handler';
+    await printStep(2, 'Brief before work', options);
+    await printCommand(`rigour brief "${goal}" --files ${files}`, options);
+    await briefCommand(dir, goal, { files });
 
-    // 3. Show "AI agent modifying codebase..."
-    const divider = chalk.cyan('━'.repeat(50));
-    console.log(divider);
-    await typewrite(
-        chalk.bold.magenta('  Simulating AI agent writing code with hooks active...\n'),
-        options,
-    );
-    await pause(600, options);
-
-    // 4. Inject drift and simulate hook catches
+    await printStep(3, 'Review after the change', options);
     for (const injection of injections) {
-        await injectAndCatch(demoDir, injection, options);
-    }
-
-    console.log('');
-    console.log(chalk.magenta.bold(
-        `  Hooks caught ${injections.length} issues in real time — before the commit.`,
-    ));
-    console.log(divider);
-    console.log('');
-    await pause(1000, options);
-
-    // 5. Run full gates
-    await runFullGates(demoDir, options);
-
-    // 6. Fix and show improvement (cinematic)
-    if (options.cinematic && !isPython) {
-        await runRepoBeforeAfter(demoDir, options);
-    }
-
-    // 7. Closing
-    printClosing(true);
-}
-
-async function injectAndCatch(
-    demoDir: string,
-    injection: import('./demo-injections.js').DriftInjection,
-    options: DemoOptions,
-): Promise<void> {
-    const filePath = path.join(demoDir, injection.filename);
-    await fs.ensureDir(path.dirname(filePath));
-
-    console.log(chalk.blue.bold(`  Agent: Write → ${injection.filename}`));
-    await simulateCodeWrite(
-        injection.filename,
-        injection.code.split('\n'),
-        options,
-    );
-    await fs.writeFile(filePath, injection.code);
-
-    await simulateHookCatch(
-        injection.gate,
-        injection.filename,
-        injection.hookMessage,
-        injection.severity,
-        options,
-    );
-    console.log('');
-}
-
-async function runRepoBeforeAfter(demoDir: string, options: DemoOptions): Promise<void> {
-    console.log(chalk.bold.green('Simulating agent fixing issues...\n'));
-    await pause(600, options);
-
-    for (const [filename, fixedCode] of Object.entries(TS_FIXES)) {
-        await typewrite(chalk.dim(`  Agent: Fixing ${filename}...`), options);
-        await fs.writeFile(path.join(demoDir, filename), fixedCode);
-        console.log(chalk.green(`  ✓ Fixed: ${filename}`));
+        await narrate(`The agent ${injection.description}:`, options);
+        await simulateCodeWrite(injection.filename, injection.code.split('\n'), options);
+        await writeDemoFile(dir, injection.filename, injection.code);
         await pause(300, options);
     }
-
-    console.log('');
-    await pause(500, options);
-    console.log(chalk.bold.blue('Re-running quality gates after fixes...\n'));
-    await runFullGates(demoDir, options);
+    await review(dir, options);
 }
 
 function extractRepoName(url: string): string {
@@ -184,9 +88,8 @@ function extractRepoName(url: string): string {
     return match ? match[1] : 'repo';
 }
 
-async function detectPythonRepo(dir: string): Promise<boolean> {
-    const pyFiles = ['requirements.txt', 'setup.py', 'pyproject.toml', 'Pipfile'];
-    for (const f of pyFiles) {
+async function isPythonRepo(dir: string): Promise<boolean> {
+    for (const f of ['requirements.txt', 'setup.py', 'pyproject.toml', 'Pipfile']) {
         if (await fs.pathExists(path.join(dir, f))) return true;
     }
     return false;

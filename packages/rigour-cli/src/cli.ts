@@ -217,18 +217,18 @@ Examples:
 
 program
     .command('demo')
-    .description('Run a live demo — see Rigour catch AI drift, security issues, and structural violations')
-    .option('--cinematic', 'Screen-recording mode: typewriter effects, simulated AI agent, before/after scores')
-    .option('--hooks', 'Focus on real-time hooks catching issues as AI writes code')
+    .description('Run a short demo on a sample project: the brief before an agent writes, the review of its change, and a rule rigour learn takes from the fix')
+    .option('--cinematic', 'Screen-recording mode: typed narration, the agent writing line by line, the edit hook\'s per-file brief')
+    .option('--hooks', 'Also show the brief Claude Code\'s edit hook gives before the agent\'s first edit of a file')
     .option('--speed <speed>', 'Pacing: fast, normal, slow (default: normal)', 'normal')
-    .option('--repo <url>', 'Clone a real GitHub repo and inject drift into it (festival mode)')
+    .option('--repo <url>', 'Clone a real GitHub repository and run the brief and the review on a change the demo writes there')
     .addHelpText('after', `
 Examples:
-  $ rigour demo                                              # Flagship demo (synthetic project)
-  $ rigour demo --cinematic                                  # Screen-recording optimized
+  $ rigour demo                                              # Setup, brief, review, learn on a sample project
+  $ rigour demo --cinematic                                  # Screen-recording optimized, about 30 seconds
   $ rigour demo --cinematic --speed slow                     # Slower pacing for presentations
-  $ rigour demo --cinematic --repo https://github.com/fastapi/fastapi  # Live demo on real repo
-  $ rigour demo --hooks                                      # Focus on real-time hooks
+  $ rigour demo --repo https://github.com/fastapi/fastapi    # Brief and review on a clone of a real repository
+  $ rigour demo --hooks                                      # Include the edit hook's per-file brief
   $ npx @rigour-labs/cli demo                                # Try without installing
     `)
     .action(async (options: any) => {

@@ -1,79 +1,114 @@
 /**
- * Tests for the demo command — all modes: default, --hooks, --cinematic.
+ * Tests for the demo command: the default run, --hooks and --cinematic, on the sample project in a temporary folder.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { demoCommand } from './demo.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { demoCommand, type DemoOptions } from './demo.js';
+import { getCliVersion } from '../utils/cli-version.js';
+
+const ANSI = /\x1b\[[0-9;]*m/g;
+const TRY_IT = 'Try it on your own branch: npx @rigour-labs/cli review --base origin/main';
+
+/** Everything one demo run printed, colours removed, and the sample project folders it made. */
+async function run(options: DemoOptions): Promise<{ out: string; dirs: string[] }> {
+    const before = new Set(fs.readdirSync(os.tmpdir()));
+    const chunks: string[] = [];
+    const take = (...args: unknown[]) => { chunks.push(args.map(String).join(' ') + '\n'); };
+    const log = vi.spyOn(console, 'log').mockImplementation(take);
+    const error = vi.spyOn(console, 'error').mockImplementation(take);
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { chunks.push(String(chunk)); return true; });
+    try {
+        await demoCommand(options);
+    } finally {
+        log.mockRestore();
+        error.mockRestore();
+        write.mockRestore();
+    }
+    const dirs = fs.readdirSync(os.tmpdir()).filter(d => d.startsWith('rigour-demo-') && !before.has(d)).map(d => path.join(os.tmpdir(), d));
+    return { out: chunks.join('').replace(ANSI, ''), dirs };
+}
 
 describe('demoCommand', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let consoleSpy: any;
+    let plain: { out: string; dirs: string[] };
+    const exitCode = process.exitCode;
 
-    beforeEach(() => {
-        consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => { });
-        vi.spyOn(console, 'error').mockImplementation(() => { });
-        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    beforeAll(async () => {
+        plain = await run({ speed: 'fast' });
+    }, 120_000);
+
+    afterAll(() => {
+        process.exitCode = exitCode;
     });
 
-    afterEach(() => {
-        vi.restoreAllMocks();
+    it('shows nothing of the old product: no ecosystem advertising, stale commands, versions or gate counts', () => {
+        for (const stale of ['Rigovo', 'Ecosystem', 'Virtual Team', 'v5.1', '27+', 'hooks init', 'rigour init', 'rigour check', 'zenodo']) {
+            expect(plain.out).not.toContain(stale);
+        }
     });
 
-    it('should run default demo without errors', async () => {
-        await expect(demoCommand({})).resolves.not.toThrow();
-    }, 30_000);
+    it('shows the version from package.json', () => {
+        expect(plain.out).toContain(`Rigour ${getCliVersion()}`);
+    });
 
-    it('should run with --hooks flag', async () => {
-        await expect(demoCommand({ hooks: true, speed: 'fast' })).resolves.not.toThrow();
+    it('walks through setup, brief, review and learn in order', () => {
+        const steps = ['1. Setup', '2. Brief before work', '3. Review after the change', '4. Fix, then learn from it', '5. The next change'];
+        const at = steps.map(step => plain.out.indexOf(step));
+        expect(at.every(i => i >= 0)).toBe(true);
+        expect([...at].sort((a, b) => a - b)).toEqual(at);
+        for (const command of ['$ rigour setup', '$ rigour brief', '$ rigour review', '$ rigour learn HEAD']) expect(plain.out).toContain(command);
+    });
 
-        // Should show hooks simulation
-        const allOutput = consoleSpy.mock.calls.map((c: string[]) => c.join(' ')).join('\n');
-        expect(allOutput).toContain('hooks');
-    }, 30_000);
+    it('briefs the agent with the sample project\'s AGENTS.md rules before it writes', () => {
+        expect(plain.out).toContain('Rigour briefing for branch:invoice-webhooks');
+        expect(plain.out).toMatch(/\[must\] Read secrets with `env\(\)`.*\(AGENTS\.md\)/);
+    });
 
-    it('should run with --cinematic flag at fast speed', async () => {
-        await expect(
-            demoCommand({ cinematic: true, speed: 'fast' })
-        ).resolves.not.toThrow();
+    it('reviews the change with the real review: the made-up package and the header sent on a redirect, then a clean fix', () => {
+        expect(plain.out).toContain('✘ 2 things to fix before this is ready');
+        expect(plain.out).toContain('[credential-redirect]');
+        expect(plain.out).toContain('Hallucinated Imports');
+        expect(plain.out).toContain('✔ Nothing to fix in what this changed.');
+    });
 
-        // Cinematic mode should show the before/after flow
-        const allOutput = consoleSpy.mock.calls.map((c: string[]) => c.join(' ')).join('\n');
-        expect(allOutput).toContain('fix');
-    }, 60_000);
+    it('learns a rule from the fix with rigour learn, and the next review catches the same bug with it', () => {
+        expect(plain.out).toMatch(/Learning from fix [0-9a-f]{8} \(1 changed file\(s\)\)/);
+        expect(plain.out).toContain('1 rule(s) learned, 0 rejected');
+        expect(plain.out).toMatch(/src\/status\.ts:2 {2}\[learned\/require-option-redirect-[0-9a-f]+\]/);
+        expect(plain.dirs).toHaveLength(1);
+        const rules = fs.readdirSync(path.join(plain.dirs[0], '.rigour', 'rules'));
+        expect(rules).toEqual([expect.stringMatching(/^require-option-redirect-[0-9a-f]+\.json$/)]);
+    });
 
-    it('should produce FAIL status on demo project', async () => {
-        await demoCommand({ speed: 'fast' });
+    it('commits only inside the sample project, never with the person\'s hooks, and switches it on as setup does', () => {
+        const git = path.join(plain.dirs[0], '.git');
+        expect(fs.existsSync(path.join(git, 'rigour-enabled'))).toBe(true);
+        expect(fs.readFileSync(path.join(git, 'info', 'exclude'), 'utf8')).toContain('.rigour/');
+        expect(fs.readdirSync(path.join(git, 'demo-no-hooks'))).toEqual([]);
+    });
 
-        const allOutput = consoleSpy.mock.calls.map((c: string[]) => c.join(' ')).join('\n');
-        expect(allOutput).toContain('FAIL');
-    }, 30_000);
+    it('ends with one line on how to try it, and reports no error', () => {
+        expect(plain.out.trimEnd().split('\n').pop()).toBe(TRY_IT);
+        expect(plain.out).not.toContain('Demo error');
+    });
 
-    it('should generate fix packet and audit report', async () => {
-        await demoCommand({ speed: 'fast' });
+    it('with --hooks, shows the brief the edit hook gives before the first edit of src/http.ts', async () => {
+        const { out } = await run({ hooks: true, speed: 'fast' });
+        expect(out).toContain('Rigour, before you edit src/http.ts: what this team asks of this file.');
+        expect(plain.out).not.toContain('Rigour, before you edit');
+    }, 120_000);
 
-        const allOutput = consoleSpy.mock.calls.map((c: string[]) => c.join(' ')).join('\n');
-        expect(allOutput).toContain('Fix packet generated');
-        expect(allOutput).toContain('Audit report exported');
-    }, 30_000);
+    it('with --cinematic at fast speed, runs the same loop with typed narration', async () => {
+        const { out } = await run({ cinematic: true, speed: 'fast' });
+        expect(out).toContain('1 rule(s) learned');
+        expect(out).toContain('Rigour, before you edit src/http.ts');
+        expect(out.trimEnd().split('\n').pop()).toBe(TRY_IT);
+    }, 120_000);
 
-    it('should show score bars in output', async () => {
-        await demoCommand({ speed: 'fast' });
-
-        const allOutput = consoleSpy.mock.calls.map((c: string[]) => c.join(' ')).join('\n');
-        // Score bars use block characters
-        expect(allOutput).toContain('/100');
-    }, 30_000);
-
-    it('should show whitepaper link in cinematic closing', async () => {
-        await demoCommand({ cinematic: true, speed: 'fast' });
-
-        const allOutput = consoleSpy.mock.calls.map((c: string[]) => c.join(' ')).join('\n');
-        expect(allOutput).toContain('zenodo.org');
-    }, 60_000);
-
-    it('should show hooks init command in closing', async () => {
-        await demoCommand({ speed: 'fast' });
-
-        const allOutput = consoleSpy.mock.calls.map((c: string[]) => c.join(' ')).join('\n');
-        expect(allOutput).toContain('hooks init');
-    }, 30_000);
+    it('refuses a --repo address that is not a plain https URL, before cloning anything', async () => {
+        const { out, dirs } = await run({ repo: 'https://example.com/x;rm -rf ~', speed: 'fast' });
+        expect(out).toContain('Invalid repo URL');
+        expect(dirs).toEqual([]);
+    });
 });
