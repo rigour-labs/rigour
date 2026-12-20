@@ -76,6 +76,11 @@ export async function hooksBriefCommand(stdin: string, fallbackCwd: string): Pro
  * per file per session; the check for that comes first, so every later edit of the file costs one small file read.
  * Prints nothing when off or when there is nothing.
  */
+/** `rigour hooks brief-file <file>` at a terminal: the hook reads its file from the payload, so say where one file's brief is. */
+export function briefFileArgumentRefusal(file: string): string {
+    return `rigour hooks brief-file reads an agent's hook payload on stdin, not a file name. For the brief on ${file}: rigour brief --files ${file}`;
+}
+
 export async function hooksBriefFileCommand(stdin: string, fallbackCwd: string): Promise<string> {
     let payload: FileHookPayload = {};
     try {
