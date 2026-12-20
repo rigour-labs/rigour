@@ -41,7 +41,9 @@ Or, in any client's MCP configuration:
 `<version>` is the version of your Rigour CLI (`rigour --version`), so the tools and the hooks come from one release.
 
 Node 22.13 or later. Each call works in the repository given by its `cwd` argument, else `RIGOUR_CWD`, else
-the directory the server started in.
+the directory the server started in. A repository with no `rigour.yml` uses Rigour's defaults, and the server says
+so once on stderr, naming `npx @rigour-labs/cli setup` (never the unscoped `rigour` package on npm, which belongs to
+someone else).
 
 ## The tools
 
@@ -50,7 +52,7 @@ the directory the server started in.
 | `rigour_review` | Review the change before calling it done: only findings on changed lines, each with a fix |
 | `rigour_review_ack` | Record the agent's verdict on a risky changed function |
 | `rigour_reviewer_verdict` | What the reviewer last decided for the branch (read-only) |
-| `rigour_check`, `rigour_get_fix_packet` | Run the checks, and get the violations a page at a time |
+| `rigour_check`, `rigour_get_fix_packet` | Run the checks on the whole repository, and get the violations a page at a time. It fails only on what `rigour_review` would block; advice is listed as notes |
 | `rigour_index`, `rigour_context_scope`, `rigour_check_pattern` | Find the few files a task needs, and whether a helper already exists |
 | `rigour_brief` | The team's briefing for a task before writing: rules, verified lessons, settled points, the repository's build and test commands, and git history for the task's files; at most 10, each cited |
 | `rigour_recall`, `rigour_remember` | Recall and store conventions and lessons |
