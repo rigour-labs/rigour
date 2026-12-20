@@ -20,7 +20,8 @@ import path from 'path';
 import type { Failure } from '../types/index.js';
 import { checkId, recordOutcome } from './check-outcomes.js';
 import { appendStory, compactDiff, type CatchStage } from './stories.js';
-import { dismissedKeys, findingKey } from './quiet.js';
+import { dismissedKeys, findingKey, legacyFindingKey } from './quiet.js';
+import { identifyFinding, lineReader } from './finding-identity.js';
 import { assertOwnRepository } from '../utils/profile.js';
 import { localStatePath } from '../utils/local-state.js';
 
@@ -40,6 +41,8 @@ interface OpenFinding {
     stage?: CatchStage;
     /** Its dismissal key (quiet.ts): a finding someone dismissed was not fixed. */
     key?: string;
+    /** Its legacy dismissal key, when it differs (quiet.ts legacyFindingKey): a dismissal recorded with it counts too. */
+    legacyKey?: string;
     /** The version of the checks that reported it (CHECKER_VERSION); absent in entries captured before it was kept. */
     checker?: string;
 }
@@ -105,7 +108,7 @@ function resolveGone(cwd: string, open: Record<string, OpenFinding>, current: Ma
             entry.checker = CHECKER_VERSION; // still reported by these checks: theirs now
             continue;
         }
-        if (entry.key && dismissed.has(entry.key)) {
+        if (isDismissedEntry(dismissed, entry)) {
             delete open[key]; // gone because a person dismissed it, not because anyone fixed it
             continue;
         }
@@ -168,12 +171,17 @@ export async function recheckOpenFindings(cwd: string, stage: CatchStage, check:
 
 function openNew(cwd: string, open: Record<string, OpenFinding>, current: Map<string, Failure>, stage: CatchStage): number {
     let opened = 0;
+    const read = lineReader(cwd);
     for (const [key, finding] of current) {
         if (open[key]) continue;
         const file = finding.files![0];
         const before = readSmall(cwd, file);
         if (before === null) continue;
-        open[key] = { file, rule: finding.id, title: finding.title, details: finding.details, before, openedAt: new Date().toISOString(), stage, key: findingKey(finding), checker: CHECKER_VERSION };
+        // Keyed as a review keys it (finding-identity.ts), so a dismissal made from the review's key matches.
+        const identified = identifyFinding(finding, read);
+        const legacy = legacyFindingKey(identified);
+        const dismissKey = findingKey(identified);
+        open[key] = { file, rule: finding.id, title: finding.title, details: finding.details, before, openedAt: new Date().toISOString(), stage, key: dismissKey, ...(legacy !== dismissKey ? { legacyKey: legacy } : {}), checker: CHECKER_VERSION };
         opened++;
     }
     return opened;
@@ -203,7 +211,7 @@ export function openFindingCount(cwd: string): number {
 export function listOpenFindings(cwd: string): Array<Omit<OpenFinding, 'before'>> {
     const dismissed = dismissedKeys(cwd);
     return Object.values(readOpen(cwd))
-        .filter(entry => !(entry.key && dismissed.has(entry.key)))
+        .filter(entry => !isDismissedEntry(dismissed, entry))
         .map(({ before: _before, ...rest }) => rest)
         .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
 }
@@ -245,4 +253,8 @@ function readSmall(cwd: string, file: string): string | null {
     } catch {
         return null;
     }
+}
+
+function isDismissedEntry(dismissed: Set<string>, entry: OpenFinding): boolean {
+    return [entry.key, entry.legacyKey].some(key => key !== undefined && dismissed.has(key));
 }

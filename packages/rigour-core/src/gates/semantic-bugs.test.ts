@@ -40,8 +40,9 @@ describe('SemanticBugsGate', () => {
         });
         expect(failure.title).toMatch(/^\[credential-redirect\]/);
         expect(failure.details).toContain('at src/notify.ts:2');
-        // The engine's own rules keep the keys dismissals were recorded under.
-        expect(failure.keyDetails).toBeUndefined();
+        // Keyed on the rule, the function and the code, never the line; dismissals recorded on its details still match.
+        expect(failure.keyDetails).toContain('credential-redirect\u0000notify\u0000');
+        expect(failure.legacyKeyDetails).toBeUndefined();
         expect(mustFix(failure)).toBe(true);
     });
 

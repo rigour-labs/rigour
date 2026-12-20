@@ -171,7 +171,7 @@ export class LogicDriftGate extends Gate {
             if (this.config.track_operators) {
                 const opChanges = this.detectOperatorMutations(prev.comparisonOps, current.comparisonOps);
                 for (const change of opChanges) {
-                    failures.push(this.createFailure(
+                    failures.push(this.keyed(`operator '${change.from}' to '${change.to}' in '${current.name}'`, this.createFailure(
                         `Logic drift: Comparison operator changed from '${change.from}' to '${change.to}' in function '${current.name}'.`,
                         [current.file],
                         `Operator mutation in ${current.file}:${current.line} — '${change.from}' → '${change.to}'. This could introduce off-by-one errors or change boundary conditions. Verify this change is intentional.`,
@@ -179,7 +179,7 @@ export class LogicDriftGate extends Gate {
                         current.line,
                         undefined,
                         'high'
-                    ));
+                    )));
                 }
             }
 
@@ -187,7 +187,7 @@ export class LogicDriftGate extends Gate {
             if (this.config.track_returns && current.returnCount !== prev.returnCount) {
                 const diff = current.returnCount - prev.returnCount;
                 const direction = diff > 0 ? 'added' : 'removed';
-                failures.push(this.createFailure(
+                failures.push(this.keyed(`return statements ${direction} in '${current.name}'`, this.createFailure(
                     `Logic drift: ${Math.abs(diff)} return statement(s) ${direction} in function '${current.name}' (was ${prev.returnCount}, now ${current.returnCount}).`,
                     [current.file],
                     `Return statement count changed in ${current.file}:${current.line}. This may alter control flow or error handling paths.`,
@@ -195,7 +195,7 @@ export class LogicDriftGate extends Gate {
                     current.line,
                     undefined,
                     'medium'
-                ));
+                )));
             }
 
             // ── Branch Count Changes ──
@@ -204,7 +204,7 @@ export class LogicDriftGate extends Gate {
                 if (branchDiff >= 2) {
                     // Only alert on significant branch changes (±2+)
                     const direction = current.branchCount > prev.branchCount ? 'added' : 'removed';
-                    failures.push(this.createFailure(
+                    failures.push(this.keyed(`branches ${direction} in '${current.name}'`, this.createFailure(
                         `Logic drift: ${branchDiff} branch(es) ${direction} in function '${current.name}' (was ${prev.branchCount}, now ${current.branchCount}).`,
                         [current.file],
                         `Significant branch count change in ${current.file}:${current.line}. Review whether all code paths are still correct.`,
@@ -212,7 +212,7 @@ export class LogicDriftGate extends Gate {
                         current.line,
                         undefined,
                         'low'
-                    ));
+                    )));
                 }
             }
         }
@@ -234,6 +234,11 @@ export class LogicDriftGate extends Gate {
     }
 
     // ─── Function Baseline Extraction ────────────────────────────────
+
+    /** Keyed on the function and the kind of drift, never its line or its counts: a dismissal outlasts later edits. */
+    private keyed(keyDetails: string, failure: Failure): Failure {
+        return { ...failure, keyDetails };
+    }
 
     private extractFunctionBaselines(content: string, file: string): FunctionBaseline[] {
         const baselines: FunctionBaseline[] = [];

@@ -27,6 +27,8 @@ export interface SemanticFinding {
     certainty?: 'proven' | 'likely';
     /** What identifies this finding across edits (no line numbers); the gate's dismiss key uses it. */
     key?: string;
+    /** The function the finding is in (learn/identity.ts functionKeyOf), set by the engine for a rule that names no key. */
+    scope?: string;
 }
 
 export interface RuleContext {

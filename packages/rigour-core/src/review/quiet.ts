@@ -23,6 +23,7 @@ import { checkId, isMuted, readOutcomes, recordOutcome, reportedCheck } from './
 import { readStateFile } from './trusted-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
 import { sharedStateDir } from '../utils/local-state.js';
+import { stableKeyMaterial } from './finding-identity.js';
 
 const PROVEN_GATES = new Set(['compiled-lesson', 'semantic-bugs', 'hallucinated-imports', 'security-patterns', 'deep-analysis', 'diff-tests', 'unused-export', 'orphan-file', 'offset-paging', 'unbounded-window', 'duplicate-function', 'partial-fix', 'partial-wiring', 'migration-order',
     'duplicate-null-filter', 'nullable-filtered-column', 'optional-always-supplied', 'write-only-property', 'typed-checks-unavailable',
@@ -59,9 +60,37 @@ export function shownSeverity(failure: Failure): NonNullable<Failure['severity']
     return severity === 'critical' || severity === 'high' ? 'medium' : severity;
 }
 
-/** The same finding across runs and pushes: gate, file and message, never the line (lines move). */
+/**
+ * The same finding across runs and pushes: gate, file and what the finding is about, never where it is. Built from its
+ * `keyDetails` (its subject, when the check or finding-identity.ts set one) or its message, without line references,
+ * counts or percentages (finding-identity.ts), so an edit above it or a growing count keeps the key. A finding whose
+ * material has none of those keeps the key it always had.
+ */
 export function findingKey(failure: Failure): string {
-    return crypto.createHash('sha256').update(`${failure.id}\u0000${failure.files?.[0] ?? ''}\u0000${failure.keyDetails ?? failure.details}`).digest('hex').slice(0, 16);
+    return keyOf(failure, stableKeyMaterial(failure.keyDetails ?? failure.details));
+}
+
+/**
+ * The key a finding had before keys left out lines and counts: its message as the check wrote it (or the material a
+ * check keyed it on then, `legacyKeyDetails`). Dismissals recorded with it still hold (isDismissed).
+ */
+export function legacyFindingKey(failure: Failure): string {
+    return keyOf(failure, failure.legacyKeyDetails ?? failure.details);
+}
+
+/** A finding's key and, when it differs, its legacy key: either one in .rigour/dismissed.json dismisses it. */
+export function findingKeys(failure: Failure): string[] {
+    const key = findingKey(failure);
+    const legacy = legacyFindingKey(failure);
+    return legacy === key ? [key] : [key, legacy];
+}
+
+function isDismissed(dismissed: Set<string>, failure: Failure): boolean {
+    return findingKeys(failure).some(key => dismissed.has(key));
+}
+
+function keyOf(failure: Failure, material: string): string {
+    return crypto.createHash('sha256').update(`${failure.id}\u0000${failure.files?.[0] ?? ''}\u0000${material}`).digest('hex').slice(0, 16);
 }
 
 export interface QuietSplit {
@@ -72,15 +101,19 @@ export interface QuietSplit {
     dismissed: number;
     /** Which gates the dismissed findings came from: where Rigour is wrong for this team. */
     dismissedByGate: Record<string, number>;
+    /** Dismissed findings matched only by the key they had before (legacyFindingKey), with the key they have now. */
+    legacyDismissals: Array<{ legacy: string; key: string }>;
 }
 
 /** `trustedRef`: read dismissals and outcomes as of that commit, not as the change left them. */
 export function quietSplit(cwd: string, findings: Failure[], includeHeuristics = false, trustedRef?: string): QuietSplit {
     const dismissed = dismissedKeys(cwd, trustedRef);
     const outcomes = readOutcomes(cwd, trustedRef);
-    const split: QuietSplit = { speaking: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {} };
+    const split: QuietSplit = { speaking: [], advisory: [], muted: 0, dismissed: 0, dismissedByGate: {}, legacyDismissals: [] };
     for (const finding of findings) {
-        if (dismissed.has(findingKey(finding))) {
+        if (isDismissed(dismissed, finding)) {
+            const key = findingKey(finding);
+            if (!dismissed.has(key)) split.legacyDismissals.push({ legacy: legacyFindingKey(finding), key });
             split.dismissed++;
             split.dismissedByGate[finding.id] = (split.dismissedByGate[finding.id] ?? 0) + 1;
         }
@@ -98,6 +131,33 @@ export function dismissedKeys(cwd: string, ref?: string): Set<string> {
     } catch {
         return new Set();
     }
+}
+
+/**
+ * Carry dismissals recorded under a finding's legacy key over to its key today, keeping each one's reason, time and
+ * check: the legacy key named the line, so it stops matching the first time code above the finding moves, and the key
+ * it has now does not. Returns how many were added; .rigour/dismissed.json is rewritten only then.
+ */
+export function upgradeDismissals(cwd: string, pairs: Array<{ legacy: string; key: string }>): number {
+    if (pairs.length === 0 || !assertOwnRepository(cwd)) return 0;
+    const file = path.join(cwd, DISMISSED_FILE);
+    let entries: Array<{ key: string; reason: string; at: string; check?: string; legacyKey?: string }>;
+    try {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!Array.isArray(parsed?.entries)) return 0;
+        entries = parsed.entries;
+    } catch {
+        return 0;
+    }
+    let added = 0;
+    for (const { legacy, key } of pairs) {
+        const old = entries.find(e => e?.key === legacy);
+        if (!old || entries.some(e => e?.key === key)) continue;
+        entries.push({ ...old, key, legacyKey: legacy });
+        added++;
+    }
+    if (added) fs.writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2) + '\n');
+    return added;
 }
 
 /** Record "not a bug" for a finding key; idempotent. */

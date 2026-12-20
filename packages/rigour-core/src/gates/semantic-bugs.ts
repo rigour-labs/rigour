@@ -69,9 +69,11 @@ export class SemanticBugsGate extends Gate {
             ...failure,
             provenance: finding.provenance, source: 'ast', category,
             verified: certainty === 'proven', confidence: certainty === 'proven' ? 1 : 0.6, certainty,
-            // A rule that names its finding without a line (learned rules) keeps a dismissal when edits above move it.
-            // The engine's own rules keep their existing keys, so dismissals already recorded for them still hold.
-            ...(finding.key ? { keyDetails: finding.key } : {}),
+            // Keyed without its line, so a dismissal holds when edits above move it: a rule's own key (learned rules), or
+            // the rule, the function it is in, and its message and evidence (lines are left out by quiet.ts findingKey).
+            keyDetails: finding.key ?? [finding.rule, finding.scope ?? '', finding.message, ...finding.evidence].join('\u0000'),
+            // What it was keyed on before: a learned rule's key, the engine's own rules their details.
+            ...(finding.key ? { legacyKeyDetails: finding.key } : {}),
         };
     }
 }

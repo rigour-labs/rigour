@@ -40,10 +40,15 @@ export interface CheckPrecision extends CheckOutcome {
     muted: boolean;
 }
 
-/** A check is a gate and the rule within it: `ast` alone would mute complexity and parameter count together. */
+/**
+ * A check is a gate and the rule within it: `ast` alone would mute complexity and parameter count together. The
+ * numbers in a title are the finding's counts and limits (`File has 502 lines (max: 500)`), not its rule: they read
+ * as `N`, so every finding of the rule counts for the same check.
+ */
 export function checkId(finding: { id?: string; rule?: string; title?: string }): string {
     const gate = finding.id ?? finding.rule ?? 'unknown';
-    return finding.title?.trim() ? `${gate}: ${finding.title.trim()}` : gate;
+    const title = finding.title?.trim().replace(/(?<![\w.-])\d+(?:\.\d+)?(?![\w.-]|\.\d)/g, 'N');
+    return title ? `${gate}: ${title}` : gate;
 }
 
 export function precisionOf(outcome: CheckOutcome): number {

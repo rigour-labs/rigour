@@ -24,6 +24,8 @@ export function fileSizeFailures(cwd: string, changedLines: Record<string, Set<n
             id: 'file-size',
             title: `File has ${now} lines (max: ${max})`,
             details: `\`${file}\` went from ${before} to ${now} lines in this change, over \`max_file_lines\` (${max}).`,
+            // Keyed on the file alone: the counts change with every edit, and a dismissal must hold.
+            keyDetails: 'over max_file_lines',
             severity: 'low',
             files: [file],
             line: Math.min(...lines),

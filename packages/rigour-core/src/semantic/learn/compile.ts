@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { endLineOf, forEachNode, lineOf, relativeFile, snippet } from '../ast.js';
 import type { RuleContext, SemanticFinding, SemanticRule } from '../types.js';
 import { guardsOf, mentionsName, namesIn, optionState, propertiesNamed } from './conditions.js';
-import { calleeKey, functionKeyOf, invocationArgs, isInvocation, type Invocation } from './identity.js';
+import { calleeKey, functionKeyOf, invocationArgs, isInvocation, isLegacyDeclarationKey, legacyDeclarationKey, type Invocation } from './identity.js';
 import type { LearnedPattern, LearnedRule } from './types.js';
 
 export const LEARNED_PREFIX = 'learned/';
@@ -72,14 +72,18 @@ function matchesCall(ctx: RuleContext, pattern: LearnedPattern, call: Invocation
     if (pattern.scope && functionKeyOf(call) !== pattern.scope.fn) return false;
     // A callee that resolves to nothing (or no longer to the fixed declaration) is not the API the fix was about:
     // the rule stays silent rather than falling back to the bare name.
-    const key = calleeKey(ctx.checker, ctx.cwd, call, pattern.callee.level);
-    if (key === undefined) return false;
-    if (key === pattern.callee.key) return true;
+    const found = calleeKey(ctx.checker, ctx.cwd, call, pattern.callee.level);
+    if (found === undefined) return false;
+    if (found === pattern.callee.key) return true;
+    if (pattern.callee.level !== 'declaration') return false;
+    // A rule saved before declaration keys named the library's package (`lib:index.d.ts#request`) is matched in that
+    // form, so it keeps working: as wide as it always was, never wider.
+    const key = isLegacyDeclarationKey(pattern.callee.key) ? legacyDeclarationKey(found) : found;
     // `exec` and `execSync` from the same module take the same options: one fix teaches both.
-    return pattern.callee.level === 'declaration' && syncFamily(key) === syncFamily(pattern.callee.key);
+    return key === pattern.callee.key || syncFamily(key) === syncFamily(pattern.callee.key);
 }
 
-/** A declaration key with a trailing `Sync` dropped from its last name: `lib:child_process.d.ts#exec`. */
+/** A declaration key with a trailing `Sync` dropped from its last name: `lib:node/child_process.d.ts#exec`. */
 function syncFamily(key: string): string {
     return key.replace(/Sync$/, '');
 }

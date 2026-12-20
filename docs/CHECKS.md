@@ -191,7 +191,7 @@ gates:
 
 - **They advise by default.** A learned rule proved itself on one fix, so its findings are `likely`: `rigour review` lists them by default under "From a past fix here, never blocks", apart from the folded notes, and they never block a review, the stop hook or a push. `rigour learn --block` saves rules that block (their findings are `proven`), and so does setting `"blocking": true` in a rule's file.
 - **They apply where the fix happened.** A rule covers the package of the fixed file: the nearest folder above it with a `package.json` (short of the repository root), else the file's top-level folder (`src`), else the whole repository for a file at the root. The folder is saved in the rule as `within`. `--within <dir>` picks another folder, and `--within .` the whole repository. Rules saved before `within` existed apply to the whole repository.
-- **A call is matched by what it calls.** When the callee resolves to a declaration, the rule keys on that declaration, so a different function with the same name never matches; the bare name is used only for code whose callee resolves to nothing (plain JavaScript, missing types). A rule keyed on a declaration stays silent wherever the call no longer resolves to it. `exec` and `execSync` from the same module share a rule.
+- **A call is matched by what it calls.** When the callee resolves to a declaration, the rule keys on that declaration, so a different function with the same name never matches; the bare name is used only for code whose callee resolves to nothing (plain JavaScript, missing types). A rule keyed on a declaration stays silent wherever the call no longer resolves to it. A library's declaration is named by its package and its path in the package (`lib:undici-types/fetch.d.ts#fetch`, with `@types/` left off; TypeScript's own `lib:lib.dom.d.ts`), so two packages that both declare `request` in an `index.d.ts` are two APIs. A rule saved by an earlier version with a key such as `lib:index.d.ts#request` keeps matching what it matched then. `exec` and `execSync` from the same module share a rule.
 - **They are checked against today's code at every run.** A rule that requires an option says nothing where the callee's parameter type no longer has that option (it was renamed or removed since the fix). It reports only an option it can see is missing: no options argument, or an object literal without it (directly or through a variable it can follow). Options passed through a variable it cannot follow, a parameter, a call result or a spread it cannot resolve are not reported (a rule narrowed to the one fixed call, a regression guard, still reports them there).
 - **A dismissal survives edits.** A learned finding's key is the rule, the enclosing function and the call's text, never its line, so `rigour dismiss` keeps working when code above it moves.
 
@@ -409,7 +409,16 @@ When a finding is not a bug, dismiss it by the key printed with it:
 rigour dismiss 3f9a1c0b7d2e4a61 --reason "small lookup table, no index needed"
 ```
 
-The key is built from the gate, the file and the message, never the line, so the dismissal survives edits. `rigour dismiss` takes only a key Rigour has reported in this checkout (it remembers the last 2,000 in `.git/rigour/reported-findings.json`) and a reason of at least five characters; for a key from a pull request comment, run `rigour review --base <branch>` here first. Dismissals are stored in `.rigour/dismissed.json`; in a team setup, commit it so the finding stays quiet for everyone (a personal setup keeps `.rigour/` out of git, so there it stays on your machine). Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
+The key is built from the gate, the file and what the finding is about, never where it is, so the dismissal survives edits elsewhere in the file:
+
+- Line references (`L12:`, `src/a.ts:12`, `at line 12`) are left out of the key, and so are counts, percentages and sizes (`went from 500 to 502 lines`, `deviates 73%`, `4 copies`). Numbers that name something, such as a version or a port, stay.
+- A check that knows its subject keys on it: the import specifier for hallucinated imports, the function for complexity and logic drift, the file for file size, the dimension for style drift, and the rule, the enclosing function, the message and the code for a semantic bug.
+- Any other finding whose message names a line is keyed on its message and the code on that line, so lines added above it keep the key, two `var`s in one file stay two findings, and editing the flagged line itself makes it a new finding.
+- A check that lists a file's violations in one finding (promise safety, phantom APIs, deprecated APIs, test quality) reports each violation on a changed line as its own finding with its own key, so another violation coming or going in the file does not bring a dismissed one back.
+
+Dismissals recorded by earlier versions, whose keys held the line and the counts, keep working: Rigour matches a finding on its old key too. The first time a review matches one that way, it adds the finding's new key to `.rigour/dismissed.json`, with the same reason and date, so the dismissal still holds once the code moves; in a team setup, commit that change. `rigour review --json` gives a finding's old key as `legacy_key` when it differs, and the pull request bot does not comment twice on a finding it commented on under that key.
+
+`rigour dismiss` takes only a key Rigour has reported in this checkout (it remembers the last 2,000 in `.git/rigour/reported-findings.json`) and a reason of at least five characters; for a key from a pull request comment, run `rigour review --base <branch>` here first. Dismissals are stored in `.rigour/dismissed.json`; in a team setup, commit it so the finding stays quiet for everyone (a personal setup keeps `.rigour/` out of git, so there it stays on your machine). Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
 
 ### Quiet the checks your team rejects
 
@@ -419,7 +428,7 @@ Rigour counts, per check, the findings that were later fixed and the findings th
 rigour precision
 ```
 
-A note-level check with at least 5 outcomes and a precision below 0.25 is muted: its findings are counted, not listed. Proven checks are never muted. The counts live in `.rigour/check-outcomes.json`.
+A check is a gate and a finding title with its numbers read as `N` (`file-size: File has N lines (max: N)`), so findings that differ only in a count are counted together. A note-level check with at least 5 outcomes and a precision below 0.25 is muted: its findings are counted, not listed. Proven checks are never muted. The counts live in `.rigour/check-outcomes.json`.
 
 ### Score the review against your own pull requests
 

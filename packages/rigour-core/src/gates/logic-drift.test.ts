@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { LogicDriftGate } from './logic-drift.js';
+import { findingKey } from '../review/quiet.js';
+import type { Failure } from '../types/index.js';
 
 describe('LogicDriftGate Git baseline', () => {
     let cwd: string;
@@ -49,6 +51,14 @@ describe('LogicDriftGate Git baseline', () => {
         expect(await new LogicDriftGate().run({ cwd })).toEqual([]);
         const opted = await new LogicDriftGate({ track_returns: true, track_branches: true }).run({ cwd });
         expect(opted.map(f => f.title).sort()).toEqual(['Logic Drift: Branch Change', 'Logic Drift: Return Change']);
+
+        // One more branch and return: the counts in the message change, the dismissal key does not.
+        fs.writeFileSync(path.join(cwd, 'src/rules.ts'),
+            '// moved\nexport function eligible(score: number) {\n  if (score < 0) return false;\n  if (score > 100) return false;\n  if (score > 50) return true;\n  return score >= 10;\n}\n');
+        const grown = await new LogicDriftGate({ track_returns: true, track_branches: true }).run({ cwd });
+        const keys = (failures: Failure[]) => failures.map(findingKey).sort();
+        expect(grown.map(f => f.details).sort()).not.toEqual(opted.map(f => f.details).sort());
+        expect(keys(grown)).toEqual(keys(opted));
     }, 30_000);
 
     it('does not use a moving local snapshot when Git has no main reference', async () => {

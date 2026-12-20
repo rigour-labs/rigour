@@ -30,6 +30,11 @@ describe('check precision', () => {
     it('names a check by gate and rule, so one rule in a gate never mutes its neighbours', () => {
         expect(checkId(finding('ast', 'Function too complex'))).toBe('ast: Function too complex');
         expect(checkId({ rule: 'ast' })).toBe('ast');
+        // A title's counts and limits are not its rule: every file-size finding is one check, whatever the sizes.
+        expect(checkId(finding('file-size', 'File has 502 lines (max: 500)'))).toBe('file-size: File has N lines (max: N)');
+        expect(checkId(finding('file-size', 'File has 540 lines (max: 600)'))).toBe(checkId(finding('file-size', 'File has 502 lines (max: 500)')));
+        // A number that is part of a name stays: a learned rule's id, an identifier.
+        expect(checkId(finding('semantic-bugs', '[require-option-timeout-12345678] fetch2() is missing `timeout`'))).toBe('semantic-bugs: [require-option-timeout-12345678] fetch2() is missing `timeout`');
     });
 });
 
