@@ -31,7 +31,8 @@ class MetricsVisitor(ast.NodeVisitor):
             if isinstance(n, (ast.If, ast.While, ast.For, ast.AsyncFor, ast.Try, ast.ExceptHandler, ast.With, ast.AsyncWith)):
                 complexity += 1
             elif isinstance(n, ast.BoolOp):
-                complexity += len(n.values) - 1
+                # `a and b and c` is one decision: a chain of the same operator counts once.
+                complexity += 1
             elif isinstance(n, ast.IfExp):
                 complexity += 1
 

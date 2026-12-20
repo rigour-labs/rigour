@@ -25,3 +25,10 @@ test('no published package ships its compiled tests', () => {
     assert.deepEqual(tests, [], `${pkg.name} would publish ${tests.length} test file(s)`);
   }
 });
+
+test('core ships the Python parser its AST check runs', () => {
+  const dir = join(root, 'packages', 'rigour-core');
+  // Without the build there is nothing to check.
+  if (!existsSync(join(dir, 'dist'))) return;
+  assert.ok(existsSync(join(dir, 'dist', 'gates', 'ast-handlers', 'python_parser.py')), 'dist/gates/ast-handlers/python_parser.py is built');
+});
