@@ -34,6 +34,19 @@ describe('learnCommand', () => {
         const rule = JSON.parse(fs.readFileSync(path.join(cwd, '.rigour', 'rules', saved[0]), 'utf8'));
         expect(rule.pattern).toMatchObject({ template: 'require-option', property: 'redirect', value: 'manual' });
         expect(rule.source).toEqual({ file: 'src/http.ts', function: 'post' });
+        // Advice by default, scoped to the fixed file's top-level folder (no package.json below the root here).
+        expect(rule.blocking).toBeUndefined();
+        expect(rule.within).toBe('src');
+        expect(log.mock.calls.flat().join('\n')).toContain('advises when it fires');
+    });
+
+    it('saves a blocking rule with --block and a wider one with --within', async () => {
+        await learnCommand(cwd, undefined, { before: 'old.ts', after: 'src/http.ts', block: true, within: '.' });
+        const [file] = fs.readdirSync(path.join(cwd, '.rigour', 'rules'));
+        const rule = JSON.parse(fs.readFileSync(path.join(cwd, '.rigour', 'rules', file), 'utf8'));
+        expect(rule.blocking).toBe(true);
+        expect(rule.within).toBeUndefined();
+        expect(log.mock.calls.flat().join('\n')).toContain('blocks a review and a push');
     });
 
     it('saves nothing on --dry-run and reports JSON', async () => {
@@ -51,5 +64,8 @@ describe('learnCommand', () => {
         expect(error.mock.calls.flat().join('\n')).toContain('Give only one of');
         await learnCommand(cwd, undefined, { before: 'old.ts', after: 'src/http.ts', maxHits: '-1' });
         expect(error.mock.calls.flat().join('\n')).toContain('--max-hits');
+        await learnCommand(cwd, undefined, { before: 'old.ts', after: 'src/http.ts', within: '../elsewhere' });
+        expect(error.mock.calls.flat().join('\n')).toContain('--within');
+        expect(fs.existsSync(path.join(cwd, '.rigour'))).toBe(false);
     });
 });

@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SemanticBugsGate } from './semantic-bugs.js';
+import { findingKey, mustFix, quietSplit } from '../review/quiet.js';
 import { GateRunner } from './runner.js';
 import { ConfigSchema } from '../types/index.js';
 
@@ -39,6 +40,9 @@ describe('SemanticBugsGate', () => {
         });
         expect(failure.title).toMatch(/^\[credential-redirect\]/);
         expect(failure.details).toContain('at src/notify.ts:2');
+        // The engine's own rules keep the keys dismissals were recorded under.
+        expect(failure.keyDetails).toBeUndefined();
+        expect(mustFix(failure)).toBe(true);
     });
 
     it('skips test files and declaration files', async () => {
@@ -76,6 +80,62 @@ describe('SemanticBugsGate', () => {
         expect(failure.hint).toContain('fix abcdef01 in src/http.ts (post)');
     });
 
+    function learnedRule(extra: Record<string, unknown> = {}) {
+        write('.rigour/rules/require-option-redirect-abcd1234.json', JSON.stringify({
+            id: 'require-option-redirect-abcd1234', version: 1,
+            pattern: { template: 'require-option', callee: { level: 'name', key: 'fetch' }, argIndex: 1, property: 'redirect' },
+            message: "fetch() is missing `redirect` (e.g. 'manual'); a fix in src/http.ts added it to the same call.", severity: 'medium',
+            source: { commit: 'abcdef0123', file: 'src/http.ts', function: 'post' },
+            validation: { firesBefore: 1, firesAfter: 0, maxHits: 3, repoHits: [] },
+            ...extra,
+        }));
+    }
+
+    it('makes a learned finding advice by default: shown, never blocking a review, the stop hook or a push', async () => {
+        write('src/load.ts', "export const load = (url: string) => fetch(url, { method: 'GET' });\n");
+        learnedRule();
+        const [failure] = await new SemanticBugsGate().run({ cwd });
+        expect(failure).toMatchObject({ certainty: 'likely', verified: false, confidence: 0.6 });
+        expect(failure.title).toBe("[learned/require-option-redirect-abcd1234] fetch() is missing `redirect` (e.g. 'manual')");
+        expect(mustFix(failure)).toBe(false);
+        expect(quietSplit(cwd, [failure])).toMatchObject({ speaking: [], advisory: [failure] });
+    });
+
+    it('blocks with a learned finding once its rule is saved as blocking (rigour learn --block)', async () => {
+        write('src/load.ts', "export const load = (url: string) => fetch(url, { method: 'GET' });\n");
+        learnedRule({ blocking: true });
+        const [failure] = await new SemanticBugsGate().run({ cwd });
+        expect(failure).toMatchObject({ certainty: 'proven', verified: true, confidence: 1 });
+        expect(mustFix(failure)).toBe(true);
+        expect(quietSplit(cwd, [failure]).speaking).toEqual([failure]);
+    });
+
+    it('titles a finding with its first sentence, whole, cut at a word only past 160 characters', async () => {
+        write('src/load.ts', "export const load = (url: string) => fetch(url, { method: 'GET' });\n");
+        const title = async (message: string) => {
+            learnedRule({ message });
+            const [failure] = await new SemanticBugsGate().run({ cwd });
+            return failure.title.replace('[learned/require-option-redirect-abcd1234] ', '');
+        };
+        expect(await title('fetch() is missing `redirect`. Apply the fix.')).toBe('fetch() is missing `redirect`');
+        expect(await title('The value in `a.b` (from x. y) reaches fetch')).toBe('The value in `a.b` (from x. y) reaches fetch');
+        expect(await title(`${'w'.repeat(150)} done. Next.`)).toBe(`${'w'.repeat(150)} done`);
+        const cut = await title(`${'word '.repeat(40)}end. Second sentence.`);
+        expect(cut.length).toBeLessThanOrEqual(160);
+        expect(cut.endsWith('word…')).toBe(true);
+    });
+
+    it('keeps a learned finding dismissed when lines above it move', async () => {
+        const body = "export function load(url: string) {\n  return fetch(url, { method: 'GET' });\n}\n";
+        write('src/load.ts', body);
+        learnedRule();
+        const [before] = await new SemanticBugsGate().run({ cwd });
+        write('src/load.ts', `import './setup';\n\n${body}`);
+        const [after] = await new SemanticBugsGate().run({ cwd });
+        expect(after.line).toBe((before.line ?? 0) + 2);
+        expect(findingKey(after)).toBe(findingKey(before));
+    });
+
     it('is on by default and can be turned off in rigour.yml', async () => {
         write('src/notify.ts', LEAKY);
         const on = await new GateRunner(ConfigSchema.parse({ version: 1 })).run(cwd);
@@ -84,3 +144,4 @@ describe('SemanticBugsGate', () => {
         expect(off.failures.some(f => f.id === 'semantic-bugs')).toBe(false);
     });
 });
+

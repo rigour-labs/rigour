@@ -487,16 +487,23 @@ program
     .option('--agent-fixes', 'Learn from fixes agents made to Rigour findings (captured by rigour_review and the stop hook)')
     .option('--max-hits <n>', 'Reject a rule that fires on more than n other places in the repository', '3')
     .option('--dry-run', 'Report what would be learned without saving rules')
+    .option('--block', 'Save the rules as blocking: a finding stops a review and a push (default: they advise)')
+    .option('--within <dir>', 'Folder the rules apply to, relative to the repository; . for all of it (default: the package where the fix happened)')
     .option('--json', 'Output the report as JSON')
     .addHelpText('after', `
 A rule is kept only if it fires on the code before the fix, is silent on the
-fixed code, and fires on at most --max-hits other places (listed for review).
-Kept rules are saved to .rigour/rules/ and run by the semantic-bugs gate.
+fixed code, and fires on at most --max-hits other places in the code as it is
+now (listed for review). A rule applies to the package where the fix happened
+(the nearest folder with a package.json, else the file's top-level folder);
+--within widens or narrows it. Kept rules are saved to .rigour/rules/ and run by
+the semantic-bugs gate. They advise until you make them block (--block, or set
+"blocking": true in the rule file).
 
 Examples:
   $ rigour learn a1b2c3d                              # Learn from a fix commit
   $ rigour learn --before old/http.ts --after src/http.ts
   $ rigour learn a1b2c3d --dry-run --json
+  $ rigour learn a1b2c3d --within . --block           # Whole repository, blocking
   $ rigour learn --agent-fixes                        # Fixes agents made to Rigour findings
     `)
     .action(async (commit: string | undefined, options: any) => {

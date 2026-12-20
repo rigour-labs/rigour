@@ -5,7 +5,7 @@
  * order. Two edit shapes are generalised (Getafix-style templates):
  *  - require-option: an argument gains a property (`init` -> `{ ...init, redirect: 'manual' }`);
  *  - require-guard: a property's value gains a condition (`max-age` only when `stepsAvailable`).
- * Each edit yields candidates from most general (callee name) to most
+ * Each edit yields candidates from most general (the callee's declaration) to most
  * specific (this call in this function); validation picks the first that holds.
  */
 import ts from 'typescript';
@@ -119,13 +119,19 @@ function guardEdits(file: string, fn: string, before: TreeFile, beforeCall: Invo
     return edits;
 }
 
-/** Callee matchers from most to least general, ending with this exact call in this function. */
+/**
+ * Callee matchers from most to least general, ending with this exact call in this function. The declaration the
+ * callee resolves to comes first: two functions that share a name are different APIs. The bare name is tried only
+ * when nothing resolves (plain JavaScript, untyped code), so a rule never jumps to an unrelated function by name.
+ */
 function calleeLevels(tree: TreeFile, call: Invocation): Array<{ callee: CalleeMatcher; scoped: boolean }> {
     const levels: Array<{ callee: CalleeMatcher; scoped: boolean }> = [];
-    const name = calleeNameOf(call);
-    if (name) levels.push({ callee: { level: 'name', key: name }, scoped: false });
     const declaration = calleeDeclarationOf(tree.checker, tree.cwd, call);
     if (declaration) levels.push({ callee: { level: 'declaration', key: declaration }, scoped: false });
+    else {
+        const name = calleeNameOf(call);
+        if (name) levels.push({ callee: { level: 'name', key: name }, scoped: false });
+    }
     const text = calleeTextOf(call);
     levels.push({ callee: { level: 'text', key: text }, scoped: false });
     levels.push({ callee: { level: 'text', key: text }, scoped: true });
