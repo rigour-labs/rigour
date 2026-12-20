@@ -279,7 +279,8 @@ program
     .option('--merge-state', 'Merge what a home ending in .rigour from before 6.11.1 left over into the live state directory (a dry run; add --yes)')
     .option('--yes', 'With --merge-state: do it')
     .action(async (options: { cleanCache?: boolean; mergeState?: boolean; yes?: boolean }) => {
-        await doctorCommand(options);
+        // Any failed check (a ✘ line) exits 1, so a script sees what a person reads.
+        if (await doctorCommand(options)) process.exitCode = 1;
     });
 
 program
