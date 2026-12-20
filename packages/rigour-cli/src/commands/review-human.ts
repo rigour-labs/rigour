@@ -10,7 +10,7 @@
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import { findingKey, gateOf, typedChecksReason, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
+import { findingKey, gateOf, installCommandOf, typedChecksReason, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
 import { enabledHere } from './personal.js';
 import { printReceipt } from './review-receipt.js';
 
@@ -144,19 +144,10 @@ function notFinished(result: ReviewResult, cwd: string): { why: string; fix: str
     if (result.deepError) return { why: `the model review did not run (${result.deepError})`, fix: 'Check the model settings (rigour doctor), then rigour review again.' };
     if (result.status !== 'ERROR' || result.gateErrors.length === 0) return undefined;
     if (result.typedError && (!fs.existsSync(path.join(cwd, 'node_modules')) || /not found|cannot find/i.test(result.typedError))) {
-        return { why: 'the type checks need your dependencies installed', fix: `Run ${installCommand(cwd)}, then rigour review again.` };
+        return { why: 'the type checks need your dependencies installed', fix: `Run ${installCommandOf(cwd)}, then rigour review again.` };
     }
     const reason = typedChecksReason(result);
     return { why: `${result.gateErrors.join(', ')} could not run${reason ? ` (${reason})` : ''}`, fix: 'Fix that, then rigour review again.' };
-}
-
-/** The project's own install command, by its lockfile. */
-function installCommand(cwd: string): string {
-    const has = (file: string) => fs.existsSync(path.join(cwd, file));
-    if (has('pnpm-lock.yaml')) return 'pnpm install';
-    if (has('yarn.lock')) return 'yarn install';
-    if (has('bun.lockb') || has('bun.lock')) return 'bun install';
-    return 'npm install';
 }
 
 /** Rigour already runs here: a personal switch, a committed rigour.yml, or project hooks. */

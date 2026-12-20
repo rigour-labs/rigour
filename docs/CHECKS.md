@@ -316,6 +316,7 @@ an edit hook or a long-running server replays them only when a migration changes
 ## The push-time toolchain
 
 Before a push, Rigour runs the repository's own tools on what the branch changed. Their failures block the push.
+A tool that could not run blocks nothing: the push gate says which and why, and lets the push through.
 
 | Tool | What runs | When it is skipped |
 |:---|:---|:---|
@@ -326,8 +327,13 @@ Before a push, Rigour runs the repository's own tools on what the branch changed
 | `test` | `vitest related --run` on changed code files; a test file that fails in the parallel run is run again alone | vitest not installed |
 | `knip` | `knip --production`, reporting only the changed files | knip not installed |
 
-Rigour uses the project's installed tools and runs package scripts through the workspace's package manager.
-It skips unavailable optional tools and reports missing dependencies when a check requires them.
+Rigour uses the project's installed tools and runs package scripts with the project's own package manager, read from
+its lockfile (`pnpm-lock.yaml`, `yarn.lock`, `bun.lockb` or `bun.lock`, `package-lock.json`; else package.json's
+`packageManager`; else npm): `pnpm run --silent typecheck` in a pnpm repository. It skips a tool the project does
+not declare. When the project declares dependencies and has no `node_modules`, none of the detected tools runs, and
+the push gate says so once, with the install command to run (`pnpm install`); a tool declared in package.json but
+not installed, a program that is not there, and a tool that crashed are said the same way. None of these blocks the
+push, since none says anything about the change. A command under `commands:` still runs.
 
 In a monorepo with no root typecheck script or `tsconfig.json`, Rigour checks the changed workspaces and their transitive dependents declared in package manifests. It uses each
 package's `typecheck` or `check` script when present, or its own `tsconfig.json` with the installed compiler.
@@ -336,7 +342,7 @@ For failed workspace checks, Rigour can compare TypeScript diagnostics against t
 checkout using the installed dependencies. Identical diagnostics there are counted as pre-existing. New errors
 and failures Rigour cannot compare still block the push. A dependency input change prevents comparison.
 
-To run your own command instead of the detected one, set it under `commands:` in rigour.yml. Rigour runs it as written, on the whole project, and its failure blocks the push. The keys are `format`, `lint`, `typecheck` and `test`.
+To run your own command instead of the detected one, set it under `commands:` in rigour.yml. Rigour runs it as written, on the whole project, and its failure blocks the push (a program that is not there is said, not a failure). The keys are `format`, `lint`, `typecheck` and `test`.
 
 ```yaml
 commands:

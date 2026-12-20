@@ -9,7 +9,21 @@ import { setReportOnlyHere } from './report-only.js';
 
 // The reviewer's daily cap, as the push gate asks it; each test says what today's spend leaves.
 const cap = vi.hoisted(() => ({ reason: undefined as string | undefined }));
-vi.mock('@rigour-labs/core', async (importOriginal) => ({ ...(await importOriginal<typeof import('@rigour-labs/core')>()), reviewerCapReached: async () => cap.reason }));
+// A gate that crashed, as the review reports it: each test that needs one names it.
+const crashed = vi.hoisted(() => ({ gates: [] as string[] }));
+vi.mock('@rigour-labs/core', async (importOriginal) => {
+    const core = await importOriginal<typeof import('@rigour-labs/core')>();
+    return {
+        ...core,
+        reviewerCapReached: async () => cap.reason,
+        reviewChange: async (...args: Parameters<typeof core.reviewChange>) => {
+            const review = await core.reviewChange(...args);
+            return crashed.gates.length ? { ...review, gateErrors: [...review.gateErrors, ...crashed.gates] } : review;
+        },
+    };
+});
+// Built at run time: no credential-shaped literal is kept in the repository.
+const AWS_KEY = 'AKIA' + 'Q7XJ4P2M8K3L5N9R';
 
 describe("where the push gate's message goes", () => {
     it('gives the agent a note on a push that goes ahead as context it sees, and a block on stderr', () => {
@@ -151,18 +165,66 @@ describe('rigour hooks push', () => {
         expect(await push()).toEqual({ exitCode: 0, message: '' });
     });
 
-    it('blocks a push when a check could not run: a TypeScript project whose program cannot be built', async () => {
+    it('says a check that could not run, and lets the push through: a TypeScript project whose program cannot be built', async () => {
         write('tsconfig.json', '{"extends":"./.generated/tsconfig.json"}\n');
         write('src/util.ts', 'export const used = 2;\n');
         git('add', '-A');
         git('commit', '-qm', 'typed change, broken config');
         const result = await push();
-        expect(result.exitCode).toBe(2);
+        expect(result.exitCode).toBe(0);
+        expect(result.message).toContain('could not run, so they did not check this push (not blocking)');
         expect(result.message).toContain('- typed-checks-unavailable could not run: ');
         expect(result.message).toContain('.generated/tsconfig.json');
-        // The task's thread keeps the blocked push.
-        expect(readThread(repo, 'feature')?.events.map(e => [e.kind, e.passed, e.failed])).toEqual([['push', false, 1]]);
+        expect(readThread(repo, 'feature')?.events.map(e => [e.kind, e.passed, e.failed])).toEqual([['push', true, 0]]);
     });
+
+    it('lets a push through when a gate crashed, but fails closed when the credential check could not run', async () => {
+        write('src/util.ts', 'export const used = 2;\n');
+        git('commit', '-qam', 'tweak');
+        crashed.gates = ['ast'];
+        try {
+            const other = await push();
+            expect(other.exitCode).toBe(0);
+            expect(other.message).toContain('- ast could not run');
+            crashed.gates = ['security-patterns'];
+            const credentials = await push();
+            expect(credentials.exitCode).toBe(2);
+            expect(credentials.message).toContain('- security-patterns could not run, so this push was not checked for credentials');
+            setReportOnlyHere(repo, true); // fails closed in report-only too
+            expect((await push()).exitCode).toBe(2);
+        } finally {
+            crashed.gates = [];
+        }
+    }, 60_000); // several pushes, each a whole gate run
+
+    it("says the dependencies are not installed, by the project's own package manager, and never blocks a clean change for it", async () => {
+        write('package.json', JSON.stringify({ scripts: { typecheck: 'tsc --noEmit' }, devDependencies: { typescript: '^5', eslint: '^9' } }));
+        write('pnpm-lock.yaml', 'lockfileVersion: 9.0\n');
+        write('src/util.ts', 'export const used = 2;\n');
+        git('add', '-A');
+        git('commit', '-qm', 'tweak, nothing installed');
+        const result = await push();
+        expect(result.exitCode).toBe(0);
+        expect(result.message).toContain("the project's dependencies are not installed (no node_modules); run `pnpm install`");
+        expect(result.message.match(/dependencies are not installed/g)).toHaveLength(1); // one line for every tool it stopped
+        expect(result.message).not.toMatch(/\bnpm\b/);
+    });
+
+    it('in report-only, still refuses a push that adds a real credential, and reports the rest', async () => {
+        setReportOnlyHere(repo, true);
+        write('src/util.ts', `export const used = 1;\nexport const forgotten = 2;\nexport const awsKeyId = '${AWS_KEY}';\n`);
+        git('commit', '-qam', 'adds a key');
+        const result = await push();
+        expect(result.exitCode).toBe(2);
+        expect(result.message).toContain('Push blocked: report-only still refuses a real credential, and this push adds one');
+        expect(result.message).toContain('src/util.ts:3');
+        expect(result.message).toContain('other check(s) would have blocked it'); // the unused exports: reported only
+        expect(result.message.split('would have blocked it')[0]).not.toContain('Unused export');
+        // Without the key, report-only lets the rest through.
+        write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');
+        git('commit', '-qam', 'key removed');
+        expect((await push()).exitCode).toBe(0);
+    }, 60_000); // several pushes, each a whole gate run
 
     it('blocks a push that adds an export nothing uses, saying where', async () => {
         write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');

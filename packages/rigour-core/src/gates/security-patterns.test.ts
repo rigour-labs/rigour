@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { SecurityPatternsGate, checkSecurityPatterns } from './security-patterns.js';
+import { SecurityPatternsGate, checkSecurityPatterns, isCredentialFinding } from './security-patterns.js';
 import { FIX_BY_TYPE, FIX_UNKNOWN, VULNERABILITY_PATTERNS } from './security-patterns-data.js';
 import { mustFix } from '../review/quiet.js';
 import * as fs from 'fs';
@@ -53,6 +53,15 @@ describe('SecurityPatternsGate', () => {
                 expect(f, file).toMatchObject({ certainty: 'proven' });
                 expect(mustFix(f!), file).toBe(true);
             }
+        });
+
+        it('names a real credential as one, and only that: what still blocks a push in report-only', async () => {
+            const found = await findings({
+                'aws.ts': `export const id = '${AWS}';\n`,
+                'db.ts': `export const password = 'Xk9mP2qLw7Rt';\nexport const html = (el: any, v: string) => { el.innerHTML = v; };\n`,
+            });
+            expect(found.filter(isCredentialFinding).map(f => f.files?.[0])).toEqual(['src/aws.ts']);
+            expect(found.filter(f => !isCredentialFinding(f)).length).toBeGreaterThan(0); // a plain assignment and the XSS are not
         });
 
         it('never fires on a provider\'s documented example or placeholder key', async () => {
