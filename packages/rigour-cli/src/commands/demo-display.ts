@@ -1,9 +1,7 @@
 import chalk from 'chalk';
 import type { DemoOptions } from './demo-helpers.js';
 import { pause, typewrite, getMultiplier, sleep } from './demo-helpers.js';
-
-/** The one line the demo ends on: the first command the README gives. */
-const TRY_IT = 'Try it on your own branch: npx @rigour-labs/cli review --base origin/main';
+import { reviewCommandFor } from '../cli-help.js';
 
 // ── Banner ───────────────────────────────────────────────────────────
 
@@ -52,8 +50,12 @@ export async function simulateCodeWrite(filename: string, lines: string[], optio
 
 // ── Closing ──────────────────────────────────────────────────────────
 
-export async function printClosing(options: DemoOptions): Promise<void> {
+/**
+ * The one line the demo ends on: the review to run on your own branch, through npx (nothing to install), against the
+ * default branch of the repository the demo was run from, as the welcome screen names it.
+ */
+export async function printClosing(options: DemoOptions, base: string | undefined): Promise<void> {
     await pause(600, options);
     console.log(chalk.bold.cyan(`\n${'━'.repeat(50)}`));
-    console.log(chalk.bold(TRY_IT));
+    console.log(chalk.bold(`Try it on your own branch: ${reviewCommandFor(base, 'npx @rigour-labs/cli')}`));
 }

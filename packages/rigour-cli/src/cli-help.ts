@@ -13,12 +13,23 @@ export const TAGLINE = "Rigour briefs your coding agent before it edits, using y
 /** Where the documentation starts. */
 const DOCS_URL = 'https://github.com/rigour-labs/rigour#readme';
 
+/** Every guide, the folder the README links to: the last line of `rigour --help`. */
+const DOCS_INDEX_URL = 'https://github.com/rigour-labs/rigour/tree/main/docs';
+
+/**
+ * The review command to try on a branch, against this repository's default branch when git knows it (`origin/main`).
+ * `rigour`: how Rigour is run (`npx @rigour-labs/cli` where nothing is installed).
+ */
+export function reviewCommandFor(base: string | undefined, rigour = 'rigour'): string {
+    return `${rigour} review --base ${base ?? '<your default branch>'}`;
+}
+
 /**
  * What `rigour` alone prints: what it does and the three commands to try first. `base` is this repository's default
  * branch when git knows it (`origin/main`), so the review line can be run as printed.
  */
 export function welcomeText(base: string | undefined): string {
-    const review = `rigour review --base ${base ?? '<your default branch>'}`;
+    const review = reviewCommandFor(base);
     const rows: Array<[string, string]> = [
         ['rigour demo', 'the whole loop on a sample project, in a temporary folder'],
         ['rigour brief "<task>"', 'what an agent should know before it edits here'],
@@ -84,6 +95,7 @@ export function configureHelp(program: Command, argv: string[]): string[] {
             return text;
         },
     });
-    if (!all) program.addHelpText('after', '\nEvery command, experimental and internal ones too: rigour help --all');
+    const more = all ? [] : ['Every command, experimental and internal ones too: rigour help --all'];
+    program.addHelpText('after', ['', ...more, `Docs: ${DOCS_INDEX_URL}`].join('\n'));
     return all ? argv.filter(arg => arg !== '--all') : argv;
 }
