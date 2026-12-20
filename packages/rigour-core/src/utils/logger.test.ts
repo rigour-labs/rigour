@@ -31,3 +31,23 @@ describe('Logger.warn', () => {
         expect(err).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('Logger.into', () => {
+    it("keeps every line the work logs, debug included, out of stderr and in the sink, and leaves other callers' output alone", async () => {
+        const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const sink: string[] = [];
+        await Logger.into(sink, async () => {
+            Logger.info('Security Patterns Gate: Scanning 3 files');
+            Logger.debug('detail');
+            Logger.error('a gate crashed', new Error('boom'));
+            await Logger.atLeast(LogLevel.WARN, async () => Logger.info('hidden by the inner level'));
+        });
+        expect(err).not.toHaveBeenCalled();
+        expect(sink[0]).toBe('info: Security Patterns Gate: Scanning 3 files');
+        expect(sink[1]).toBe('debug: detail');
+        expect(sink[2]).toMatch(/^error: a gate crashed\nError: boom/);
+        expect(sink).toHaveLength(3);
+        Logger.info('outside');
+        expect(err).toHaveBeenCalledTimes(1);
+    });
+});

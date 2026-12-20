@@ -236,7 +236,7 @@ repository's rules and few lessons, by design: a person decides what the team's 
 - One login role per person, which the administrator creates.
 - For a database that is not on `localhost`, `127.0.0.1` or `::1`: TLS. Rigour refuses a remote URL without `sslmode=require` or `sslmode=verify-full`. Note that the driver reads `sslmode=require` as `verify-full`; see [TLS](#data-and-security-notes) before you pick one.
 - On each machine: Node 22.13 or later and the Rigour CLI (`npm install -g @rigour-labs/cli`). The PostgreSQL driver (`pg`) is an optional dependency that npm installs by default. If it was left out, Rigour says so.
-- Optional, for search by meaning: the `vector` extension with HNSW index support, and Rigour's semantic search installed on each machine (`rigour setup` installs it unless you pass `--no-semantic`).
+- Optional, for search by meaning: the `vector` extension with HNSW index support, and Rigour's semantic search installed on each machine (`rigour setup` asks at a terminal; `rigour setup --semantic` installs it without asking).
 
 ## Set up the database (administrator)
 

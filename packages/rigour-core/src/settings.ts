@@ -56,6 +56,10 @@ export interface RigourSettings {
   // Route the review through the orchestrator (only the parts a change needs, usually one pass); rigour.yml's review.reviewer.orchestrator is the team's (switches.ts).
   orchestrator?: boolean;
 
+  // Semantic search on this machine: false once the person chose not to install it (rigour setup --no-semantic, or no at
+  // its question), so a later setup never downloads it unasked; `rigour setup --semantic` installs it and clears this.
+  semantic?: boolean;
+
   // Cursor Admin API credentials
   cursor?: {
     apiKey?: string;

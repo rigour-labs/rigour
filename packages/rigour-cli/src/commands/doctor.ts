@@ -222,7 +222,7 @@ async function printPushGate(cwd: string): Promise<number> {
         console.log(chalk.yellow('  ⚠ No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour hooks init\n'));
         return 0;
     }
-    const test = await selfTestGitPushHook(selfTestCommandFor(cwd));
+    const test = await selfTestGitPushHook(selfTestCommandFor(cwd), cwd);
     for (const step of test.steps) console.log(chalk.dim(`  - ${step}`));
     console.log(test.ok ? chalk.green('  ✓ The push gate holds under a real git push.\n') : chalk.red('  ✘ The push gate does not hold.\n'));
     return test.ok ? 0 : 1;

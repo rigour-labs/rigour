@@ -62,8 +62,9 @@ describe('rigour setup registers the MCP server', () => {
 
     it('at the same version the hooks pin the CLI to', async () => {
         await setupCommand(repo, { team: true, semantic: false });
-        const hook = JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8')).hooks.Stop[0].hooks[0].command as string;
-        const pinned = /@rigour-labs\/cli@(\S+)/.exec(hook)?.[1];
+        // The committed hooks run the committed launcher, which holds the pin.
+        const launcher = fs.readFileSync(path.join(repo, '.rigour/bin/rigour.mjs'), 'utf8');
+        const pinned = /@rigour-labs\/cli@(\S+)/.exec(launcher)?.[1];
         expect(pinned).toBe(getCliVersion());
         expect(mcpPackageSpec(getCliVersion())).toBe(`@rigour-labs/mcp@${pinned}`);
     });

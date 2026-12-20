@@ -1,13 +1,15 @@
 /**
- * The command a hook runs Rigour with. A hook only this machine reads (the personal install's agent hooks, git's
- * pre-push in the git directory) runs the Rigour that setup ran from, by its absolute path: no download, no registry,
- * so it works offline and starts fast. A hook a team commits (project hook files, a tracked Husky script) runs
- * `npx --yes @rigour-labs/cli@<version>`, which works on every clone; so does a local hook when setup ran from npx's
- * cache (cleared at any time) and the repository installs no Rigour of the same version.
+ * The command a hook runs Rigour with: always through Rigour's launcher (launcher.ts), so a hook whose install moved
+ * falls back (to Rigour on PATH, then npx) with one line instead of failing with a stack trace. A hook only this
+ * machine reads (the personal install's agent hooks, git's pre-push in the git directory) runs the machine's launcher,
+ * which names the Rigour setup ran from: no download, no registry, so it works offline and starts fast. A hook a team
+ * commits (project hook files, a tracked Husky script) runs the repository's committed launcher, which runs the
+ * pinned version installed in the clone or on PATH, else `npx --yes @rigour-labs/cli@<version>`.
  */
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { machineLauncherPath, machineLoader, repoLoader, writeLauncher } from './launcher.js';
 
 export interface CliCommand { command: string; args: string[] }
 
@@ -69,14 +71,34 @@ function ownScript(): string | undefined {
 }
 
 /**
- * How a hook only this machine reads runs Rigour: `node <installed bin.js>`, with forward slashes (node reads them on
- * every system, and a POSIX shell would read a backslash as an escape), or npx when no install can be found. `found`
- * is where this process runs from and the name it was invoked by.
+ * The installed Rigour a hook only this machine reads should run: `node <installed bin.js>`, with forward slashes (node
+ * reads them on every system, and a POSIX shell would read a backslash as an escape), or npx when no install can be
+ * found. `found` is where this process runs from and the name it was invoked by.
  */
-export function localCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'invoked'> = { own: ownScript(), invoked: process.argv[1] }): CliCommand {
+function installedCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'invoked'> = { own: ownScript(), invoked: process.argv[1] }): CliCommand {
     const version = hookCliVersion();
     const script = installedCliScript({ ...found, ...(repo ? { repo } : {}), version });
     return script ? { command: 'node', args: [script.replace(/\\/g, '/')] } : npxCli(version);
+}
+
+/**
+ * How a hook only this machine reads runs Rigour: the machine's launcher, written (again) here to name the install this
+ * process runs from (none when it runs from npx's cache: the launcher then looks in the repository, on PATH, then npx).
+ * The install itself (`installedCli`) when Rigour's home is at a path no shell reads the same.
+ */
+export function localCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'invoked'> = { own: ownScript(), invoked: process.argv[1] }): CliCommand {
+    const version = hookCliVersion();
+    const own = installedCliScript({ ...found, version });
+    const file = machineLauncherPath();
+    const loader = machineLoader(file);
+    if (!loader) return installedCli(repo, found);
+    writeLauncher(file, { pin: version, recorded: own ? own.replace(/\\/g, '/') : '' });
+    return loader;
+}
+
+/** How a hook a team commits runs Rigour: the repository's committed launcher (`.rigour/bin/rigour.mjs`). */
+export function repoCli(): CliCommand {
+    return repoLoader();
 }
 
 /** One argument as every shell an agent runs hooks in reads it: bare when plain, else double-quoted (cmd has no single quotes). */
@@ -90,7 +112,7 @@ export function cliCommandLine(cli: CliCommand): string {
     return [cli.command, ...cli.args].map(shellArg).join(' ');
 }
 
-/** Whether a hook command runs Rigour through npx (fetched from the registry when not cached), not an installed copy. */
+/** Whether a hook command runs Rigour through npx directly (fetched from the registry when not cached), not an installed copy. */
 export function runsThroughNpx(command: string): boolean {
     return /^npx\s/.test(command.trim());
 }

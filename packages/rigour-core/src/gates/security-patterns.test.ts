@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { SecurityPatternsGate, checkSecurityPatterns, isCredentialFinding } from './security-patterns.js';
+import { SecurityPatternsGate, checkSecurityPatterns, findCredentials, isCredentialFinding } from './security-patterns.js';
 import { FIX_BY_TYPE, FIX_UNKNOWN, VULNERABILITY_PATTERNS } from './security-patterns-data.js';
 import { mustFix } from '../review/quiet.js';
 import * as fs from 'fs';
@@ -373,5 +373,25 @@ describe('what a security finding tells the agent to do', () => {
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('findCredentials (a commit\'s added lines, as the push gate reads them)', () => {
+    // Built at run time: no credential-shaped literal is kept in the repository.
+    const key = 'AKIA' + 'Z9X8C7V6B5N4M3L2';
+
+    it('finds a credential in a real secret\'s format, at the file\'s own line number', () => {
+        const found = findCredentials(`const a = 1;\nconst k = '${key}';`, 'src/k.ts', [10, 11]);
+        expect(found).toEqual([expect.objectContaining({ line: 11, match: key })]);
+        expect(findCredentials(`AWS=${key}\n`, '.env.local')).toHaveLength(1);
+    });
+
+    it('passes over what the review passes over: tests, fixtures, docs, lockfiles, documented example keys', () => {
+        expect(findCredentials(`const k = '${key}';`, 'src/k.test.ts')).toEqual([]);
+        expect(findCredentials(`const k = '${key}';`, 'test/fixtures/k.ts')).toEqual([]);
+        expect(findCredentials(`const k = '${key}';`, 'README.md')).toEqual([]);
+        expect(findCredentials(`"k": "${key}"`, 'package-lock.json')).toEqual([]);
+        expect(findCredentials(`AWS=${key}`, '.env.example')).toEqual([]);
+        expect(findCredentials(`const k = '${'AKIA' + 'IOSFODNN7EXAMPLE'}';`, 'src/k.ts')).toEqual([]);
     });
 });

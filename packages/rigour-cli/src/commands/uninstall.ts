@@ -10,18 +10,22 @@
  * - Git's pre-push hook: Rigour's own hook is deleted; the lines it appended to another tool's
  *   hook are removed. A hooks directory outside the repository is named, never written.
  * - A personal install's switch inside the git directory (personal.ts).
- * - `rigour.yml` and `.rigour/` hold the team's settings, dismissals and backtest ledger: they are
- *   kept unless `--all`, which also removes Rigour's .gitignore lines.
- * - `--machine`: also the user-level hooks and MCP server every agent has, and the shared semantic
- *   search runtime. Without it they stay, silent in every repository not switched on.
- * `--dry-run` says what would happen and changes nothing.
+ * - `rigour.yml` (the team's settings), `.rigour/` (dismissals, the backtest ledger, learned rules, local state),
+ *   Rigour's .gitignore lines and its state in the git directory (`.git/rigour*`: review verdicts, threads, the push
+ *   log) are kept unless `--all`, and named as kept.
+ * - `--machine`: also every other repository a personal setup switched on here (its switch and pre-push hook, from the
+ *   list setup keeps in Rigour's home), the user-level hooks and MCP server every agent has, the shared semantic search
+ *   runtime and what Rigour's home holds for the install. With `--all` too, Rigour's whole home. Without `--machine`
+ *   the machine hooks stay, silent in every repository not switched on.
+ * `--dry-run` says what would happen, and what would be kept, and changes nothing.
  */
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
 import { jsonText } from './json-file.js';
 import { APPENDED_COMMENT, isRigourHookScript, pushHookTarget } from './hooks-git.js';
-import { disableHere, enabledHere, uninstallMachine } from './personal.js';
+import { disableHere, enabledHere, forgetRepository, gitTop, recordedRepositories, uninstallMachine } from './personal.js';
+import { gitCommonDir } from '../enabled-marker.js';
 import { setReportOnlyHere } from './report-only.js';
 import { isEmptyConfig, isRigourScript, readInstallRecord, unchangedSinceInstall, withoutRigour } from './install-record.js';
 import { GITIGNORE_PATTERNS } from './init.js';
@@ -82,17 +86,28 @@ export function uninstall(cwd: string, options: UninstallOptions = {}): Uninstal
     gitHook(cwd, act, report);
     // A personal install: the switch inside the git directory (and its exclude line, with .rigour/ itself).
     if (enabledHere(cwd)) act('switch Rigour off for this repository (personal install)', () => { disableHere(cwd, !!options.all); setReportOnlyHere(cwd, false); });
-    else if (options.all && !options.dryRun) disableHere(cwd, true);
-    if (options.machine) for (const change of uninstallMachine(!!options.dryRun)) report.changes.push(change);
+    if (options.all && excludes(cwd)) act('remove .rigour/ from .git/info/exclude', () => disableHere(cwd, true));
+    const here = gitTop(cwd);
+    if (here && !options.dryRun) forgetRepository(here);
+    if (options.machine) {
+        // Every other repository a personal setup switched on: left as it was, each would fail or nag on its next push.
+        for (const other of recordedRepositories().filter(top => top !== here)) otherRepository(other, act, report, !!options.dryRun);
+        const machine = uninstallMachine(!!options.dryRun, !!options.all);
+        report.changes.push(...machine.changes);
+        report.kept.push(...machine.kept);
+    }
 
     if (options.all) {
         if (fs.existsSync(path.join(cwd, 'rigour.yml'))) act('delete rigour.yml', () => fs.unlinkSync(path.join(cwd, 'rigour.yml')));
         if (fs.existsSync(path.join(cwd, '.rigour'))) act('delete .rigour/', () => fs.rmSync(path.join(cwd, '.rigour'), { recursive: true, force: true }));
         gitignore(cwd, act);
+        for (const entry of gitState(cwd)) act(`delete .git/${entry.name}${entry.dir ? '/' : ''}`, () => fs.rmSync(entry.path, { recursive: true, force: true }));
     } else {
-        for (const rel of ['rigour.yml', '.rigour']) {
-            if (fs.existsSync(path.join(cwd, rel))) report.kept.push(`${rel}: settings, dismissals and backtest ledger (--all removes it)`);
-        }
+        if (fs.existsSync(path.join(cwd, 'rigour.yml'))) report.kept.push("rigour.yml: the team's settings (--all removes it)");
+        if (fs.existsSync(path.join(cwd, '.rigour'))) report.kept.push('.rigour/: dismissals, the backtest ledger, learned rules and local state (--all removes it)');
+        if (gitignoreLines(cwd).changed) report.kept.push(".gitignore: Rigour's lines (--all removes them)");
+        const state = gitState(cwd);
+        if (state.length) report.kept.push(`${state.map(entry => `.git/${entry.name}${entry.dir ? '/' : ''}`).join(', ')}: review verdicts, threads and logs in the git directory (--all removes them)`);
     }
 
     if (!options.dryRun) removeEmptyDirs(cwd, report.changes);
@@ -123,14 +138,55 @@ function gitHook(cwd: string, act: (change: string, run: () => void) => void, re
     act(`remove Rigour's lines from the git pre-push hook (${path.relative(cwd, file)})`, () => fs.writeFileSync(file, cleaned));
 }
 
-function gitignore(cwd: string, act: (change: string, run: () => void) => void): void {
+/** The .gitignore without Rigour's lines (its block and the older single `.rigour/` line), and whether that changes it. */
+function gitignoreLines(cwd: string): { changed: boolean; text: string } {
     const file = path.join(cwd, '.gitignore');
-    if (!fs.existsSync(file)) return;
+    if (!fs.existsSync(file)) return { changed: false, text: '' };
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     const kept = lines.filter(line => !GITIGNORE_LINES.has(line.trim()) && !/^# Rigour Artifacts/.test(line.trim()));
-    if (kept.length === lines.length) return;
     // The blank line Rigour put before its block goes with it.
-    act('remove Rigour\'s lines from .gitignore', () => fs.writeFileSync(file, kept.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '\n')));
+    return { changed: kept.length !== lines.length, text: kept.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '\n') };
+}
+
+function gitignore(cwd: string, act: (change: string, run: () => void) => void): void {
+    const { changed, text } = gitignoreLines(cwd);
+    if (changed) act('remove Rigour\'s lines from .gitignore', () => fs.writeFileSync(path.join(cwd, '.gitignore'), text));
+}
+
+/** Whether the git directory's exclude file holds the `.rigour/` line a personal setup adds. */
+function excludes(cwd: string): boolean {
+    const common = gitCommonDir(cwd);
+    if (!common) return false;
+    try {
+        return fs.readFileSync(path.join(common, 'info', 'exclude'), 'utf8').split('\n').some(line => line.trim() === '.rigour/');
+    } catch {
+        return false;
+    }
+}
+
+/** Rigour's state in the git directory: `rigour/` (threads, caches, the push log), `rigour-reviewer/`, `rigour-backtest/`. */
+function gitState(cwd: string): Array<{ name: string; path: string; dir: boolean }> {
+    const common = gitCommonDir(cwd);
+    if (!common || !fs.existsSync(common)) return [];
+    // The switches (rigour-enabled, rigour-report-only) are taken out above with the install, not as state.
+    return fs.readdirSync(common, { withFileTypes: true })
+        .filter(entry => /^rigour(?:$|-)/.test(entry.name) && !['rigour-enabled', 'rigour-report-only'].includes(entry.name))
+        .map(entry => ({ name: entry.name, path: path.join(common, entry.name), dir: entry.isDirectory() }));
+}
+
+/**
+ * Another repository a personal setup switched on (`--machine`): its switch, its report-only switch and Rigour's
+ * pre-push hook. Its .rigour/ and state stay, as they would with a plain uninstall there. One that moved or was
+ * deleted is named.
+ */
+function otherRepository(top: string, act: (change: string, run: () => void) => void, report: UninstallReport, dryRun: boolean): void {
+    if (!fs.existsSync(top) || !gitCommonDir(top)) {
+        report.kept.push(`${top}: no longer a repository there; nothing to take out`);
+    } else {
+        gitHook(top, (change, run) => act(`${top}: ${change}`, run), report);
+        if (enabledHere(top)) act(`${top}: switch Rigour off (personal install)`, () => { disableHere(top, false); setReportOnlyHere(top, false); });
+    }
+    if (!dryRun) forgetRepository(top);
 }
 
 /** Folders Rigour's files left empty (`.clinerules/hooks`, `.cursor/rules`, `.gemini`), innermost first. */

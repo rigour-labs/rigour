@@ -16,7 +16,10 @@ if (started) {
 }
 
 const args = process.argv.slice(2);
-const target = await hookTarget(args, process.cwd());
+// Rigour's launcher (commands/launcher.ts) may have read a machine hook's payload already, to answer --if-enabled.
+const launched = (globalThis as { __RIGOUR_HOOK_STDIN__?: string }).__RIGOUR_HOOK_STDIN__;
+delete (globalThis as { __RIGOUR_HOOK_STDIN__?: string }).__RIGOUR_HOOK_STDIN__;
+const target = await hookTarget(args, process.cwd(), process.env, process.stdin, launched);
 // A machine hook in a repository nobody switched on (`--if-enabled`): silent, and gone before the rest of Rigour loads.
 if (args.includes('--if-enabled') && !enabledHere(target.dir)) process.exit(0);
 // A checkout several profiles claim equally gets none: a command that keeps state refuses there (a hook carries on

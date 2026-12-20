@@ -256,7 +256,8 @@ program
     .description('Set up Rigour here and check it works. Personal by default: agent hooks once per machine, this repository switched on inside .git, nothing in your working tree. --team commits it to the repository. rigour uninstall takes it out')
     .option('--team', 'Commit Rigour to this repository (rigour.yml, project hooks, .mcp.json) so everyone who clones gets it. Default: personal, nothing in your working tree')
     .option('--instructions', 'With --team: also write AGENTS.md, and a one-line CLAUDE.md that imports it, where the project has none')
-    .option('--no-semantic', 'Skip installing semantic search (recall and pattern matching then use keywords)')
+    .option('--semantic', 'Install semantic search (about 250 MB, once per machine) without asking: a script or an agent installs it only with this flag')
+    .option('--no-semantic', 'Do not install semantic search, now or in a later setup on this machine (recall and pattern matching then use keywords)')
     .option('--no-brief', 'Do not brief the agent with the team\'s rules and lessons (on by default: from each session\'s first prompt, and on the first edit of each file)')
     .option('--report-only', 'A team\'s first week: the edit check, the stop review and the push gate (git\'s pre-push hook too) say what they would block and block nothing. A real credential is still refused. With --team, for everyone (rigour.yml)')
     .option('--block', 'Make the gates block again after --report-only')
@@ -670,8 +671,8 @@ backtestCmd
 program
     .command('uninstall')
     .description('Take Rigour back out of this repository: switched off (personal), or its hook entries and MCP server out of the committed configs (team; your other settings stay), the files it created that you have not edited, and its git pre-push hook. Keeps rigour.yml and .rigour/ unless --all; --machine also removes it from this machine')
-    .option('--all', 'Also remove rigour.yml, .rigour/ (dismissals, ledger) and Rigour\'s .gitignore lines')
-    .option('--machine', 'Also remove Rigour from this machine: the user-level agent hooks and MCP server, and the shared semantic search runtime')
+    .option('--all', 'Also remove rigour.yml, .rigour/ (dismissals, ledger), Rigour\'s .gitignore lines and its state in the git directory (.git/rigour*); with --machine, Rigour\'s whole home (~/.rigour)')
+    .option('--machine', 'Also remove Rigour from this machine: every other repository setup switched on here, the user-level agent hooks and MCP server, the shared semantic search runtime, and what ~/.rigour holds for the install')
     .option('--dry-run', 'Say what would be removed, change nothing')
     .action((options: { all?: boolean; dryRun?: boolean; machine?: boolean }) => process.exit(uninstallCommand(process.cwd(), options)));
 

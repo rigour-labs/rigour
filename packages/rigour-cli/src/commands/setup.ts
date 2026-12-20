@@ -10,7 +10,8 @@
  * `--instructions`. Only `--team` ever writes into the working tree: in a repository that commits its
  * own Rigour hooks, a plain `rigour setup` leaves every file as committed (the team's install runs).
  *
- * Both install semantic search once per machine (semantic.ts) unless --no-semantic, end with the
+ * Both offer semantic search once per machine (semantic.ts): a person at a terminal is asked, `--semantic` installs it
+ * and `--no-semantic` skips it for good; nothing is downloaded otherwise. Both end with the
  * same checks as `rigour doctor`, and are taken back out by `rigour uninstall`.
  */
 import chalk from 'chalk';
@@ -22,7 +23,7 @@ import { describePushGate, installGitPushHook, pushHookTarget } from './hooks-gi
 import { hooksInitCommand, installMachineHooks, localCliCommand, pinnedCliCommand, projectHookPaths } from './hooks.js';
 import { initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
 import { writeAgentInstructions } from './init-handshake.js';
-import { disableHere, enableHere, MCP_NAME_TAKEN, registerUserMcp } from './personal.js';
+import { disableHere, enableHere, MCP_NAME_TAKEN, recordRepository, registerUserMcp } from './personal.js';
 import { applyConfigMigrations, isOldEditHook } from './setup-migrations.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { setupSemantic } from './semantic.js';
@@ -62,7 +63,7 @@ export async function setupCommand(cwd = process.cwd(), options: SetupOptions = 
     // rigour.yml is the team's file: only --team changes it (doctor's checks below name what is due).
     if (team) for (const change of applyConfigMigrations(cwd)) console.log(chalk.green(`✔ Migrated ${change}`));
     if (options.reportOnly || options.block) setGateMode(cwd, team, !!options.reportOnly);
-    if (options.semantic !== false) await setupSemantic(cwd);
+    await setupSemantic(cwd, options.semantic);
     await printRepoSetup(cwd);
     console.log(`See what Rigour does as your agents work: ${chalk.cyan('rigour studio')}`);
     console.log(chalk.dim(`Take it back out: rigour uninstall${team ? '' : ' (this repository) or rigour uninstall --machine (everywhere)'}\n`));
@@ -139,6 +140,7 @@ async function leaveTeamInstall(cwd: string, committed: string[], instructions: 
         console.log(chalk.yellow(`  These hooks pin Rigour ${pins.join(', ')}; they keep running that version${caveat} until someone runs \`rigour setup --team\` and commits the result. Installed here: ${installed}.`));
     } else console.log(chalk.dim('  To change it for everyone: rigour setup --team, then commit the result.'));
     // This clone's own: git's pre-push hook lives in the git directory, never in the working tree.
+    recordRepository(cwd); // so `rigour uninstall --machine` finds the hook again
     const push = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() }, { workingTree: false });
     const gate = describePushGate(push, pinnedCliCommand());
     if (gate) console.log(gate.ok ? chalk.green(`✔ ${gate.text}; the only thing installed here`) : chalk.yellow(gate.text));

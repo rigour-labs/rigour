@@ -185,3 +185,17 @@ describe('rigour setup --team after a personal setup', () => {
         expect(status.trim().split('\n')).toEqual(['?? .rigour/rules/r.json']);
     });
 });
+
+describe("a team install's committed hooks", () => {
+    it('run the committed launcher, which git does not ignore, even under a .gitignore from before it that ignores all of .rigour/', async () => {
+        fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n.rigour/\n');
+        fs.writeFileSync(path.join(repo, 'rigour.yml'), 'version: 1\n');
+        await setupCommand(repo, { team: true, semantic: false });
+        const commands = JSON.stringify(claudeHooks(path.join(repo, '.claude/settings.json')));
+        expect(commands).not.toContain('npx');
+        expect(commands).toContain(".rigour','bin','rigour.mjs'");
+        expect(fs.existsSync(path.join(repo, '.rigour/bin/rigour.mjs'))).toBe(true);
+        expect(execFileSync('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' })).toContain('.rigour/bin/rigour.mjs');
+        expect(fs.readFileSync(path.join(repo, '.gitignore'), 'utf8')).toMatch(/^\.rigour\/\*$[\s\S]*^!\.rigour\/bin\/$/m);
+    });
+});
