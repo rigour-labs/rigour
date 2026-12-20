@@ -112,8 +112,24 @@ export function isLocalStateFile(rel: string): boolean {
 /** Whether `file` (absolute, or relative to `cwd`) is inside this checkout's machine-local state folder. */
 export function inLocalState(cwd: string, file: string): boolean {
     const dir = localStateDir(cwd);
-    const rel = path.relative(dir, path.resolve(cwd, file));
+    const target = path.resolve(cwd, file);
+    // The git directory's path comes from git, the file's from the caller: on Windows one can be a short (8.3) name of
+    // the other (C:\Users\RUNNER~1 for C:\Users\runneradmin), so compare real paths when the plain ones differ.
+    return inside(dir, target) || inside(realPath(dir), path.join(realPath(path.dirname(target)), path.basename(target)));
+}
+
+function inside(dir: string, target: string): boolean {
+    const rel = path.relative(dir, target);
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** The path with symlinks and short names resolved, or as given when it does not exist. */
+function realPath(p: string): string {
+    try {
+        return fs.realpathSync.native(p);
+    } catch {
+        return p;
+    }
 }
 
 const EXCLUDE_LINE = '.rigour/';

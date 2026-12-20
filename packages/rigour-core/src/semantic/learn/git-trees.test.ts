@@ -38,8 +38,10 @@ afterEach(() => {
 describe('the trees of a fix, unpacked into a temporary folder', () => {
     it('are removed by dispose()', () => {
         const trees = extractFixTrees(repo, 'HEAD');
-        expect(fs.readFileSync(path.join(trees.beforeDir, 'a.ts'), 'utf8')).toBe('export const a = 1;\n');
-        expect(fs.readFileSync(path.join(trees.afterDir, 'a.ts'), 'utf8')).toBe('export const a = 2;\n');
+        // git may check out CRLF on Windows (core.autocrlf): the content is what matters.
+        const read = (file: string) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+        expect(read(path.join(trees.beforeDir, 'a.ts'))).toBe('export const a = 1;\n');
+        expect(read(path.join(trees.afterDir, 'a.ts'))).toBe('export const a = 2;\n');
         expect(leftovers()).toHaveLength(1);
         trees.dispose();
         expect(leftovers()).toEqual([]);

@@ -36,7 +36,9 @@ describe("Rigour's machine-local state", () => {
         expect(localStateDir(path.join(repo, 'packages', 'web'))).toBe(path.join(repo, '.git', 'rigour', 'in', 'packages', 'web'));
         const linked = path.join(root, 'linked');
         git(repo, 'worktree', 'add', '-q', '-b', 'side', linked);
-        expect(localStateDir(linked)).toBe(path.join(repo, '.git', 'worktrees', 'linked', 'rigour'));
+        // git writes the worktree's git directory as a long path; the temporary folder may be a short (8.3) name on Windows.
+        expect(fs.realpathSync.native(path.dirname(localStateDir(linked)))).toBe(fs.realpathSync.native(path.join(repo, '.git', 'worktrees', 'linked')));
+        expect(inLocalState(linked, path.join(localStateDir(linked), 'agent-session.json'))).toBe(true);
         const plain = path.join(root, 'plain');
         fs.mkdirSync(plain);
         expect(localStateDir(plain)).toBe(path.join(plain, '.rigour'));
