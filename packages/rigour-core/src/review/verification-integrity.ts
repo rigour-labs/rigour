@@ -121,8 +121,13 @@ function pairRenamed(before: Definition[], after: Definition[], paired: Map<Defi
     const weak = new Set<Definition>();
     const key = (d: Definition) => JSON.stringify([d.file, d.kind, d.group]);
     const olds = new Map<string, Definition[]>(), news = new Map<string, Definition[]>();
-    for (const d of before) if (!paired.has(d)) olds.set(key(d), [...(olds.get(key(d)) ?? []), d]);
-    for (const d of available) news.set(key(d), [...(news.get(key(d)) ?? []), d]);
+    const add = (map: Map<string, Definition[]>, d: Definition) => {
+        const list = map.get(key(d));
+        if (list) list.push(d);
+        else map.set(key(d), [d]);
+    };
+    for (const d of before) if (!paired.has(d)) add(olds, d);
+    for (const d of available) add(news, d);
     const pair = (old: Definition, candidate: Definition) => { paired.set(old, candidate); available.delete(candidate); };
     for (const [k, left] of olds) {
         const right = news.get(k);

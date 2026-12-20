@@ -56,39 +56,18 @@ export function exportsOf(cwd: string, file: string, resolve: (from: string, spe
     if (/\bmodule\.exports\b|(^|[^.\w$])exports\.[\w$]+\s*=|\bexport\s*=|\bdeclare\s+module\b|Object\.defineProperty\s*\(\s*exports\b/.test(text)) return undefined;
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const names = new Set<string>();
-    const exported = (node: ts.Node) => ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
-    const isDefault = (node: ts.Node) => ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword);
-    const bindingNames = (name: ts.BindingName): string[] => ts.isIdentifier(name) ? [name.text]
-        : name.elements.flatMap(e => ts.isOmittedExpression(e) ? [] : bindingNames(e.name));
     for (const statement of source.statements) {
-        if (ts.isExportAssignment(statement)) {
-            names.add('default');
+        const own = declaredExports(statement);
+        if (own) {
+            for (const name of own) names.add(name);
             continue;
         }
-        if (ts.isExportDeclaration(statement)) {
-            const clause = statement.exportClause;
-            if (clause && ts.isNamedExports(clause)) for (const element of clause.elements) names.add(element.name.text);
-            else if (clause && ts.isNamespaceExport(clause)) names.add(clause.name.text);
-            else {
-                // `export * from './x'`: everything x exports but its default.
-                const specifier = statement.moduleSpecifier;
-                if (!specifier || !ts.isStringLiteral(specifier) || !specifier.text.startsWith('.')) return undefined;
-                const target = resolve(file, specifier.text);
-                const inner = target ? exportsOf(cwd, target, resolve, depth + 1, seen) : undefined;
-                if (!inner) return undefined;
-                for (const name of inner) if (name !== 'default') names.add(name);
-            }
-            continue;
-        }
-        if (!exported(statement)) continue;
-        if (isDefault(statement)) names.add('default');
-        if (ts.isVariableStatement(statement)) {
-            for (const declaration of statement.declarationList.declarations) for (const name of bindingNames(declaration.name)) names.add(name);
-        } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement)
-            || ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement) || ts.isModuleDeclaration(statement)
-            || ts.isImportEqualsDeclaration(statement)) && statement.name && ts.isIdentifier(statement.name)) {
-            names.add(statement.name.text);
-        }
+        // `export * from './x'`: everything x exports but its default.
+        const inner = starTarget(statement, file, resolve);
+        if (inner === null) continue;
+        const reexported = inner ? exportsOf(cwd, inner, resolve, depth + 1, seen) : undefined;
+        if (!reexported) return undefined;
+        for (const name of reexported) if (name !== 'default') names.add(name);
     }
     // A JavaScript file's JSDoc types can be imported by name from TypeScript and checked JavaScript.
     if (/\.[cm]?jsx?$/.test(file) && /@(?:typedef|callback)\b/.test(text)) for (const name of jsDocTypes(source)) names.add(name);
@@ -100,6 +79,39 @@ export function exportsOf(cwd: string, file: string, resolve: (from: string, spe
         for (const name of typed) names.add(name);
     }
     return names;
+}
+
+/** The names a statement exports itself, or undefined for an `export * from` (starTarget reads that one). */
+function declaredExports(statement: ts.Statement): string[] | undefined {
+    if (ts.isExportAssignment(statement)) return ['default'];
+    if (ts.isExportDeclaration(statement)) {
+        const clause = statement.exportClause;
+        if (clause && ts.isNamedExports(clause)) return clause.elements.map(element => element.name.text);
+        if (clause && ts.isNamespaceExport(clause)) return [clause.name.text];
+        return undefined;
+    }
+    const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) ?? [] : [];
+    if (!modifiers.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) return [];
+    const names = modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword) ? ['default'] : [];
+    if (ts.isVariableStatement(statement)) return [...names, ...statement.declarationList.declarations.flatMap(d => bindingNames(d.name))];
+    const named = statement as ts.Statement & { name?: ts.Node };
+    if (named.name && ts.isIdentifier(named.name)) names.push(named.name.text);
+    return names;
+}
+
+function bindingNames(name: ts.BindingName): string[] {
+    return ts.isIdentifier(name) ? [name.text] : name.elements.flatMap(e => ts.isOmittedExpression(e) ? [] : bindingNames(e.name));
+}
+
+/**
+ * For an `export * from` statement, the repository file it re-exports, or undefined when that cannot be read (a
+ * package, a path that resolves to nothing); null for any other statement.
+ */
+function starTarget(statement: ts.Statement, file: string, resolve: (from: string, specifier: string) => string | undefined): string | undefined | null {
+    if (!ts.isExportDeclaration(statement) || statement.exportClause) return null;
+    const specifier = statement.moduleSpecifier;
+    if (!specifier || !ts.isStringLiteral(specifier) || !specifier.text.startsWith('.')) return undefined;
+    return resolve(file, specifier.text);
 }
 
 /** Names of the `@typedef` and `@callback` types in a JavaScript file's JSDoc, wherever the comment sits. */

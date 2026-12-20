@@ -185,6 +185,35 @@ function contextSkip(callback: ts.Expression, source: ts.SourceFile): { from: 'm
     return found;
 }
 
+/** How a definition runs: skipped, focused or as usual, and whether always or only where a condition holds. */
+interface Call {
+    node: ts.CallExpression;
+    /** The table or condition call that returns the runner (`it.each(rows)`, `it.skipIf(cond)`). */
+    table?: ts.LeftHandSideExpression;
+    modifiers: string[];
+    /** The mode the runner's own name carries (`xit`, `fit`). */
+    aliasMode?: string;
+    /** A test's function, where a skip through its context is looked for. */
+    testBody?: ts.Expression;
+}
+
+function modeOf({ node, table, modifiers, aliasMode, testBody }: Call, source: ts.SourceFile) {
+    const options = node.arguments.length > 2 && ts.isObjectLiteralExpression(node.arguments[1]) ? optionsMode(node.arguments[1], source) : undefined;
+    // `skipIf` and `runIf` leave the test out when their condition says so: skipped, as far as a review can tell.
+    const wrapper = table && ts.isPropertyAccessExpression(table) && ts.isCallExpression(node.expression) ? table.name.text : undefined;
+    const wrapped = wrapper === 'skipIf' || wrapper === 'runIf' ? (node.expression as ts.CallExpression).arguments[0]?.getText(source) ?? '' : undefined;
+    const inBody = testBody ? contextSkip(testBody, source) : undefined;
+    // `skipIf(true)` and `runIf(false)` are a bare skip written another way.
+    const always = (wrapper === 'skipIf' && wrapped === 'true') || (wrapper === 'runIf' && wrapped === 'false') ? 'skip' : undefined;
+    const fixed = aliasMode ?? modifiers.find(m => ['skip', 'todo', 'only'].includes(m)) ?? always
+        ?? (options?.from === 'modifier' ? options.mode : undefined) ?? (inBody?.from === 'modifier' ? 'skip' : undefined);
+    const condition = (always ? undefined : wrapped) ?? (options?.from === 'condition' ? options.condition : undefined)
+        ?? (inBody?.from === 'condition' ? inBody.condition : undefined);
+    const mode = fixed ?? (condition !== undefined ? 'skip' : undefined);
+    const modeFrom = fixed ? 'modifier' as const : mode ? 'condition' as const : undefined;
+    return { mode, modeFrom, condition };
+}
+
 export function testDefinitions(file: string, text: string): { definitions: Definition[]; partial: boolean } {
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const resolve = bindingsOf(source);
@@ -214,17 +243,7 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
                 }
                 // The function is the last argument: `test(title, fn)`, or `test(title, options, fn)` (Node's runner, Vitest).
                 const callback = node.arguments.length > 1 ? node.arguments[node.arguments.length - 1] : undefined;
-                const options = node.arguments.length > 2 && ts.isObjectLiteralExpression(node.arguments[1]) ? optionsMode(node.arguments[1], source) : undefined;
-                // `skipIf` and `runIf` leave the test out when their condition says so: skipped, as far as a review can tell.
-                const wrapper = table && ts.isPropertyAccessExpression(table) && ts.isCallExpression(node.expression) ? table.name.text : undefined;
-                const wrapped = wrapper === 'skipIf' || wrapper === 'runIf' ? (node.expression as ts.CallExpression).arguments[0]?.getText(source) ?? '' : undefined;
-                const inBody = callback && type === 'test' ? contextSkip(callback, source) : undefined;
-                // `skipIf(true)` and `runIf(false)` are a bare skip written another way.
-                const always = (wrapper === 'skipIf' && wrapped === 'true') || (wrapper === 'runIf' && wrapped === 'false') ? 'skip' : undefined;
-                const fixed = aliasMode ?? modifiers.find(m => ['skip', 'todo', 'only'].includes(m)) ?? always ?? (options?.from === 'modifier' ? options.mode : undefined) ?? (inBody?.from === 'modifier' ? 'skip' : undefined);
-                const condition = (always ? undefined : wrapped) ?? (options?.from === 'condition' ? options.condition : undefined) ?? (inBody?.from === 'condition' ? inBody.condition : undefined);
-                const mode = fixed ?? (condition !== undefined ? 'skip' : undefined);
-                const modeFrom = fixed ? 'modifier' as const : mode ? 'condition' as const : undefined;
+                const { mode, modeFrom, condition } = modeOf({ node, table, modifiers, aliasMode, testBody: type === 'test' ? callback : undefined }, source);
                 const runnable = active && mode !== 'skip' && mode !== 'todo';
                 // Skipped only where its condition holds (`it.skipIf(process.platform === 'win32')`): a note, as for Python.
                 const conditional = modeFrom === 'condition' && PLATFORM_CONDITION.test(condition ?? '');
