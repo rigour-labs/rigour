@@ -63,7 +63,7 @@ export async function runLearnStep(dir: string, options: DemoOptions): Promise<v
     await learnCommand(dir, 'HEAD', {});
 }
 
-/** Step 5: a later change repeats the bug in another file, and the learned rule catches it. */
+/** Step 5: a later change repeats the bug in another file, and the learned rule points at it (as advice, unless learned with --block). */
 export async function runNextChangeStep(dir: string, options: DemoOptions): Promise<void> {
     await printStep(5, 'The next change', options);
     await narrate('Later, an agent adds a status callback with a plain fetch, the same bug in a new file:', options);

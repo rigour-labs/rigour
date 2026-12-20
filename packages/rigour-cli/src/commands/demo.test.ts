@@ -68,13 +68,14 @@ describe('demoCommand', () => {
     it('reviews the change with the real review: the made-up package and the header sent on a redirect, then a clean fix', () => {
         expect(plain.out).toContain('✘ 2 things to fix before this is ready');
         expect(plain.out).toContain('[credential-redirect]');
-        expect(plain.out).toContain('Hallucinated Imports');
+        expect(plain.out).toContain("Import 'webhook-signer-pro' does not resolve");
         expect(plain.out).toContain('✔ Nothing to fix in what this changed.');
     });
 
     it('learns a rule from the fix with rigour learn, and the next review catches the same bug with it', () => {
         expect(plain.out).toMatch(/Learning from fix [0-9a-f]{8} \(1 changed file\(s\)\)/);
         expect(plain.out).toContain('1 rule(s) learned, 0 rejected');
+        expect(plain.out).toContain('From a past fix here, never blocks: 1 place');
         expect(plain.out).toMatch(/src\/status\.ts:2 {2}\[learned\/require-option-redirect-[0-9a-f]+\]/);
         expect(plain.dirs).toHaveLength(1);
         const rules = fs.readdirSync(path.join(plain.dirs[0], '.rigour', 'rules'));

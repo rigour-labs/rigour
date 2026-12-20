@@ -181,3 +181,21 @@ describe('rigour review --reviewer with no model', () => {
         expect(text).not.toContain('no model is configured');
     });
 });
+
+describe('rigour review, lessons from past fixes', () => {
+    const lesson = finding(4, { id: 'semantic-bugs', title: '[learned/require-option-redirect-1a2b3c4d] fetch() is missing `redirect`', hint: 'Learned from fix ae6159e3 in src/http.ts.' });
+
+    it('lists a learned rule\'s advice by default, outside the folded notes, and does not call the change clean', () => {
+        const text = show(result({ advisory: [lesson, finding(9)] }));
+        expect(text).toContain('✔ Nothing blocks this change.');
+        expect(text).not.toContain('Nothing to fix in what this changed');
+        expect(text).toContain('From a past fix here, never blocks: 1 place this change may repeat it');
+        expect(text).toContain('src/a.ts:4  [learned/require-option-redirect-1a2b3c4d] fetch() is missing `redirect`');
+        expect(text).toContain('→ Learned from fix ae6159e3 in src/http.ts.');
+        expect(text).toContain('Also seen, never blocking: 1 note (rigour review --notes)');
+    });
+
+    it('prints no lessons line when no learned rule fired', () => {
+        expect(show(result({ advisory: [finding(9)] }))).not.toContain('From a past fix');
+    });
+});

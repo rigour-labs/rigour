@@ -55,12 +55,14 @@ export function printHuman(result: ReviewResult, context: HumanContext): void {
 
     const unfinished = notFinished(result, context.cwd);
     const shouldFix = testsTurnedOff(result);
+    const lessons = pastFixLessons(result);
     if (result.findings.length) printFindings(result, !!context.all);
     if (unfinished) console.log(chalk.yellow.bold(`${result.findings.length ? '⚠ Also not finished' : '⚠ Not finished'}: ${unfinished.why}`) + `\n  ${unfinished.fix}${result.findings.length ? '' : ' Everything else found nothing.'}\n`);
     if (context.reviewerUnavailable !== undefined) console.log(reviewerUnavailableLines(context.reviewerUnavailable, !result.findings.length && !unfinished).join('\n'));
-    else if (!unfinished && !result.findings.length) console.log(chalk.green.bold(shouldFix.length ? '✔ Nothing blocks this change.\n' : '✔ Nothing to fix in what this changed.\n'));
+    else if (!unfinished && !result.findings.length) console.log(chalk.green.bold(shouldFix.length || lessons.length ? '✔ Nothing blocks this change.\n' : '✔ Nothing to fix in what this changed.\n'));
 
     printShouldFix(shouldFix);
+    printLessons(lessons);
     printQuietLines(result, !!context.notes);
     const reviewedByAgents = !!context.receipt && (context.receipt.reviewed > 0 || context.receipt.changedSinceReview > 0);
     if (context.receipt && (context.showReceipt || reviewedByAgents)) printReceipt(context.receipt);
@@ -98,6 +100,31 @@ function printShouldFix(items: ReviewResult['advisory']): void {
     console.log('');
 }
 
+/** Advice from rules learned from this repository's own fixes (`rigour learn`): never blocking unless saved with --block. */
+function pastFixLessons(result: ReviewResult): ReviewResult['advisory'] {
+    return result.advisory.filter(isPastFixLesson);
+}
+
+function isPastFixLesson(f: { title: string }): boolean {
+    return f.title.startsWith('[learned/');
+}
+
+/**
+ * A lesson from a past fix is shown by default, not folded into the notes: it names a bug this repository already paid
+ * for once, which is the one kind of advice worth a look on every change.
+ */
+function printLessons(items: ReviewResult['advisory']): void {
+    if (!items.length) return;
+    console.log(chalk.yellow(`From a past fix here, never blocks: ${items.length} place${items.length === 1 ? '' : 's'} this change may repeat it`));
+    for (const f of items.slice(0, SHOWN)) {
+        console.log(chalk.yellow(`    ${f.files?.[0] || '?'}:${f.line ?? '?'}  ${f.title}`));
+        if (f.hint) console.log(chalk.cyan(`      → ${f.hint}`));
+        console.log(chalk.dim(`      not a bug? rigour dismiss ${findingKey(f)} --reason "…"`));
+    }
+    if (items.length > SHOWN) console.log(chalk.dim(`    …and ${items.length - SHOWN} more (rigour review --json lists them all)`));
+    console.log('');
+}
+
 /** Findings left out of the verdict, by check, most first (`: ast-analysis 12, file-size 1`), as `checked.preexisting` or `checked.outsideChange` gives them in JSON. */
 function leftOutByCheck(counts: Record<string, number> | undefined): string {
     const parts = countsByCheck(new Map(Object.entries(counts ?? {})));
@@ -126,7 +153,7 @@ function fileFindingsByCheck(result: ReviewResult): string {
 function printQuietLines(result: ReviewResult, notes: boolean): void {
     const groups: Array<{ line: string; items?: string[] }> = [];
     const item = (f: { files?: string[]; line?: number; title: string }) => `${f.files?.[0] || '?'}:${f.line ?? '?'}  ${f.title}`;
-    const otherNotes = result.advisory.filter(item => item.id !== 'verification-integrity');
+    const otherNotes = result.advisory.filter(item => item.id !== 'verification-integrity' && !isPastFixLesson(item));
     const seen = otherNotes.length + result.fileFindings.length;
     if (seen) groups.push({ line: `Also seen, never blocking: ${seen} note${seen === 1 ? '' : 's'}${notes ? '' : ' (rigour review --notes)'}`, items: otherNotes.map(item) });
     const wholeFile = fileFindingsByCheck(result);
