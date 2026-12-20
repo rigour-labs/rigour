@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -31,4 +31,24 @@ test('core ships the Python parser its AST check runs', () => {
   // Without the build there is nothing to check.
   if (!existsSync(join(dir, 'dist'))) return;
   assert.ok(existsSync(join(dir, 'dist', 'gates', 'ast-handlers', 'python_parser.py')), 'dist/gates/ast-handlers/python_parser.py is built');
+});
+
+test('every published package ships a README and points npm at its own folder', () => {
+  const packagesDir = join(root, 'packages');
+  const published = new Set(discoverPublishedWorkspacePackages(root));
+  const dirs = readdirSync(packagesDir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
+  let checked = 0;
+  for (const dir of dirs) {
+    const pkg = JSON.parse(readFileSync(join(packagesDir, dir, 'package.json'), 'utf8'));
+    if (!published.has(pkg.name)) continue;
+    checked++;
+    assert.ok(pkg.files.includes('README.md'), `${pkg.name} lists README.md in files`);
+    const readme = join(packagesDir, dir, 'README.md');
+    assert.ok(existsSync(readme) && readFileSync(readme, 'utf8').trim().length > 0, `${pkg.name} has a README.md`);
+    assert.equal(pkg.repository?.url, 'https://github.com/rigour-labs/rigour', `${pkg.name} repository.url`);
+    assert.equal(pkg.repository?.directory, `packages/${dir}`, `${pkg.name} repository.directory`);
+    assert.equal(pkg.bugs?.url, 'https://github.com/rigour-labs/rigour/issues', `${pkg.name} bugs.url`);
+    assert.ok(pkg.description && pkg.license === 'MIT' && pkg.homepage, `${pkg.name} has a description, MIT license and homepage`);
+  }
+  assert.equal(checked, published.size);
 });

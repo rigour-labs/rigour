@@ -57,22 +57,42 @@ default; the next release supersedes it.
 - [ ] `npm run verify:release` passes.
 
 ## Install Channels
-- [ ] `npx @rigour-labs/cli@latest check --ci` works on a clean machine.
+- [ ] `npx @rigour-labs/cli@latest demo` runs to its last step on a clean machine.
 - [ ] `npm i -g @rigour-labs/cli@latest` + `rigour --version` works on a clean machine.
-- [ ] `brew install rigour-labs/tap/rigour` works on clean macOS.
+- [ ] `brew install rigour-labs/tap/rigour` works on clean macOS, at the release's version.
+- [ ] The MCP Registry lists `io.github.rigour-labs/rigour` at the release's version.
 - [ ] `rigour doctor` detects and reports PATH/version conflicts correctly.
 
-## Deep Mode Behavior
-- [ ] `rigour check --deep --provider local` runs local mode and prints local privacy message.
-- [ ] `rigour check --deep --provider local --pro` runs local pro mode and prints local privacy message.
-- [ ] `rigour check --deep -k <KEY> --provider <cloud>` runs cloud mode and prints cloud privacy message.
-- [ ] If API key is configured via settings and user runs `--deep` without provider, CLI clearly states cloud default and force-local option.
-- [ ] `EACCES` recovery path for `rigour-brain` works (auto-repair / managed reinstall fallback).
+## First-run path (by hand, on a real repository)
+- [ ] `rigour demo` ends with the learned rule flagging the next change ("From a past fix here, never blocks").
+- [ ] `rigour brief "<task>" --files <file>` gives cited items on a repository with no Rigour history (build commands,
+      past fixes, files that change with it).
+- [ ] `rigour review --base <default branch>` on a branch that imports a made-up package reports it; on a repository
+      without that base branch it says which branch to use.
+- [ ] `rigour setup --report-only`, then a push that adds a test AWS key is refused and every other finding is only
+      reported; `rigour setup --block` makes the push gate block again.
+- [ ] `rigour doctor` shows no `✘` after setup; `rigour uninstall --dry-run` lists what setup wrote.
+
+## Local and cloud model review
+- [ ] `rigour deep pull` downloads and verifies the local engine and model.
+- [ ] `rigour review --deep --provider local` (and `--pro`) reviews with the local model.
+- [ ] `rigour review --deep -k <KEY> --provider <cloud>` reviews with the cloud provider.
+- [ ] If an API key is configured in settings and the user runs `--deep` without a provider, the CLI says which
+      provider it uses and how to force local.
+- [ ] `EACCES` recovery for the local engine works (auto-repair / managed reinstall fallback).
 
 ## Documentation
-- [ ] Quick start path is clear (`check`, `check --deep`, cloud BYOK).
+- [ ] README.md, docs/QUICK_START.md and the cli, core and mcp package READMEs lead with `demo`, `brief` and
+      `review --base`, and name this release in one line with a link to its notes.
+- [ ] `docs/releases/<version>.md` exists, with upgrade notes for any behaviour change, and docs/README.md lists it.
 - [ ] Troubleshooting includes PATH/version shadowing and `EACCES`.
 - [ ] Privacy wording is consistent across CLI output, MCP output, and README.
+
+## Before announcing
+- [ ] `next` is merged into `main` and `npm view @rigour-labs/cli dist-tags` shows `latest` at this version: GitHub
+      visitors see `main`, and `npm install` installs `latest`.
+- [ ] The npm page of `@rigour-labs/cli`, opened in a browser, shows the README.
+- [ ] Stale dist-tags are cleared (`npm dist-tag rm @rigour-labs/<package> beta`; `pending` after promotion).
 
 ## Freeze Rule
 - [ ] No feature work after this release candidate except blocker fixes.

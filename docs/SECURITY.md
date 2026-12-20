@@ -175,4 +175,4 @@ Then:
 
 ## Reporting a vulnerability
 
-The repository has no security contact. Report a vulnerability privately through a GitHub security advisory on [rigour-labs/rigour](https://github.com/rigour-labs/rigour/security/advisories/new), not in a public issue.
+Report it privately with GitHub's private vulnerability reporting, never in a public issue. How, which versions get fixes and what to expect: [the security policy](../SECURITY.md).

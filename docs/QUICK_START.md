@@ -1,22 +1,58 @@
 # Get started
 
-One path, four steps, each safe to stop at. You need Node 22.13 or later and a git repository.
+One path, each step safe to stop at. You need Node 22.13 or later and a git repository.
 
-## 1. See what it finds, changing nothing
+## 1. Watch the whole loop
 
-Not sure where to start? `npx @rigour-labs/cli` alone says what Rigour does and the three commands to try first, and
-`npx @rigour-labs/cli demo` runs the whole loop (brief, review, learn) on a sample project in a temporary folder.
-
-On a branch with work on it, in your repository:
+Not sure where to start? `npx @rigour-labs/cli` alone says what Rigour does and the three commands to try first.
 
 ```bash
+npx @rigour-labs/cli demo
+```
+
+In about 15 seconds, on a sample project in a temporary folder: an agent is briefed with the project's `AGENTS.md`
+rules before it writes, a review catches a made-up package and a signed header a redirect would leak, `rigour learn`
+turns the fix into a rule, and that rule flags the same bug in the next change. Nothing outside the temporary folder
+changes.
+
+## 2. Ask for a brief on your repository
+
+In your repository, name a task and the files it will touch:
+
+```bash
+npx @rigour-labs/cli brief "Add retries to the webhook sender" --files src/webhooks/send.ts
+```
+
+This is what an agent is told before it edits those files, at most ten items, each with its source:
+
+```
+Rigour briefing for branch:webhook-retries: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.
+1. Build and test with pnpm: `pnpm run build`, `pnpm run test`, `pnpm run lint`. (package.json scripts, pnpm-lock.yaml)
+2. Past fixes here, read them before changing this code: `6b2e6eb8` fix: retry only between the run's start and end (2026-02-09). (git log of `src/webhooks/send.ts`, last 412 commits)
+3. Usually changes together with `src/webhooks/send.ts`: `src/webhooks/send.test.ts` (4 of 5 commits). Check whether your change needs them too. (git log of `src/webhooks/send.ts`, last 412 commits)
+4. Never log a webhook's payload. (AGENTS.md:12)
+```
+
+It reads your rules files (`AGENTS.md`, `CLAUDE.md`, Copilot and Cursor rules, `CONTRIBUTING.md`), your build scripts
+and git history. No model, key or setup is needed. Without `--files`, it uses the files your branch changed and the
+files the task's words name. Lessons from your team's past reviews join it once you have some:
+[Learn from your own reviews](./LESSONS.md). Everything a brief can hold: [The briefing](./BRIEF.md).
+
+## 3. See what the review finds
+
+On a branch with work on it, review it against the branch it will merge into:
+
+```bash
+git symbolic-ref --short refs/remotes/origin/HEAD    # your default branch, for example origin/main
 npx @rigour-labs/cli review --base origin/main
 ```
 
-This reviews what the branch changed against main: use the branch you will merge into. If `origin/main` is not there
-(a repository whose default branch is `master`, or one with no remote yet), it says so in one line and names the
-branch to use instead, for example `rigour review --base master`. Outside a git repository it says it needs one, or a
-diff with `--diff <file>`. It answers in a few lines: what it reviewed, then one verdict.
+Put what the first line prints in place of `origin/main`. If `origin/main` is not there (a repository whose default
+branch is `master`, or one with no remote yet), the review says so in one line and names the branch to use instead, for
+example `rigour review --base master`. Outside a git repository it says it needs one, or a diff with `--diff <file>`.
+With no `--base`, the review covers your uncommitted changes.
+
+This reviews what the branch changed against that branch. It answers in a few lines: what it reviewed, then one verdict.
 
 ```
 Rigour reviewed this branch against origin/main: 10 commits, 86 files, 3 s.
@@ -34,7 +70,7 @@ Not shown: 3 issues on lines this change did not touch: style-drift 2, logic-dri
 
 The verdict is one of three: things to fix (at most five shown, `--all` for the rest), nothing to fix in what the branch changed ("nothing blocks" when it removed or turned off tests, which are listed below it and never block), or not finished, with the one command that finishes it (usually installing your dependencies so the type checks can run). Problems the code already had before the branch, and problems on lines it did not touch, are counted by check, never listed. Last comes one readiness line ("Technically ready: … · Product ready: …"): what the review could verify, which never changes the verdict; `--all` adds the table of what was verified, check by check ([CI.md](./CI.md#ready-and-what-was-verified)). It writes nothing to your working tree: what it keeps (its event log, caches, the findings it reported) goes in `.git/rigour/`, which git never shows or commits, so `git status` reads the same before and after. If what it shows is not worth your time, stop here.
 
-## 2. Set it up
+## 4. Set it up
 
 ```bash
 npm install -g @rigour-labs/cli     # or: brew install rigour-labs/tap/rigour
@@ -57,7 +93,7 @@ Settings are Rigour's defaults until you want them shared. It ends by checking t
 
 **For a team:** `rigour setup --team` commits Rigour to the repository instead: `rigour.yml`, the hooks of the agents the repository uses and the MCP server in `.mcp.json`, so everyone who clones gets the same gate. Configs you already have are merged into, never replaced. Only `--team` writes into the repository: where the team has already committed Rigour's hooks, a plain `rigour setup` leaves every file as committed and says which ones. See [Team setup](./TEAM_SETUP.md).
 
-## 3. Work as usual
+## 5. Work as usual
 
 Your agent edits, says it is done, pushes. Rigour speaks at three moments:
 
@@ -71,7 +107,7 @@ Nothing advisory blocks: a check blocks only after it has been measured on real 
 
 `rigour doctor` says what is working and what is not; a `✘` is something to fix (any `✘` makes it exit 1), while a block opt-in your team committed to `rigour.yml` shows as information (`○`). `rigour hooks selftest` proves the push gate with a real push to a scratch remote.
 
-## 4. Take it back out
+## 6. Take it back out
 
 ```bash
 rigour uninstall --dry-run    # what would be removed
