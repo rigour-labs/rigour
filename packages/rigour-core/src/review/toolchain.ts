@@ -208,13 +208,18 @@ async function batched(tool: ToolResult['tool'], cwd: string, bin: string, args:
     return { tool, status: 'pass', command: `${programName(bin)} ${args.join(' ')} (${files.length} files)` };
 }
 
+/** cmd.exe's message for a program it cannot find. */
+const WINDOWS_NOT_FOUND = /is not recognized as an internal or external command/;
+
 async function once(tool: ToolResult['tool'], cwd: string, bin: string, args: string[]): Promise<ToolResult> {
     const command = `${programName(bin)} ${args.slice(0, 6).join(' ')}${args.length > 6 ? ' …' : ''}`;
     const result = await execa(bin, args, { cwd, reject: false, timeout: TIMEOUT_MS, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } });
     if (result.exitCode === 0 && !result.timedOut) return { tool, status: 'pass', command };
-    // The program, or one its script runs, is not there (a spawn error, or a shell's 127): the tool could not run.
-    if (!result.timedOut && (result.exitCode === undefined || result.exitCode === 127)) {
-        const why = String(result.stderr ?? '').trim().split('\n').slice(-1)[0] || (result as { shortMessage?: string }).shortMessage || 'not found';
+    // The program, or one its script runs, is not there (a spawn error, a POSIX shell's 127, or cmd's "is not
+    // recognized" on Windows, where a program without .exe runs through cmd): the tool could not run.
+    const notRecognized = String(result.stderr ?? '').split(/\r?\n/).find(line => WINDOWS_NOT_FOUND.test(line));
+    if (!result.timedOut && (result.exitCode === undefined || result.exitCode === 127 || result.exitCode === 9009 || notRecognized)) {
+        const why = notRecognized?.trim() || String(result.stderr ?? '').trim().split('\n').slice(-1)[0] || (result as { shortMessage?: string }).shortMessage || 'not found';
         return { tool, status: 'unavailable', command: `${command} could not run: ${why}` };
     }
     const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.trim().split('\n').slice(-OUTPUT_LINES).join('\n');

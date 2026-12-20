@@ -57,6 +57,13 @@ describe('runToolchain', () => {
         expect(results.find(r => r.tool === 'typecheck')).toMatchObject({ status: 'unavailable', command: expect.stringContaining('rigour-no-such-program --noEmit could not run') });
     });
 
+    it('says a program cmd.exe could not find could not run (Windows runs a program without .exe through cmd)', async () => {
+        const script = path.join(dir, 'cmd-says.js');
+        fs.writeFileSync(script, `process.stderr.write("'tsc' is not recognized as an internal or external command,\\r\\noperable program or batch file.\\r\\n"); process.exit(1);\n`);
+        const results = await runToolchain(dir, ['src/a.ts'], config({ typecheck: `node ${script.replace(/\\/g, '/')} --noEmit` }));
+        expect(results.find(r => r.tool === 'typecheck')).toMatchObject({ status: 'unavailable', command: expect.stringContaining("could not run: 'tsc' is not recognized") });
+    });
+
     it('runs type-checked rules the project does not enable, blocking on changed lines only, with the project\'s own eslint and config', async () => {
         fs.writeFileSync(path.join(dir, 'eslint.config.js'), 'export default [];\n');
         fs.mkdirSync(path.join(dir, 'node_modules/typescript-eslint'), { recursive: true });
