@@ -25,6 +25,7 @@ import { Logger } from '../utils/logger.js';
 import { languageAdapters } from './language-adapters/index.js';
 import fs from 'fs-extra';
 import path from 'path';
+import { shadowedLines } from './shadowed-names.js';
 import { PhantomRule, GO_PHANTOM_RULES, CSHARP_PHANTOM_RULES, JAVA_PHANTOM_RULES, NODE_STDLIB_METHODS, PYTHON_STDLIB_METHODS } from './phantom-apis-data.js';
 
 export interface PhantomApiCall {
@@ -223,6 +224,8 @@ export class PhantomApisGate extends Gate {
         }
 
         if (moduleAliases.size === 0) return;
+        // A parameter or local with the module's name (`function f(path: string)`) hides the module in its scope.
+        const shadowed = new Map([...moduleAliases.keys()].map(alias => [alias, shadowedLines(file, content, alias)]));
 
         // Scan for method calls on imported modules
         for (let i = 0; i < lines.length; i++) {
@@ -230,6 +233,7 @@ export class PhantomApisGate extends Gate {
             if (!line) continue;
 
             for (const [alias, moduleName] of moduleAliases) {
+                if (shadowed.get(alias)!.has(i + 1)) continue;
                 // Match: alias.methodName( or alias.property.something(
                 const callPattern = new RegExp(`(?<![\\w$.])${this.escapeRegex(alias)}\\.(\\w+)\\s*\\(`, 'g'); // not `obj.path.split(`
                 let match;
