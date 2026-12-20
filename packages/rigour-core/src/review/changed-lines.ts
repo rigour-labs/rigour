@@ -38,16 +38,8 @@ export function splitByChangedLines(
         if (files.length === 0) {
             split.unlocated++;
         } else if (failure.lines?.length && changedLineOf(failure, files, changedLines) !== undefined) {
-            // A finding that groups a file's violations is in the change when any of them is: each violation on a changed
-            // line is a finding of its own, so each is dismissed on its own. One without `L<n>:` violations (a long
-            // function's lines) stays one finding, anchored on its first changed line.
-            const violations = perViolation(failure, files, changedLines);
-            if (violations) split.findings.push(...violations);
-            else {
-                const at = changedLineOf(failure, files, changedLines)!;
-                const own = narrowed(failure, files, changedLines);
-                split.findings.push(at === failure.line ? own : { ...own, anchorLine: at });
-            }
+            // A finding that groups a file's violations is in the change when any of them is.
+            split.findings.push(...groupedInChange(failure, files, changedLines));
         } else if (failure.line === undefined) {
             if (files.some(file => changedLines[file])) split.fileFindings.push(failure);
             else leftOutside(split, failure);
@@ -97,6 +89,19 @@ function changedLineOf(failure: Failure, files: string[], changedLines: Record<s
 }
 
 const DETAIL_LINE = /^\s*L(\d+):/;
+
+/**
+ * A finding with `lines` in the change: each violation on a changed line a finding of its own, so each is dismissed on
+ * its own. One whose lines are not violations (a long function's span) stays one finding, anchored on its first
+ * changed line.
+ */
+function groupedInChange(failure: Failure, files: string[], changedLines: Record<string, Set<number>>): Failure[] {
+    const violations = perViolation(failure, files, changedLines);
+    if (violations) return violations;
+    const at = changedLineOf(failure, files, changedLines)!;
+    const own = narrowed(failure, files, changedLines);
+    return [at === failure.line ? own : { ...own, anchorLine: at }];
+}
 
 /** A finding with `lines` that are not violations of their own (a function's span): its `lines` cut to the changed ones. */
 function narrowed(failure: Failure, files: string[], changedLines: Record<string, Set<number>>): Failure {
