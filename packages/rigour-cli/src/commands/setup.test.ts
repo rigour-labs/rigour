@@ -182,7 +182,8 @@ describe('rigour setup --team after a personal setup', () => {
         fs.writeFileSync(path.join(repo, '.rigour', 'rules', 'r.json'), '{}\n');
         fs.writeFileSync(path.join(repo, '.rigour', 'review-lessons.json'), '{}\n');
         const status = execFileSync('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=all', '--', '.rigour'], { encoding: 'utf8' });
-        expect(status.trim().split('\n')).toEqual(['?? .rigour/rules/r.json']);
+        // The team's committed launcher and the rule are shared; review-lessons.json stays local.
+        expect(status.trim().split('\n')).toEqual(['?? .rigour/bin/rigour.mjs', '?? .rigour/rules/r.json']);
     });
 });
 
