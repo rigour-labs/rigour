@@ -7,7 +7,9 @@
  * re-export, dynamic import or mock whose specifier ends in the module's name (its folder's, for an
  * index file), or the name of a barrel that re-exports the module with `export * from` (a chain of them too). A same-named word elsewhere, such as an unrelated route parameter, is not a use, and
  * neither is a test: an export only its tests import is dead in production, and exporting a thing
- * for its test is the habit that keeps it so. What a framework calls by convention (SvelteKit and
+ * for its test is the habit that keeps it so; for a test helper (`test-utils`, `fixtures`, `__mocks__`) tests are the
+ * users. A module loaded by a path no file spells out whole (an `import()` or `import.meta.resolve` of a template
+ * such as `` `./src/stub-${name}.js` ``, a Vite `import.meta.glob`) is never reported. What a framework calls by convention (SvelteKit and
  * Next.js route modules, hooks, serverless functions) is never reported.
  */
 import { spawnSync } from 'child_process';
@@ -125,12 +127,80 @@ export function unusedExportFailures(cwd: string, diff: string, config: Config):
     if (!users) return []; // git could not answer: say nothing rather than guess
     const points = pointsAtCache(cwd);
     const barrels = barrelsOf(cwd);
+    const loadedByPath = pathPatterns(cwd);
     return candidates
+        .filter(exp => !loadedByPath.some(pattern => pattern.test(exp.file)))
         .filter(exp => {
             const modules = [exp.file, ...reExporters(exp.file, barrels)];
-            return ![...(users.get(exp.name) ?? [])].some(user => !isOwnFile(user, exp) && !isTestFile(user) && modules.some(module => points(user, module)));
+            // A test helper's users are tests: for it, a test is a consumer.
+            const support = isTestSupport(exp.file);
+            return ![...(users.get(exp.name) ?? [])].some(user => !isOwnFile(user, exp) && (support || !isTestFile(user)) && modules.some(module => points(user, module)));
         })
         .map(exp => unused(exp, !settings.block));
+}
+
+/** A module whose job is to serve tests: test utilities, helpers, fixtures, mocks and setup files. */
+const TEST_SUPPORT = /(^|\/)(test-?utils?|testUtils|test-?helpers?|testHelpers|test-?setup|setup-?tests?|__fixtures__|fixtures?|__mocks__|mocks?|vitest\.setup|jest\.setup)(\/|\.)/i;
+
+export function isTestSupport(file: string): boolean {
+    return TEST_SUPPORT.test(file);
+}
+
+/**
+ * A path a module is loaded by without being named: an `import()`, `import.meta.resolve`, `require` or
+ * `require.resolve`, or `new URL(…, import.meta.url)` whose path is a template (`` `./src/stub-${name}.js` ``), and a
+ * Vite `import.meta.glob` pattern. One `git grep` finds the files that write one.
+ */
+const LOADERS = /(?:\bimport\s*\(|\bimport\.meta\.resolve\s*\(|\brequire(?:\.resolve)?\s*\(|\bnew\s+URL\s*\()\s*(`(?:[^`\\$]|\\.|\$(?!\{)|\$\{[^}`]*\})*`)|\bimport\.meta\.glob(?:Eager)?\s*(?:<[^>]*>)?\s*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`$]*`)/g;
+const LOADER_SEARCH = 'import\\.meta\\.(resolve|glob)|import[[:space:]]*\\([[:space:]]*`|require(\\.resolve)?[[:space:]]*\\([[:space:]]*`|new[[:space:]]+URL[[:space:]]*\\([[:space:]]*`';
+
+/** The files a template or glob path can name, as patterns on repository paths. */
+function pathPatterns(cwd: string): RegExp[] {
+    const found = spawnSync('git', ['grep', '--untracked', '-l', '-E', LOADER_SEARCH, '--', '.'], { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+    if (found.status !== 0) return [];
+    const patterns: RegExp[] = [];
+    for (const referrer of found.stdout.split('\n').filter(file => CODE.test(file) || /\.(cjs|cts|mts|vue|astro)$/.test(file))) {
+        let text = '';
+        try {
+            text = fs.readFileSync(path.join(cwd, referrer), 'utf8');
+        } catch {
+            continue;
+        }
+        for (const match of text.matchAll(LOADERS)) {
+            const specs = match[1] ? [match[1]] : [...match[2].matchAll(/['"`]([^'"`]+)['"`]/g)].map(m => '`' + m[1] + '`');
+            for (const spec of specs) {
+                const pattern = specifierPattern(referrer, spec.slice(1, -1), !!match[2]);
+                if (pattern) patterns.push(pattern);
+            }
+        }
+    }
+    return patterns;
+}
+
+/**
+ * A relative template or glob path as a pattern on repository paths: `${…}` and `*` stand for one path part, `**` for
+ * any number of folders, `{a,b}` for either. A glob from the root (`/src/**`, Vite's project root) may sit in any
+ * folder. A negated glob (`!./x/*`) names nothing that is loaded.
+ */
+function specifierPattern(referrer: string, spec: string, glob: boolean): RegExp | undefined {
+    if (spec.startsWith('!')) return undefined;
+    const rooted = glob && spec.startsWith('/');
+    if (!/^\.{1,2}\//.test(spec) && !rooted) return undefined;
+    if (!glob && !spec.includes('${')) return undefined;
+    // Placeholders survive path.join; they become wildcards once the path is normalised.
+    const marked = spec.replace(/\$\{[^}]*\}/g, '\u0001').replace(/\*\*\//g, '\u0003').replace(/\*\*/g, '\u0002').replace(/\*/g, '\u0001');
+    const joined = rooted ? marked.slice(1) : path.posix.join(path.posix.dirname(referrer), marked);
+    if (joined.startsWith('..') || !/[\u0001-\u0003]/.test(joined)) return undefined;
+    const literal = (part: string) => {
+        const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // `{a,b}` in a glob: either word.
+        return glob ? escaped.replace(/\\\{([^{}]*)\\\}/g, (_, list: string) => `(?:${list.split(',').join('|')})`) : escaped;
+    };
+    const wildcard: Record<string, string> = { '\u0001': '[^/]*', '\u0002': '.*', '\u0003': '(?:.*/)?' };
+    const body = (rooted ? '(?:.*/)?' : '') + joined.split(/([\u0001-\u0003])/).map(part => wildcard[part] ?? literal(part)).join('');
+    // A path written without its extension (`./locales/${lang}`) names a module file or a folder's index.
+    const extension = /\.[cm]?[jt]sx?$|\.svelte$/.test(joined) ? '' : '(?:\\.[cm]?[jt]sx?|\\.svelte|/index\\.[cm]?[jt]sx?)?';
+    return new RegExp(`^${body}${extension}$`);
 }
 
 const STAR_EXPORT = /^\s*export\s*\*\s*from\s*['"](\.{1,2}\/[^'"]+)['"]/gm;

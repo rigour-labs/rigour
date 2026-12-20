@@ -116,6 +116,25 @@ describe('unused exports', () => {
         expect(unusedExportFailures(repo, diffFromGit(repo), config())).toHaveLength(1);
     });
 
+    it('never reports a module loaded by a template or glob path, and counts tests as the users of a test helper', () => {
+        write('packages/adapter/platform.js', "export function load(name) {\n  return import(`${import.meta.resolve(`./src/virtual-cloudflare-${name}.js`)}?${crypto.randomUUID()}`);\n}\nload('sockets');\n");
+        write('packages/adapter/src/virtual-cloudflare-sockets.js', 'export function connect() { throw new Error(\'runtime only\'); }\n');
+        write('packages/adapter/src/other.js', 'export function stray() {}\n');
+        write('src/pages.ts', "export const pages = import.meta.glob('./routes/**/*.{ts,js}');\nexport const locale = (lang: string) => import(`./locales/${lang}`);\n");
+        write('src/routes/blog/post.ts', 'export const title = 1;\n');
+        write('src/locales/fr.ts', 'export const hello = 1;\n');
+        write('playground/test-utils.ts', 'export function factoryPattern() { return 1; }\nexport function orphanHelper() { return 2; }\n');
+        write('playground/a/__tests__/a.spec.ts', "import { factoryPattern } from '../../test-utils';\nfactoryPattern();\n");
+        const names = unusedExportFailures(repo, diffFromGit(repo), config()).map(f => `${f.files?.[0]}#${f.details.match(/`([^`]+)`/)![1]}`).sort();
+        expect(names).toEqual([
+            'packages/adapter/platform.js#load',
+            'packages/adapter/src/other.js#stray',
+            'playground/test-utils.ts#orphanHelper',
+            'src/pages.ts#locale',
+            'src/pages.ts#pages',
+        ]);
+    });
+
     it('reports dead code as a note unless the team blocks on it', () => {
         write('src/app.ts', 'export function start() {}\nexport function lonely() { return 1; }\n');
         write('src/new-tool.ts', 'export const tool = 1;\n');
