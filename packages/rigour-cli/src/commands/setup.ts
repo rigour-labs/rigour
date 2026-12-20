@@ -62,15 +62,19 @@ export async function setupCommand(cwd = process.cwd(), options: SetupOptions = 
         const hookScript = script?.managed && script.managed !== 'outside' ? [path.relative(cwd, script.file)] : [];
         const touched = trackedFiles(cwd, ['rigour.yml', ...rigourInstallPaths(), ...hookScript]);
         if (touched.length) console.log(chalk.yellow(`Writes into these committed files (commit the result so everyone gets it): ${touched.join(', ')}\n`));
+        const files = ['rigour.yml', '.gitignore', 'AGENTS.md', 'CLAUDE.md', ...rigourInstallPaths(), ...hookScript];
+        const before = readFiles(cwd, files);
         await teamSetup(cwd, options);
+        // rigour.yml is the team's file: only --team changes it (doctor's checks below name what is due).
+        for (const change of applyConfigMigrations(cwd)) console.log(chalk.green(`✔ Migrated ${change}`));
+        if (options.reportOnly || options.block) setGateMode(cwd, team, !!options.reportOnly);
+        console.log(teamSummary(before, readFiles(cwd, files), hookScript.length > 0));
     } else if (committed.length) await leaveTeamInstall(cwd, committed, !!options.instructions);
     else {
         if (trackedFiles(cwd, ['rigour.yml']).length) console.log(chalk.dim('This repository commits rigour.yml; `rigour setup --team` commits hooks for everyone. This setup is yours alone.\n'));
         await personalSetup(cwd, options.brief !== false);
     }
-    // rigour.yml is the team's file: only --team changes it (doctor's checks below name what is due).
-    if (team) for (const change of applyConfigMigrations(cwd)) console.log(chalk.green(`✔ Migrated ${change}`));
-    if (options.reportOnly || options.block) setGateMode(cwd, team, !!options.reportOnly);
+    if (!team && (options.reportOnly || options.block)) setGateMode(cwd, team, !!options.reportOnly);
     await setupSemantic(cwd, options.semantic);
     await printRepoSetup(cwd);
     console.log(`See what Rigour does as your agents work: ${chalk.cyan('rigour studio')}`);
@@ -103,10 +107,35 @@ async function teamSetup(cwd: string, options: SetupOptions): Promise<void> {
     disableHere(cwd, true);
     if (fs.existsSync(path.join(cwd, 'rigour.yml'))) {
         // The same options the team's install was written with, so a teammate's setup changes no committed file.
-        await hooksInitCommand(cwd, { block: true, dlp: true, brief: options.brief !== false });
-        await registerProjectMcp(cwd);
+        await hooksInitCommand(cwd, { block: true, dlp: true, brief: options.brief !== false, quiet: true });
+        await registerProjectMcp(cwd, true);
         if (options.instructions) await writeAgentInstructions(cwd);
-    } else await initCommand(cwd, { instructions: options.instructions, brief: options.brief !== false });
+    } else await initCommand(cwd, { instructions: options.instructions, brief: options.brief !== false, quiet: true });
+}
+
+/** Each file's text, or undefined where there is none. */
+function readFiles(cwd: string, files: string[]): Map<string, string | undefined> {
+    const read = (file: string) => {
+        try {
+            return fs.readFileSync(path.join(cwd, file), 'utf8');
+        } catch {
+            return undefined;
+        }
+    };
+    return new Map([...new Set(files)].map(file => [file, read(file)]));
+}
+
+/** What the team setup wrote into the working tree, as the files to commit; or that nothing changed. `pushHookCommitted`: git's pre-push hook is a tracked script (Husky, core.hooksPath). */
+function teamSummary(before: Map<string, string | undefined>, after: Map<string, string | undefined>, pushHookCommitted: boolean): string {
+    const changed = [...after].filter(([file, text]) => text !== undefined && text !== before.get(file))
+        .map(([file]) => `${file}${before.get(file) === undefined ? '' : ' (updated)'}`);
+    if (!changed.length) return chalk.green('✔ The committed install is already current: nothing to commit.\n');
+    return [
+        chalk.green('✔ Written for everyone who clones this repository. Commit these files:'),
+        ...changed.map(file => `    ${file}`),
+        ...(pushHookCommitted ? [] : [chalk.dim('  Git keeps its pre-push hook in .git, so it is not committed: each teammate runs rigour setup once for it.')]),
+        '',
+    ].join('\n');
 }
 
 /**

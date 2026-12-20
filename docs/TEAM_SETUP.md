@@ -25,7 +25,7 @@ rigour setup --team
 
 For the team's first week, `rigour setup --team --report-only` sets `hooks.report_only: true` in `rigour.yml`: every gate says what it would have blocked and blocks nothing (a real credential is still refused). Later, `rigour setup --team --block` sets it to `false`, in a commit everyone gets: the gates block, and no person's own `--report-only` lowers that.
 
-This writes, for you to commit:
+This writes, for you to commit (setup ends by listing each file it wrote or changed, or says there is nothing to commit):
 
 | File | What it is |
 | --- | --- |

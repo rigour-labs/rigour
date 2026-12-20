@@ -219,3 +219,21 @@ describe('rigour setup outside a git repository', () => {
         expect(await setupCommand(repo, { semantic: false })).toBe(0);
     });
 });
+
+describe('rigour setup --team says what it wrote', () => {
+    const printed = () => vi.mocked(console.log).mock.calls.map(call => String(call[0])).join('\n');
+
+    it('names the files to commit, without the old init narrative, and nothing to commit the second time', async () => {
+        fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'x', dependencies: { express: '^4' } }));
+        await setupCommand(repo, { team: true, semantic: false });
+        const first = printed();
+        expect(first).toContain('Written for everyone who clones this repository. Commit these files:');
+        for (const file of ['rigour.yml', '.gitignore', '.claude/settings.json', '.rigour/bin/rigour.mjs', '.mcp.json']) expect(first).toContain(`    ${file}`);
+        expect(first).toContain('each teammate runs rigour setup once');
+        for (const old of ['Paradigm', 'Auto-Discovery', 'Rigour Hooks Setup', 'Created rigour.yml', 'Pattern index', 'DLP warnings', 'Rigour is ready']) expect(first).not.toContain(old);
+        vi.mocked(console.log).mockClear();
+        await setupCommand(repo, { team: true, semantic: false });
+        expect(printed()).toContain('The committed install is already current: nothing to commit.');
+        expect(printed()).not.toContain('Detected tools');
+    });
+});

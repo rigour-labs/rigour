@@ -60,6 +60,8 @@ export interface HooksOptions {
     dlp?: boolean;
     /** Also brief the agent from its first prompt (Claude Code's UserPromptSubmit). Off unless asked. */
     brief?: boolean;
+    /** Warnings and the push gate's line only: `rigour setup --team` says itself what it wrote. */
+    quiet?: boolean;
 }
 
 export interface HooksCheckOptions {
@@ -234,7 +236,7 @@ function checkerToShellCommand(spec: CheckerCommandSpec): string {
 
 const ALL_TOOLS: HookTool[] = ['claude', 'cursor', 'cline', 'windsurf'];
 
-function resolveTools(cwd: string, toolFlag?: string): HookTool[] {
+function resolveTools(cwd: string, toolFlag?: string, quiet = false): HookTool[] {
     if (toolFlag === 'all') {
         return ALL_TOOLS;
     }
@@ -256,7 +258,7 @@ function resolveTools(cwd: string, toolFlag?: string): HookTool[] {
         return ['claude'];
     }
 
-    console.log(chalk.green(`Detected tools: ${detected.join(', ')}`));
+    if (!quiet) console.log(chalk.green(`Detected tools: ${detected.join(', ')}`));
     return detected;
 }
 
@@ -536,7 +538,7 @@ function printDryRun(files: GeneratedFile[]): void {
 
 /** `recordRoot`: where the install record lives (the repository, or Rigour's home for a machine install). */
 async function writeHookFiles(
-    cwd: string, files: GeneratedFile[], force: boolean, recordRoot = cwd
+    cwd: string, files: GeneratedFile[], force: boolean, recordRoot = cwd, quiet = false
 ): Promise<{ written: number; skipped: number; failedPaths: Set<string> }> {
     let written = 0;
     let skipped = 0;
@@ -555,8 +557,10 @@ async function writeHookFiles(
                 const next = jsonText(mergeHooksInto(JSON.parse(current), JSON.parse(file.content)), current);
                 if (next.trimEnd() === current.trimEnd()) continue; // already as it should be: a committed file stays untouched
                 await fs.writeFile(fullPath, next, 'utf-8');
-                console.log(chalk.green(`  MERGE ${file.path}`));
-                console.log(chalk.dim(`         ${file.description} (your other settings kept)`));
+                if (!quiet) {
+                    console.log(chalk.green(`  MERGE ${file.path}`));
+                    console.log(chalk.dim(`         ${file.description} (your other settings kept)`));
+                }
                 written++;
             } catch (error) {
                 console.error(chalk.yellow(`  SKIP ${file.path} (not valid JSON, so Rigour leaves it alone: ${error instanceof Error ? error.message : String(error)})`));
@@ -587,8 +591,10 @@ async function writeHookFiles(
                 await fs.chmod(fullPath, 0o755);
             }
 
-            console.log(chalk.green(`  ${exists ? 'UPDATE' : 'CREATE'} ${file.path}`));
-            console.log(chalk.dim(`         ${file.description}`));
+            if (!quiet) {
+                console.log(chalk.green(`  ${exists ? 'UPDATE' : 'CREATE'} ${file.path}`));
+                console.log(chalk.dim(`         ${file.description}`));
+            }
             written++;
         } catch (error) {
             const code = error instanceof Error && 'code' in error
@@ -643,7 +649,8 @@ export async function installMachineHooks(options: { block?: boolean; dlp?: bool
 }
 
 export async function hooksInitCommand(cwd: string, options: HooksOptions = {}): Promise<void> {
-    console.log(chalk.blue('\nRigour Hooks Setup\n'));
+    const quiet = !!options.quiet;
+    if (!quiet) console.log(chalk.blue('\nRigour Hooks Setup\n'));
 
     await logStudioEvent(cwd, {
         type: 'tool_call',
@@ -651,7 +658,7 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         arguments: { tool: options.tool, dryRun: options.dryRun, dlp: options.dlp },
     });
 
-    const tools = resolveTools(cwd, options.tool);
+    const tools = resolveTools(cwd, options.tool, quiet);
     const checker = resolveCheckerCommand();
     const block = !!options.block;
     // DLP is ON by default — user must explicitly pass --no-dlp to disable
@@ -670,7 +677,7 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         return;
     }
 
-    const { written, skipped, failedPaths } = await writeHookFiles(cwd, allFiles, !!options.force);
+    const { written, skipped, failedPaths } = await writeHookFiles(cwd, allFiles, !!options.force, cwd, quiet);
     if (tools.includes('windsurf') && allFiles.some(file => file.path === DEVIN_HOOKS) && !failedPaths.has(DEVIN_HOOKS)) {
         const moved = removeFromLegacy(cwd);
         if (moved) console.log(chalk.green(`  MOVE Windsurf hooks to ${DEVIN_HOOKS}`) + chalk.dim(`\n         Devin Desktop reads it and ignores ${WINDSURF_HOOKS}; ${moved}`));
@@ -684,8 +691,8 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         return generatedPaths.every(filePath => failedPaths.has(filePath));
     }));
 
-    console.log('');
-    if (written > 0) {
+    if (!quiet) console.log('');
+    if (written > 0 && !quiet) {
         console.log(chalk.green.bold(`Created ${written} hook file(s).`));
     }
     if (skipped > 0) {
@@ -695,9 +702,9 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         console.log(chalk.yellow(`Skipped ${failed} incompatible hook file(s); other tools were configured.`));
     }
 
-    printNextSteps(tools, unavailableTools);
+    if (!quiet) printNextSteps(tools, unavailableTools);
 
-    if (dlp) {
+    if (dlp && !quiet) {
         console.log(chalk.yellow.bold('  ⚠ DLP warnings ACTIVE'));
         console.log(chalk.dim('  Possible credentials will be reported before agent actions.'));
         console.log(chalk.dim('  Use --block only when every input path is covered by the same policy.'));
@@ -708,6 +715,7 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
     const gitHook = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: repoCliCommand() });
     const gate = describePushGate(gitHook, repoCliCommand());
     if (gate && !gate.ok) console.log(chalk.yellow(`${gate.text}\n`));
+    else if (gate && quiet) console.log(chalk.green(`✔ ${gate.text}`));
     else if (gate) {
         console.log(chalk.green(gate.text));
         console.log(chalk.dim('  Every push from any tool or terminal goes through the gate; `rigour hooks selftest` proves it with a real push.\n'));
