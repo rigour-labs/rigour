@@ -198,6 +198,18 @@ describe('orphaned files', () => {
         expect(files).toEqual(['src/lonely.ts', 'src/pair/a.ts', 'src/pair/b.ts']);
     });
 
+    it('never reports a config variant a runner loads, and counts a file named alone in quotes beside or above the naming file', () => {
+        write('playground/chunk-importmap/vite.config-partial.js', 'export default {};\n');
+        write('playground/chunk-importmap/vitest.config.e2e.ts', 'export default {};\n');
+        write('playground/chunk-importmap/fixture-entry.js', 'export const x = 1;\n');
+        write('playground/chunk-importmap/__tests__/partial.spec.ts', "const entry = resolve(rootDir, 'fixture-entry.js');\n");
+        write('playground/other/lonely-entry.js', 'export const y = 1;\n');
+        write('src/far.ts', "const n = 'lonely-entry.js';\n");
+        const files = orphanFileFailures(repo, diffFromGit(repo), config()).map(f => f.files?.[0]).sort();
+        // `lonely-entry.js` is named only from a folder that is neither its own nor below it.
+        expect(files).toEqual(['playground/other/lonely-entry.js', 'src/far.ts']);
+    });
+
     it('lets a file through when a docs page is its only mention, and honours allow globs', () => {
         write('src/tool.ts', 'export const t = 1;\n');
         write('docs/tool.md', 'Run `src/tool.ts` by hand.\n');
