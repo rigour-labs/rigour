@@ -4,16 +4,17 @@
  *   rigour learn <fix-commit>
  *   rigour learn --before old/http.ts --after src/http.ts
  *
- * Rules are validated before they are kept (fires before the fix, silent
- * after it, at most --max-hits places in the repository) and saved to
- * .rigour/rules/, where the semantic-bugs gate runs them. No model is used.
+ * Rules are validated as at the fix (fires before the fix, silent after it, at
+ * most --max-hits other places in the repository as it was then) and saved to
+ * .rigour/rules/, where the semantic-bugs gate runs them; where they fire in
+ * today's code is listed to review. No model is used.
  */
 import chalk from 'chalk';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-    extractFixTrees, learnFromFix, learnFromFileChange, listResolvedFixes, removeResolvedFix, saveLearnedRule,
+    extractFixTrees, learnFromFix, learnFromFileChange, listResolvedFixes, removeResolvedFix, replaceLearnedRule,
     LEARNED_RULES_DIR, type LearnReport, type LearnedRule,
 } from '@rigour-labs/core';
 import { EXIT_CONFIG_ERROR } from './exit-codes.js';
@@ -32,6 +33,7 @@ export interface LearnOptions {
 export async function learnCommand(cwd: string, commit: string | undefined, options: LearnOptions): Promise<void> {
     const problem = usageProblem(commit, options);
     if (problem) return fail(problem);
+    if (options.within !== undefined && !fs.existsSync(path.join(cwd, options.within))) return fail(`--within ${options.within}: no such folder in this repository`);
     const maxHits = options.maxHits === undefined ? undefined : Number(options.maxHits);
     const within = options.within;
 
@@ -45,12 +47,15 @@ export async function learnCommand(cwd: string, commit: string | undefined, opti
     }
 
     if (options.block) report.learned = report.learned.map(rule => ({ ...rule, blocking: true }));
-    const saved = options.dryRun ? [] : report.learned.map(rule => path.relative(cwd, saveLearnedRule(cwd, rule)));
+    // A rule with the same pattern as a saved one replaces it: learning a fix twice never reports a line twice.
+    const writes = options.dryRun ? [] : report.learned.map(rule => replaceLearnedRule(cwd, rule));
+    const saved = writes.map(write => path.relative(cwd, write.file));
+    const replaced = Object.fromEntries(report.learned.map((rule, i) => [rule.id, writes[i]?.replaced ?? []]).filter(([, ids]) => ids.length > 0));
     if (options.json) {
-        console.log(JSON.stringify({ source, ...report, rejected: report.rejected.map(r => ({ ...r.edit, reason: r.reason })), saved }, null, 2));
+        console.log(JSON.stringify({ source, ...report, rejected: report.rejected.map(r => ({ ...r.edit, reason: r.reason })), saved, replaced }, null, 2));
         return;
     }
-    printReport(source, report, options.dryRun === true);
+    printReport(source, report, options.dryRun === true, replaced);
 }
 
 function usageProblem(commit: string | undefined, options: LearnOptions): string | null {
@@ -67,8 +72,9 @@ function usageProblem(commit: string | undefined, options: LearnOptions): string
 async function fromCommit(cwd: string, commit: string, maxHits: number | undefined, within: string | undefined) {
     const trees = extractFixTrees(cwd, commit);
     try {
-        // Other hits are counted in the code as it is now, the code the rule will guard, not as it was at the fix.
-        const report = await learnFromFix({ ...trees, repoDir: cwd, maxHits, within });
+        // The fix is judged as it was made: other hits are counted in the repository at the fix, and today's hits are
+        // listed to review apart, never used to reject a rule.
+        const report = await learnFromFix({ ...trees, repoDir: trees.afterDir, currentDir: cwd, maxHits, within });
         return { report, source: `fix ${trees.commit.slice(0, 8)} (${trees.files.length} changed file(s))` };
     } finally {
         trees.dispose();
@@ -100,9 +106,9 @@ async function fromAgentFixes(cwd: string, maxHits: number | undefined, dryRun: 
     return { report, source: `${fixes.length} fix(es) agents made to Rigour findings` };
 }
 
-function printReport(source: string, report: LearnReport, dryRun: boolean): void {
+function printReport(source: string, report: LearnReport, dryRun: boolean, replaced: Record<string, string[]> = {}): void {
     console.log(chalk.bold(`\nLearning from ${source}\n`));
-    for (const rule of report.learned) printLearned(rule, dryRun);
+    for (const rule of report.learned) printLearned(rule, dryRun, report.openNow?.[rule.id], replaced[rule.id] ?? []);
     for (const group of groupRejections(report)) {
         const more = group.descriptions.length > 1 ? ` (+${group.descriptions.length - 1} similar)` : '';
         console.log(`${chalk.yellow('✖')} ${group.file} ${chalk.dim(`(${group.fn})`)}: ${group.descriptions[0]}${more}`);
@@ -129,16 +135,23 @@ function groupRejections(report: LearnReport): Array<{ file: string; fn: string;
     return [...groups.values()];
 }
 
-function printLearned(rule: LearnedRule, dryRun: boolean): void {
+function printLearned(rule: LearnedRule, dryRun: boolean, openNow: string[] | undefined, replaced: string[]): void {
     const { pattern, validation } = rule;
     const where = rule.within ? ` in ${rule.within}/ (\`--within\` widens it)` : ' in the whole repository';
     const reach = pattern.scope ? `regression guard for ${pattern.scope.fn} in ${pattern.scope.file}` : `every call matched by ${pattern.callee.level} \`${pattern.callee.key}\`${where}`;
     console.log(`${chalk.green('✔')} ${rule.id}`);
     console.log(`    ${rule.message}`);
     console.log(chalk.dim(`    applies to ${reach}`));
-    console.log(chalk.dim(`    validated: fires ${validation.firesBefore}x before the fix, ${validation.firesAfter}x after; ${validation.repoHits.length} other hit(s) (max ${validation.maxHits})`));
-    for (const hit of validation.repoHits) console.log(chalk.yellow(`      review: ${hit}`));
+    const atFix = openNow === undefined ? '' : ' at the fix';
+    console.log(chalk.dim(`    validated: fires ${validation.firesBefore}x before the fix, ${validation.firesAfter}x after; ${validation.repoHits.length} other hit(s)${atFix} (max ${validation.maxHits})`));
+    if (openNow === undefined) for (const hit of validation.repoHits) console.log(chalk.yellow(`      review: ${hit}`));
+    else if (openNow.length === 0) console.log(chalk.dim('    fires nowhere in the code as it is now'));
+    else {
+        console.log(chalk.dim(`    places to review now (${openNow.length}):`));
+        for (const hit of openNow) console.log(chalk.yellow(`      review: ${hit}`));
+    }
     console.log(chalk.dim(rule.blocking ? '    blocks a review and a push when it fires' : '    advises when it fires; `rigour learn --block` makes it block'));
+    if (replaced.length > 0) console.log(chalk.dim(`    replaces ${replaced.join(', ')} (the same pattern)`));
     console.log(chalk.dim(dryRun ? '    (dry run: not saved)' : `    saved ${path.join(LEARNED_RULES_DIR, `${rule.id}.json`)}`));
 }
 

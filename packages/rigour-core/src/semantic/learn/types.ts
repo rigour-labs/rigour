@@ -53,10 +53,11 @@ export const LearnedRuleSchema = z.object({
      */
     blocking: z.boolean().optional(),
     /**
-     * The repository folder the rule applies to: by default the package where the fix happened (the nearest folder
-     * with a package.json, else the fixed file's top-level folder). A fix proves a rule for its own module, not for
-     * every same-named call in a monorepo. Absent (rules saved before this field, or widened with
-     * `rigour learn --within .`): the whole repository.
+     * The repository folder the rule applies to. By default: the whole repository for a call matched by the
+     * declaration it resolves to (the same API wherever it is called), when the rule holds there at the fix; else the
+     * package where the fix happened (the nearest folder with a package.json, else the fixed file's top-level folder),
+     * since a fix proves a rule matched by name for its own module, not for every same-named call in a monorepo.
+     * Absent (the whole repository, rules saved before this field, or `rigour learn --within .`): everywhere.
      */
     within: z.string().min(1).optional(),
     source: z.object({

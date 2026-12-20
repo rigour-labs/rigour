@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -55,6 +56,43 @@ describe('learnCommand', () => {
         const report = JSON.parse(String(log.mock.calls[0][0]));
         expect(report.learned).toHaveLength(1);
         expect(report.saved).toEqual([]);
+    });
+
+    it('replaces a saved rule with the same pattern instead of adding a second one', async () => {
+        await learnCommand(cwd, undefined, { before: 'old.ts', after: 'src/http.ts' });
+        const [first] = fs.readdirSync(path.join(cwd, '.rigour', 'rules'));
+        await learnCommand(cwd, undefined, { before: 'old.ts', after: 'src/http.ts', within: '.' });
+        const saved = fs.readdirSync(path.join(cwd, '.rigour', 'rules'));
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).not.toBe(first);
+        expect(log.mock.calls.flat().join('\n')).toContain(`replaces ${first.replace(/\.json$/, '')}`);
+    });
+
+    it('validates a fix commit as it was made, and lists where the rule fires today apart', async () => {
+        const git = (...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+        git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't'); git('config', 'commit.gpgsign', 'false');
+        fs.rmSync(path.join(cwd, 'old.ts'));
+        fs.writeFileSync(path.join(cwd, 'src', 'http.ts'), BEFORE);
+        git('add', '-A'); git('commit', '-qm', 'base');
+        fs.writeFileSync(path.join(cwd, 'src', 'http.ts'), AFTER);
+        git('commit', '-qam', 'fix: do not follow redirects');
+        const fix = git('rev-parse', 'HEAD').trim();
+        // Code written since the fix: more calls than --max-hits, all missing the option.
+        for (let i = 0; i < 4; i++) fs.writeFileSync(path.join(cwd, 'src', `later${i}.ts`), 'export function get(url: string) {\n  return fetch(url, {});\n}\n');
+        git('add', '-A'); git('commit', '-qm', 'later');
+        await learnCommand(cwd, fix, { dryRun: true, json: true });
+        const report = JSON.parse(String(log.mock.calls[0][0]));
+        expect(report.learned).toHaveLength(1);
+        const [rule] = report.learned;
+        expect(rule.pattern.scope).toBeUndefined(); // not narrowed to a regression guard by code written since
+        expect(rule.validation.repoHits).toEqual([]);
+        expect(report.openNow[rule.id]).toEqual(['src/later0.ts:2', 'src/later1.ts:2', 'src/later2.ts:2', 'src/later3.ts:2']);
+    });
+
+    it('refuses a --within folder that does not exist', async () => {
+        await learnCommand(cwd, undefined, { before: 'old.ts', after: 'src/http.ts', within: 'nope/dir' });
+        expect(process.exitCode).toBe(2);
+        expect(error.mock.calls.flat().join('\n')).toContain('no such folder');
     });
 
     it('rejects missing or conflicting inputs with a usage exit code', async () => {
