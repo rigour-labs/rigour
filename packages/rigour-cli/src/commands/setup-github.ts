@@ -14,9 +14,8 @@
 import chalk from 'chalk';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
-import { ghOfflineRefusal, originOfflineRefusal } from '@rigour-labs/core';
+import { ghOfflineRefusal, originOfflineRefusal, scratchDir } from '@rigour-labs/core';
 import { getCliVersion } from '../utils/cli-version.js';
 import { detectDefaultBranch, type DefaultBranchSource } from './github-default-branch.js';
 import { githubWorkflows, type GeneratedWorkflow, type PackageManager } from './github-workflows.js';
@@ -160,7 +159,9 @@ async function openPr(cwd: string, base: string | undefined, options: SetupGithu
         console.error(chalk.red(`Cannot open the pull request: ${refused}`));
         return 2;
     }
-    const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-github-'));
+    // Removed in the finally below, or on Ctrl-C before it.
+    const scratch = scratchDir('rigour-github-');
+    const tree = scratch.dir;
     let created = false;
     let pushed = false;
     try {
@@ -185,7 +186,7 @@ async function openPr(cwd: string, base: string | undefined, options: SetupGithu
         return 1;
     } finally {
         run('git', ['worktree', 'remove', '--force', tree], cwd);
-        fs.rmSync(tree, { recursive: true, force: true });
+        scratch.remove();
         // A branch this run made and never pushed goes too, so the next run can make it again.
         if (created && !pushed) run('git', ['branch', '-D', PR_BRANCH], cwd);
     }

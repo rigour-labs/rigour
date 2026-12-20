@@ -8,9 +8,9 @@
  */
 import fs from 'fs';
 import { createRequire } from 'module';
-import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
+import { scratchDir } from '../utils/scratch-dir.js';
 
 const CONFIG_FILES = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', 'eslint.config.mts'];
 const TYPED_RULES = {
@@ -41,10 +41,11 @@ export function overlayUnavailable(cwd: string): string | undefined {
  * Writes the overlay config to a scratch directory and returns its path. It is an ES module that
  * imports the repository's config by absolute path, so it is never written into the repository.
  */
-export function writeOverlayConfig(cwd: string): string {
+export function writeOverlayConfig(cwd: string): { file: string; remove(): void } {
     const base = CONFIG_FILES.find(name => fs.existsSync(path.join(cwd, name)))!;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-lint-overlay-'));
-    const file = path.join(dir, 'eslint.overlay.config.mjs');
+    // Removed by the caller when eslint is done, or on an interruption before that.
+    const scratch = scratchDir('rigour-lint-overlay-');
+    const file = path.join(scratch.dir, 'eslint.overlay.config.mjs');
     fs.writeFileSync(file, `import path from 'node:path';
 import { createRequire } from 'node:module';
 const repo = ${JSON.stringify(cwd)};
@@ -65,7 +66,7 @@ export default [
     { files: ['**/*.test.ts', '**/*.spec.ts', '**/*.test-d.ts', '**/*.svelte.test.ts', 'tests/**', 'test/**', 'test-d/**', '**/__tests__/**', '**/__mocks__/**'], rules: { '@typescript-eslint/no-unnecessary-condition': 'off', '@typescript-eslint/no-floating-promises': 'off' } },
 ];
 `);
-    return file;
+    return { file, remove: scratch.remove };
 }
 
 /** ESLint's JSON report, kept to messages on changed lines; the rest is counted. */

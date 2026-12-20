@@ -13,13 +13,13 @@
  */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { GateRunner } from '../gates/runner.js';
 import type { Config, Failure } from '../types/index.js';
 import { normalizeScopePatterns } from '../utils/scope.js';
 import { Logger, LogLevel } from '../utils/logger.js';
 import type { DiffSource } from './git-diff.js';
+import { scratchDir } from '../utils/scratch-dir.js';
 
 /** The commit the change is measured against, or undefined when there is none (a bare diff, a repository without commits). */
 export function baseCommit(cwd: string, source: DiffSource | undefined): string | undefined {
@@ -38,7 +38,9 @@ export interface BaseRun {
 
 /** The rules' findings on the repository at `commit`, with the files the change adds as they are now; records nothing. */
 export async function baseFindings(cwd: string, config: Config, commit: string, files: string[]): Promise<BaseRun> {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-base-'));
+    // Removed when the pass ends, throws, or Rigour is interrupted during it (a long gate run on a large base).
+    const scratch = scratchDir('rigour-base-');
+    const dir = scratch.dir;
     try {
         extractTree(cwd, commit, dir);
         const added = new Set(files.filter(file => !fs.existsSync(path.join(dir, file))));
@@ -52,7 +54,7 @@ export async function baseFindings(cwd: string, config: Config, commit: string, 
         const report = await Logger.atLeast(LogLevel.WARN, async () => new GateRunner({ ...config, commands: {} }).run(dir, await normalizeScopePatterns(dir, files), undefined, { record: false }));
         return { failures: report.failures, added };
     } finally {
-        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+        scratch.remove();
     }
 }
 

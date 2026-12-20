@@ -72,7 +72,8 @@ async function lintOverlay(cwd: string, files: string[], changedLines: Record<st
     if (unavailable) return skipped('overlay', unavailable);
     const lintable = files.filter(file => /\.(ts|mts|cts|js|mjs|svelte)$/.test(file));
     if (lintable.length === 0) return { tool: 'overlay', status: 'pass', command: 'no lintable changed files' };
-    const configFile = writeOverlayConfig(cwd);
+    const overlay = writeOverlayConfig(cwd);
+    const configFile = overlay.file;
     try {
         const command = `eslint --config <typed overlay> --format json (${lintable.length} files)`;
         const result = await execa(bin, ['--config', configFile, '--no-warn-ignored', '--format', 'json', ...lintable], { cwd, reject: false, timeout: TIMEOUT_MS, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } });
@@ -82,7 +83,7 @@ async function lintOverlay(cwd: string, files: string[], changedLines: Record<st
         const summary = `${command}: ${lines.length} on changed lines, ${report.preexisting} pre-existing (not blocking)`;
         return lines.length ? { tool: 'overlay', status: 'fail', command: summary, output: lines.join('\n'), lines } : { tool: 'overlay', status: 'pass', command: summary };
     } finally {
-        fs.rmSync(path.dirname(configFile), { recursive: true, force: true });
+        overlay.remove();
     }
 }
 
