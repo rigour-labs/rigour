@@ -125,7 +125,8 @@ File: `.devin/hooks.json` when it defines hooks, else `.windsurf/hooks.json` (te
 ### Codex, other agents, and the terminal
 
 Rigour writes no hook or MCP config for Codex, Gemini CLI or VS Code. Their pushes, and yours, go
-through git's `pre-push` hook.
+through git's `pre-push` hook. To give Codex the brief and the other MCP tools, add the server yourself
+([Codex](#codex) below).
 
 ### What `--block` changes
 
@@ -259,6 +260,23 @@ This repository uses Rigour. Its hooks check your work after each edit, before y
 
 Setup writes no MCP config for Cline, Windsurf or Codex. The server speaks MCP over stdio, so any
 client that starts stdio servers can be given the same command.
+
+### Codex
+
+Codex reads MCP servers from `~/.codex/config.toml` (or a project's `.codex/config.toml`). Add:
+
+```toml
+[mcp_servers.rigour]
+command = "npx"
+args = ["-y", "@rigour-labs/mcp@<version>"]
+startup_timeout_sec = 30   # the first start downloads the package
+```
+
+`<version>` is your CLI's (`rigour --version`), as for every other client. Each call serves the repository named
+by its `cwd` argument, else the directory the server started in (see [Which repository it serves](#which-repository-it-serves));
+add `env = { RIGOUR_CWD = "/path/to/repo" }` to the table to pin one. Codex then lists the tools below, `rigour_brief` among them; it gets the brief when it calls that tool,
+since Codex has no hook that briefs it on its own. An `AGENTS.md` line such as "Before editing a file, call
+`rigour_brief` with that file" asks it to.
 
 ### What it runs
 
