@@ -123,7 +123,7 @@ Use `rigour review` for changes and pull requests ([CI.md](CI.md)). `rigour chec
 
 | Check | What it finds | Languages | Gate id | Default | Blocks |
 |:---|:---|:---|:---|:---|:---|
-| Hallucinated import | An import of a package, file or module that does not exist in the project, its manifests or the standard library. A Rust file is checked against its own crate's Cargo.toml and its workspace; a Go file against go.mod, including the modules it requires. With no manifest found, an unresolved import is a note, not a block. | JS/TS, Python, Go, Ruby, C#, Rust, Java, Kotlin | `hallucinated-imports` | On | Yes |
+| Hallucinated import | An import of a package, file or module that does not exist in the project, its manifests or the standard library. A Rust file is checked against its own crate's Cargo.toml and its workspace; a Go file against go.mod, including the modules it requires. With no manifest found, an unresolved import is a note, not a block. In JS/TS, a bare package must be a built-in, declared in the nearest package.json or the workspace root's, a workspace package, or installed; nothing is fetched. A module with a scheme (`node:fs`, `bun:sqlite`, `cloudflare:sockets`, `astro:content`, `virtual:x`, `npm:x`, `jsr:x`, a URL) is the runtime's or a bundler's and is never reported; a relative import is resolved without its `?query` or `#hash` (`./table.csv?url&no-inline`), against any file on disk, a new one included; one into build output that is absent or git-ignored (`dist`, `build`, `out`, `.svelte-kit`, `.next` and the like) is a note. Each finding is one import, and names it, its file and its line. | JS/TS, Python, Go, Ruby, C#, Rust, Java, Kotlin | `hallucinated-imports` | On | Yes |
 | Phantom API | A call to a method that does not exist on a known standard-library module (`fs.readFileAsync`, `path.combine`). | JS/TS, Python, Go, C#, Java, Kotlin | `phantom-apis` | On | Note |
 | Deprecated API | A removed or superseded API (not the security ones above). | JS/TS, Python, Go, C#, Java | `deprecated-apis` | On | Note |
 | Context window artifacts | A long file whose quality falls from top to bottom: fewer comments, shorter names, sparser error handling. | Languages with an adapter | `context-window-artifacts` | On | Note |
@@ -187,7 +187,13 @@ gates:
     rules: [credential-redirect]   # optional; the default set when omitted
 ```
 
-**Rules learned from your fixes.** `rigour learn <commit>` (or `--before <file> --after <file>`) turns a fix into a rule for the same bug. A candidate rule is kept only if it fires on the code before the fix, is silent after it, and fires on at most `--max-hits` (default 3) other places. Kept rules are saved in `.rigour/rules/`, reviewed and committed like code, and run by this gate as `learned/<id>`. Use `--dry-run` to see what would be learned.
+**Rules learned from your fixes.** `rigour learn <commit>` (or `--before <file> --after <file>`) turns a fix into a rule for the same bug. A candidate rule is kept only if it fires on the code before the fix, is silent after it, and fires on at most `--max-hits` (default 3) other places in the code as it is now (listed for review). Kept rules are saved in `.rigour/rules/`, reviewed and committed like code, and run by this gate as `learned/<id>`. Use `--dry-run` to see what would be learned.
+
+- **They advise by default.** A learned rule proved itself on one fix, so its findings are `likely`: `rigour review` lists them by default under "From a past fix here, never blocks", apart from the folded notes, and they never block a review, the stop hook or a push. `rigour learn --block` saves rules that block (their findings are `proven`), and so does setting `"blocking": true` in a rule's file.
+- **They apply where the fix happened.** A rule covers the package of the fixed file: the nearest folder above it with a `package.json` (short of the repository root), else the file's top-level folder (`src`), else the whole repository for a file at the root. The folder is saved in the rule as `within`. `--within <dir>` picks another folder, and `--within .` the whole repository. Rules saved before `within` existed apply to the whole repository.
+- **A call is matched by what it calls.** When the callee resolves to a declaration, the rule keys on that declaration, so a different function with the same name never matches; the bare name is used only for code whose callee resolves to nothing (plain JavaScript, missing types). A rule keyed on a declaration stays silent wherever the call no longer resolves to it. `exec` and `execSync` from the same module share a rule.
+- **They are checked against today's code at every run.** A rule that requires an option says nothing where the callee's parameter type no longer has that option (it was renamed or removed since the fix). It reports only an option it can see is missing: no options argument, or an object literal without it (directly or through a variable it can follow). Options passed through a variable it cannot follow, a parameter, a call result or a spread it cannot resolve are not reported (a rule narrowed to the one fixed call, a regression guard, still reports them there).
+- **A dismissal survives edits.** A learned finding's key is the rule, the enclosing function and the call's text, never its line, so `rigour dismiss` keeps working when code above it moves.
 
 **Rules learned from agent fixes.** When a review reports a finding and a later review of the same file no longer does, the file before and after is kept in `.rigour/agent-fixes/`. `rigour learn --agent-fixes` turns those into rules with the same validation.
 
@@ -316,6 +322,7 @@ an edit hook or a long-running server replays them only when a migration changes
 ## The push-time toolchain
 
 Before a push, Rigour runs the repository's own tools on what the branch changed. Their failures block the push.
+A tool that could not run blocks nothing: the push gate says which and why, and lets the push through.
 
 | Tool | What runs | When it is skipped |
 |:---|:---|:---|
@@ -326,8 +333,13 @@ Before a push, Rigour runs the repository's own tools on what the branch changed
 | `test` | `vitest related --run` on changed code files; a test file that fails in the parallel run is run again alone | vitest not installed |
 | `knip` | `knip --production`, reporting only the changed files | knip not installed |
 
-Rigour uses the project's installed tools and runs package scripts through the workspace's package manager.
-It skips unavailable optional tools and reports missing dependencies when a check requires them.
+Rigour uses the project's installed tools and runs package scripts with the project's own package manager, read from
+its lockfile (`pnpm-lock.yaml`, `yarn.lock`, `bun.lockb` or `bun.lock`, `package-lock.json`; else package.json's
+`packageManager`; else npm): `pnpm run --silent typecheck` in a pnpm repository. It skips a tool the project does
+not declare. When the project declares dependencies and has no `node_modules`, none of the detected tools runs, and
+the push gate says so once, with the install command to run (`pnpm install`); a tool declared in package.json but
+not installed, a program that is not there, and a tool that crashed are said the same way. None of these blocks the
+push, since none says anything about the change. A command under `commands:` still runs.
 
 In a monorepo with no root typecheck script or `tsconfig.json`, Rigour checks the changed workspaces and their transitive dependents declared in package manifests. It uses each
 package's `typecheck` or `check` script when present, or its own `tsconfig.json` with the installed compiler.
@@ -336,7 +348,7 @@ For failed workspace checks, Rigour can compare TypeScript diagnostics against t
 checkout using the installed dependencies. Identical diagnostics there are counted as pre-existing. New errors
 and failures Rigour cannot compare still block the push. A dependency input change prevents comparison.
 
-To run your own command instead of the detected one, set it under `commands:` in rigour.yml. Rigour runs it as written, on the whole project, and its failure blocks the push. The keys are `format`, `lint`, `typecheck` and `test`.
+To run your own command instead of the detected one, set it under `commands:` in rigour.yml. Rigour runs it as written, on the whole project, and its failure blocks the push (a program that is not there is said, not a failure). The keys are `format`, `lint`, `typecheck` and `test`.
 
 ```yaml
 commands:
@@ -352,7 +364,8 @@ The edit hook runs a fast subset on each file an agent writes, with a default ti
 
 - protected paths (`safety.protected_paths`) and agent memory and skill paths (`governance`);
 - file size (`max_file_lines`);
-- hallucinated imports and promise safety, for JS/TS files;
+- hallucinated imports, for JS/TS files: the review's resolver on the one file, so a made-up package (declared in no package.json, in no workspace, installed nowhere) blocks at the edit; an import it cannot judge, into build output not built here, is a note. Off when `gates.hallucinated_imports.enabled` is false;
+- promise safety, for JS/TS files;
 - security patterns, for every language;
 - the write contract, for JS/TS files: a note unless `gates.write_contract.block` is on, which Claude Code is given as context beside the edit.
 
@@ -369,7 +382,7 @@ Files matching `ignore` in rigour.yml are skipped. If the time limit runs out be
 A review reports what the change introduced, not what the code already had.
 
 1. **Changed files only.** The gates run on the files the diff touches. Generated files (names such as `*.gen.ts`, `generated/`, lockfiles, or a `@generated` / `DO NOT EDIT` marker in the first kilobyte) are left out.
-2. **Changed lines only.** A finding is listed when its line is one the change added or modified, or when the change deleted lines inside it. A model finding on an unchanged line inside a changed function is placed on the nearest changed line. A check that lists a file's violations as one finding (hallucinated imports, deprecated APIs, phantom APIs, async safety, test quality) is listed when any of them is on a changed line, placed on the first such line. Other findings in a changed file are counted.
+2. **Changed lines only.** A finding is listed when its line is one the change added or modified, or when the change deleted lines inside it. A model finding on an unchanged line inside a changed function is placed on the nearest changed line. A check that lists a file's violations as one finding (deprecated APIs, phantom APIs, async safety, test quality) is listed when any of them is on a changed line, placed on the first such line. Other findings in a changed file are counted.
 3. **Pre-existing findings are counted, not listed.** Rigour runs the same gates on the repository as it was at the base commit (a read-only copy made with `git archive`). A finding the base already had is not reported, even if its numbers moved (a function at complexity 105 that reaches 109 is the same problem). Findings in files the change adds always count as new. Model findings are never compared this way; the model only reviews the change. The output says how many were left out.
 4. **Proven or note.** The rule in [What blocks](#what-blocks) splits what is left into blocking findings and notes.
 
@@ -396,7 +409,7 @@ When a finding is not a bug, dismiss it by the key printed with it:
 rigour dismiss 3f9a1c0b7d2e4a61 --reason "small lookup table, no index needed"
 ```
 
-The key is built from the gate, the file and the message, never the line, so the dismissal survives edits. Dismissals are stored in `.rigour/dismissed.json`; commit it so the finding stays quiet for everyone. Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
+The key is built from the gate, the file and the message, never the line, so the dismissal survives edits. `rigour dismiss` takes only a key Rigour has reported in this checkout (it remembers the last 2,000 in `.rigour/reported-findings.json`) and a reason of at least five characters; for a key from a pull request comment, run `rigour review --base <branch>` here first. Dismissals are stored in `.rigour/dismissed.json`; in a team setup, commit it so the finding stays quiet for everyone (a personal setup keeps `.rigour/` out of git, so there it stays on your machine). Only people dismiss: agents are not offered this command. With `rigour review --independent --base <ref>`, dismissals are read from the base, so a change cannot dismiss its own findings.
 
 ### Quiet the checks your team rejects
 

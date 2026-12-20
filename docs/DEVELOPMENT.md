@@ -40,8 +40,9 @@ the pull request bot:
   (`rigour review --notes`), never as work.
 - **Only your change:** problems the code already had before your branch are counted, not listed.
   You are never asked to fix someone else's old code to get yours in.
-- **Report only, for a first week:** with `rigour setup --report-only` nothing blocks; each moment says
-  what it would have blocked. `rigour setup --block` turns blocking back on.
+- **Report only, for a first week:** with `rigour setup --report-only` nothing blocks but a real credential
+  (refused before the agent writes it, and at the push); each moment says what it would have blocked.
+  `rigour setup --block` turns blocking back on.
 
 ## Reviewing a change yourself
 
@@ -68,8 +69,9 @@ Every finding from a check has a key. If it is not a bug, say so once:
 rigour dismiss 3f9a1c2e7b4d8a60 --reason "the scheduler holds the lock one level up"
 ```
 
-It never comes back in this repository. Commit `.rigour/dismissed.json` so your team and the pull
-request bot see the same judgement. Checks a team keeps dismissing go quiet on their own
+It never comes back in this repository. In a team setup, commit `.rigour/dismissed.json` so your team and the pull
+request bot see the same judgement. A personal setup keeps `.rigour/` out of git (`.git/info/exclude`), so there the
+dismissal stays on your machine; `rigour dismiss` says which applies. Checks a team keeps dismissing go quiet on their own
 (`rigour precision` shows which).
 
 Findings from the model reviewer work differently: whether they can be dismissed at all is your team's

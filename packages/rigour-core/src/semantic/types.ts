@@ -23,6 +23,10 @@ export interface SemanticFinding {
     hint: string;
     /** Supporting locations, e.g. "http.ts:51 deps.fetch(url, init)". */
     evidence: string[];
+    /** How sure the rule is; unset means proven (the engine's own rules trace the defect). */
+    certainty?: 'proven' | 'likely';
+    /** What identifies this finding across edits (no line numbers); the gate's dismiss key uses it. */
+    key?: string;
 }
 
 export interface RuleContext {

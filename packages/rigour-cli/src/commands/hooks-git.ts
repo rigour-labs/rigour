@@ -15,6 +15,7 @@ import os from 'os';
 import path from 'path';
 import { hookProfileConflict, pinnedHomeEnv } from '@rigour-labs/core/profile';
 import { pushGate } from './hooks-push.js';
+import { cliCommandLine, localCli, runsThroughNpx } from './hook-cli.js';
 
 const MARK = 'rigour hooks push --git';
 
@@ -26,9 +27,17 @@ export interface GitHookInstall {
     path: string;
     action: 'installed' | 'appended' | 'updated' | 'present' | 'no repository' | 'managed elsewhere' | 'add line';
     reason?: string;
-    /** `updated`: the version Rigour's line pinned before. `add line`: the stale line already there, which the person replaces. */
+    /** `updated`: the version Rigour's line pinned before (or the command it ran). `add line`: the stale line already there, which the person replaces. */
     stale?: { version: string; line?: string };
+    /** The command Rigour's line runs there, or would: the installed CLI where only this machine reads the hook, npx where a team commits it. */
+    command?: string;
 }
+
+/**
+ * The commands a push gate can run Rigour with: `local` for a hook only this machine reads (git's own hooks directory, a
+ * machine-wide one), `portable` for a script a team commits (core.hooksPath in the working tree, husky). One string: both.
+ */
+export type GateCommands = string | { local: string; portable: string };
 
 /**
  * Where this repository's push gate belongs, and who else manages it:
@@ -39,6 +48,11 @@ export interface GitHookInstall {
  * - a hooks directory outside the repository (a machine-wide `core.hooksPath`): someone else's.
  */
 export interface PushHookTarget { file: string; managed?: 'husky' | 'working tree' | 'outside' }
+
+/** Whether git runs the push gate from a script in the working tree (husky, an in-tree core.hooksPath): a team's, committed. */
+export function runsFromWorkingTree(target: PushHookTarget): boolean {
+    return target.managed === 'husky' || target.managed === 'working tree';
+}
 
 export function pushHookTarget(cwd: string): PushHookTarget | undefined {
     const hooksDir = gitOutput(cwd, ['rev-parse', '--git-path', 'hooks']);
@@ -79,16 +93,49 @@ export function gatePins(script: string): Array<{ version: string; line: string 
     });
 }
 
+/** A command Rigour wrote into a gate line: npx pinned to a version, or node on an installed Rigour's entry script. */
+const WRITTEN = /^(?:npx --yes @rigour-labs\/cli@[0-9A-Za-z.-]+|node (?:"[^"]*rigour[^"]*"|\S*rigour\S*))$/i;
+
+/** What a gate line runs Rigour with: the text before ` hooks push --git`, without a leading `exec`. */
+function gateCommandOf(line: string): string | undefined {
+    const at = line.indexOf(` ${MARK.replace('rigour ', '')}`);
+    return at < 0 ? undefined : line.slice(0, at).trim().replace(/^exec\s+/, '');
+}
+
 /**
- * `script` with Rigour's push-gate lines pinned to `rigourCommand`'s version: only the version in those lines changes,
- * every other byte stays as it was. `from` is the version they pinned, when one changed.
+ * `script` with Rigour's push-gate lines running `rigourCommand`: only the command in those lines changes, every other
+ * byte stays as it was, and a line a person wrote (`rigour hooks push --git`) is theirs. `from` is the version they
+ * pinned, or the command they ran, when one changed.
  */
-function repinned(script: string, rigourCommand: string): { text: string; from?: string } {
-    const want = PIN.exec(rigourCommand)?.[1];
-    const stale = gatePins(script).find(pin => pin.version !== want);
-    if (!want || !stale) return { text: script };
-    const text = script.split('\n').map(line => (line.includes(MARK.replace('rigour ', '')) ? line.replace(PIN, `@rigour-labs/cli@${want}`) : line)).join('\n');
-    return { text, from: stale.version };
+function refreshed(script: string, rigourCommand: string): { text: string; from?: string } {
+    let from: string | undefined;
+    const text = script.split('\n').map(line => {
+        const was = gateCommandOf(line.replace(/\r$/, ''));
+        if (!was || was === rigourCommand || !WRITTEN.test(was)) return line;
+        from ??= PIN.exec(was)?.[1] ?? was;
+        return line.replace(was, rigourCommand);
+    }).join('\n');
+    return from ? { text, from } : { text: script };
+}
+
+/** Rigour's own whole script, written again for `rigourCommand` when Rigour wrote its command; another tool's, line by line. */
+function refreshedHook(text: string, rigourCommand: string): { text: string; from?: string } {
+    if (!isRigourHookScript(text)) return refreshed(text, rigourCommand);
+    const was = text.split('\n').map(line => gateCommandOf(line.replace(/\r$/, ''))).find(Boolean);
+    if (!was || (was !== rigourCommand && !WRITTEN.test(was))) return { text };
+    return { text: gitHookScript(rigourCommand), ...(was !== rigourCommand ? { from: PIN.exec(was)?.[1] ?? was } : {}) };
+}
+
+/** The lines of Rigour's own script around its gate line when it runs through npx (`gitHookScript`). */
+const STARTUP_CHECK = /^(?:RIGOUR_STARTED_FILE=|status=\$\?$|\[ \$status -eq 0 \] \|\||rm -f "\$RIGOUR_STARTED_FILE"$|exit \$status$)/;
+
+/**
+ * Whether a pre-push hook is the whole script Rigour writes (not another tool's with Rigour's line appended): its
+ * header first, and nothing but comments, its gate line and npx's start-up check, so a line someone added is never lost.
+ */
+export function isRigourHookScript(text: string): boolean {
+    if (!text.startsWith(`#!/bin/sh\n${APPENDED_COMMENT}\n`)) return false;
+    return text.split('\n').map(line => line.trim()).every(line => !line || line.startsWith('#') || line.includes(MARK.replace('rigour ', '')) || STARTUP_CHECK.test(line));
 }
 
 /** Whether a line appended to this script would run: not after a top-level `exec`, which hands the process over. */
@@ -101,56 +148,68 @@ function appendRuns(script: string): boolean {
  * extend gets one line; otherwise the person is given the line to add. A hooks directory outside the repository, and a
  * tool-managed one in a personal install (nothing in the working tree), are left alone and named.
  */
-export function installGitPushHook(cwd: string, rigourCommand: string, options: { workingTree?: boolean } = {}): GitHookInstall {
+export function installGitPushHook(cwd: string, commands: GateCommands, options: { workingTree?: boolean } = {}): GitHookInstall {
     const target = pushHookTarget(cwd);
     if (!target) return { path: '', action: 'no repository' };
     const file = target.file;
-    if (target.managed === 'outside') return { path: file, action: 'managed elsewhere' };
+    // A script in the working tree is committed and runs on every clone: it runs Rigour through npx, pinned.
+    const rigourCommand = typeof commands === 'string' ? commands : runsFromWorkingTree(target) ? commands.portable : commands.local;
+    if (target.managed === 'outside') return { path: file, action: 'managed elsewhere', command: rigourCommand };
     const exists = fs.existsSync(file);
     const text = exists ? fs.readFileSync(file, 'utf8') : '';
     if (text.includes(MARK.replace('rigour ', ''))) {
-        // An upgrade moves every other hook's pin with setup: the push gate's line moves with it, and nothing else in the file.
-        const pin = repinned(text, rigourCommand);
-        if (!pin.from) return { path: file, action: 'present' };
+        // An upgrade moves every other hook with setup: the push gate's line moves with it, and nothing else in the file.
+        const fresh = refreshedHook(text, rigourCommand);
+        if (fresh.text === text) return { path: file, action: 'present', command: rigourCommand };
         if (target.managed && options.workingTree === false) {
-            const stale = gatePins(text).find(found => found.version === pin.from)!;
-            return { path: file, action: 'add line', reason: `Rigour's line there pins ${pin.from}, which is stale, and a personal install writes nothing in the working tree`, stale };
+            const stale = gatePins(text).find(found => found.version === fresh.from) ?? { version: fresh.from ?? 'an older Rigour' };
+            return { path: file, action: 'add line', reason: `Rigour's line there pins ${stale.version}, which is stale, and a personal install writes nothing in the working tree`, stale, command: rigourCommand };
         }
-        fs.writeFileSync(file, pin.text);
-        return { path: file, action: 'updated', stale: { version: pin.from } };
+        fs.writeFileSync(file, fresh.text);
+        return fresh.from ? { path: file, action: 'updated', stale: { version: fresh.from }, command: rigourCommand } : { path: file, action: 'present', command: rigourCommand };
     }
     if (target.managed) {
         // The tracked script: a team install completes it (and commits it); a personal one touches nothing in the tree.
-        if (options.workingTree === false) return { path: file, action: 'add line', reason: `${target.managed === 'husky' ? 'husky' : 'core.hooksPath'} runs it from the working tree, and a personal install writes nothing there` };
-        if (!exists && target.managed !== 'husky') return { path: file, action: 'add line', reason: 'core.hooksPath points into the working tree, and the script there is the team\'s to create' };
+        if (options.workingTree === false) return { path: file, action: 'add line', reason: `${target.managed === 'husky' ? 'husky' : 'core.hooksPath'} runs it from the working tree, and a personal install writes nothing there`, command: rigourCommand };
+        if (!exists && target.managed !== 'husky') return { path: file, action: 'add line', reason: 'core.hooksPath points into the working tree, and the script there is the team\'s to create', command: rigourCommand };
     }
     if (exists) {
-        if (!appendRuns(text)) return { path: file, action: 'add line', reason: 'it hands over with exec, so a line after it would never run' };
+        if (!appendRuns(text)) return { path: file, action: 'add line', reason: 'it hands over with exec, so a line after it would never run', command: rigourCommand };
         fs.appendFileSync(file, `${text.endsWith('\n') ? '' : '\n'}\n${APPENDED_COMMENT}\n${pushGateLine(rigourCommand)}\n`);
-        return { path: file, action: 'appended' };
+        return { path: file, action: 'appended', command: rigourCommand };
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, gitHookScript(`${rigourCommand} ${MARK.replace('rigour ', '')} "$@"`), { mode: 0o755 });
-    return { path: file, action: 'installed' };
+    fs.writeFileSync(file, gitHookScript(rigourCommand), { mode: 0o755 });
+    return { path: file, action: 'installed', command: rigourCommand };
 }
 
 /** What setup and `hooks init` say about the push gate: done, or the line the person adds and why. */
-export function describePushGate(result: GitHookInstall, rigourCommand: string): { ok: boolean; text: string } | undefined {
+export function describePushGate(result: GitHookInstall, fallbackCommand: string): { ok: boolean; text: string } | undefined {
     if (result.action === 'no repository') return undefined;
+    const rigourCommand = result.command ?? fallbackCommand;
     if (result.action === 'managed elsewhere') return { ok: false, text: `Git pre-push hooks are managed outside this repository (${result.path}); Rigour leaves that file alone. To gate every push there, add: ${pushGateLine(rigourCommand)}` };
     if (result.action === 'add line' && result.stale?.line) return { ok: false, text: `Rigour leaves ${result.path} as it is (${result.reason}). Replace its line ${result.stale.line} with: ${result.stale.line.replace(PIN, `@rigour-labs/cli@${PIN.exec(rigourCommand)?.[1]}`)}` };
     if (result.action === 'add line') return { ok: false, text: `Rigour leaves ${result.path} as it is (${result.reason}). To gate every push, add this line to it: ${pushGateLine(rigourCommand)}` };
-    if (result.action === 'updated') return { ok: true, text: `UPDATE ${result.path}: Rigour's push gate moved to ${PIN.exec(rigourCommand)?.[1]} (from ${result.stale?.version})` };
+    if (result.action === 'updated') return { ok: true, text: `UPDATE ${result.path}: Rigour's push gate moved to ${PIN.exec(rigourCommand)?.[1] ?? rigourCommand} (from ${result.stale?.version})` };
     return { ok: true, text: `Push gate: git's pre-push hook (${result.action}, ${result.path})` };
 }
 
-/** The whole pre-push hook Rigour writes when the repository has none. */
-function gitHookScript(line: string): string {
-    return `#!/bin/sh\n# Rigour push gate (rigour hooks init): the same gate for every tool and the terminal.\n# \`git push --no-verify\` is not for agents.\nexec ${line}\n`;
-}
-
-/** The two lines Rigour appends to a pre-push hook another tool owns. */
+/** The two lines Rigour appends to a pre-push hook another tool owns; the first is also its own script's header. */
 export const APPENDED_COMMENT = '# Rigour push gate (rigour hooks init): the same gate for every tool and the terminal.';
+
+/**
+ * The whole pre-push hook Rigour writes when the repository has none. Through npx (no installed Rigour was found), the
+ * CLI marks that it started (bin.ts, RIGOUR_STARTED_FILE): when npx could not fetch it, offline, the person is told so
+ * in one line after npm's own error, instead of being left with npm's error alone.
+ */
+function gitHookScript(rigourCommand: string): string {
+    const head = `#!/bin/sh\n${APPENDED_COMMENT}\n# \`git push --no-verify\` is not for agents.\n`;
+    const gate = `${rigourCommand} ${MARK.replace('rigour ', '')} "$@"`;
+    if (!runsThroughNpx(rigourCommand)) return `${head}exec ${gate}\n`;
+    const started = 'RIGOUR_STARTED_FILE="${TMPDIR:-/tmp}/rigour-push-started-$$"; export RIGOUR_STARTED_FILE; rm -f "$RIGOUR_STARTED_FILE"';
+    const said = `echo "Rigour: the push gate could not start: npx could not fetch ${PIN.exec(rigourCommand)?.[0] ?? '@rigour-labs/cli'} (offline, or the registry cannot be reached). Install Rigour (npm install -g @rigour-labs/cli) and run rigour setup, or push again online." >&2`;
+    return `${head}${started}\n${gate}\nstatus=$?\n[ $status -eq 0 ] || [ -e "$RIGOUR_STARTED_FILE" ] || ${said}\nrm -f "$RIGOUR_STARTED_FILE"\nexit $status\n`;
+}
 
 /**
  * `rigour hooks push --git`: git's pre-push, on the commit git is about to send. Exit 1 refuses the push. The gate checks
@@ -188,10 +247,19 @@ function refsNotAtHead(cwd: string, refs: string[][], head: string): string | un
 
 export interface SelfTest { ok: boolean; steps: string[] }
 
-/** This very CLI as a hook can run it: quoted, with forward slashes, since git runs hooks under sh where a backslash escapes. */
-export function selfTestCommand(bin = process.argv[1]): string {
-    const quote = (p: string) => `"${p.replace(/\\/g, '/')}"`;
-    return `${quote(process.execPath)} ${quote(bin)}`;
+/**
+ * What this repository's installed push gate runs Rigour with (`npx --yes @rigour-labs/cli@7.5.1`, `node /…/bin.js`), so
+ * the self-test proves that command and not merely the CLI it is run from; undefined when no Rigour line is installed.
+ */
+function installedGateCommand(cwd: string): string | undefined {
+    const target = pushHookTarget(cwd);
+    if (!target || !fs.existsSync(target.file)) return undefined;
+    return fs.readFileSync(target.file, 'utf8').split('\n').map(line => gateCommandOf(line.replace(/\r$/, ''))).find(Boolean);
+}
+
+/** The command `rigour hooks selftest` and doctor prove: the installed gate's here, else the one setup would install here. */
+export function selfTestCommandFor(cwd: string): string {
+    return installedGateCommand(cwd) ?? cliCommandLine(localCli(pushHookTarget(cwd) ? cwd : undefined));
 }
 
 /**
@@ -220,7 +288,7 @@ export async function selfTestGitPushHook(rigourCommand: string): Promise<SelfTe
         git(clone, ['checkout', '-qb', 'feature']);
         // The clone is in the temp folder, where another profile may match: the pushes keep this repository's home.
         const installed = installGitPushHook(clone, rigourCommand);
-        steps.push(`hook ${installed.action} at ${installed.path}`);
+        steps.push(`hook ${installed.action} at ${installed.path}, running ${rigourCommand}`);
         fs.writeFileSync(path.join(clone, 'src/util.ts'), 'export const used = 1;\nexport const forgotten = 2;\n');
         git(clone, ['commit', '-qam', 'adds an export nothing uses']);
         const refused = spawnSync('git', ['push', 'origin', 'feature'], { cwd: clone, encoding: 'utf8', env: { ...pinnedHomeEnv(), RIGOUR_TELEMETRY: '0' } });

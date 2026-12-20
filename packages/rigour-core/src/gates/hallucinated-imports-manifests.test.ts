@@ -42,7 +42,7 @@ describe('Rust imports, read from the crate\'s own manifest', () => {
 
     it('still blocks a crate its manifest does not declare, and a re-exported name is never a crate elsewhere', async () => {
         write('native/crates/core_db/src/settings.rs', 'use rusqlite::Connection;\nuse madeup_crate::Thing;\nuse de::Deserialize;\n');
-        expect(flagged(await run(['native/crates/core_db/src/settings.rs']))).toEqual([['native/crates/core_db/src/settings.rs', 'block', ['madeup_crate', 'de']]]);
+        expect(flagged(await run(['native/crates/core_db/src/settings.rs']))).toEqual([['native/crates/core_db/src/settings.rs', 'block', ['madeup_crate']], ['native/crates/core_db/src/settings.rs', 'block', ['de']]]);
     });
 
     it('notes, never blocks, a crate it cannot check because no Cargo.toml was found', async () => {
@@ -72,6 +72,6 @@ describe('Go imports, read from go.mod', () => {
 
     it('still blocks an in-module package that does not exist, and a folder that only shares a prefix', async () => {
         write('cmd/main.go', 'package main\n\nimport (\n\t"example.com/app/nope"\n\t"example.com/app/internal/uti"\n)\n');
-        expect(flagged(await run(['cmd/main.go']))).toEqual([['cmd/main.go', 'block', ['example.com/app/nope', 'example.com/app/internal/uti']]]);
+        expect(flagged(await run(['cmd/main.go']))).toEqual([['cmd/main.go', 'block', ['example.com/app/nope']], ['cmd/main.go', 'block', ['example.com/app/internal/uti']]]);
     });
 });

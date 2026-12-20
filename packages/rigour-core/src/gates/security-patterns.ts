@@ -47,6 +47,22 @@ function securityHint(vuln: Pick<SecurityVulnerability, 'type' | 'match'>): stri
     return `Found: "${found}". ${FIX_BY_TYPE[vuln.type] ?? FIX_UNKNOWN}`;
 }
 
+/** The gate's id: in a review's summary, and among its `gateErrors` when it crashed (the credential check could not run). */
+export const SECURITY_PATTERNS_GATE = 'security-patterns';
+
+/** A finding's title for a kind of vulnerability: `Security: HARDCODED SECRETS`. */
+function typeTitle(type: string): string {
+    return `Security: ${type.replace('_', ' ').toUpperCase()}`;
+}
+
+/**
+ * Whether a finding is a credential in a real secret's format (a provider's key, a private key): every
+ * `hardcoded_secrets` pattern is one (security-patterns-data.ts `proven`). What still blocks a push in report-only.
+ */
+export function isCredentialFinding(failure: Pick<Failure, 'id' | 'title'>): boolean {
+    return failure.id === SECURITY_PATTERNS_GATE && failure.title === typeTitle('hardcoded_secrets');
+}
+
 export interface SecurityPatternsConfig {
     enabled?: boolean;
     sql_injection?: boolean;
@@ -83,7 +99,7 @@ export class SecurityPatternsGate extends Gate {
     private severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
 
     constructor(config: SecurityPatternsConfig = {}) {
-        super('security-patterns', 'Security Pattern Detection');
+        super(SECURITY_PATTERNS_GATE, 'Security Pattern Detection');
         this.config = {
             enabled: config.enabled ?? true,
             sql_injection: config.sql_injection ?? true,
@@ -168,7 +184,7 @@ export class SecurityPatternsGate extends Gate {
                         `[${vuln.cwe}] ${vuln.description}`,
                         [vuln.file],
                         securityHint(vuln),
-                        `Security: ${vuln.type.replace('_', ' ').toUpperCase()}`,
+                        typeTitle(vuln.type),
                         vuln.line,
                         vuln.line,
                         vuln.severity

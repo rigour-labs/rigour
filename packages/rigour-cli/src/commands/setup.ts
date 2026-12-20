@@ -19,7 +19,7 @@ import fs from 'fs';
 import path from 'path';
 import { printRepoSetup } from './doctor.js';
 import { describePushGate, installGitPushHook, pushHookTarget } from './hooks-git.js';
-import { hooksInitCommand, installMachineHooks, pinnedCliCommand, projectHookPaths } from './hooks.js';
+import { hooksInitCommand, installMachineHooks, localCliCommand, pinnedCliCommand, projectHookPaths } from './hooks.js';
 import { initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
 import { writeAgentInstructions } from './init-handshake.js';
 import { disableHere, enableHere, MCP_NAME_TAKEN, registerUserMcp } from './personal.js';
@@ -74,7 +74,7 @@ async function personalSetup(cwd: string, brief: boolean): Promise<void> {
         return;
     }
     const hooks = await installMachineHooks({ block: true, dlp: true, brief });
-    const push = installGitPushHook(cwd, pinnedCliCommand(), { workingTree: false });
+    const push = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() }, { workingTree: false });
     const mcp = registerUserMcp(resolveMCPServerConfig());
     console.log('');
     console.log(chalk.green('✔ Switched on for this repository (a marker and .rigour/ in .git/info/exclude; nothing to commit)'));
@@ -138,7 +138,7 @@ async function leaveTeamInstall(cwd: string, committed: string[], instructions: 
         console.log(chalk.yellow(`  These hooks pin Rigour ${pins.join(', ')}; they keep running that version${caveat} until someone runs \`rigour setup --team\` and commits the result. Installed here: ${installed}.`));
     } else console.log(chalk.dim('  To change it for everyone: rigour setup --team, then commit the result.'));
     // This clone's own: git's pre-push hook lives in the git directory, never in the working tree.
-    const push = installGitPushHook(cwd, pinnedCliCommand(), { workingTree: false });
+    const push = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() }, { workingTree: false });
     const gate = describePushGate(push, pinnedCliCommand());
     if (gate) console.log(gate.ok ? chalk.green(`✔ ${gate.text}; the only thing installed here`) : chalk.yellow(gate.text));
     // Asked for by name: written only where the repository has none, so no committed file changes.

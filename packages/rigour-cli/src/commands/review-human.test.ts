@@ -163,3 +163,39 @@ describe('rigour review, as a person reads it', () => {
         expect(show(result({ report: null }))).toBe('No changes to review.');
     });
 });
+
+describe('rigour review --reviewer with no model', () => {
+    it('says no model is configured and how to configure one, never "nothing to fix"', () => {
+        const text = show(result(), { reviewerUnavailable: 'no reviewer installed: claude' });
+        expect(text).not.toContain('✔ Nothing to fix');
+        expect(text).toContain('✘ The model review did not run: no model is configured here (no reviewer installed: claude).');
+        expect(text).toContain('The checks found nothing to fix in what this changed; the review counts as failed until the model review runs.');
+        expect(text).toContain('To configure one: install and sign in to a reviewer CLI (claude, codex or cursor-agent)');
+    });
+
+    it('names another reason as it is, with the findings still listed', () => {
+        const text = show(result({ status: 'FAIL', findings: [finding(1)] }), { reviewerUnavailable: 'claude skipped under profile work: no isolated home' });
+        expect(text).toContain('✘ 1 thing to fix before this is ready');
+        expect(text).toContain('✘ The model review did not run: claude skipped under profile work: no isolated home.');
+        expect(text).not.toContain('The checks found nothing to fix');
+        expect(text).not.toContain('no model is configured');
+    });
+});
+
+describe('rigour review, lessons from past fixes', () => {
+    const lesson = finding(4, { id: 'semantic-bugs', title: '[learned/require-option-redirect-1a2b3c4d] fetch() is missing `redirect`', hint: 'Learned from fix ae6159e3 in src/http.ts.' });
+
+    it('lists a learned rule\'s advice by default, outside the folded notes, and does not call the change clean', () => {
+        const text = show(result({ advisory: [lesson, finding(9)] }));
+        expect(text).toContain('✔ Nothing blocks this change.');
+        expect(text).not.toContain('Nothing to fix in what this changed');
+        expect(text).toContain('From a past fix here, never blocks: 1 place this change may repeat it');
+        expect(text).toContain('src/a.ts:4  [learned/require-option-redirect-1a2b3c4d] fetch() is missing `redirect`');
+        expect(text).toContain('→ Learned from fix ae6159e3 in src/http.ts.');
+        expect(text).toContain('Also seen, never blocking: 1 note (rigour review --notes)');
+    });
+
+    it('prints no lessons line when no learned rule fired', () => {
+        expect(show(result({ advisory: [finding(9)] }))).not.toContain('From a past fix');
+    });
+});

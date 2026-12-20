@@ -5,6 +5,7 @@ import micromatch from 'micromatch';
 import yaml from 'yaml';
 import { affectedDependents } from '../context/dependency-graph.js';
 import { installedBin } from '../utils/installed-bin.js';
+import { packageManagerOf } from '../utils/package-manager.js';
 import { compilerDiagnostics, withTypecheckBaseline } from './typecheck-baseline.js';
 import type { ToolResult } from './toolchain.js';
 
@@ -22,7 +23,7 @@ function workspaceAt(cwd: string): Workspace | undefined {
     const rootManifest = path.join(cwd, 'package.json');
     const manifest = fs.existsSync(rootManifest) ? JSON.parse(fs.readFileSync(rootManifest, 'utf8')) : {};
     const pnpm = path.join(cwd, 'pnpm-workspace.yaml');
-    const manager = fs.existsSync(pnpm) ? 'pnpm' : String(manifest.packageManager ?? '').startsWith('yarn@') ? 'yarn' : 'npm';
+    const manager = fs.existsSync(pnpm) ? 'pnpm' : packageManagerOf(cwd) === 'yarn' ? 'yarn' : 'npm';
     const patterns = manager === 'pnpm' ? yaml.parse(fs.readFileSync(pnpm, 'utf8'))?.packages ?? ['**'] : manifest.workspaces?.packages ?? manifest.workspaces;
     if (!Array.isArray(patterns) || !patterns.length) return undefined;
     const globs = patterns.filter((pattern): pattern is string => typeof pattern === 'string').map(pattern => pattern.replace(/^(?<neg>!?)\.\//, '$<neg>').replace(/\/$/, ''));

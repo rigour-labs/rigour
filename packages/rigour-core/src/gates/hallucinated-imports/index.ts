@@ -29,7 +29,7 @@ import { checkGoImports, checkRubyImports, checkCSharpImports, checkRustImports,
 import { checkJSImports, collectJSImportSpecs, type JsImportContext } from './js-resolver.js';
 import { NuxtRoots, SvelteKitRoots } from './framework-modules.js';
 import { checkPyImports } from './python-resolver.js';
-import { discoverWorkspacePackages, loadPackageJson } from './manifest-discovery.js';
+import { discoverWorkspacePackages, loadPackageJson, workspaceManifests } from './manifest-discovery.js';
 import { lockedPackages, MAX_LOCKFILE_BYTES } from './lockfile-packages.js';
 import { repoReader } from './repo-reader.js';
 import { unreadPackageExtends } from './tsconfig-paths.js';
@@ -100,40 +100,7 @@ export class HallucinatedImportsGate extends Gate {
         // The repository's own ignore list is left out here: it means "don't scan", and an ignored file still exists.
         const resolutionFiles = await FileScanner.findFiles({ cwd: context.cwd, patterns: resolutionPatterns, ignore: builtInIgnore });
         const projectFiles = new Set(resolutionFiles.map(f => f.replace(/\\/g, '/')));
-        const allProjectFiles = projectFiles;
-        const packageJson = await loadPackageJson(context.cwd);
-        const rootDeps = new Set([
-            // A package importing itself by its own name (type tests, examples) is Node's self-reference.
-            ...(typeof packageJson?.name === 'string' ? [packageJson.name] : []),
-            ...Object.keys(packageJson?.dependencies || {}),
-            ...Object.keys(packageJson?.devDependencies || {}),
-            ...Object.keys(packageJson?.peerDependencies || {}),
-            ...Object.keys(packageJson?.optionalDependencies || {}),
-        ]);
-
-        const workspacePackages = await discoverWorkspacePackages(context.cwd, allProjectFiles);
-        for (const wp of workspacePackages) rootDeps.add(wp);
-
-        const depCacheByDir = new Map<string, Set<string>>();
-        const tsPathCacheByDir = new Map<string, any>();
-
-        // An independent or CI review never trusts a node_modules the pull request committed or linked (utils/node-modules.ts).
-        const hasNodeModules = installedNodeModules(context.cwd, !!context.untrusted);
-        // What the pull request could steer (a tsconfig's extends, what its lockfile "installs") is read at the base.
-        const unread = hasNodeModules ? undefined : unreadPackageExtends(context.cwd, repoReader(context.cwd, context.trustedRef, TSCONFIG_BYTES), hasNodeModules);
-        const jsContext: JsImportContext = {
-            cwd: context.cwd, projectFiles, rootDeps, depCacheByDir, hasNodeModules, hallucinated, tsPathCacheByDir,
-            ...(hasNodeModules ? {} : {
-                lockedPackages: lockedPackages(repoReader(context.cwd, context.trustedRef, MAX_LOCKFILE_BYTES)),
-                lockfileWhere: context.trustedRef ? "the base branch's lockfile" : 'the lockfile',
-                ...(unread ? { unreadExtends: unread } : {}),
-            }),
-            kitRoots: new SvelteKitRoots(context.cwd),
-            nuxtRoots: new NuxtRoots(context.cwd),
-            shouldIgnore: (importPath) => this.shouldIgnore(importPath),
-            resolveRelativeImport: (fromFile, importPath, files) => this.resolveRelativeImport(fromFile, importPath, files),
-            extractPackageName: (importPath) => this.extractPackageName(importPath),
-        };
+        const jsContext = await this.jsContext(context.cwd, projectFiles, hallucinated, { untrusted: context.untrusted, trustedRef: context.trustedRef });
 
         for (const file of analyzableFiles) {
             try {
@@ -169,46 +136,103 @@ export class HallucinatedImportsGate extends Gate {
             } catch (e) { }
         }
 
-        // One finding per file; an import the resolver could not check against a manifest is a separate note.
-        const byFile = new Map<string, HallucinatedImport[]>();
-        for (const h of hallucinated) {
-            const key = `${h.uncertain ? 'note' : 'block'}\u0000${h.file}`;
-            const existing = byFile.get(key) || [];
-            existing.push(h);
-            byFile.set(key, existing);
-        }
+        for (const h of hallucinated) failures.push(this.importFailure(h));
+        return failures;
+    }
 
-        for (const imports of byFile.values()) {
-            const file = imports[0].file;
-            const details = imports.map(i => `  L${i.line}: import '${i.importPath}' — ${i.reason}`).join('\n');
-            if (imports[0].uncertain) {
-                const why = imports[0].uncertainWhy;
-                failures.push({
-                    ...this.createFailure(
-                        `Imports that could not be checked in ${file} (${why ?? 'no manifest found for it'}):\n${details}`,
-                        [file],
-                        why ? 'Rigour could not tell whether these resolve. Check them.' : 'Rigour found no manifest (Cargo.toml) for this file, so it cannot tell whether these are declared. Check them, or add the manifest.',
-                        'Hallucinated Imports',
-                        imports[0].line,
-                        undefined,
-                        'low'
-                    ),
-                    advisory: true,
-                });
-                continue;
-            }
-            failures.push({ ...this.createFailure(
-                `Hallucinated imports in ${file}:\n${details}`,
-                [file],
-                `These imports reference modules that don't exist. Remove or replace with real modules. AI models often "hallucinate" package names or file paths.`,
-                'Hallucinated Imports',
-                imports[0].line,
+    /**
+     * One finding per import, naming the specifier as written, its file and its line in the title and the hint, so
+     * every place a finding is shown (the terminal, the stop hook, a fix packet) says which import. An import the
+     * resolver could not check (no manifest, an unread tsconfig, unbuilt output) is a note, never a block.
+     */
+    private importFailure(h: HallucinatedImport): Failure {
+        const where = `${h.file}:${h.line}`;
+        const detail = `  L${h.line}: import '${h.importPath}' — ${h.reason}`;
+        if (h.uncertain) {
+            const why = h.uncertainWhy;
+            return {
+                ...this.createFailure(
+                    `Imports that could not be checked in ${h.file} (${why ?? 'no manifest found for it'}):\n${detail}`,
+                    [h.file],
+                    why
+                        ? `Rigour could not tell whether '${h.importPath}' (${where}) resolves: ${why}. Check it.`
+                        : `Rigour found no manifest (Cargo.toml) for ${h.file}, so it cannot tell whether '${h.importPath}' (${where}) is declared. Check it, or add the manifest.`,
+                    `Import '${h.importPath}' could not be checked`,
+                    h.line,
+                    undefined,
+                    'low'
+                ),
+                advisory: true,
+            };
+        }
+        return {
+            ...this.createFailure(
+                `Hallucinated imports in ${h.file}:\n${detail}`,
+                [h.file],
+                `'${h.importPath}' (${where}) does not resolve: ${h.reason}. Remove it or replace it with a module that exists; AI models often "hallucinate" package names and file paths.`,
+                `Import '${h.importPath}' does not resolve`,
+                h.line,
                 undefined,
                 'critical'
-            ), lines: imports.map(item => item.line) });
-        }
+            ),
+            lines: [h.line],
+        };
+    }
 
-        return failures;
+    /**
+     * The JS/TS imports of one file an agent just wrote, checked as the review checks them, for the edit hook
+     * (hooks/checker.ts). It lists no files: relative imports and path aliases resolve on disk, and workspace
+     * packages are read from the workspace globs, as in the review. Imports that do not resolve, notes (uncertain) among them.
+     */
+    async checkEditedFile(cwd: string, file: string, content: string): Promise<HallucinatedImport[]> {
+        if (!this.config.enabled) return [];
+        // Read once per checkout for this gate: the hook checks a file as edited and as committed.
+        let pending = this.editContexts.get(cwd);
+        if (!pending) {
+            pending = this.jsContext(cwd, new Set(), [], {});
+            this.editContexts.set(cwd, pending);
+        }
+        const context = await pending;
+        const from = context.hallucinated.length;
+        await checkJSImports(content, file, context);
+        return context.hallucinated.splice(from);
+    }
+
+    private readonly editContexts = new Map<string, Promise<JsImportContext>>();
+
+    /** What a JS/TS import check needs besides the file; `projectFiles` lists the files resolution may find. */
+    private async jsContext(
+        cwd: string, projectFiles: Set<string>, hallucinated: HallucinatedImport[], trust: { untrusted?: boolean; trustedRef?: string },
+    ): Promise<JsImportContext> {
+        const packageJson = await loadPackageJson(cwd);
+        const rootDeps = new Set([
+            // A package importing itself by its own name (type tests, examples) is Node's self-reference.
+            ...(typeof packageJson?.name === 'string' ? [packageJson.name] : []),
+            ...Object.keys(packageJson?.dependencies || {}),
+            ...Object.keys(packageJson?.devDependencies || {}),
+            ...Object.keys(packageJson?.peerDependencies || {}),
+            ...Object.keys(packageJson?.optionalDependencies || {}),
+        ]);
+        // Workspace packages, from their manifests: the project list holds source files, never a package.json.
+        for (const wp of await discoverWorkspacePackages(cwd, new Set(await workspaceManifests(cwd)))) rootDeps.add(wp);
+
+        // An independent or CI review never trusts a node_modules the pull request committed or linked (utils/node-modules.ts).
+        const hasNodeModules = installedNodeModules(cwd, !!trust.untrusted);
+        // What the pull request could steer (a tsconfig's extends, what its lockfile "installs") is read at the base.
+        const unread = hasNodeModules ? undefined : unreadPackageExtends(cwd, repoReader(cwd, trust.trustedRef, TSCONFIG_BYTES), hasNodeModules);
+        return {
+            cwd, projectFiles, rootDeps, depCacheByDir: new Map(), hasNodeModules, hallucinated, tsPathCacheByDir: new Map(),
+            ...(hasNodeModules ? {} : {
+                lockedPackages: lockedPackages(repoReader(cwd, trust.trustedRef, MAX_LOCKFILE_BYTES)),
+                lockfileWhere: trust.trustedRef ? "the base branch's lockfile" : 'the lockfile',
+                ...(unread ? { unreadExtends: unread } : {}),
+            }),
+            kitRoots: new SvelteKitRoots(cwd),
+            nuxtRoots: new NuxtRoots(cwd),
+            shouldIgnore: (importPath) => this.shouldIgnore(importPath),
+            resolveRelativeImport: (fromFile, importPath, files) => this.resolveRelativeImport(fromFile, importPath, files),
+            extractPackageName: (importPath) => this.extractPackageName(importPath),
+        };
     }
 
     private resolveRelativeImport(fromFile: string, importPath: string, projectFiles: Set<string>): boolean {

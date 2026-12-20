@@ -9,11 +9,19 @@ import { loadConfig } from './review-config.js';
 
 export async function outcomesCommand(cwd: string, options: { pr?: string; last?: string; outcomes?: boolean; json?: boolean }): Promise<number> {
     const config = await loadConfig(cwd, {});
-    const run = await runOutcomes(cwd, config, {
-        ...(options.outcomes !== undefined ? { flag: options.outcomes } : {}),
-        ...(options.pr ? { pr: Number(options.pr.replace(/^#/, '')) } : {}),
-        ...(options.last ? { last: Number(options.last) } : {}),
-    });
+    let run: Awaited<ReturnType<typeof runOutcomes>>;
+    try {
+        run = await runOutcomes(cwd, config, {
+            ...(options.outcomes !== undefined ? { flag: options.outcomes } : {}),
+            ...(options.pr ? { pr: Number(options.pr.replace(/^#/, '')) } : {}),
+            ...(options.last ? { last: Number(options.last) } : {}),
+        });
+    } catch (error) {
+        // Offline, gh signed out, GitHub refusing: one readable line and a failing exit, never a stack trace.
+        const message = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+        console.error(chalk.red(`rigour outcomes could not read pull requests: ${message}`));
+        return 1;
+    }
     // Off is a choice, not a failure: a CI step that runs this for every team stays green where outcomes are off.
     if (options.json) {
         console.log(JSON.stringify(run, null, 2));

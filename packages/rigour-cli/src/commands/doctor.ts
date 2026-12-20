@@ -6,7 +6,7 @@ import { applyStateMerge, cleanContextCache, deadCacheRows, judgesUnderProfile, 
 import { appliedProfile } from '@rigour-labs/core/profile';
 import { checkRepoSetup, type SetupState } from './repo-setup.js';
 import { blockOptIns, configMigrations, sharedBotWarnings, toolNameWarnings } from './setup-migrations.js';
-import { pushGateLine, pushHookTarget, selfTestCommand, selfTestGitPushHook } from './hooks-git.js';
+import { pushGateLine, pushHookTarget, runsFromWorkingTree, selfTestCommandFor, selfTestGitPushHook } from './hooks-git.js';
 import { pinnedCliCommand } from './hooks.js';
 import { semanticStatusLine } from './semantic.js';
 import { printEgress } from './doctor-egress.js';
@@ -69,13 +69,23 @@ export function hasVersionShadowing(versions: string[]): boolean {
     return new Set(normalized).size > 1;
 }
 
-export async function doctorCommand(options: { cleanCache?: boolean; mergeState?: boolean; yes?: boolean } = {}, cwd = process.cwd()): Promise<void> {
+/**
+ * The checks, printed; returns how many failed (a ✘ line), so the command can exit non-zero: a CI step or a script
+ * that runs `rigour doctor` sees the same verdict a person reads.
+ */
+export async function doctorCommand(options: { cleanCache?: boolean; mergeState?: boolean; yes?: boolean } = {}, cwd = process.cwd()): Promise<number> {
     console.log(chalk.bold.cyan('\nRigour Doctor\n'));
-    if (options.cleanCache) return cleanCache();
-    if (options.mergeState) return mergeState(!!options.yes);
-    await printRepoSetup(cwd);
+    if (options.cleanCache) {
+        await cleanCache();
+        return 0;
+    }
+    if (options.mergeState) {
+        mergeState(!!options.yes);
+        return 0;
+    }
+    let failed = await printRepoSetup(cwd);
     console.log(semanticStatusLine(cwd) + '\n');
-    await printPushGate(cwd);
+    failed += await printPushGate(cwd);
     await printProfileJudges(cwd);
     await printEgress(cwd);
     await printDatabaseHealth();
@@ -84,7 +94,7 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     if (paths.length === 0) {
         console.log(chalk.red('✘ rigour not found in PATH'));
         console.log(chalk.dim('  Install with: npm i -g @rigour-labs/cli OR brew install rigour-labs/tap/rigour\n'));
-        return;
+        return doctorVerdict(failed + 1);
     }
 
     console.log(chalk.bold('CLI Path Check'));
@@ -153,19 +163,29 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     console.log(chalk.dim('  3) rigour check <changed files> --deep'));
     console.log(chalk.dim('  4) rigour check --deep -k <KEY> --provider <name>'));
     console.log('');
+    return doctorVerdict(failed);
+}
+
+/** The last line: how many checks failed, when any did. */
+function doctorVerdict(failed: number): number {
+    if (failed) console.log(chalk.red(`✘ ${failed} check${failed === 1 ? '' : 's'} failed: see the ✘ lines above.\n`));
+    return failed;
 }
 
 const MARK: Record<SetupState, string> = { working: chalk.green('✓'), 'set up': chalk.yellow('○'), broken: chalk.red('✘'), missing: chalk.yellow('○'), optional: chalk.dim('○') };
 
-/** This repository first: is each part of Rigour wired up, and did it fire this week. */
-export async function printRepoSetup(cwd: string): Promise<void> {
+/** This repository first: is each part of Rigour wired up, and did it fire this week. Returns how many lines failed (✘). */
+export async function printRepoSetup(cwd: string): Promise<number> {
     console.log(chalk.bold('This repository'));
+    let failed = 0;
     for (const check of await checkRepoSetup(cwd)) {
+        if (check.state === 'broken') failed++;
         console.log(`  ${MARK[check.state]} ${check.name}: ${chalk.dim(check.detail)}`);
         if (check.fix && check.state !== 'working') console.log(chalk.dim(`      ${check.state === 'optional' ? 'add' : 'fix'}: ${check.fix}`));
     }
     // Settings an older Rigour wrote that no longer mean what they say: loud, since nothing else reports them.
     for (const migration of configMigrations(cwd)) {
+        failed++;
         console.log(`  ${chalk.red('✘')} ${chalk.red(migration.problem)}`);
         console.log(chalk.dim(`      fix: ${migration.automatic ? 'rigour setup --team' : 'edit rigour.yml'}`));
     }
@@ -176,6 +196,7 @@ export async function printRepoSetup(cwd: string): Promise<void> {
     // A team's committed choice: information, never a failure.
     for (const optIn of blockOptIns(cwd)) console.log(`  ${chalk.yellow('○')} ${chalk.dim(optIn)}`);
     console.log('');
+    return failed;
 }
 
 const GB = 1024 ** 3;
@@ -183,27 +204,28 @@ const size = (bytes: number) => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` :
 
 /** The database's size, and the cache rows nothing reads any more, with the command that removes them. */
 /** When this repository has the git pre-push hook: prove it with a real push to a scratch remote, since "it printed blocked" is not evidence. */
-async function printPushGate(cwd: string): Promise<void> {
+async function printPushGate(cwd: string): Promise<number> {
     const target = pushHookTarget(cwd);
-    if (!target) return;
+    if (!target) return 0;
     console.log(chalk.bold('Push Gate'));
     const present = fs.existsSync(target.file) && fs.readFileSync(target.file, 'utf8').includes('hooks push --git');
-    if (target.managed === 'husky' || target.managed === 'working tree') {
+    if (runsFromWorkingTree(target)) {
         // A tool runs the tracked script: the gate is the Rigour line in it, never a file Rigour writes beside it.
         const by = target.managed === 'husky' ? 'husky' : 'core.hooksPath';
         const where = path.relative(cwd, target.file);
         if (!present) {
             console.log(chalk.red(`  ✘ Push gate: managed by ${by}; the Rigour line is absent from ${where}. Add: ${pushGateLine(pinnedCliCommand())}\n`));
-            return;
+            return 1;
         }
         console.log(chalk.green(`  ✓ Push gate: managed by ${by}; the Rigour line is present in ${where}.`));
     } else if (!present) {
         console.log(chalk.yellow('  ⚠ No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour hooks init\n'));
-        return;
+        return 0;
     }
-    const test = await selfTestGitPushHook(selfTestCommand());
+    const test = await selfTestGitPushHook(selfTestCommandFor(cwd));
     for (const step of test.steps) console.log(chalk.dim(`  - ${step}`));
     console.log(test.ok ? chalk.green('  ✓ The push gate holds under a real git push.\n') : chalk.red('  ✘ The push gate does not hold.\n'));
+    return test.ok ? 0 : 1;
 }
 
 /** Under a profile: which installed reviewer judges run isolated, and which are skipped and why (core reviewer/judge-isolation.ts). */

@@ -128,7 +128,7 @@ what must be fixed, use `filtered_failures` (or `failures.length`).
   what the run cost.
 - **The job summary** gets the same summary text.
 
-Each inline comment ends with the `rigour dismiss <key>` command for that finding.
+Each inline comment ends with the `rigour dismiss <key>` command for that finding. It works in a checkout where `rigour review` has reported that finding (run `rigour review --base <branch>` there first): a key Rigour never reported is refused.
 
 ### Test changes in the review
 

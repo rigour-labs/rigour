@@ -14,7 +14,7 @@ import path from 'path';
 import { analyzeFiles } from '../engine.js';
 import { NOT_SOURCE, sourceFiles } from './source-files.js';
 import { programBatches, loadProjectConfig } from '../program.js';
-import { compileLearnedRule, LEARNED_PREFIX } from './compile.js';
+import { compileLearnedRule, LEARNED_PREFIX, normalizeWithin } from './compile.js';
 import { extractEdits, type ProposedEdit, type TreeFile } from './extract.js';
 import { endLineOf, forEachNode, lineOf } from '../ast.js';
 import { functionKeyOf, isInvocation } from './identity.js';
@@ -29,6 +29,11 @@ export interface LearnInput {
     files: string[];
     commit?: string;
     maxHits?: number;
+    /**
+     * The folder the rules apply to, repository-relative (`.` for the whole repository). Default: the package where
+     * each fix happened (see `defaultWithin`).
+     */
+    within?: string;
 }
 
 export interface Rejection {
@@ -57,7 +62,8 @@ export async function learnFromFix(input: LearnInput): Promise<LearnReport> {
     }
     if (edits.length === 0) return report;
 
-    const candidates = edits.flatMap(edit => edit.candidates.map(pattern => toRule(edit, pattern, input.commit, maxHits)));
+    const withinOf = (file: string) => (input.within !== undefined ? normalizeWithin(input.within) : defaultWithin(input.repoDir, file));
+    const candidates = edits.flatMap(edit => edit.candidates.map(pattern => toRule(edit, pattern, input.commit, maxHits, withinOf(edit.file))));
     const repoFiles = await sourceFiles(input.repoDir);
     const counts = countFindings(input, candidates, files, repoFiles);
     const seen = new Set<string>();
@@ -76,7 +82,7 @@ export async function learnFromFix(input: LearnInput): Promise<LearnReport> {
 }
 
 /** Learn from one file's before and after (e.g. an agent's fix), validated against the repository at `repoDir`. */
-export async function learnFromFileChange(repoDir: string, file: string, before: string, after: string, maxHits?: number): Promise<LearnReport> {
+export async function learnFromFileChange(repoDir: string, file: string, before: string, after: string, maxHits?: number, within?: string): Promise<LearnReport> {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-learn-'));
     try {
         const place = (tree: string, content: string) => {
@@ -85,7 +91,7 @@ export async function learnFromFileChange(repoDir: string, file: string, before:
             fs.writeFileSync(target, content);
             return path.join(root, tree);
         };
-        return await learnFromFix({ beforeDir: place('before', before), afterDir: place('after', after), repoDir, files: [file], maxHits });
+        return await learnFromFix({ beforeDir: place('before', before), afterDir: place('after', after), repoDir, files: [file], maxHits, within });
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
@@ -106,25 +112,35 @@ interface Counts { before: number; after: number; hits: string[] }
  * the function that was fixed: an unfixed copy of the bug next to it in the same file is
  * another place the rule should find (listed with the repository hits), not a sign the rule
  * is wrong about the fix.
+ *
+ * On the fix itself an option the engine cannot read counts as missing: the fix added it to that
+ * very call, so an `init` passed through before the fix was the bug. Everywhere else the rule runs
+ * as it will in a review, where an option it cannot read is never reported.
  */
 function countFindings(input: LearnInput, rules: LearnedRule[], files: string[], repoFiles: string[]): Map<string, Counts> {
-    const compiled = rules.map(compileLearnedRule);
-    const tally = (dir: string, scan: string[]) => analyzeFiles(dir, scan, { rules: compiled });
+    const atFixRules = rules.map(rule => compileLearnedRule(rule, { unknownIsUnset: true }));
+    const reviewRules = rules.map(rule => compileLearnedRule(rule));
+    const tally = (dir: string, scan: string[], compiled: typeof reviewRules) => analyzeFiles(dir, scan, { rules: compiled });
     const byRule = (findings: ReturnType<typeof tally>, id: string) => findings.filter(f => f.rule === `${LEARNED_PREFIX}${id}`);
-    const before = tally(input.beforeDir, files);
-    const after = tally(input.afterDir, files);
-    const repo = tally(input.repoDir, repoFiles);
-    const keyAt = functionKeysAt(input.afterDir, files);
+    const beforeAtFix = tally(input.beforeDir, files, atFixRules);
+    const beforeAsReviewed = tally(input.beforeDir, files, reviewRules);
+    const after = tally(input.afterDir, files, atFixRules);
+    const afterAsReviewed = tally(input.afterDir, files, reviewRules);
+    const repo = tally(input.repoDir, repoFiles, reviewRules);
+    const beforeKeyAt = functionKeysAt(input.beforeDir, files);
+    const afterKeyAt = functionKeysAt(input.afterDir, files);
+    const isAtFix = (keyAt: typeof afterKeyAt, rule: LearnedRule, f: { file: string; line: number }) => f.file === rule.source.file && keyAt(f.file, f.line) === rule.source.function;
+    const where = (f: { file: string; line: number }) => `${f.file}:${f.line}`;
     return new Map(rules.map(rule => {
-        const afterHits = byRule(after, rule.id);
-        const atFix = afterHits.filter(f => f.file === rule.source.file && keyAt(f.file, f.line) === rule.source.function);
-        const besideFix = afterHits.filter(f => !atFix.includes(f)).map(f => `${f.file}:${f.line}`);
-        const elsewhere = byRule(repo, rule.id).map(f => `${f.file}:${f.line}`);
-        return [rule.id, { before: byRule(before, rule.id).length, after: atFix.length, hits: [...new Set([...besideFix, ...elsewhere])] }];
+        const before = new Set([...byRule(beforeAsReviewed, rule.id), ...byRule(beforeAtFix, rule.id).filter(f => isAtFix(beforeKeyAt, rule, f))].map(where));
+        const atFix = byRule(after, rule.id).filter(f => isAtFix(afterKeyAt, rule, f));
+        const besideFix = byRule(afterAsReviewed, rule.id).filter(f => !isAtFix(afterKeyAt, rule, f)).map(where);
+        const elsewhere = byRule(repo, rule.id).map(where);
+        return [rule.id, { before: before.size, after: atFix.length, hits: [...new Set([...besideFix, ...elsewhere])] }];
     }));
 }
 
-/** The key of the function enclosing a call on a given line of a fixed file (the same key rules are scoped by). */
+/** The key of the function enclosing a call on a given line of a changed file (the same key rules are scoped by). */
 function functionKeysAt(dir: string, files: string[]): (file: string, line: number) => string | undefined {
     const keys = new Map<string, Map<number, string>>();
     return (file, line) => {
@@ -152,29 +168,45 @@ function failure(counts: Counts, maxHits: number): string | null {
     return null;
 }
 
-function toRule(edit: ProposedEdit, pattern: LearnedPattern, commit: string | undefined, maxHits: number): LearnedRule {
+/**
+ * The folder a rule learned from a fix in `file` applies to by default: the nearest folder above it with a
+ * package.json (the package it belongs to), short of the repository root; in a single-package repository, the
+ * file's top-level folder (`src`); undefined (the whole repository) for a file at the root.
+ */
+function defaultWithin(repoDir: string, file: string): string | undefined {
+    const dirs = file.replace(/\\/g, '/').split('/').slice(0, -1);
+    for (let depth = dirs.length; depth > 0; depth--) {
+        const dir = dirs.slice(0, depth).join('/');
+        if (fs.existsSync(path.join(repoDir, dir, 'package.json'))) return dir;
+    }
+    return dirs[0];
+}
+
+function toRule(edit: ProposedEdit, pattern: LearnedPattern, commit: string | undefined, maxHits: number, within: string | undefined): LearnedRule {
     return {
-        id: ruleId(pattern),
+        id: ruleId(pattern, within),
         version: 1,
         pattern,
         message: messageFor(pattern, edit.file),
         severity: 'medium',
+        ...(within ? { within } : {}),
         source: { ...(commit ? { commit } : {}), file: edit.file, function: edit.fn },
         validation: { firesBefore: 0, firesAfter: 0, maxHits, repoHits: [] },
     };
 }
 
 function messageFor(pattern: LearnedPattern, file: string): string {
-    const callee = pattern.callee.key.split('#').pop();
+    const callee = (pattern.callee.key.split('#').pop() ?? pattern.callee.key).split('.').pop();
     if (pattern.template === 'require-option') {
         const value = pattern.value ? ` (e.g. '${pattern.value}')` : '';
-        return `${callee}(...) does not set \`${pattern.property}\`${value} in argument ${pattern.argIndex + 1}; a fix in ${file} added it to the same call.`;
+        return `${callee}() is missing \`${pattern.property}\`${value}; a fix in ${file} added it to the same call.`;
     }
-    return `\`${pattern.property}\` in ${callee}(...) is not conditional on \`${pattern.guard}\`; a fix in ${file} added that condition.`;
+    return `\`${pattern.property}\` in ${callee}() is not conditional on \`${pattern.guard}\`; a fix in ${file} added that condition.`;
 }
 
-function ruleId(pattern: LearnedPattern): string {
+/** Stable for the same pattern and folder: the same rule learned for two packages is two rules, not one overwriting the other. */
+function ruleId(pattern: LearnedPattern, within: string | undefined): string {
     const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
-    const hash = crypto.createHash('sha256').update(JSON.stringify(pattern)).digest('hex').slice(0, 8);
+    const hash = crypto.createHash('sha256').update(JSON.stringify(pattern) + (within ? `\u0000${within}` : '')).digest('hex').slice(0, 8);
     return `${pattern.template}-${slug(pattern.property)}-${hash}`;
 }

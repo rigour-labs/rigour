@@ -47,7 +47,7 @@ After an in-place global upgrade, `rigour` may be missing from your `PATH` altho
 
 Settings are Rigour's defaults until you want them shared. It ends by checking that each piece works.
 
-**Your first week: `rigour setup --report-only`.** The edit check, the stop review and the push gate (git's `pre-push` hook too) say what they would have blocked and let the work through, so you see what Rigour would stop before it stops anything. A real credential is still refused. When you trust what it reports, run `rigour setup --block`. The switch is a marker in `.git/`, per repository; with `--team` it is `hooks.report_only` in `rigour.yml`, for everyone.
+**Your first week: `rigour setup --report-only`.** The edit check, the stop review and the push gate (git's `pre-push` hook too) say what they would have blocked and let the work through, so you see what Rigour would stop before it stops anything. A real credential is still refused: before the agent writes it, and by the push gate when a push would add one. When you trust what it reports, run `rigour setup --block`. The switch is a marker in `.git/`, per repository; with `--team` it is `hooks.report_only` in `rigour.yml`, for everyone.
 
 **For a team:** `rigour setup --team` commits Rigour to the repository instead: `rigour.yml`, the hooks of the agents the repository uses and the MCP server in `.mcp.json`, so everyone who clones gets the same gate. Configs you already have are merged into, never replaced. Only `--team` writes into the repository: where the team has already committed Rigour's hooks, a plain `rigour setup` leaves every file as committed and says which ones. See [Team setup](./TEAM_SETUP.md).
 
@@ -63,7 +63,7 @@ Your agent edits, says it is done, pushes. Rigour speaks at three moments:
 
 Nothing advisory blocks: a check blocks only after it has been measured on real pull requests. What to do with a finding, and which agent gets which moment: [During development](./DEVELOPMENT.md).
 
-`rigour doctor` says what is working and what is not; a `✘` is something to fix, while a block opt-in your team committed to `rigour.yml` shows as information (`○`). `rigour hooks selftest` proves the push gate with a real push to a scratch remote.
+`rigour doctor` says what is working and what is not; a `✘` is something to fix (any `✘` makes it exit 1), while a block opt-in your team committed to `rigour.yml` shows as information (`○`). `rigour hooks selftest` proves the push gate with a real push to a scratch remote.
 
 ## 4. Take it back out
 

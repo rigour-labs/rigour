@@ -13,6 +13,7 @@ import { ALL_RULES, analyzeFiles, BUILT_IN_RULES } from '../semantic/engine.js';
 import { compileLearnedRule, LEARNED_PREFIX } from '../semantic/learn/compile.js';
 import { loadLearnedRules } from '../semantic/learn/store.js';
 import type { SemanticFinding, SemanticRule } from '../semantic/types.js';
+import { clipAtWord } from '../utils/finding-text.js';
 
 export interface SemanticBugsConfig {
     enabled?: boolean;
@@ -46,7 +47,7 @@ export class SemanticBugsGate extends Gate {
 
     /** Built-in rules plus the repository's learned rules (`.rigour/rules/`), filtered by config. */
     private selectRules(cwd: string): SemanticRule[] {
-        const learned = loadLearnedRules(cwd).map(compileLearnedRule);
+        const learned = loadLearnedRules(cwd).map(rule => compileLearnedRule(rule));
         const wanted = this.config.rules;
         // Named rules may include opt-in candidates; unnamed, only the default set runs.
         return wanted?.length ? [...ALL_RULES, ...learned].filter(rule => wanted.includes(rule.id)) : [...BUILT_IN_RULES, ...learned];
@@ -57,12 +58,41 @@ export class SemanticBugsGate extends Gate {
             `${finding.message}\n${finding.evidence.map(e => `  at ${e}`).join('\n')}`,
             [finding.file],
             finding.hint,
-            `[${finding.rule}] ${finding.message.split('. ')[0]}`.slice(0, 120),
+            `[${finding.rule}] ${headline(finding.message)}`,
             finding.line,
             finding.endLine,
             finding.severity,
         );
         const category = finding.rule.startsWith(LEARNED_PREFIX) ? 'learned-rule' : finding.rule;
-        return { ...failure, provenance: finding.provenance, source: 'ast', category, verified: true, confidence: 1 };
+        const certainty = finding.certainty ?? 'proven';
+        return {
+            ...failure,
+            provenance: finding.provenance, source: 'ast', category,
+            verified: certainty === 'proven', confidence: certainty === 'proven' ? 1 : 0.6, certainty,
+            // A rule that names its finding without a line (learned rules) keeps a dismissal when edits above move it.
+            // The engine's own rules keep their existing keys, so dismissals already recorded for them still hold.
+            ...(finding.key ? { keyDetails: finding.key } : {}),
+        };
     }
+}
+
+const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|cf)$/i;
+
+/**
+ * The finding's first sentence, whole: it ends at a `.` or `;` followed by a space or the end, outside parentheses
+ * and not after an abbreviation (`e.g.`). Shortened only past 160 characters, by `clipAtWord`.
+ */
+function headline(message: string): string {
+    let end = message.length;
+    let depth = 0;
+    for (let i = 0; i < message.length; i++) {
+        const c = message[i];
+        if (c === '(') depth++;
+        else if (c === ')') depth = Math.max(0, depth - 1);
+        else if ((c === '.' || c === ';') && depth === 0 && (i + 1 === message.length || /\s/.test(message[i + 1])) && !ABBREVIATION.test(message.slice(0, i))) {
+            end = i;
+            break;
+        }
+    }
+    return clipAtWord(message.slice(0, end));
 }

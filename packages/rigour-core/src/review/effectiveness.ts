@@ -31,7 +31,7 @@ export interface AgentEvent {
     /** lessons_served from a briefing: the items' ids, and the files they were for. */
     ids?: string[];
     files?: string[];
-    /** How many of a briefing's items are the repository's rules, not lessons. */
+    /** How many of a briefing's items are the repository's own word (its rules, commands and git history), not lessons. */
     rules?: number;
     /** pr_catches: what a branch review reported. */
     findings?: Array<{ rule: string; title: string; file: string; detail?: string }>;

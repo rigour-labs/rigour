@@ -24,6 +24,8 @@ export interface LearnOptions {
     maxHits?: string;
     agentFixes?: boolean;
     dryRun?: boolean;
+    block?: boolean;
+    within?: string;
     json?: boolean;
 }
 
@@ -31,16 +33,18 @@ export async function learnCommand(cwd: string, commit: string | undefined, opti
     const problem = usageProblem(commit, options);
     if (problem) return fail(problem);
     const maxHits = options.maxHits === undefined ? undefined : Number(options.maxHits);
+    const within = options.within;
 
     let report: LearnReport;
     let source: string;
     try {
-        ({ report, source } = options.agentFixes ? await fromAgentFixes(cwd, maxHits, options.dryRun === true)
-            : commit ? await fromCommit(cwd, commit, maxHits) : await fromFiles(cwd, options.before!, options.after!, maxHits));
+        ({ report, source } = options.agentFixes ? await fromAgentFixes(cwd, maxHits, options.dryRun === true, within)
+            : commit ? await fromCommit(cwd, commit, maxHits, within) : await fromFiles(cwd, options.before!, options.after!, maxHits, within));
     } catch (error) {
         return fail(error instanceof Error ? error.message : String(error));
     }
 
+    if (options.block) report.learned = report.learned.map(rule => ({ ...rule, blocking: true }));
     const saved = options.dryRun ? [] : report.learned.map(rule => path.relative(cwd, saveLearnedRule(cwd, rule)));
     if (options.json) {
         console.log(JSON.stringify({ source, ...report, rejected: report.rejected.map(r => ({ ...r.edit, reason: r.reason })), saved }, null, 2));
@@ -51,39 +55,43 @@ export async function learnCommand(cwd: string, commit: string | undefined, opti
 
 function usageProblem(commit: string | undefined, options: LearnOptions): string | null {
     if (options.maxHits !== undefined && !/^\d+$/.test(options.maxHits)) return '--max-hits must be a whole number of 0 or more';
+    if (options.within !== undefined && (path.isAbsolute(options.within) || path.posix.normalize(options.within.replace(/\\/g, '/')).split('/')[0] === '..')) {
+        return '--within must be a folder inside the repository, relative to it (`.` for the whole repository)';
+    }
     const sources = [!!commit, !!(options.before || options.after), !!options.agentFixes].filter(Boolean).length;
     if (sources === 0 || (!commit && !options.agentFixes && !(options.before && options.after))) return 'Give a fix commit, both --before and --after, or --agent-fixes';
     if (sources > 1) return 'Give only one of: a fix commit, --before/--after, --agent-fixes';
     return null;
 }
 
-async function fromCommit(cwd: string, commit: string, maxHits: number | undefined) {
+async function fromCommit(cwd: string, commit: string, maxHits: number | undefined, within: string | undefined) {
     const trees = extractFixTrees(cwd, commit);
     try {
-        const report = await learnFromFix({ ...trees, repoDir: trees.afterDir, maxHits });
+        // Other hits are counted in the code as it is now, the code the rule will guard, not as it was at the fix.
+        const report = await learnFromFix({ ...trees, repoDir: cwd, maxHits, within });
         return { report, source: `fix ${trees.commit.slice(0, 8)} (${trees.files.length} changed file(s))` };
     } finally {
         trees.dispose();
     }
 }
 
-async function fromFiles(cwd: string, before: string, after: string, maxHits: number | undefined) {
+async function fromFiles(cwd: string, before: string, after: string, maxHits: number | undefined, within: string | undefined) {
     for (const file of [before, after]) {
         if (!fs.existsSync(path.resolve(cwd, file))) throw new Error(`${file} does not exist`);
     }
     const afterPath = path.resolve(cwd, after);
     const inside = !path.relative(cwd, afterPath).startsWith('..');
     const rel = (inside ? path.relative(cwd, afterPath) : path.basename(afterPath)).replace(/\\/g, '/');
-    const report = await learnFromFileChange(cwd, rel, fs.readFileSync(path.resolve(cwd, before), 'utf8'), fs.readFileSync(afterPath, 'utf8'), maxHits);
+    const report = await learnFromFileChange(cwd, rel, fs.readFileSync(path.resolve(cwd, before), 'utf8'), fs.readFileSync(afterPath, 'utf8'), maxHits, within);
     return { report, source: `${before} -> ${after}` };
 }
 
 /** Every fix agents made to a Rigour finding (captured by the review loop), learned one by one. */
-async function fromAgentFixes(cwd: string, maxHits: number | undefined, dryRun: boolean) {
+async function fromAgentFixes(cwd: string, maxHits: number | undefined, dryRun: boolean, within: string | undefined) {
     const fixes = listResolvedFixes(cwd);
     const report: LearnReport = { learned: [], rejected: [], unsupported: [] };
     for (const fix of fixes) {
-        const one = await learnFromFileChange(cwd, fix.file, fix.before, fix.after, maxHits);
+        const one = await learnFromFileChange(cwd, fix.file, fix.before, fix.after, maxHits, within);
         report.learned.push(...one.learned.filter(rule => !report.learned.some(r => r.id === rule.id)));
         report.rejected.push(...one.rejected);
         report.unsupported.push(...one.unsupported);
@@ -123,12 +131,14 @@ function groupRejections(report: LearnReport): Array<{ file: string; fn: string;
 
 function printLearned(rule: LearnedRule, dryRun: boolean): void {
     const { pattern, validation } = rule;
-    const reach = pattern.scope ? `regression guard for ${pattern.scope.fn} in ${pattern.scope.file}` : `every call matched by ${pattern.callee.level} \`${pattern.callee.key}\``;
+    const where = rule.within ? ` in ${rule.within}/ (\`--within\` widens it)` : ' in the whole repository';
+    const reach = pattern.scope ? `regression guard for ${pattern.scope.fn} in ${pattern.scope.file}` : `every call matched by ${pattern.callee.level} \`${pattern.callee.key}\`${where}`;
     console.log(`${chalk.green('✔')} ${rule.id}`);
     console.log(`    ${rule.message}`);
     console.log(chalk.dim(`    applies to ${reach}`));
     console.log(chalk.dim(`    validated: fires ${validation.firesBefore}x before the fix, ${validation.firesAfter}x after; ${validation.repoHits.length} other hit(s) (max ${validation.maxHits})`));
     for (const hit of validation.repoHits) console.log(chalk.yellow(`      review: ${hit}`));
+    console.log(chalk.dim(rule.blocking ? '    blocks a review and a push when it fires' : '    advises when it fires; `rigour learn --block` makes it block'));
     console.log(chalk.dim(dryRun ? '    (dry run: not saved)' : `    saved ${path.join(LEARNED_RULES_DIR, `${rule.id}.json`)}`));
 }
 

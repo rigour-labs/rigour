@@ -80,6 +80,26 @@ describe('the edit hook', () => {
         expect(readThread(repo)?.events.map(e => [e.kind, e.file, e.session, e.items])).toEqual([['brief', 'src/jobs/retry.ts', 's1', 1], ['brief', 'src/jobs/retry.ts', 's2', 1], ['brief', 'README.md', 's1', 0]]);
     });
 
+    it("gives a file's history and its guidance when no requirement rule or lesson names it, as the task's briefing would", async () => {
+        const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+        const commit = (subject: string, files: string[]) => {
+            for (const file of files) fs.appendFileSync(path.join(repo, file), `${subject}\n`);
+            git('add', '-A');
+            git('-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', subject);
+        };
+        write('.github/copilot-instructions.md', '- `src/web`: The source code for the web front end\n');
+        write('src/web/page.ts', '');
+        write('src/web/page.test.ts', '');
+        commit('feat: the page', ['src/web/page.ts', 'src/web/page.test.ts']);
+        commit('fix(page): render once', ['src/web/page.ts', 'src/web/page.test.ts']);
+        const context = JSON.parse(await hooksBriefFileCommand(edit('h1', 'src/web/page.ts'), '/')).hookSpecificOutput.additionalContext as string;
+        expect(context.split('\n').slice(1)).toEqual([
+            expect.stringMatching(/^1\. Past fixes here, read them before changing this code: `[0-9a-f]+` fix\(page\): render once \(\d{4}-\d\d-\d\d\)\. \(git log of `src\/web\/page\.ts`, last 2 commits\)$/),
+            '2. Usually changes together with `src/web/page.ts`: `src/web/page.test.ts` (2 of 2 commits). Check whether your change needs them too. (git log of `src/web/page.ts`, last 2 commits)',
+            '3. `src/web`: The source code for the web front end (.github/copilot-instructions.md)',
+        ]);
+    });
+
     it('places a file being created in a new folder, and says nothing for a file of another repository inside this one', async () => {
         const created = JSON.parse(await hooksBriefFileCommand(edit('n1', 'src/jobs/new/sweep.ts'), '/'));
         expect(created.hookSpecificOutput.additionalContext).toContain('Rigour, before you edit src/jobs/new/sweep.ts');
@@ -130,6 +150,33 @@ describe('rigour brief', () => {
         expect(JSON.parse(out.join('\n'))).toMatchObject({ goal: 'retry', files: ['src/jobs/retry.ts'], items: [{ kind: 'rule', requirement: true, cite: 'AGENTS.md' }] });
     });
 
+    it('gives the same items as JSON as it prints as text, and the JSON carries that very text', async () => {
+        // A repository with history and guidance but no team record: the briefing a cold start gets.
+        const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'feat: jobs');
+        write('package.json', JSON.stringify({ scripts: { test: 'vitest run' } }));
+        write('src/jobs/retry.ts', 'export async function retryJob() { return 1; }\n');
+        write('src/jobs/retry.test.ts', 'test\n');
+        git('add', '-A');
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fix(jobs): retry once');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((line: unknown) => void out.push(String(line)));
+        vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        const run = async (json: boolean) => {
+            out.length = 0;
+            expect(await briefCommand(repo, 'make the retry job back off', { files: 'src/jobs/retry.ts', ...(json ? { json } : {}) })).toBe(0);
+            return out.join('\n');
+        };
+        const text = await run(false);
+        const json = JSON.parse(await run(true));
+        const lines = text.split('\n').filter(l => /^\d+\. /.test(l));
+        expect(json.items.length).toBe(3);
+        expect(lines).toHaveLength(json.items.length);
+        json.items.forEach((item: { text: string; cite: string }, i: number) => expect(lines[i]).toContain(`${item.text} (${item.cite})`));
+        expect(json.text).toBe(text);
+        expect(json.items.map((i: { kind: string }) => i.kind)).toEqual(['rule', 'commands', 'fix']);
+    });
+
     it('offline, briefs without the pull request goal and says why, without asking GitHub', async () => {
         vi.stubEnv('RIGOUR_OFFLINE', '1');
         vi.stubEnv('GH_HOST', '');
@@ -160,7 +207,7 @@ describe('rigour hooks init --brief', () => {
         // DLP on (the default): the DLP hook, which already runs before every tool, briefs too; no second process per edit.
         const pre = JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8')).hooks.PreToolUse;
         expect(pre.some((h: any) => h.matcher === 'Write|Edit|MultiEdit')).toBe(false);
-        expect(pre.find((h: any) => h.matcher === '.*').hooks[0].command).toMatch(/--mode dlp --stdin --brief$/);
+        expect(pre.find((h: any) => h.matcher === 'Write|Edit|MultiEdit|NotebookEdit|Bash|Read').hooks[0].command).toMatch(/--mode dlp --stdin --brief$/);
         // DLP off: an edit hook of its own.
         await hooksInitCommand(repo, { tool: 'claude', brief: true, dlp: false, force: true });
         const own = JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8')).hooks.PreToolUse.find((h: any) => h.matcher === 'Write|Edit|MultiEdit');

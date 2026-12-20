@@ -188,7 +188,7 @@ describe('hooksInitCommand — DLP integration', () => {
         const settingsPath = path.join(testDir, '.claude', 'settings.json');
         const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
         expect(settings.hooks.PostToolUse).toBeDefined();
-        const dlp = settings.hooks.PreToolUse.find((h: any) => h.matcher === '.*');
+        const dlp = settings.hooks.PreToolUse.find((h: any) => h.matcher === 'Write|Edit|MultiEdit|NotebookEdit|Bash|Read'); // what writes, runs or reads: not every tool call
         expect(dlp.hooks[0].command).toContain('--mode dlp');
         expect(dlp.hooks[0].command).toMatch(/npx --yes @rigour-labs\/cli@\d+\.\d+\.\d+/);
         const push = settings.hooks.PreToolUse.find((h: any) => h.matcher === 'Bash');
@@ -455,6 +455,7 @@ describe('which agent sent the hook payload', () => {
     it('tells Claude Code, without blocking, about a write the migrations say the database will reject', async () => {
         fs.mkdirSync(path.join(repo, 'supabase/migrations'), { recursive: true });
         fs.writeFileSync(path.join(repo, 'supabase/migrations/20260101000000_jobs.sql'), 'create table acme_jobs (id uuid primary key default gen_random_uuid(), name text not null, ran_at timestamptz not null default now());');
+        fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@supabase/supabase-js': '^2.0.0' } }));
         fs.writeFileSync(path.join(repo, 'src/jobs/sync.ts'), "import { createClient } from '@supabase/supabase-js';\nexport const sync = () => createClient('u', 'k').from('acme_jobs').insert([{ name: 'a', ran_at: 'x' }, { name: 'b' }]);\n");
         const out = await run(claude('PostToolUse', 'src/jobs/sync.ts', ''), { block: true });
         expect(out.status).toBe('pass');

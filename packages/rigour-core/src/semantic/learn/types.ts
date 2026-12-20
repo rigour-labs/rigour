@@ -47,6 +47,18 @@ export const LearnedRuleSchema = z.object({
     pattern: LearnedPatternSchema,
     message: z.string(),
     severity: z.enum(['low', 'medium', 'high']),
+    /**
+     * Whether a finding blocks (review verdict, stop hook, push gate). Learned rules start as advice: a rule
+     * proves itself on one fix, so it earns blocking when a person turns it on (`rigour learn --block`).
+     */
+    blocking: z.boolean().optional(),
+    /**
+     * The repository folder the rule applies to: by default the package where the fix happened (the nearest folder
+     * with a package.json, else the fixed file's top-level folder). A fix proves a rule for its own module, not for
+     * every same-named call in a monorepo. Absent (rules saved before this field, or widened with
+     * `rigour learn --within .`): the whole repository.
+     */
+    within: z.string().min(1).optional(),
     source: z.object({
         commit: z.string().optional(),
         file: z.string(),

@@ -19,6 +19,8 @@ export const sync = (orgId: string) =>
 
 beforeEach(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-write-contract-'));
+    // The client package the fixtures import is declared, as in any project that uses it.
+    write('package.json', JSON.stringify({ name: 'app', dependencies: { '@supabase/supabase-js': '^2.0.0' } }));
     write('supabase/migrations/20260101000000_jobs.sql', 'create table acme_jobs (id bigint generated always as identity primary key, org_id uuid not null, name text not null, ran_at timestamptz not null default now());');
 });
 afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));

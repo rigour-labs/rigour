@@ -6,7 +6,7 @@
  * post-output templates in templates.ts.
  *
  * Hook events:
- * - Claude Code: PreToolUse matcher (all tools)
+ * - Claude Code: PreToolUse on the tools that write, run or read (DLP_TOOL_MATCHER)
  * - Cursor: beforeSubmitPrompt event (scans user input before agent sees it)
  * - Cline: PreToolUse executable script
  * - Windsurf: pre_write_code event
@@ -21,6 +21,13 @@ export interface GeneratedDLPHookFile {
     executable?: boolean;
     description: string;
 }
+
+/**
+ * The Claude Code tools the DLP hook runs before: those that write a file or run a command (what a credential could be
+ * written or sent with), and Read, recorded for observed context savings (observed-savings.ts). Every other tool call
+ * (a search, a web fetch, an MCP call) starts no process.
+ */
+export const DLP_TOOL_MATCHER = 'Write|Edit|MultiEdit|NotebookEdit|Bash|Read';
 
 /**
  * Generate DLP (pre-input) hook config files for a specific tool.
@@ -49,7 +56,7 @@ function generateClaudeDLPHooks(checkerCommand: string): GeneratedDLPHookFile[] 
         hooks: {
             PreToolUse: [
                 {
-                    matcher: ".*",
+                    matcher: DLP_TOOL_MATCHER,
                     hooks: [
                         {
                             type: "command" as const,

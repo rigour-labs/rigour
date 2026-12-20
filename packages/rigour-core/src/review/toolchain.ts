@@ -2,9 +2,10 @@
  * The repository's own tools, run on what a change touched: the formatter, the linter, the type
  * checker and the tests that import changed files. Teams already trust these; Rigour runs them at
  * the moment that matters (before a push) so nobody has to remember. Only tools the project
- * installed are run (node_modules/.bin, never a download). A tool the project never declared is
- * skipped and said so; one declared in package.json but not installed FAILS, since a checkout
- * without its dependencies cannot prove anything about the change. A tool the team configured
+ * installed are run (node_modules/.bin, never a download), and the project's scripts with its own
+ * package manager (read from its lockfile). A tool the project never declared is skipped and said so.
+ * A tool that could not run (the dependencies are not installed, a program is missing, a tool crashed)
+ * is `unavailable`: said, with what to do, never a failure of the change. A tool the team configured
  * under `commands:` is run as that command instead, as written (whole project, not per file).
  */
 import { execa } from 'execa';
@@ -13,11 +14,13 @@ import path from 'path';
 import type { Config } from '../types/index.js';
 import { splitCommand } from '../utils/command-line.js';
 import { installedBin } from '../utils/installed-bin.js';
+import { dependenciesMissing, installCommandOf, scriptCommand } from '../utils/package-manager.js';
 import { onChangedLines, overlayUnavailable, writeOverlayConfig } from './lint-overlay.js';
 import { ownOutputs } from './unused-exports.js';
 import { workspaceTypecheck } from './workspace-typecheck.js';
 
-export type ToolStatus = 'pass' | 'fail' | 'skipped';
+/** `unavailable`: the tool could not run here (dependencies not installed, a program missing, a crash): says nothing about the change. */
+export type ToolStatus = 'pass' | 'fail' | 'skipped' | 'unavailable';
 
 export interface ToolResult {
     tool: 'format' | 'lint' | 'overlay' | 'typecheck' | 'test' | 'knip';
@@ -44,9 +47,11 @@ export async function runToolchain(cwd: string, changedFiles: string[], config: 
     const code = files.filter(file => CODE.test(file));
     const configured: Record<string, string | undefined> = config.commands ?? {};
     const results: ToolResult[] = [];
+    // Nothing installed: the project's own tools are not there to run, which is advice, never a failure of the change.
+    const missing = dependenciesMissing(cwd) ? `the project's dependencies are not installed (no node_modules); run \`${installCommandOf(cwd)}\` to have its own tools check the change` : undefined;
     const run = async (tool: ToolResult['tool'], step: () => Promise<ToolResult>) => {
         const command = configured[tool];
-        if (!command) results.push(await step());
+        if (!command) results.push(missing ? { tool, status: 'unavailable', command: missing } : await step());
         else {
             const { bin, args } = splitCommand(command);
             results.push(await once(tool, cwd, bin, args));
@@ -72,17 +77,18 @@ async function lintOverlay(cwd: string, files: string[], changedLines: Record<st
     if (unavailable) return skipped('overlay', unavailable);
     const lintable = files.filter(file => /\.(ts|mts|cts|js|mjs|svelte)$/.test(file));
     if (lintable.length === 0) return { tool: 'overlay', status: 'pass', command: 'no lintable changed files' };
-    const configFile = writeOverlayConfig(cwd);
+    const overlay = writeOverlayConfig(cwd);
+    const configFile = overlay.file;
     try {
         const command = `eslint --config <typed overlay> --format json (${lintable.length} files)`;
         const result = await execa(bin, ['--config', configFile, '--no-warn-ignored', '--format', 'json', ...lintable], { cwd, reject: false, timeout: TIMEOUT_MS, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } });
         const report = onChangedLines(String(result.stdout ?? ''), cwd, changedLines);
-        if ('error' in report) return { tool: 'overlay', status: 'fail', command, output: `${report.error}\n${String(result.stderr ?? '').trim().split('\n').slice(-OUTPUT_LINES).join('\n')}` };
+        if ('error' in report) return { tool: 'overlay', status: 'unavailable', command: `${command} could not run`, output: `${report.error}\n${String(result.stderr ?? '').trim().split('\n').slice(-OUTPUT_LINES).join('\n')}` };
         const lines = report.blocking.map(m => `${m.file}:${m.line}:${m.column} ${m.rule}: ${m.message}`);
         const summary = `${command}: ${lines.length} on changed lines, ${report.preexisting} pre-existing (not blocking)`;
         return lines.length ? { tool: 'overlay', status: 'fail', command: summary, output: lines.join('\n'), lines } : { tool: 'overlay', status: 'pass', command: summary };
     } finally {
-        fs.rmSync(path.dirname(configFile), { recursive: true, force: true });
+        overlay.remove();
     }
 }
 
@@ -100,7 +106,7 @@ async function knip(cwd: string, files: string[]): Promise<ToolResult> {
     try {
         report = JSON.parse(String(result.stdout ?? ''));
     } catch {
-        return { tool: 'knip', status: 'fail', command, output: `knip printed no JSON (exit ${result.exitCode})\n${String(result.stderr ?? '').trim().split('\n').slice(-OUTPUT_LINES).join('\n')}` };
+        return { tool: 'knip', status: 'unavailable', command: `${command} could not run`, output: `knip printed no JSON (exit ${result.exitCode})\n${String(result.stderr ?? '').trim().split('\n').slice(-OUTPUT_LINES).join('\n')}` };
     }
     const changed = new Set(files);
     const normalize = (file: string) => path.isAbsolute(file) ? path.relative(cwd, file).split(path.sep).join('/') : file;
@@ -137,7 +143,10 @@ async function lint(cwd: string, files: string[]): Promise<ToolResult> {
 async function typecheck(cwd: string, files: string[], base?: string): Promise<ToolResult> {
     const pkg = readPackage(cwd);
     const script = ['typecheck', 'check'].find(name => typeof pkg.scripts?.[name] === 'string');
-    if (script) return once('typecheck', cwd, process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', '--silent', script]);
+    if (script) {
+        const run = scriptCommand(cwd, script);
+        return once('typecheck', cwd, run.bin, run.args);
+    }
     const hasRootConfig = fs.existsSync(path.join(cwd, 'tsconfig.json'));
     if (!hasRootConfig) {
         const workspaces = await workspaceTypecheck(cwd, files, base, TIMEOUT_MS);
@@ -163,10 +172,10 @@ function declared(cwd: string, pkg: string): boolean {
     return !!(manifest.dependencies?.[pkg] ?? manifest.devDependencies?.[pkg]);
 }
 
-/** Declared in package.json but absent from node_modules: a checkout that cannot prove anything fails; a tool never declared is skipped. */
+/** Declared in package.json but absent from node_modules: unavailable, with the install that brings it; a tool never declared is skipped. */
 function notInstalled(tool: ToolResult['tool'], cwd: string, pkg: string): ToolResult {
     return declared(cwd, pkg)
-        ? { tool, status: 'fail', command: `${pkg} is in package.json but not installed`, output: `node_modules has no ${pkg}: install the dependencies (npm install, pnpm install, …) and run again` }
+        ? { tool, status: 'unavailable', command: `${pkg} is in package.json but not installed; run \`${installCommandOf(cwd)}\` to have it check the change` }
         : skipped(tool, `${pkg} is not installed`);
 }
 
@@ -199,10 +208,20 @@ async function batched(tool: ToolResult['tool'], cwd: string, bin: string, args:
     return { tool, status: 'pass', command: `${programName(bin)} ${args.join(' ')} (${files.length} files)` };
 }
 
+/** cmd.exe's message for a program it cannot find. */
+const WINDOWS_NOT_FOUND = /is not recognized as an internal or external command/;
+
 async function once(tool: ToolResult['tool'], cwd: string, bin: string, args: string[]): Promise<ToolResult> {
     const command = `${programName(bin)} ${args.slice(0, 6).join(' ')}${args.length > 6 ? ' …' : ''}`;
     const result = await execa(bin, args, { cwd, reject: false, timeout: TIMEOUT_MS, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } });
     if (result.exitCode === 0 && !result.timedOut) return { tool, status: 'pass', command };
+    // The program, or one its script runs, is not there (a spawn error, a POSIX shell's 127, or cmd's "is not
+    // recognized" on Windows, where a program without .exe runs through cmd): the tool could not run.
+    const notRecognized = String(result.stderr ?? '').split(/\r?\n/).find(line => WINDOWS_NOT_FOUND.test(line));
+    if (!result.timedOut && (result.exitCode === undefined || result.exitCode === 127 || result.exitCode === 9009 || notRecognized)) {
+        const why = notRecognized?.trim() || String(result.stderr ?? '').trim().split('\n').slice(-1)[0] || (result as { shortMessage?: string }).shortMessage || 'not found';
+        return { tool, status: 'unavailable', command: `${command} could not run: ${why}` };
+    }
     const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.trim().split('\n').slice(-OUTPUT_LINES).join('\n');
     return { tool, status: 'fail', command, output: result.timedOut ? `timed out after ${TIMEOUT_MS / 60_000} minutes\n${output}` : output };
 }

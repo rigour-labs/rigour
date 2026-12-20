@@ -8,6 +8,7 @@ import { forEachNode } from '../ast.js';
 import { loadLearnCases, runLearnCase } from './benchmark.js';
 import { guardsOf, namesIn, propertiesNamed } from './conditions.js';
 import { functionKeyOf, isInvocation } from './identity.js';
+import { learnFromFileChange, learnFromFix } from './learn.js';
 import { loadLearnedRules, saveLearnedRule } from './store.js';
 import type { LearnedRule } from './types.js';
 
@@ -70,5 +71,74 @@ describe('learned rule store', () => {
         saveLearnedRule(dir, rule);
         fs.writeFileSync(path.join(dir, '.rigour', 'rules', 'broken.json'), '{"id": 1}');
         expect(loadLearnedRules(dir)).toEqual([rule]);
+    });
+});
+
+describe('learning from a fix in one package', () => {
+    let root: string | undefined;
+    afterEach(() => { if (root) fs.rmSync(root, { recursive: true, force: true }); root = undefined; });
+
+    const GLOB = 'export interface Options { dot?: boolean }\nexport function match(p: string, o?: Options): boolean { return !!p && !!o; }\n';
+    const OTHER = 'export function match(p: string, o?: { dot?: boolean }): boolean { return !!p && !!o; }\n';
+    const use = (from: string, options: string) => `import { match } from '${from}';\nexport function fixed() {\n  return match('a', ${options});\n}\n`;
+
+    /** Before and after trees plus the repository as it is now; `files` are written to all three, `fixed` differs. */
+    function trees(files: Record<string, string>, fixed: string, before: string, after: string) {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-pkg-'));
+        const put = (tree: string, rel: string, body: string) => {
+            fs.mkdirSync(path.dirname(path.join(root!, tree, rel)), { recursive: true });
+            fs.writeFileSync(path.join(root!, tree, rel), body);
+        };
+        for (const tree of ['before', 'after', 'repo']) for (const [rel, body] of Object.entries(files)) put(tree, rel, body);
+        put('before', fixed, before);
+        put('after', fixed, after);
+        put('repo', fixed, after);
+        return { beforeDir: path.join(root, 'before'), afterDir: path.join(root, 'after'), repoDir: path.join(root, 'repo'), files: [fixed] };
+    }
+
+    it('defaults to the top-level folder in a single-package repository, and to the whole repository for a file at the root', async () => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-within-'));
+        fs.writeFileSync(path.join(root, 'package.json'), '{}');
+        const fix = (options: string) => `declare function match(p: string, o?: { dot?: boolean }): boolean;\nexport function fixed() {\n  return match('a', ${options});\n}\n`;
+        const [nested] = (await learnFromFileChange(root, 'src/server/index.ts', fix('{}'), fix('{ dot: true }'))).learned;
+        expect(nested.within).toBe('src');
+        const [atRoot] = (await learnFromFileChange(root, 'index.ts', fix('{}'), fix('{ dot: true }'))).learned;
+        expect(atRoot.within).toBeUndefined();
+    });
+
+    it('keys the rule on the declaration, records its package, and counts other hits only there', async () => {
+        const input = trees({
+            'packages/a/package.json': '{}',
+            'packages/a/src/glob.ts': GLOB,
+            'packages/a/src/other.ts': OTHER,
+            // Same name, different function: not a hit for a rule about packages/a/src/glob.ts#match.
+            'packages/a/src/same-name.ts': use('./other', '{}'),
+            // Same API in another package: outside the rule's reach by default.
+            'packages/b/src/elsewhere.ts': use('../../a/src/glob', '{}'),
+        }, 'packages/a/src/use.ts', use('./glob', '{}'), use('./glob', '{ dot: true }'));
+        const report = await learnFromFix(input);
+        expect(report.learned).toHaveLength(1);
+        const [rule] = report.learned;
+        expect(rule.pattern.callee).toEqual({ level: 'declaration', key: 'packages/a/src/glob.ts#match' });
+        expect(rule.within).toBe('packages/a');
+        expect(rule.blocking).toBeUndefined();
+        expect(rule.validation.repoHits).toEqual([]);
+
+        const widened = await learnFromFix({ ...input, within: '.' });
+        expect(widened.learned[0].within).toBeUndefined();
+        expect(widened.learned[0].validation.repoHits).toEqual(['packages/b/src/elsewhere.ts:3']);
+        expect(widened.learned[0].id).not.toBe(rule.id);
+    });
+
+    it('learns from a fix to an option passed through, and reports only literal calls that miss it', async () => {
+        const passThrough = (options: string) => `import { match, type Options } from './glob';\nexport function fixed(o: Options) {\n  return match('a', ${options});\n}\n`;
+        const input = trees({
+            'src/glob.ts': GLOB,
+            'src/literal.ts': use('./glob', '{}'),
+            'src/forwarded.ts': passThrough('o'),
+        }, 'src/use.ts', passThrough('o'), passThrough('{ ...o, dot: true }'));
+        const [rule] = (await learnFromFix(input)).learned;
+        expect(rule.pattern.scope).toBeUndefined();
+        expect(rule.validation.repoHits).toEqual(['src/literal.ts:3']);
     });
 });

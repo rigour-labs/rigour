@@ -35,6 +35,16 @@ describe('GitHub change review summary', () => {
         expect(markdown).toContain('3 more finding(s)');
     });
 
+    it('names the import a hallucinated-imports finding is about, with its file and line, in specifier characters only', () => {
+        const named = failure('hallucinated-imports', 'critical', 'src/fetch.ts', 20, "Hallucinated imports in src/fetch.ts:\n  L20: import 'made-up-pkg/sub?raw' — Package 'made-up-pkg' not in package.json dependencies");
+        const odd = failure('hallucinated-imports', 'critical', 'src/b.ts', 2, "Hallucinated imports in src/b.ts:\n  L2: import './x`<b>|y' — File not found");
+        const markdown = renderGithubSummary(buildCiReviewSummary([named, odd], 2, {}));
+        expect(markdown).toContain('`src/fetch.ts:20`');
+        expect(markdown).toContain('The import `made-up-pkg/sub?raw` could not be resolved in the project.');
+        expect(markdown).not.toContain('<b>');
+        expect(markdown).toContain('The import `./x__b__y` could not be resolved');
+    });
+
     it('does not imply a clean repository when changed lines pass', () => {
         const markdown = renderGithubSummary(buildCiReviewSummary([], 20, {}));
         expect(markdown).toContain('No findings on changed lines');
