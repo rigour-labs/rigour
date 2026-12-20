@@ -4,7 +4,6 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HallucinatedImport } from './index.js';
 import { checkPyImports } from './python-resolver.js';
-import { importNamesOf } from './python-environment.js';
 
 let repo: string;
 const write = (rel: string, body: string) => {
@@ -89,10 +88,9 @@ describe('Python imports of packages', () => {
         expect(await check('tests/test_api.py')).toEqual([]);
     });
 
-    it('maps distributions to the names they are imported by', () => {
-        expect(importNamesOf('PyYAML')).toContain('yaml');
-        expect(importNamesOf('google-cloud-storage')).toContain('google');
-        expect(importNamesOf('python-dotenv')).toContain('dotenv');
-        expect(importNamesOf('Flask-SQLAlchemy')).toContain('flask_sqlalchemy');
+    it('counts a distribution under the names it is imported by', async () => {
+        write('requirements.txt', 'google-cloud-storage\npython-dotenv\nFlask-SQLAlchemy\nPillow\n');
+        write('app.py', 'from google.cloud import storage\nimport dotenv\nimport flask_sqlalchemy\nfrom PIL import Image\n');
+        expect(await check('app.py')).toEqual([]);
     });
 });

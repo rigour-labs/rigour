@@ -68,7 +68,7 @@ const IMPORT_NAMES: Record<string, string[]> = {
 };
 
 /** Every import name a declared distribution may have, lower case. */
-export function importNamesOf(distribution: string): string[] {
+function importNamesOf(distribution: string): string[] {
     const name = distribution.toLowerCase();
     const canonical = name.replace(/[-_.]+/g, '-');
     const names = new Set([name, canonical.replace(/-/g, '_'), ...(IMPORT_NAMES[canonical] ?? IMPORT_NAMES[name] ?? [])]);

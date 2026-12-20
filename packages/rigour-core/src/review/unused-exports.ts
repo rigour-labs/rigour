@@ -179,7 +179,7 @@ function stringLinesCache(cwd: string): (file: string, line: number) => boolean 
 /** A module whose job is to serve tests: test utilities, helpers, fixtures, mocks and setup files. */
 const TEST_SUPPORT = /(^|\/)(test-?utils?|testUtils|test-?helpers?|testHelpers|test-?setup|setup-?tests?|__fixtures__|fixtures?|__mocks__|mocks?|vitest\.setup|jest\.setup)(\/|\.)/i;
 
-export function isTestSupport(file: string): boolean {
+function isTestSupport(file: string): boolean {
     return TEST_SUPPORT.test(file);
 }
 

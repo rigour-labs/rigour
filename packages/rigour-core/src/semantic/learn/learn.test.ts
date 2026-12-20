@@ -117,7 +117,7 @@ describe('learning from a fix in one package', () => {
         return { beforeDir: path.join(root, 'before'), afterDir: path.join(root, 'after'), repoDir: path.join(root, 'repo'), files: [fixed] };
     }
 
-    it('keeps a rule matched by name in the top-level folder of a single-package repository, and in the whole repository for a file at the root', async () => {
+    it('defaults to the top-level folder in a single-package repository, and to the whole repository for a file at the root', async () => {
         root = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-within-'));
         fs.writeFileSync(path.join(root, 'package.json'), '{}');
         // A library that is not installed: the call resolves to nothing, so the rule matches it by name.
