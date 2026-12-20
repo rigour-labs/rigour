@@ -9,7 +9,9 @@ import { learnFromFileChange } from './learn.js';
 /** Each test gets its own temporary directory, so the folders it leaves (or not) are its own to count. */
 let tmp: string;
 let repo: string;
-const saved = { TMPDIR: process.env.TMPDIR, PATH: process.env.PATH };
+// os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows: point all three at the test's folder.
+const TEMP_VARS = ['TMPDIR', 'TEMP', 'TMP'] as const;
+const saved: Record<string, string | undefined> = { PATH: process.env.PATH, ...Object.fromEntries(TEMP_VARS.map(name => [name, process.env[name]])) };
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 const leftovers = () => fs.readdirSync(tmp).filter(name => name.startsWith('rigour-learn-'));
 
@@ -26,12 +28,14 @@ beforeEach(() => {
     git('commit', '-qm', 'base');
     fs.writeFileSync(path.join(repo, 'a.ts'), 'export const a = 2;\n');
     git('commit', '-qam', 'fix');
-    process.env.TMPDIR = tmp;
+    for (const name of TEMP_VARS) process.env[name] = tmp;
 });
 afterEach(() => {
-    process.env.TMPDIR = saved.TMPDIR;
     process.env.PATH = saved.PATH;
-    if (saved.TMPDIR === undefined) delete process.env.TMPDIR;
+    for (const name of TEMP_VARS) {
+        if (saved[name] === undefined) delete process.env[name];
+        else process.env[name] = saved[name];
+    }
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 

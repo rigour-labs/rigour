@@ -268,7 +268,9 @@ describe('rigour hooks push', () => {
             write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');
             git('commit', '-qam', 'add forgotten');
             const failed = await push();
-            expect(failed.message).toContain(`(full output: ${log})`);
+            // The printed path is the real one (macOS's /var is /private/var; Windows may shorten a folder name).
+            const printed = failed.message.match(/\(full output: (.+?push-gates\.log)\)/)?.[1];
+            expect(printed && fs.realpathSync.native(printed)).toBe(fs.realpathSync.native(log));
             expect(fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('rigour-push-') && fs.statSync(path.join(os.tmpdir(), name)).mtimeMs > Date.now() - 60_000)).toEqual([]);
         } finally {
             stderr.mockRestore();
