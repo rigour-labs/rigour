@@ -51,6 +51,7 @@ import { getCliVersion } from './utils/cli-version.js';
 import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
 import { ownFileListOrExit, ownPathsOrExit } from './commands/own-paths.js';
 import { configureHelp } from './cli-help.js';
+import { reportUncaught } from './cli-error.js';
 import chalk from 'chalk';
 
 const CLI_VERSION = getCliVersion();
@@ -831,5 +832,10 @@ settingsCmd
         await trackUsage('command_run', { command, outcome: process.exitCode ? 'fail' : 'ok', duration: durationBucket(Date.now() - commandStart) }, { version: CLI_VERSION });
         await flushDailyUsage({ version: CLI_VERSION });
     });
-    await program.parseAsync(configureHelp(program, process.argv));
+    try {
+        await program.parseAsync(configureHelp(program, process.argv));
+    } catch (error) {
+        // Whatever a command did not catch: one readable line and exit 1, never a stack trace (cli-error.ts).
+        process.exit(reportUncaught(error));
+    }
 })();
