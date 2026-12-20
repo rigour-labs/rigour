@@ -46,7 +46,9 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
 7. The repository's own rules for any task, summarized: up to four.
 
 At most `brief.max_items` (default and ceiling 10). A rules file is read one rule per top-level bullet, numbered
-item or paragraph, never cut mid-sentence. A paragraph that introduces a list ("…must call one of these:") joins its
+item or paragraph, never cut mid-sentence. A block under 40 characters is a rule only when it has three words or more
+and is worded as a requirement (must, never, always, only, every, do not) or names code (`` `pnpm` ``, `timeout=`,
+`get_json()`): "Always pass timeout= to get_json." is a rule, "Keep them short." is not. A paragraph that introduces a list ("…must call one of these:") joins its
 items as one rule when they are too short to be rules alone (`withLock()`); before items that are rules, it is a rule
 of its own only if it asks something (must, never, should…), and otherwise it is not a rule ("The rules below:"). A
 rule over 400 characters is served as its first sentence and where the whole rule is (`full rule: AGENTS.md:12`),

@@ -167,7 +167,7 @@
         },
         "gates.verification_integrity": {
             "title": "Test changes",
-            "summary": "Compares Jest and Vitest definitions across a change and shows newly skipped, focused and removed tests.",
+            "summary": "Compares Jest, Vitest and node:test definitions across a change and shows newly skipped, focused and removed tests.",
             "blocks": "Never"
         },
         "gates.migration_order": {
@@ -246,7 +246,7 @@
         "gates.file_size.block": "A change that takes a file over `max_file_lines` (a new long file included) blocks the edit, the agent's stop and the push. Growing a file that was already over never blocks. Off by default: a file's length is a team's preference, so it is a note.",
         "gates.forbid_todos": "When on, comments that start with TODO are reported, outside test files and examples.",
         "gates.forbid_fixme": "When on, comments that start with FIXME are reported, outside test files and examples.",
-        "gates.required_files": "Files, relative to the repository root, that must exist; each one missing is reported, and an empty list turns the check off.",
+        "gates.required_files": "Files, relative to the repository root, that must exist; each one missing is reported. None by default, which turns the check off.",
         "gates.ast.complexity": "Maximum cyclomatic complexity per function (for Go, Rust, Java, C# and Ruby, a nesting-weighted complexity score); functions above it are reported.",
         "gates.ast.max_methods": "Maximum number of methods in one class in JavaScript, TypeScript and Python; larger classes are reported.",
         "gates.ast.max_params": "Maximum number of parameters per function in JavaScript, TypeScript and Python; functions with more are reported.",

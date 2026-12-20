@@ -3,6 +3,11 @@ import yaml from 'yaml';
 import { ConfigSchema } from './index.js';
 
 describe('rigour.yml', () => {
+    it('requires no documents unless the repository\'s rigour.yml lists them', () => {
+        expect(ConfigSchema.parse({}).gates.required_files).toEqual([]);
+        expect(ConfigSchema.parse({ gates: { required_files: ['docs/SPEC.md'] } }).gates.required_files).toEqual(['docs/SPEC.md']);
+    });
+
     it('still loads a file that sets the settings no check ever read, and keeps everything else', () => {
         const old = yaml.parse(`
 version: 1

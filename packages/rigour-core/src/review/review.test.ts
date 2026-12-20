@@ -327,7 +327,8 @@ describe('git-backed review', () => {
         git('commit', '-qm', 'init');
         write('src/old.ts', branchy('legacy', '  if (x === 99) return 99;'));
         // Every finding stays in play (nothing dropped as the base's), so only the changed-line split leaves any out.
-        const result = await reviewChange({ cwd: repo, config: ConfigSchema.parse({ version: 1, review: { show_preexisting: true } }) });
+        // A team that requires a document: the gate names it, a file the change never touched.
+        const result = await reviewChange({ cwd: repo, config: ConfigSchema.parse({ version: 1, gates: { required_files: ['docs/SPEC.md'] }, review: { show_preexisting: true } }) });
         // structure-check names project docs the change never touched: left out, so the check passes for this change.
         expect(result.outsideChangeByCheck['structure-check']).toBe(1);
         expect(result.report?.summary['structure-check']).toBe('PASS');

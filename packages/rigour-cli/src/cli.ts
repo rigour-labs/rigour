@@ -492,19 +492,23 @@ program
     .option('--before <file>', 'The file before the fix (with --after, instead of a commit)')
     .option('--after <file>', 'The file after the fix')
     .option('--agent-fixes', 'Learn from fixes agents made to Rigour findings (captured by rigour_review and the stop hook)')
-    .option('--max-hits <n>', 'Reject a rule that fires on more than n other places in the repository', '3')
+    .option('--max-hits <n>', 'Reject a rule that fires on more than n other places in the repository as it was at the fix', '3')
     .option('--dry-run', 'Report what would be learned without saving rules')
     .option('--block', 'Save the rules as blocking: a finding stops a review and a push (default: they advise)')
-    .option('--within <dir>', 'Folder the rules apply to, relative to the repository; . for all of it (default: the package where the fix happened)')
+    .option('--within <dir>', 'Folder the rules apply to, relative to the repository; . for all of it (default: the whole repository for a call matched by its declaration, else the package where the fix happened)')
     .option('--json', 'Output the report as JSON')
     .addHelpText('after', `
 A rule is kept only if it fires on the code before the fix, is silent on the
-fixed code, and fires on at most --max-hits other places in the code as it is
-now (listed for review). A rule applies to the package where the fix happened
-(the nearest folder with a package.json, else the file's top-level folder);
---within widens or narrows it. Kept rules are saved to .rigour/rules/ and run by
-the semantic-bugs gate. They advise until you make them block (--block, or set
-"blocking": true in the rule file).
+fixed code, and fires on at most --max-hits other places in the repository as
+it was at the fix. Where it fires in the code as it is now is listed to review,
+and never rejects it. A call matched by the declaration it resolves to is
+guarded in the whole repository when that holds at the fix; a call matched by
+name, and one that fires too often repository-wide, in the package where the
+fix happened (the nearest folder with a package.json, else the file's top-level
+folder); --within picks the folder. Learning the same fix again replaces its
+rule. Kept rules are saved to .rigour/rules/ and run by the semantic-bugs gate.
+They advise until you make them block (--block, or set "blocking": true in the
+rule file).
 
 Examples:
   $ rigour learn a1b2c3d                              # Learn from a fix commit

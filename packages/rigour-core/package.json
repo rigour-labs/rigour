@@ -64,7 +64,7 @@
         "provenance": true
     },
     "scripts": {
-        "build": "tsc",
+        "build": "tsc && node -e \"require('fs').copyFileSync('src/gates/ast-handlers/python_parser.py', 'dist/gates/ast-handlers/python_parser.py')\"",
         "test": "vitest run"
     },
     "dependencies": {

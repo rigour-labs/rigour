@@ -48,6 +48,8 @@ export interface HallucinatedImport {
     uncertain?: boolean;
     /** Why it could not, when not a missing manifest. */
     uncertainWhy?: string;
+    /** A named import the module resolves but does not export: that name. */
+    name?: string;
 }
 
 export interface HallucinatedImportsConfig {
@@ -166,6 +168,20 @@ export class HallucinatedImportsGate extends Gate {
                 keyDetails: `unchecked import '${h.importPath}'`,
             };
         }
+        if (h.name) {
+            return {
+                ...this.createFailure(
+                    `Hallucinated imports in ${h.file}:\n${detail}`,
+                    [h.file],
+                    `'${h.name}' from '${h.importPath}' (${where}) does not exist: ${h.reason}. Import a name the module exports, or export it; AI models often "hallucinate" functions a module never had.`,
+                    `Import '${h.name}' from '${h.importPath}' does not exist`,
+                    h.line,
+                    undefined,
+                    'critical'
+                ),
+                lines: [h.line],
+            };
+        }
         return {
             ...this.createFailure(
                 `Hallucinated imports in ${h.file}:\n${detail}`,
@@ -234,8 +250,14 @@ export class HallucinatedImportsGate extends Gate {
             nuxtRoots: new NuxtRoots(cwd),
             shouldIgnore: (importPath) => this.shouldIgnore(importPath),
             resolveRelativeImport: (fromFile, importPath, files) => this.resolveRelativeImport(fromFile, importPath, files),
+            resolveRelativeFile: (fromFile, importPath, files) => this.resolveRelativeFile(fromFile, importPath, files),
             extractPackageName: (importPath) => this.extractPackageName(importPath),
         };
+    }
+
+    private resolveRelativeFile(fromFile: string, importPath: string, projectFiles: Set<string>): string | undefined {
+        const resolved = path.join(path.dirname(fromFile), importPath).replace(/\\/g, '/');
+        return this.buildImportCandidates(resolved).find(c => projectFiles.has(c));
     }
 
     private resolveRelativeImport(fromFile: string, importPath: string, projectFiles: Set<string>): boolean {

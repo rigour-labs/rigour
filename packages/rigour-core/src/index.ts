@@ -179,7 +179,7 @@ export { exportReviewContexts, type ReviewContextExport, type ReviewContextOptio
 export type { CallSite, HandledBy } from './semantic/sites/call-sites.js';
 export { learnFromFix, learnFromFileChange, type LearnReport, type Rejection } from './semantic/learn/learn.js';
 export { extractFixTrees, type FixTrees } from './semantic/learn/git-trees.js';
-export { saveLearnedRule, loadLearnedRules, LEARNED_RULES_DIR } from './semantic/learn/store.js';
+export { saveLearnedRule, replaceLearnedRule, loadLearnedRules, LEARNED_RULES_DIR } from './semantic/learn/store.js';
 export type { LearnedRule, LearnedPattern } from './semantic/learn/types.js';
 export {
     recordContextEvent,

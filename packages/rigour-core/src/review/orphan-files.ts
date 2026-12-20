@@ -7,7 +7,8 @@
  * paths against the naming file, `$lib/` to `src/lib/`, anything else from the repository root
  * as npm scripts and CI write them. A common basename elsewhere never keeps a file alive, and a
  * folder of new files that only import each other is reported as a whole. Files a framework or
- * runner finds by itself (routes, hooks, tests, migrations, config) are never reported.
+ * runner finds by itself (routes, hooks, tests, migrations, config files such as `vite.config-partial.js`) are never
+ * reported. A file named alone in quotes counts as named beside the naming file or in a folder above it.
  */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
@@ -21,12 +22,14 @@ import { isTestFile } from './test-files.js';
 
 const GIT_TIMEOUT_MS = 10_000;
 const CODE = /\.(ts|tsx|js|jsx|mjs|cjs|svelte)$/;
-const FOUND_BY_RUNNER = /(^|\/)\+[^/]+$|(^|\/)hooks(\.server|\.client)?\.(ts|js)$|^netlify\/functions\/|^src\/params\/|\.d\.ts$|^(migrations|supabase)\/|\.config\.[a-z]+$|^\./;
+const FOUND_BY_RUNNER = /(^|\/)\+[^/]+$|(^|\/)hooks(\.server|\.client)?\.(ts|js)$|^netlify\/functions\/|^src\/params\/|\.d\.ts$|^(migrations|supabase)\/|\.config\.[a-z]+$|(^|\/)[\w-]+\.config[-.][\w.-]*\.[cm]?[jt]s$|^\./;
 /** Files that can run or import another: code, package.json, CI and config. */
 const REFERRER = /\.(ts|tsx|js|jsx|mjs|cjs|svelte|json|ya?ml|toml|sh)$/;
 /** Lockfiles and generated bundles name no source file and can be megabytes. */
 const MAX_REFERRER_BYTES = 2 * 1024 * 1024;
 const SPECIFIER = /['"`\s]((?:\.{1,2}\/|\$lib\/|[\w@-]+\/)[^'"`\s]*)/g;
+/** A file named alone in quotes (`resolve(root, 'vite.config-partial.js')`, `"main": "index.js"`): looked for beside the naming file and in the folders above it. */
+const BARE_NAME = /['"`]([\w.-]+\.(?:[cm]?[jt]sx?|svelte))['"`]/g;
 
 /** A module as importers name it: `x.svelte.ts` is imported as `./x.svelte` or `./x.svelte.js`, `dir/index.ts` as `dir`. */
 const withoutExtension = (file: string) => file.replace(/\.(ts|tsx|js|jsx|mjs|cjs)$/, '').replace(/\.svelte$/, '').replace(/\/index$/, '');
@@ -72,14 +75,14 @@ function referrersOf(cwd: string, added: string[], files: string[]): Map<string,
         } catch {
             continue; // deleted in the working tree
         }
-        for (const [, specifier] of text.matchAll(SPECIFIER)) {
-            for (const candidate of resolve(referrer, specifier)) {
-                const named = withoutExtension(path.posix.normalize(candidate)).replace(/\/+$/, '');
-                const target = targets.get(named);
-                if (target && target !== referrer) referrers.get(target)!.add(referrer);
-                // A folder named in code (a fixtures or plugins directory read at run time) reaches every file under it.
-                for (const file of underFolder.get(named) ?? []) if (file !== referrer) referrers.get(file)!.add(referrer);
-            }
+        const candidates = [...text.matchAll(SPECIFIER)].flatMap(([, specifier]) => resolve(referrer, specifier));
+        for (const [, name] of text.matchAll(BARE_NAME)) candidates.push(...besideOrAbove(referrer, name));
+        for (const candidate of candidates) {
+            const named = withoutExtension(path.posix.normalize(candidate)).replace(/\/+$/, '');
+            const target = targets.get(named);
+            if (target && target !== referrer) referrers.get(target)!.add(referrer);
+            // A folder named in code (a fixtures or plugins directory read at run time) reaches every file under it.
+            for (const file of underFolder.get(named) ?? []) if (file !== referrer) referrers.get(file)!.add(referrer);
         }
     }
     return referrers;
@@ -95,6 +98,16 @@ function resolve(referrer: string, specifier: string): string[] {
     if (specifier.startsWith('$lib/')) return [`src/lib/${specifier.slice('$lib/'.length)}`];
     const fromFolder = path.posix.join(path.posix.dirname(referrer), specifier);
     return [specifier, fromFolder, sourceStem(specifier), path.posix.join(path.posix.dirname(referrer), sourceStem(specifier))];
+}
+
+/** `name` in the naming file's folder and in each folder above it, up to the repository root. */
+function besideOrAbove(referrer: string, name: string): string[] {
+    const found: string[] = [];
+    for (let dir = path.posix.dirname(referrer); ; dir = path.posix.dirname(dir)) {
+        found.push(dir === '.' ? name : `${dir}/${name}`);
+        if (dir === '.' || dir === '/') break;
+    }
+    return found;
 }
 
 /** Added files nothing outside the added set reaches, found by clearing suspects until nothing changes. */

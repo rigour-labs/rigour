@@ -101,20 +101,7 @@ Repository-wide checks for file length, placeholder comments and required docume
 | `file_size.block` | boolean | `false` | A change that takes a file over `max_file_lines` (a new long file included) blocks the edit, the agent's stop and the push. Growing a file that was already over never blocks. Off by default: a file's length is a team's preference, so it is a note. |
 | `forbid_todos` | boolean | `true` | When on, comments that start with TODO are reported, outside test files and examples. |
 | `forbid_fixme` | boolean | `true` | When on, comments that start with FIXME are reported, outside test files and examples. |
-| `required_files` | list of string | see below | Files, relative to the repository root, that must exist; each one missing is reported, and an empty list turns the check off. |
-
-<details><summary>Default of <code>gates.required_files</code></summary>
-
-```json
-[
-  "docs/SPEC.md",
-  "docs/ARCH.md",
-  "docs/DECISIONS.md",
-  "docs/TASKS.md"
-]
-```
-
-</details>
+| `required_files` | list of string | `[]` | Files, relative to the repository root, that must exist; each one missing is reported. None by default, which turns the check off. |
 
 ## Structure and complexity
 
@@ -734,7 +721,7 @@ Runs the checks a person compiled from verified review lessons (rigour learn-rev
 
 `gates.verification_integrity`
 
-Compares Jest and Vitest definitions across a change and shows newly skipped, focused and removed tests.
+Compares Jest, Vitest and node:test definitions across a change and shows newly skipped, focused and removed tests.
 
 **Blocks:** Never
 
