@@ -108,7 +108,7 @@ describe("the machine's launcher", () => {
         const file = path.join(dir, 'never-written', 'rigour.mjs');
         const ran = run(machineLoader(file)!, ['hooks', 'check', '--stdin', '--if-enabled']);
         expect(ran.status).toBe(1);
-        expect(ran.stderr.trim()).toBe(`Rigour: ${file.replace(/\\/g, '/')} is gone, so this hook did not run. Run rigour setup to repair it, or rigour uninstall --machine to remove it.`);
+        expect(ran.stderr.trim()).toBe(`Rigour: ${file.replace(/\\/g, '/')} is gone, so this hook did not run. Run rigour setup to repair it, or rigour uninstall to remove it (--machine: from every repository).`);
     });
 
     it('is a command bash, PowerShell and cmd all read, and one Rigour knows as its own', () => {

@@ -186,7 +186,7 @@ const UNSAFE = /["$`%!\n\r]/;
 export function machineLoader(file: string): CliCommand | undefined {
     if (UNSAFE.test(file)) return undefined;
     const s = jsPath(file);
-    const code = `const s=${s};require('fs').existsSync(s)?import(require('url').pathToFileURL(s)):(console.error('Rigour: '+s+' is gone, so this hook did not run. Run rigour setup to repair it, or rigour uninstall --machine to remove it.'),process.exitCode=1)`;
+    const code = `const s=${s};require('fs').existsSync(s)?import(require('url').pathToFileURL(s)):(console.error('Rigour: '+s+' is gone, so this hook did not run. Run rigour setup to repair it, or rigour uninstall to remove it (--machine: from every repository).'),process.exitCode=1)`;
     return { command: 'node', args: ['-e', code] };
 }
 
