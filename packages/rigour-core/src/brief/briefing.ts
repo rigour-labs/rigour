@@ -15,6 +15,7 @@ import { lastDecision, type ReviewLesson } from '../review-learning/lessons.js';
 import { describeLesson, lessonsForDiff, lessonView, rejectedForDiff, type LessonMode } from '../review-learning/team-lessons.js';
 import { appendTaskEvent, taskOf } from '../task/thread.js';
 import { recordLessonsServed } from '../review/learning-events.js';
+import { briefKinds } from './brief-kinds.js';
 import { commandsItem, guidanceItems, historyItems } from './cold-start.js';
 import { fileActivity, recentHistory, subjectMatches, type HistoryCommit } from './repo-history.js';
 
@@ -198,12 +199,14 @@ export function briefTask(cwd: string, input: BriefingInput & { session?: string
 }
 
 /**
- * What a briefing told the agent, in the event log Studio reads ("Told the agent N…"): each item by text and id. Studio
- * counts as lessons only the items that are not `rules`, so the repository's own word (its rules, commands and
- * history) is counted there, never as a lesson the team learned.
+ * What a briefing told the agent, in the event log Studio reads ("Told the agent N…"): each item by text and id, and
+ * how many of each kind (brief-kinds.ts), so Studio says "2 rules, 1 lesson and 1 from git history", never calling a
+ * command or a past fix a rule. `rules` stays the count of items that are not lessons, for readers of older records:
+ * Studio counts as lessons only the rest, so the repository's own word is never counted as a lesson the team learned.
  */
 function servedInStudio(cwd: string, briefing: Briefing): void {
-    recordLessonsServed(cwd, 'brief', briefing.items.map(i => i.text), { ids: briefing.items.map(i => i.id), files: briefing.files, rules: briefing.items.filter(i => i.kind !== 'lesson' && i.kind !== 'settled').length });
+    const kinds = briefKinds(briefing.items);
+    recordLessonsServed(cwd, 'brief', briefing.items.map(i => i.text), { ids: briefing.items.map(i => i.id), files: briefing.files, rules: briefing.items.length - kinds.lessons, kinds });
 }
 
 function ruleCite(source: string, scope?: string): string {

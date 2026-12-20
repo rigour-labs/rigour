@@ -114,7 +114,20 @@ function agentsToSetUp(cwd: string, asked?: string): DetectedIDE[] {
     return found.length ? found : ['claude'];
 }
 
+/**
+ * A folder with nothing in it yet but git and dotfiles: where a framework's scaffolding tool (create-next-app and the
+ * like) would refuse to run once Rigour's files are there. The tip about running it first is for such a folder only.
+ */
+function isEmptyProject(cwd: string): boolean {
+    try {
+        return fs.readdirSync(cwd).every(name => name.startsWith('.'));
+    } catch {
+        return false;
+    }
+}
+
 export async function initCommand(cwd: string, options: InitOptions = {}) {
+    const emptyAtStart = isEmptyProject(cwd);
     const discovery = new DiscoveryService();
     const result = await discovery.discover(cwd);
     let recommendedConfig = result.config;
@@ -259,9 +272,11 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
         }, { spaces: 2 });
     }
 
-    console.log(chalk.dim('\n💡 Tip: Planning to use a framework like Next.js?'));
-    console.log(chalk.dim('   Run its scaffolding tool (e.g., npx create-next-app) BEFORE rigour init,'));
-    console.log(chalk.dim('   or move rigour.yml and docs/ aside temporarily to satisfy empty-directory checks.'));
+    if (emptyAtStart) {
+        console.log(chalk.dim('\n💡 Tip: Planning to use a framework like Next.js?'));
+        console.log(chalk.dim('   Run its scaffolding tool (e.g., npx create-next-app) BEFORE rigour setup,'));
+        console.log(chalk.dim('   or move rigour.yml and docs/ aside temporarily to satisfy empty-directory checks.'));
+    }
 
     await logStudioEvent(cwd, {
         type: "tool_response",

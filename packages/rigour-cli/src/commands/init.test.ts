@@ -37,6 +37,21 @@ describe('initCommand', () => {
         expect(content).not.toMatch(/^version:|fast_gates|^planned:|input_validation|adaptive:/m); // settings nothing reads are not written
     });
 
+    it('gives the tip about running a framework scaffolder first only in an empty folder', async () => {
+        await initCommand(testDir);
+        const said = (console.log as any).mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+        expect(said).not.toContain('create-next-app');
+        const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'init-empty-'));
+        try {
+            fs.mkdirSync(path.join(empty, '.git'));
+            (console.log as any).mockClear();
+            await initCommand(empty);
+            expect((console.log as any).mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain('create-next-app) BEFORE rigour setup');
+        } finally {
+            fs.rmSync(empty, { recursive: true, force: true });
+        }
+    });
+
     it('writes no instruction files or empty documents unless asked', async () => {
         await initCommand(testDir);
         for (const rel of ['docs/AGENT_INSTRUCTIONS.md', 'CLAUDE.md', 'AGENTS.md', '.windsurfrules', 'docs/SPEC.md', 'docs/ARCH.md']) {

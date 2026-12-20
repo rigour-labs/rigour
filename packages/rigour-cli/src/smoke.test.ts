@@ -84,10 +84,15 @@ gates:
         await checkCommand(testDir, [path.join(testDir, 'good.js')], { ci: true });
         expect(process.exit).toHaveBeenCalledWith(0);
 
-        // If we check bad.js, it should FAIL (exit FAIL)
+        // bad.js holds only a TODO: advice, which rigour review never blocks either, so the check passes with a note...
         vi.clearAllMocks();
         const checkCommandFail = await getCheckCommand();
         await checkCommandFail(testDir, [path.join(testDir, 'bad.js')], { ci: true });
+        expect(process.exit).toHaveBeenCalledWith(0);
+
+        // ...and fails under --strict, where every finding decides.
+        vi.clearAllMocks();
+        await checkCommandFail(testDir, [path.join(testDir, 'bad.js')], { ci: true, strict: true });
         expect(process.exit).toHaveBeenCalledWith(1);
     });
 });

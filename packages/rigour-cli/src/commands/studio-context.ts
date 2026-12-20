@@ -28,9 +28,12 @@ export interface StudioAgentContext {
     weeks: StudioContextWeek[];
 }
 
-/** The lessons these events gave agents: a briefing's items count only when they are lessons, not the repository's rules. */
+/**
+ * The lessons these events gave agents: a briefing's items count only when they are lessons, never the repository's
+ * rules, commands or history. A briefing that counted its kinds says how many were lessons; an older one, how many were not.
+ */
 function lessonsIn(served: AgentEvent[]): number {
-    return served.reduce((n, e) => n + (e.lessons?.length ?? 0) - (e.rules ?? 0), 0);
+    return served.reduce((n, e) => n + (typeof e.kinds?.lessons === 'number' ? e.kinds.lessons : (e.lessons?.length ?? 0) - (e.rules ?? 0)), 0);
 }
 
 export function buildAgentContext(input: { now: Date; context: ContextEvent[]; events: AgentEvent[] }): StudioAgentContext {

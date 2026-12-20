@@ -219,7 +219,7 @@ async function printPushGate(cwd: string): Promise<number> {
         }
         console.log(chalk.green(`  ✓ Push gate: managed by ${by}; the Rigour line is present in ${where}.`));
     } else if (!present) {
-        console.log(chalk.yellow('  ⚠ No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour hooks init\n'));
+        console.log(chalk.yellow('  ⚠ No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour setup\n'));
         return 0;
     }
     const test = await selfTestGitPushHook(selfTestCommandFor(cwd), cwd);

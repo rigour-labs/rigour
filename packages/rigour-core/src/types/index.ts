@@ -627,6 +627,12 @@ export const FailureSchema = z.object({
     /** A proven check the team keeps as a note (its `block: false`): shown, never blocking. */
     advisory: z.boolean().optional(),
     /**
+     * In a whole-repository check's report (`rigour check`, MCP `rigour_check`): true when the finding never decides the
+     * run, because `rigour review` would not block it either (review/quiet.ts mustFix) or its gate keeps findings as
+     * notes. Listed with the run. Unset in a review, which decides by the change's lines.
+     */
+    note: z.boolean().optional(),
+    /**
      * How sure the check is that the defect exists, set by the rule that found it: proven (it traced the defect or
      * states a fact) blocks on a changed line; likely is shown, never blocking; possible is a hint. Severity says how
      * bad the defect would be, never whether it blocks. Unset: the gate-level rule decides (review/quiet.ts mustFix).

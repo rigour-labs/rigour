@@ -13,6 +13,7 @@ import path from 'path';
 import { GH_TIMEOUT_MS, type Exec } from './exec.js';
 import { ownerState, thisProcess, type Owner } from './owner-process.js';
 import { shareDependencies } from './throwaway-worktree.js';
+import { judgeTmpPrefix } from './judge-tmp.js';
 
 const COPY_PREFIX = 'rigour-judge-copy-';
 /** A review's own input folder (reviewer.ts): owned the same way, so a killed review's is swept too. */
@@ -25,14 +26,15 @@ export function copyPrefix(): string {
 }
 
 /**
- * `tmp`: the judge's own temporary base, `/tmp/rgr-XXXXXX`, removed with the copy. Short on purpose: Claude Code gives
+ * `tmp`: the judge's own temporary base, `/tmp/rgr-XXXXXX` (judgeTmpPrefix), removed with the copy. Short on purpose: Claude Code gives
  * the commands it runs `<CLAUDE_CODE_TMPDIR>/claude-<uid>` as their TMPDIR only when that path is about 30 bytes or
  * less (Unix socket paths), and falls back to the shared `/tmp/claude-<uid>` otherwise (a real run did).
  */
 export interface Copy { root: string; dir: string; tmp: string }
 interface FolderOwner extends Owner { uid: number; tmp?: string }
 
-const JUDGE_TMP_PREFIX = '/tmp/rgr-';
+/** This machine's prefix, once: making, recognizing and sweeping a judge's temporary base all use it. */
+const JUDGE_TMP_PREFIX = judgeTmpPrefix();
 
 /** The TMPDIR a judge's commands get in its temporary base: Claude Code's per-user folder there, made private. */
 export const judgeTmpDir = (tmp: string) => path.join(tmp, `claude-${process.getuid?.() ?? 0}`);
@@ -138,8 +140,10 @@ export function removeCopy(copy: Copy): void {
 
 /** Whether `tmp` is one of Rigour's judge temporary bases (by its prefix) and this user's. */
 function ourJudgeTmp(tmp: string | undefined): tmp is string {
-    if (!tmp?.startsWith(JUDGE_TMP_PREFIX) || tmp.slice(JUDGE_TMP_PREFIX.length).includes('/')) return false;
-    return fs.statSync(tmp, { throwIfNoEntry: false })?.uid === process.getuid?.();
+    if (!tmp?.startsWith(JUDGE_TMP_PREFIX) || /[\\/]/.test(tmp.slice(JUDGE_TMP_PREFIX.length))) return false;
+    const stat = fs.statSync(tmp, { throwIfNoEntry: false });
+    // Windows has no user ids (a stat's uid is 0): its temporary directory is the user's own.
+    return !!stat && (process.getuid ? stat.uid === process.getuid() : true);
 }
 
 /** Removes a judge's temporary base: only ever one of Rigour's, and only this user's. */

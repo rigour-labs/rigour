@@ -5,6 +5,7 @@ import { mustFix } from '../review/quiet.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { execFileSync } from 'child_process';
 
 describe('SecurityPatternsGate', () => {
     let testDir: string;
@@ -360,16 +361,29 @@ describe('what a security finding tells the agent to do', () => {
         expect(FIX_UNKNOWN).not.toMatch(/parameter|escape|environment/i);
     });
 
-    it('tells a hard-coded key to move to the environment and rotate, and never repeats the key', async () => {
+    it('tells a hard-coded key to move to the environment, and to rotate it only once its line is in a commit', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'security-hint-'));
+        const hint = async () => (await new SecurityPatternsGate({}).run({ cwd: dir, ignore: [] } as any))[0].hint ?? '';
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
         try {
             const key = ['AKIA', 'Z9Y8X7W6V5U4T3Q2'].join('');
             fs.mkdirSync(path.join(dir, 'src'));
             fs.writeFileSync(path.join(dir, 'src', 'config.ts'), `export const awsKey = "${key}";\n`);
+            // Outside git: nothing is known about its history.
             const [finding] = await new SecurityPatternsGate({}).run({ cwd: dir, ignore: [] } as any);
-            expect(finding.hint).toMatch(/environment variable or a secrets manager.*Rotate/);
+            expect(finding.hint).toMatch(/environment variable or a secrets manager\. If the key was ever committed, pushed or shared, rotate it\.$/);
             expect(finding.hint).not.toMatch(/parameter/i);
             expect(JSON.stringify(finding)).not.toContain(key);
+            // Written, not committed: take it out before the commit; never "it is in the history now".
+            git('init', '-q');
+            git('config', 'user.email', 't@example.com');
+            git('config', 'user.name', 'T');
+            expect(await hint()).toMatch(/This line is not committed yet: take the key out before you commit\./);
+            expect(await hint()).not.toMatch(/repository history/);
+            // Committed: it is in the history, so rotate it.
+            git('add', '.');
+            git('commit', '-q', '-m', 'config');
+            expect(await hint()).toMatch(/Rotate the key: this line is in a commit, so the key is in the repository history\.$/);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }

@@ -4,13 +4,19 @@ One path, four steps, each safe to stop at. You need Node 22.13 or later and a g
 
 ## 1. See what it finds, changing nothing
 
+Not sure where to start? `npx @rigour-labs/cli` alone says what Rigour does and the three commands to try first, and
+`npx @rigour-labs/cli demo` runs the whole loop (brief, review, learn) on a sample project in a temporary folder.
+
 On a branch with work on it, in your repository:
 
 ```bash
 npx @rigour-labs/cli review --base origin/main
 ```
 
-This reviews what the branch changed against main. It answers in a few lines: what it reviewed, then one verdict.
+This reviews what the branch changed against main: use the branch you will merge into. If `origin/main` is not there
+(a repository whose default branch is `master`, or one with no remote yet), it says so in one line and names the
+branch to use instead, for example `rigour review --base master`. Outside a git repository it says it needs one, or a
+diff with `--diff <file>`. It answers in a few lines: what it reviewed, then one verdict.
 
 ```
 Rigour reviewed this branch against origin/main: 10 commits, 86 files, 3 s.
@@ -26,7 +32,7 @@ Not shown: 12 issues the code already had before this change: ast-analysis 9, fi
 Not shown: 3 issues on lines this change did not touch: style-drift 2, logic-drift 1.
 ```
 
-The verdict is one of three: things to fix (at most five shown, `--all` for the rest), nothing to fix in what the branch changed ("nothing blocks" when it removed or turned off tests, which are listed below it and never block), or not finished, with the one command that finishes it (usually installing your dependencies so the type checks can run). Problems the code already had before the branch, and problems on lines it did not touch, are counted by check, never listed. It writes nothing to your working tree: what it keeps (its event log, caches, the findings it reported) goes in `.git/rigour/`, which git never shows or commits, so `git status` reads the same before and after. If what it shows is not worth your time, stop here.
+The verdict is one of three: things to fix (at most five shown, `--all` for the rest), nothing to fix in what the branch changed ("nothing blocks" when it removed or turned off tests, which are listed below it and never block), or not finished, with the one command that finishes it (usually installing your dependencies so the type checks can run). Problems the code already had before the branch, and problems on lines it did not touch, are counted by check, never listed. Last comes one readiness line ("Technically ready: … · Product ready: …"): what the review could verify, which never changes the verdict; `--all` adds the table of what was verified, check by check ([CI.md](./CI.md#ready-and-what-was-verified)). It writes nothing to your working tree: what it keeps (its event log, caches, the findings it reported) goes in `.git/rigour/`, which git never shows or commits, so `git status` reads the same before and after. If what it shows is not worth your time, stop here.
 
 ## 2. Set it up
 

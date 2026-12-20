@@ -93,22 +93,60 @@ export function renderSeveritySection(
 
 // ── Gate Grid ──────────────────────────────────────────────────────
 
-export function renderGateGrid(gates: GateResult[]): string {
+/** One column wide each, so the columns line up in any terminal (an emoji is two columns in some and one in others). */
+const GATE_ICONS: Record<string, string> = {
+    PASS: chalk.green('\u{2713}'),
+    FAIL: chalk.red('\u{2717}'),
+    NOTE: chalk.blue('\u{2022}'),
+    ERROR: chalk.red('!'),
+    SKIP: chalk.dim('-'),
+};
+
+/**
+ * The gates that did not pass, in columns as wide as the longest name (as many as fit in the box), then one line for
+ * the gates that passed, why each skipped gate skipped, and what the marks mean. A gate that passed is counted, not
+ * listed: `rigour explain` lists every gate.
+ */
+export function renderGateGrid(gates: GateResult[], width = BOX_WIDTH, withReasons = true): string {
     if (gates.length === 0) return '';
 
     const lines: string[] = ['  Gates:'];
-    const entries = gates.map(g => {
-        const icon = g.status === 'PASS' ? chalk.green('\u{2705}') : g.status === 'FAIL' ? chalk.red('\u{274C}') : g.status === 'NOTE' ? chalk.blue('\u{2139}') : chalk.dim('\u{23ED}');
-        return `${icon} ${g.id}`;
-    });
-
-    // Layout in rows of 3
-    for (let i = 0; i < entries.length; i += 3) {
-        const row = entries.slice(i, i + 3).map(e => e.padEnd(22)).join('');
-        lines.push(`  ${row}`);
+    const listed = gates.filter(g => g.status !== 'PASS');
+    const passed = gates.length - listed.length;
+    if (listed.length) {
+        const column = Math.max(...listed.map(g => g.id.length)) + 4; // the mark, a space, the name, two spaces
+        const perRow = Math.max(1, Math.floor((width - 2) / column));
+        for (let i = 0; i < listed.length; i += perRow) {
+            const row = listed.slice(i, i + perRow).map((g, j, all) => {
+                const cell = `${GATE_ICONS[g.status] ?? GATE_ICONS.SKIP} ${g.id}`;
+                return j === all.length - 1 ? cell : cell + ' '.repeat(column - g.id.length - 2);
+            }).join('');
+            lines.push(`  ${row}`);
+        }
     }
-    for (const g of gates) if (g.status === 'SKIP' && g.reason) lines.push(chalk.dim(`  \u{23ED} ${g.id} skipped: ${g.reason}`));
+    if (passed) lines.push(`  ${GATE_ICONS.PASS} ${listed.length ? `${passed} other${passed === 1 ? '' : 's'}` : `all ${passed}`} passed`);
+    if (withReasons) lines.push(...skipReasons(gates));
+    const shown = new Set(listed.map(g => g.status));
+    const legend = ([['FAIL', 'must fix'], ['NOTE', 'notes only'], ['ERROR', 'could not run'], ['SKIP', 'skipped']] as const)
+        .filter(([status]) => shown.has(status)).map(([status, what]) => `${GATE_ICONS[status]} ${what}`);
+    if (legend.length) lines.push('  ' + legend.join('   '));
 
+    return lines.join('\n');
+}
+
+/** Why each skipped gate skipped, one line each. */
+function skipReasons(gates: GateResult[]): string[] {
+    return gates.filter(g => g.status === 'SKIP' && g.reason).map(g => chalk.dim(`  - ${g.id} skipped: ${g.reason}`));
+}
+
+/** The notes, after what must be fixed: where, then what, never a severity that reads as a block. */
+function renderNotesSection(notes: Failure[], maxItems = 3): string {
+    const lines = [chalk.blue(`  \u{2022} NOTES (${notes.length}), never blocking`)];
+    for (const item of notes.slice(0, maxItems)) {
+        const loc = item.files?.[0] ? item.line ? `${item.files[0]}:${item.line}` : item.files[0] : '';
+        lines.push(`   ${chalk.dim(loc.padEnd(28))} ${item.title}`);
+    }
+    if (notes.length > maxItems) lines.push(chalk.dim(`   ... +${notes.length - maxItems} more (rigour check --ci lists them all)`));
     return lines.join('\n');
 }
 
@@ -163,37 +201,58 @@ function box(content: string): string {
     const top = '\u{250C}' + '\u{2500}'.repeat(BOX_WIDTH) + '\u{2510}';
     const bottom = '\u{2514}' + '\u{2500}'.repeat(BOX_WIDTH) + '\u{2518}';
 
-    const boxed = lines.map(line => {
+    const boxed = lines.flatMap(line => {
         // Strip ANSI for length calculation
         const stripped = line.replace(/\u001b\[[0-9;]*m/g, '');
+        // A line too long for the box wraps inside it, never past its border.
+        if (stripped.length > BOX_WIDTH) return wrap(stripped, BOX_WIDTH).map(part => '\u{2502}' + part.padEnd(BOX_WIDTH) + '\u{2502}');
         const pad = Math.max(0, BOX_WIDTH - stripped.length);
-        return '\u{2502}' + line + ' '.repeat(pad) + '\u{2502}';
+        return ['\u{2502}' + line + ' '.repeat(pad) + '\u{2502}'];
     });
 
     return [top, ...boxed, bottom].join('\n');
+}
+
+/** `text` in lines of at most `width`, broken at spaces where it can; later lines indented under the first's text. */
+function wrap(text: string, width: number): string[] {
+    const indent = ' '.repeat(Math.min((text.match(/^ */)?.[0].length ?? 0) + 2, Math.floor(width / 2)));
+    const lines: string[] = [];
+    let rest = text;
+    while (rest.length > width) {
+        const space = rest.lastIndexOf(' ', width);
+        const cut = space > indent.length ? space : width;
+        lines.push(rest.slice(0, cut).trimEnd());
+        rest = indent + rest.slice(cut).trimStart();
+    }
+    lines.push(rest);
+    return lines;
 }
 
 // ── Full Report ────────────────────────────────────────────────────
 
 export function renderFullReport(report: Report, options: RenderOptions = {}): string {
     const lines: string[] = [];
-    const totalFindings = report.failures.length;
+    // What must be fixed, apart from the notes: advice `rigour review` would not block either, and a gate's own notes.
+    const notes = reportNotes(report);
+    const noted = new Set(notes);
+    const blocking = report.failures.filter(f => !noted.has(f));
     const score = report.stats.score ?? 0;
     const aiHealth = report.stats.ai_health_score ?? 0;
+    const notesSuffix = notes.length ? ` (+${notes.length} NOTE${notes.length !== 1 ? 'S' : ''}, NOT BLOCKING)` : '';
 
     // Headline banner
     if (report.status === 'FAIL') {
         lines.push('');
-        const headline = getScaryHeadline(report.failures);
+        const headline = getScaryHeadline(blocking);
         if (headline) {
             lines.push(headline);
         }
-        lines.push(chalk.red.bold(`  \u{26A0}\u{FE0F}  RIGOUR CAUGHT ${totalFindings} ISSUE${totalFindings !== 1 ? 'S' : ''}`));
+        lines.push(chalk.red.bold(`  \u{26A0}\u{FE0F}  RIGOUR CAUGHT ${blocking.length} ISSUE${blocking.length !== 1 ? 'S' : ''} TO FIX${notesSuffix}`));
     } else {
         lines.push('');
-        // A passing run can still list notes: findings of a gate that does not block unless the team opts in.
-        const notes = totalFindings > 0 ? ` (${totalFindings} NOTE${totalFindings !== 1 ? 'S' : ''}, NOT BLOCKING)` : '';
-        lines.push(chalk.green.bold(`  \u{2705}  RIGOUR: ALL GATES PASSED${notes}`));
+        // A passing run can still list notes: advice, and findings of a gate that does not block unless the team opts in.
+        const passedNotes = report.failures.length > 0 ? ` (${report.failures.length} NOTE${report.failures.length !== 1 ? 'S' : ''}, NOT BLOCKING)` : '';
+        lines.push(chalk.green.bold(`  \u{2705}  RIGOUR: ALL GATES PASSED${passedNotes}`));
     }
     lines.push('');
 
@@ -206,23 +265,25 @@ export function renderFullReport(report: Report, options: RenderOptions = {}): s
     }
     boxContent.push('');
 
-    // Severity sections
+    // Severity sections: what must be fixed, then the notes
     const severities: Severity[] = ['critical', 'high', 'medium', 'low'];
     for (const sev of severities) {
-        const section = renderSeveritySection(report.failures, sev, options.compact ? 2 : 3);
+        const section = renderSeveritySection(blocking, sev, options.compact ? 2 : 3);
         if (section) {
             boxContent.push(section);
             boxContent.push('');
         }
     }
+    if (notes.length) {
+        boxContent.push(renderNotesSection(notes, options.compact ? 2 : 3));
+        boxContent.push('');
+    }
 
-    // Gate grid from report summary
-    if (report.summary) {
-        const gates: GateResult[] = Object.entries(report.summary).map(([id, status]) => ({ id, status, reason: report.skips?.[id] }));
-        if (gates.length > 0) {
-            boxContent.push(renderGateGrid(gates));
-            boxContent.push('');
-        }
+    // Gate grid from report summary; why a gate skipped goes under the box, where a long reason has the terminal's width
+    const gates: GateResult[] = Object.entries(report.summary ?? {}).map(([id, status]) => ({ id, status, reason: report.skips?.[id] }));
+    if (gates.length > 0) {
+        boxContent.push(renderGateGrid(gates, BOX_WIDTH, false));
+        boxContent.push('');
     }
 
     // Brain status
@@ -241,6 +302,7 @@ export function renderFullReport(report: Report, options: RenderOptions = {}): s
     }
 
     lines.push(box(boxContent.join('\n')));
+    lines.push(...skipReasons(gates));
     lines.push('');
 
     // What a check saw and could not judge: information, never a finding
@@ -253,8 +315,8 @@ export function renderFullReport(report: Report, options: RenderOptions = {}): s
     if (report.status === 'FAIL') {
         lines.push('');
         lines.push(chalk.bold('  Next:'));
-        lines.push(`    ${chalk.cyan('rigour explain')}       get fix instructions`);
-        lines.push(`    ${chalk.cyan('MCP: rigour_check')}    agent self-heals via Fix Packet`);
+        lines.push(`    ${chalk.cyan('rigour explain')}       what to fix, file by file`);
+        lines.push(`    ${chalk.cyan('rigour_check')}         the same findings for your agent, from the MCP server`);
     }
 
     return lines.join('\n');

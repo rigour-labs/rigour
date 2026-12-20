@@ -33,9 +33,12 @@ describe('Environment Alignment Gate', () => {
         const runner = new GateRunner(config);
         const report = await runner.run(testDir);
 
-        expect(report.status).toBe('FAIL');
+        // A note, as in a review (docs/CHECKS.md); --strict fails on it.
+        expect(report.status).toBe('PASS');
+        expect((await runner.run(testDir, undefined, undefined, { strict: true })).status).toBe('FAIL');
         const envFailure = report.failures.find(f => f.id === 'environment-alignment');
         expect(envFailure).toBeDefined();
+        expect(envFailure?.note).toBe(true);
         expect(envFailure?.details).toContain('node');
         expect(envFailure?.details).toContain('version mismatch');
     });
@@ -69,7 +72,7 @@ describe('Environment Alignment Gate', () => {
 
         const config = ConfigSchema.parse(rawConfig);
         const runner = new GateRunner(config);
-        const report = await runner.run(testDir);
+        const report = await runner.run(testDir, undefined, undefined, { strict: true });
 
         expect(report.status).toBe('FAIL');
         expect(report.failures[0].details).toContain('RIGOUR_TEST_VAR_MISSING');

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { detectInstallKind, doctorCommand, hasVersionShadowing, printRepoSetup } from './doctor.js';
 
@@ -162,6 +163,21 @@ describe('rigour doctor exit code', () => {
             vi.restoreAllMocks();
             vi.unstubAllEnvs();
             fs.rmSync(home, { recursive: true, force: true });
+        }
+    }, 60_000);
+
+    it('names rigour setup, the command that installs it, when a repository has no git pre-push hook', async () => {
+        const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-push-'));
+        try {
+            execFileSync('git', ['init', '-q'], { cwd: repo });
+            const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            await doctorCommand({}, repo);
+            const printed = out.mock.calls.flat().join('\n');
+            expect(printed).toContain('No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour setup');
+            expect(printed).not.toContain('hooks init');
+        } finally {
+            vi.restoreAllMocks();
+            fs.rmSync(repo, { recursive: true, force: true });
         }
     }, 60_000);
 });

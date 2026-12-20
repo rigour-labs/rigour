@@ -175,7 +175,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // when the config itself was read at a trusted ref. A base was asked for with --base or --since, and always in CI:
     // there one that cannot be found refuses the address. A local review of uncommitted changes compares with HEAD.
     const configBase = isOffline() && !input.trustedRef ? offlineConfigBase(input) : undefined;
-    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}), record: input.record !== false && !untrusted });
+    const report: Report = targets.length === 0 ? { status: 'PASS', summary: {}, failures: [], stats: { duration_ms: 0 } } : await new GateRunner({ ...input.config, commands: {} }).run(input.cwd, scopes ?? await normalizeScopePatterns(input.cwd, targets), deep, { ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), untrusted, ...(configBase ? { configBase } : {}), record: input.record !== false && !untrusted, markNotes: false });
     const { preexisting, byCheck: preexistingByCheck = {}, baseUnknown } = await dropPreexisting(input, report, targets);
     // What a check could not judge counts against the change only where the change touched it.
     const inChange = inapplicableInChange(report.inapplicable, report.unjudged, changedLines);
