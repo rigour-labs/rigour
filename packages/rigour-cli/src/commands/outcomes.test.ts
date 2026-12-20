@@ -28,3 +28,17 @@ describe('rigour outcomes', () => {
         expect(JSON.parse(String(out.mock.calls[0][0]))).toMatchObject({ switch: { enabled: false }, read: 0 });
     });
 });
+
+describe('rigour outcomes when GitHub cannot be reached', () => {
+    it('prints one readable line and exits 1 instead of a stack trace', async () => {
+        const core = await import('@rigour-labs/core');
+        vi.spyOn(core, 'runOutcomes').mockRejectedValue(new Error('could not list merged pull requests: Post "https://api.github.com/graphql": dial tcp: connection refused\n    at mergedPrs (x.js:1:1)'));
+        const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        expect(await outcomesCommand(repo, { outcomes: true })).toBe(1);
+        const printed = err.mock.calls.flat().map(String);
+        expect(printed).toHaveLength(1);
+        expect(printed[0]).toContain('could not read pull requests: could not list merged pull requests');
+        expect(printed[0]).not.toContain('\n');
+        expect(printed[0]).not.toContain('at mergedPrs');
+    });
+});
