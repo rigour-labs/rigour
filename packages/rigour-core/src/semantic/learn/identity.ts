@@ -5,6 +5,7 @@
  * and the rest of the repository, so declaration keys are cwd-relative and
  * function keys are name paths (`Class.method`, `outer>inner`), not positions.
  */
+import fs from 'fs';
 import path from 'path';
 import ts from 'typescript';
 import { isFunctionLike, propertyNameText, symbolOf, unwrap } from '../ast.js';
@@ -33,16 +34,78 @@ export function calleeTextOf(call: Invocation): string {
 }
 
 /**
- * `<file>#<qualified name>` of the declaration the callee resolves to: a
- * cwd-relative path inside the project, `lib:<file>` for a library.
+ * `<file>#<qualified name>` of the declaration the callee resolves to: a cwd-relative path inside the project,
+ * `lib:<package>/<path inside it>` for a library (`lib:undici-types/fetch.d.ts`, `@types/` left off), so two packages
+ * that both declare `request` in an `index.d.ts` are two APIs. TypeScript's own lib files stay `lib:lib.dom.d.ts`, and a
+ * file with no package.json above it `lib:<file name>`.
  */
 export function calleeDeclarationOf(checker: ts.TypeChecker, cwd: string, call: Invocation): string | undefined {
     const decl = symbolOf(checker, call.expression)?.declarations?.[0];
     if (!decl) return undefined;
     const file = decl.getSourceFile().fileName;
     const relative = path.relative(cwd, file).replace(/\\/g, '/');
-    const where = relative.startsWith('..') || relative.includes('node_modules/') ? `lib:${path.basename(file)}` : relative;
+    const where = relative.startsWith('..') || relative.includes('node_modules/') ? `lib:${libraryPath(file)}` : relative;
     return `${where}#${qualifiedName(decl)}`;
+}
+
+/**
+ * A declaration key as keys were before they named the package (`lib:<file name>#<name>`), the form rules learned
+ * then were saved with: compile.ts matches a saved rule's key in that form against a call's key in this one.
+ */
+export function legacyDeclarationKey(key: string): string {
+    const at = key.indexOf('#');
+    const where = at < 0 ? key : key.slice(0, at);
+    if (!where.startsWith('lib:')) return key;
+    return `lib:${path.posix.basename(where.slice('lib:'.length))}${at < 0 ? '' : key.slice(at)}`;
+}
+
+/** Whether a declaration key is in the form before packages were named: `lib:` and a bare file name. */
+export function isLegacyDeclarationKey(key: string): boolean {
+    const at = key.indexOf('#');
+    const where = at < 0 ? key : key.slice(0, at);
+    return where.startsWith('lib:') && !where.includes('/');
+}
+
+const packages = new Map<string, { name: string; root: string } | null>();
+
+/** `<package name>/<path inside the package>` of a library file, or its file name when no package can be read. */
+function libraryPath(file: string): string {
+    const base = path.basename(file);
+    const owner = owningPackage(path.dirname(file));
+    // TypeScript's own declarations (`lib.dom.d.ts`, `lib.es2020.promise.d.ts`) are one standard library.
+    if (!owner || (owner.name === 'typescript' && /^lib\..*\.d\.ts$/.test(base))) return base;
+    const inside = path.relative(owner.root, file).replace(/\\/g, '/');
+    return `${owner.name.replace(/^@types\//, '')}/${inside}`;
+}
+
+/** The nearest package.json at or above `dir` that names a package. */
+function owningPackage(dir: string): { name: string; root: string } | undefined {
+    const seen: string[] = [];
+    let found: { name: string; root: string } | null | undefined;
+    for (let current = dir; ; current = path.dirname(current)) {
+        if (packages.has(current)) {
+            found = packages.get(current);
+            break;
+        }
+        seen.push(current);
+        found = packageAt(current);
+        if (found) break;
+        if (path.dirname(current) === current) {
+            found = null;
+            break;
+        }
+    }
+    for (const at of seen) packages.set(at, found ?? null);
+    return found ?? undefined;
+}
+
+function packageAt(dir: string): { name: string; root: string } | undefined {
+    try {
+        const name = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))?.name;
+        return typeof name === 'string' && name.trim() ? { name: name.trim(), root: dir } : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 export function calleeKey(checker: ts.TypeChecker, cwd: string, call: Invocation, level: CalleeMatcher['level']): string | undefined {

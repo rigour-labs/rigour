@@ -17,7 +17,7 @@ import { programBatches, loadProjectConfig } from '../program.js';
 import { compileLearnedRule, LEARNED_PREFIX, normalizeWithin } from './compile.js';
 import { extractEdits, type ProposedEdit, type TreeFile } from './extract.js';
 import { endLineOf, forEachNode, lineOf } from '../ast.js';
-import { functionKeyOf, isInvocation } from './identity.js';
+import { functionKeyOf, isInvocation, legacyDeclarationKey } from './identity.js';
 import type { LearnedPattern, LearnedRule } from './types.js';
 
 export interface LearnInput {
@@ -204,9 +204,14 @@ function messageFor(pattern: LearnedPattern, file: string): string {
     return `\`${pattern.property}\` in ${callee}() is not conditional on \`${pattern.guard}\`; a fix in ${file} added that condition.`;
 }
 
-/** Stable for the same pattern and folder: the same rule learned for two packages is two rules, not one overwriting the other. */
+/**
+ * Stable for the same pattern and folder: the same rule learned for two packages is two rules, not one overwriting the
+ * other. A library declaration's key goes into the id in the form it had before keys named the package, so learning a
+ * fix again rewrites the rule it learned then instead of adding a second rule that fires on the same calls.
+ */
 function ruleId(pattern: LearnedPattern, within: string | undefined): string {
     const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
-    const hash = crypto.createHash('sha256').update(JSON.stringify(pattern) + (within ? `\u0000${within}` : '')).digest('hex').slice(0, 8);
+    const hashed = pattern.callee.level === 'declaration' ? { ...pattern, callee: { ...pattern.callee, key: legacyDeclarationKey(pattern.callee.key) } } : pattern;
+    const hash = crypto.createHash('sha256').update(JSON.stringify(hashed) + (within ? `\u0000${within}` : '')).digest('hex').slice(0, 8);
     return `${pattern.template}-${slug(pattern.property)}-${hash}`;
 }
