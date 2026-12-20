@@ -167,7 +167,7 @@
         },
         "gates.verification_integrity": {
             "title": "Test changes",
-            "summary": "Compares Jest and Vitest definitions across a change and shows newly skipped, focused and removed tests.",
+            "summary": "Compares Jest, Vitest and node:test definitions across a change and shows newly skipped, focused and removed tests.",
             "blocks": "Never"
         },
         "gates.migration_order": {

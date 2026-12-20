@@ -721,7 +721,7 @@ Runs the checks a person compiled from verified review lessons (rigour learn-rev
 
 `gates.verification_integrity`
 
-Compares Jest and Vitest definitions across a change and shows newly skipped, focused and removed tests.
+Compares Jest, Vitest and node:test definitions across a change and shows newly skipped, focused and removed tests.
 
 **Blocks:** Never
 
