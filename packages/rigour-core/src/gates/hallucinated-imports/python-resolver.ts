@@ -10,8 +10,10 @@
 
 import fs from 'fs-extra';
 import path from 'path';
+import nodeFs from 'node:fs';
 import { HallucinatedImport } from './index.js';
 import { isPythonStdlib } from '../hallucinated-imports-stdlib.js';
+import { hasManifestFor, pythonEnvironment } from './python-environment.js';
 
 /**
  * Check Python imports in a source file and add hallucinated findings.
@@ -26,17 +28,21 @@ export async function checkPyImports(
     const lines = content.split('\n');
     const pySourceRoots = await findPythonSourceRoots(cwd, projectFiles);
     const pyInstalledPkgs = await loadPythonInstalledPackages(cwd, projectFiles);
+    const inString = tripleQuotedLines(lines);
 
     for (let i = 0; i < lines.length; i++) {
+        if (inString.has(i)) continue;
         const line = lines[i].trim();
 
-        const fromMatch = line.match(/^from\s+([\w.]+)\s+import/);
-        const importMatch = line.match(/^import\s+([\w.]+)/);
+        const fromMatch = line.match(/^from\s+([\w.]+)\s+import\b/);
+        const importList = line.match(IMPORT_STATEMENT)?.[1];
+        const modulePaths = fromMatch ? [fromMatch[1]] : importList ? importList.split(',').map(part => part.trim().split(/\s+/)[0]) : [];
 
-        const modulePath = fromMatch?.[1] || importMatch?.[1];
-        if (!modulePath) continue;
+        for (const modulePath of modulePaths) await checkPyModule(modulePath, i);
+    }
 
-        if (isPythonStdlib(modulePath)) continue;
+    async function checkPyModule(modulePath: string, i: number): Promise<void> {
+        if (isPythonStdlib(modulePath)) return;
 
         if (modulePath.startsWith('.')) {
             const dotMatch = modulePath.match(/^(\.+)/);
@@ -50,7 +56,7 @@ export async function checkPyImports(
                 baseDir = parent;
             }
 
-            if (!moduleRest) continue;
+            if (!moduleRest) return;
 
             const moduleParts = moduleRest.replace(/\./g, '/');
             const candidateBase = path.join(baseDir, moduleParts).replace(/\\/g, '/');
@@ -74,7 +80,7 @@ export async function checkPyImports(
             const topLevel = modulePath.split('.')[0];
 
             if (pyInstalledPkgs.has(topLevel) || pyInstalledPkgs.has(topLevel.replace(/_/g, '-'))) {
-                continue;
+                return;
             }
 
             let foundLocal = false;
@@ -108,8 +114,97 @@ export async function checkPyImports(
                 }
                 break;
             }
+            if (!foundLocal) await checkPyPackage(topLevel, modulePath, i);
         }
     }
+
+    /**
+     * A top-level module that is not the standard library and not the repository's own: it must be declared in a
+     * manifest or lockfile, or installed in a virtualenv in the repository. An import inside a `try` (an optional
+     * dependency) is left alone; without any manifest for the file, the finding is a note.
+     */
+    async function checkPyPackage(topLevel: string, modulePath: string, i: number): Promise<void> {
+        if (topLevel.startsWith('_') || insideTry(lines, i) || namedLocally(topLevel, file, cwd, projectFiles, pySourceRoots)) return;
+        const name = topLevel.toLowerCase();
+        if (IMPLICIT.has(name) || (TEST_ONLY.has(name) && isPythonTestFile(file))) return;
+        const env = await pythonEnvironment(cwd, projectFiles);
+        if (env.declared.has(name) || env.installed.has(name)) return;
+        const declaredIn = env.manifests.length ? env.manifests.slice(0, 3).join(', ') + (env.manifests.length > 3 ? ', …' : '') : '';
+        if (hasManifestFor(env, file)) {
+            hallucinated.push({
+                file, line: i + 1, importPath: modulePath, type: 'python',
+                reason: `Module '${topLevel}' is not in the standard library, not a module of this repository, not declared in ${declaredIn} and not installed in a virtualenv here`,
+            });
+        } else {
+            hallucinated.push({
+                file, line: i + 1, importPath: modulePath, type: 'python',
+                reason: `Module '${topLevel}' is not in the standard library or this repository`,
+                uncertain: true,
+                uncertainWhy: 'no Python manifest (requirements.txt, pyproject.toml, setup.cfg, setup.py or Pipfile) was found for it',
+            });
+        }
+    }
+}
+
+/** `import a`, `import a.b as c, d`: a whole import statement, not a sentence that starts with "import". */
+const IMPORT_STATEMENT = /^import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)\s*;?\s*(?:#.*)?$/;
+/** Modules every Python environment that installs packages has. */
+const IMPLICIT = new Set(['pip', 'setuptools', 'pkg_resources', 'wheel', '_distutils_hack']);
+/** Test runners a test file may import though only CI or tox installs them. */
+const TEST_ONLY = new Set(['pytest', '_pytest', 'py']);
+
+function isPythonTestFile(file: string): boolean {
+    return /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$/.test(file) || /(^|\/)tests?\//.test(file);
+}
+
+/** Lines inside a triple-quoted string (a docstring), where `import x` is prose. */
+function tripleQuotedLines(lines: string[]): Set<number> {
+    const inside = new Set<number>();
+    let open: string | undefined;
+    lines.forEach((line, i) => {
+        const startsInside = open !== undefined;
+        for (const m of line.matchAll(/"""|'''/g)) {
+            if (open === undefined) open = m[0];
+            else if (m[0] === open) open = undefined;
+        }
+        if (startsInside) inside.add(i);
+    });
+    return inside;
+}
+
+/** Whether line `i` sits in the body of a `try:` (an optional import, with an `except ImportError` after it). */
+function insideTry(lines: string[], i: number): boolean {
+    const indent = (line: string) => line.length - line.trimStart().length;
+    const own = indent(lines[i]);
+    if (own === 0) return false;
+    for (let j = i - 1; j >= 0; j--) {
+        const text = lines[j];
+        if (!text.trim() || text.trim().startsWith('#')) continue;
+        if (indent(text) < own) return /^\s*try\s*:/.test(text) || (indent(text) > 0 && insideTry(lines, j));
+    }
+    return false;
+}
+
+/**
+ * Whether the repository has a module or package of that name anywhere: `name.py`, `name/` with Python files, or a
+ * compiled or stub module (`name.pyx`, `name.pyi`, `name*.so`) beside the file or in a source root. Scripts and test
+ * runners put their own folder on the path, so any folder can hold it.
+ */
+function namedLocally(topLevel: string, file: string, cwd: string, projectFiles: Set<string>, roots: string[]): boolean {
+    for (const f of projectFiles) {
+        if (!f.endsWith('.py')) continue;
+        if (f === `${topLevel}.py` || f.endsWith(`/${topLevel}.py`) || f.startsWith(`${topLevel}/`) || f.includes(`/${topLevel}/`)) return true;
+    }
+    const dirs = new Set(['', ...roots]);
+    for (let dir = path.posix.dirname(file); dir !== '.' && dir !== '/'; dir = path.posix.dirname(dir)) dirs.add(dir);
+    for (const dir of dirs) {
+        const base = path.join(cwd, dir);
+        for (const ext of ['.pyx', '.pyi', '.pxd']) if (nodeFs.existsSync(path.join(base, topLevel + ext))) return true;
+        try {
+            if (nodeFs.readdirSync(base).some(entry => entry.startsWith(`${topLevel}.`) && /\.(so|pyd)$/.test(entry))) return true;
+        } catch { /* no such folder */ }
+    }
+    return false;
 }
 
 /**
