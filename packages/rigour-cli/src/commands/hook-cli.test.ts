@@ -4,11 +4,12 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cliCommandLine, hookCliVersion, localCli, npxCli, runsThroughNpx } from './hook-cli.js';
+import { cliCommandLine, hookCliVersion, installedCli, localCli, npxCli, runsThroughNpx } from './hook-cli.js';
+import { launcherOf, machineLauncherPath, readLauncher } from './launcher.js';
 
 /** The installed script a local hook would run, or undefined when it falls back to npx. */
 function installedScript(found: { own?: string; invoked?: string }, repo?: string): string | undefined {
-    const cli = localCli(repo, found);
+    const cli = installedCli(repo, found);
     return cli.command === 'node' ? cli.args[0] : undefined;
 }
 const slash = (p: string) => p.replace(/\\/g, '/');
@@ -65,22 +66,39 @@ describe('the Rigour a local hook runs', () => {
     });
 
     it('falls back to npx, pinned, when run from source with no install to find', () => {
-        expect(localCli()).toEqual({ command: 'npx', args: ['--yes', expect.stringMatching(/^@rigour-labs\/cli@\d+\.\d+\.\d+/)] });
+        expect(installedCli()).toEqual({ command: 'npx', args: ['--yes', expect.stringMatching(/^@rigour-labs\/cli@\d+\.\d+\.\d+/)] });
+    });
+
+    it("runs through the machine's launcher, which names the install setup ran from (none from npx's cache)", () => {
+        const own = rigourAt(path.join(dir, 'lib', 'node_modules', '@rigour-labs', 'cli'), V);
+        const cli = localCli(undefined, { own });
+        expect(launcherOf(cliCommandLine(cli))).toEqual({ kind: 'machine', file: slash(machineLauncherPath()) });
+        expect(readLauncher(fs.readFileSync(machineLauncherPath(), 'utf8'))).toEqual({ pin: V, recorded: slash(own) });
+        const cached = rigourAt(path.join(dir, '.npm', '_npx', 'abc123', 'node_modules', '@rigour-labs', 'cli'), V);
+        localCli(undefined, { own: cached });
+        expect(readLauncher(fs.readFileSync(machineLauncherPath(), 'utf8'))).toEqual({ pin: V, recorded: '' });
     });
 });
 
 describe('the built CLI', () => {
     const builtBin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../dist/bin.js');
 
-    it("puts itself, not npx, in git's own pre-push hook, and keeps npx in the hooks a team commits", () => {
+    it("puts the machine's launcher in git's own pre-push hook, and the committed launcher in the hooks a team commits", () => {
         const repo = path.join(dir, 'repo');
         fs.mkdirSync(repo);
         execFileSync('git', ['init', '-q'], { cwd: repo });
         execFileSync('git', ['config', 'core.hooksPath', '.git/hooks'], { cwd: repo });
         const ran = spawnSync(process.execPath, [builtBin, 'hooks', 'init', '--tool', 'claude'], { cwd: repo, encoding: 'utf8', env: { ...process.env, RIGOUR_TELEMETRY: '0' } });
         expect(ran.status, ran.stderr).toBe(0);
-        expect(fs.readFileSync(path.join(repo, '.git/hooks/pre-push'), 'utf8')).toContain(`exec node ${builtBin.replace(/\\/g, '/')} hooks push --git "$@"`);
-        expect(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8')).toMatch(/npx --yes @rigour-labs\/cli@[0-9.]+ hooks check/);
+        const gate = fs.readFileSync(path.join(repo, '.git/hooks/pre-push'), 'utf8');
+        expect(gate).toMatch(/^exec node -e "const s='[^']+rigour\.mjs';[^"]*" hooks push --git "\$@"$/m);
+        const machine = launcherOf(gate.split('\n').find(line => line.startsWith('exec '))!.slice(5))!;
+        expect(machine.kind).toBe('machine');
+        expect(readLauncher(fs.readFileSync((machine as { file: string }).file, 'utf8'))?.recorded).toBe(builtBin.replace(/\\/g, '/'));
+        const settings = fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8');
+        expect(settings).toContain(".rigour','bin','rigour.mjs'");
+        expect(settings).not.toContain('npx');
+        expect(readLauncher(fs.readFileSync(path.join(repo, '.rigour/bin/rigour.mjs'), 'utf8'))).toEqual({ pin: hookCliVersion() });
     });
 
     it('answers a machine hook outside a switched-on repository before the rest of Rigour loads', () => {

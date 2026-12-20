@@ -36,7 +36,9 @@ import { checkRepositories, foreignShellWrites, recordEditCatches } from './hook
 import { PUSH_HOOK_TIMEOUT_S } from './hook-timeouts.js';
 import { assertOwnRepository, hookProfileConflict } from '@rigour-labs/core/profile';
 import { describePushGate, installGitPushHook } from './hooks-git.js';
-import { cliCommandLine, hookCliVersion, localCli, npxCli, type CliCommand } from './hook-cli.js';
+import { cliCommandLine, hookCliVersion, localCli, npxCli, repoCli, type CliCommand } from './hook-cli.js';
+import { launcherScript, REPO_LAUNCHER } from './launcher.js';
+import { spawnSync } from 'child_process';
 import { isRigourScript, mergeHooksInto, recordCreated } from './install-record.js';
 import { agentHome, asUserLevel, installedAgents } from './personal.js';
 import { hookStdin } from './hook-input.js';
@@ -150,14 +152,49 @@ function detectTools(cwd: string): HookTool[] {
     return detected;
 }
 
-/** `hooks check` run by `cli`: npx pinned to this version (a committed hook) unless told otherwise (hook-cli.ts). */
-function resolveCheckerCommand(cli: CliCommand = npxCli()): CheckerCommandSpec {
+/** `hooks check` run by `cli`: the repository's committed launcher (a committed hook) unless told otherwise (hook-cli.ts). */
+function resolveCheckerCommand(cli: CliCommand = repoCli()): CheckerCommandSpec {
     return { command: cli.command, args: [...cli.args, 'hooks', 'check'] };
 }
 
-/** This CLI, pinned to its version, as a committed hook runs it (`npx --yes @rigour-labs/cli@6.6.6`). */
+/**
+ * This CLI, pinned to its version, through npx (`npx --yes @rigour-labs/cli@6.6.6`): the line a personal install gives
+ * for a tracked script it does not write, which runs on every clone without the repository's launcher.
+ */
 export function pinnedCliCommand(): string {
     return cliCommandLine(npxCli());
+}
+
+/** How a hook a team commits runs Rigour: the repository's committed launcher (launcher.ts). */
+export function repoCliCommand(): string {
+    return cliCommandLine(repoCli());
+}
+
+/** The repository's launcher, committed with the hooks that run it: the installed Rigour of this version, else npx. */
+function repoLauncherFile(): GeneratedFile {
+    return {
+        path: REPO_LAUNCHER,
+        content: launcherScript({ pin: hookCliVersion() }),
+        executable: true,
+        description: `Rigour's launcher: the committed hooks run Rigour ${hookCliVersion()} installed in the clone or on PATH, else through npx`,
+    };
+}
+
+/**
+ * Whether git ignores the committed launcher here. A team's .gitignore from before it existed ignores all of `.rigour/`:
+ * Rigour's own block gets `!.rigour/bin/` (and a whole-directory `.rigour/` becomes `.rigour/*`, which git can re-include
+ * from), so the launcher is committed with the hooks that run it.
+ */
+function launcherIgnored(cwd: string): boolean {
+    const ignored = () => spawnSync('git', ['check-ignore', '-q', REPO_LAUNCHER], { cwd }).status === 0;
+    if (!ignored()) return false;
+    const file = path.join(cwd, '.gitignore');
+    if (!fs.existsSync(file)) return true;
+    const text = fs.readFileSync(file, 'utf8');
+    const lines = text.split('\n').map(line => line.trim());
+    if (!lines.includes('.rigour/') && !lines.includes('.rigour/*')) return true;
+    if (!lines.includes('!.rigour/bin/')) fs.writeFileSync(file, `${text.replace(/^\.rigour\/$/m, '.rigour/*')}${text.endsWith('\n') ? '' : '\n'}!.rigour/bin/\n`);
+    return ignored();
 }
 
 /** This CLI as a hook only this machine reads runs it: the installed one setup ran from (or `repo`'s own), else npx. */
@@ -473,7 +510,7 @@ const GENERATORS: Record<HookTool, (checker: CheckerCommandSpec, block: boolean,
 /** Every project file Rigour's hooks are written to, for every agent: what a team commits when it installs Rigour. */
 export function projectHookPaths(): string[] {
     const checker = resolveCheckerCommand();
-    return [...new Set([...(Object.keys(GENERATORS) as HookTool[]).flatMap(tool => GENERATORS[tool](checker, true).map(file => file.path)), DEVIN_HOOKS])];
+    return [...new Set([...(Object.keys(GENERATORS) as HookTool[]).flatMap(tool => GENERATORS[tool](checker, true).map(file => file.path)), DEVIN_HOOKS, REPO_LAUNCHER])];
 }
 
 /** One agent's project files, Windsurf's at the path Devin Desktop reads here (windsurf-hooks.ts). */
@@ -626,6 +663,8 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
     for (const tool of tools) {
         allFiles.push(...projectFilesFor(cwd, tool, checker, { block, dlp, brief: !!options.brief }));
     }
+    // The launcher the committed hooks run Rigour through, committed with them.
+    allFiles.push(repoLauncherFile());
 
     if (options.dryRun) {
         printDryRun(allFiles);
@@ -636,6 +675,9 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
     if (tools.includes('windsurf') && allFiles.some(file => file.path === DEVIN_HOOKS) && !failedPaths.has(DEVIN_HOOKS)) {
         const moved = removeFromLegacy(cwd);
         if (moved) console.log(chalk.green(`  MOVE Windsurf hooks to ${DEVIN_HOOKS}`) + chalk.dim(`\n         Devin Desktop reads it and ignores ${WINDSURF_HOOKS}; ${moved}`));
+    }
+    if (!failedPaths.has(REPO_LAUNCHER) && launcherIgnored(cwd)) {
+        console.log(chalk.yellow(`  ${REPO_LAUNCHER} is ignored by git here: commit it anyway (git add -f ${REPO_LAUNCHER}), since the committed hooks run Rigour through it.`));
     }
     const failed = failedPaths.size;
     const unavailableTools = new Set(tools.filter(tool => {
@@ -664,8 +706,8 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
     }
 
     // Git's own pre-push hook: the same push gate for every tool and for a terminal, not only the agents above.
-    const gitHook = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() });
-    const gate = describePushGate(gitHook, pinnedCliCommand());
+    const gitHook = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: repoCliCommand() });
+    const gate = describePushGate(gitHook, repoCliCommand());
     if (gate && !gate.ok) console.log(chalk.yellow(`${gate.text}\n`));
     else if (gate) {
         console.log(chalk.green(gate.text));

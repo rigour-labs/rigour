@@ -8,7 +8,7 @@ same record of what was judged not a bug. For trying Rigour on your own first, s
 
 | | Personal (`rigour setup`) | Team (`rigour setup --team`) |
 | --- | --- | --- |
-| In your working tree | Nothing | `rigour.yml`, the agents' project hooks, the MCP server config |
+| In your working tree | Nothing | `rigour.yml`, the agents' project hooks and Rigour's launcher for them, the MCP server config |
 | Who it applies to | You, in the repositories you switch on | Everyone who clones the repository |
 | Settings | Rigour's defaults, plus your own | The committed `rigour.yml`, plus each person's own where the team allows |
 | Typical use | Trying Rigour; a repository that is not yours | A team that has decided to use it |
@@ -32,6 +32,7 @@ This writes, for you to commit:
 | `rigour.yml` | The team's settings. Start with the defaults; see [Configuration](./CONFIGURATION.md). |
 | Each agent's project hooks | After every edit, before "done" and before a push, as each agent supports ([which agent gets which](./DEVELOPMENT.md#which-agent-gets-which-moment)). Written for the agents the repository shows signs of (a `.claude`, `.cursor`, `.windsurf` or `.clinerules` folder, a `.windsurfrules` file or a `CLAUDE.md`), Claude Code when there are none: `.claude/settings.json`, `.cursor/hooks.json`, `.windsurf/hooks.json` (or `.devin/hooks.json` when it defines hooks: [Windsurf](./AGENTS.md#windsurf)), `.clinerules/hooks/`. Merged into what is there; your other settings stay, and so does the file's indentation (a file setup creates uses 2 spaces). |
 | `.mcp.json`, `.cursor/mcp.json` | Rigour's MCP server for Claude Code and Cursor, so agents can ask Rigour for review tasks, lessons and existing helpers. |
+| `.rigour/bin/rigour.mjs` | Rigour's launcher, which the hooks run Rigour through: the pinned version installed in the clone (`npm install -D @rigour-labs/cli@<version>`) or on `PATH`, else through npx, which downloads it when its cache is empty ([how hooks run Rigour](./AGENTS.md)). |
 | `.gitignore` lines | Keep Rigour's local state out of git, except the files a team shares (below). |
 
 To add an agent later, run `rigour hooks init --tool cursor` (or `cline`, `windsurf`, `all`) and commit what it writes.

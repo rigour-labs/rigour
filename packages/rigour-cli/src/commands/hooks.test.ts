@@ -190,7 +190,10 @@ describe('hooksInitCommand — DLP integration', () => {
         expect(settings.hooks.PostToolUse).toBeDefined();
         const dlp = settings.hooks.PreToolUse.find((h: any) => h.matcher === 'Write|Edit|MultiEdit|NotebookEdit|Bash|Read'); // what writes, runs or reads: not every tool call
         expect(dlp.hooks[0].command).toContain('--mode dlp');
-        expect(dlp.hooks[0].command).toMatch(/npx --yes @rigour-labs\/cli@\d+\.\d+\.\d+/);
+        // A committed hook runs the repository's committed launcher, never npx on every call (launcher.ts).
+        expect(dlp.hooks[0].command).toMatch(/^node -e "[^"]*\.rigour','bin','rigour\.mjs'[^"]*" hooks check --mode dlp/);
+        expect(dlp.hooks[0].command).not.toContain('npx');
+        expect(fs.readFileSync(path.join(testDir, '.rigour', 'bin', 'rigour.mjs'), 'utf8')).toMatch(/^const PIN = "\d+\.\d+\.\d+[^"]*";$/m);
         const push = settings.hooks.PreToolUse.find((h: any) => h.matcher === 'Bash');
         expect(push.hooks[0]).toMatchObject({ command: expect.stringContaining('hooks push --stdin'), timeout: 1800 });
         expect(push.hooks[0].command).not.toContain('sh -c'); // a plain command, for any shell; the CLI passes other commands through
@@ -247,7 +250,7 @@ describe('hooksInitCommand — DLP integration', () => {
             fs.readFileSync(path.join(testDir, '.cursor', 'hooks.json'), 'utf-8'),
         );
         const command = hooks.hooks.beforeSubmitPrompt[0].command;
-        expect(command).toMatch(/npx --yes @rigour-labs\/cli@\d+\.\d+\.\d+/);
+        expect(command).toMatch(/^node -e "[^"]*rigour\.mjs[^"]*" hooks check --mode dlp/);
         expect(command).not.toContain('standalone-checker');
     });
 });

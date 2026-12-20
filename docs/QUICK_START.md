@@ -35,7 +35,7 @@ npm install -g @rigour-labs/cli     # or: brew install rigour-labs/tap/rigour
 rigour setup
 ```
 
-After an in-place global upgrade, `rigour` may be missing from your `PATH` although npm reported success, or npm may warn `ENOTEMPTY` while it cleans up. Run the same install again; or run `npm uninstall -g @rigour-labs/cli`, then `npm install -g @rigour-labs/cli`.
+After an in-place global upgrade, `rigour` may be missing from your `PATH` although npm reported success, or npm may warn `ENOTEMPTY` while it cleans up. Run the same install again; or run `npm uninstall -g @rigour-labs/cli`, then `npm install -g @rigour-labs/cli`. While Rigour is uninstalled, or after you switch Node versions with nvm or fnm, the hooks fall back to Rigour on your `PATH`, then to npx, and say so in one line; `rigour setup` points them at the install again.
 
 `rigour setup` is **personal** by default: nothing in your working tree, nothing to commit. It:
 

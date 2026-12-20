@@ -23,13 +23,28 @@ tool, and what to do when something does not fire. Setting Rigour up is covered 
 "Through git" is git's own `pre-push` hook, which Rigour installs in the clone. It applies to every
 tool and to a push from your terminal. Claude Code also checks a push before the command reaches git.
 
-A hook only your machine reads (a personal install's agent hooks, git's `pre-push` hook in `.git/hooks`)
-runs the Rigour that `rigour setup` ran from, by its absolute path: `node /…/@rigour-labs/cli/dist/bin.js`. It
-needs no download or registry, so it works offline, and an upgrade of that install reaches it without a new setup.
-A hook a team commits (project hook files, a tracked Husky script) runs the CLI pinned to the version that wrote it,
-`npx --yes @rigour-labs/cli@<version>`, so it runs on every clone; so does a local hook when setup itself ran from
-npx's cache (which is cleared at any time) and the repository installs no Rigour of the same version.
-Node 22.13 or later is required, as `node` on the agent's `PATH`.
+Every hook runs Rigour through Rigour's launcher, a small Node script, as `node -e "<loader>" hooks …`: one line
+that bash, PowerShell and cmd all run as it is.
+
+- A hook only your machine reads (a personal install's agent hooks, git's `pre-push` hook in `.git/hooks`) runs the
+  machine's launcher, `~/.rigour/bin/rigour.mjs`, which `rigour setup` writes and which names the Rigour setup ran
+  from: no download or registry, so it works offline, and an upgrade of that install reaches it without a new setup.
+- A hook a team commits (project hook files, a tracked Husky script) runs the repository's launcher,
+  `.rigour/bin/rigour.mjs`, which `rigour setup --team` and `rigour hooks init` write and you commit with the hooks
+  (setup adds `!.rigour/bin/` to Rigour's `.gitignore` block). The loader finds it from the agent's project directory
+  (Claude Code's `CLAUDE_PROJECT_DIR`, else where the hook runs) upwards; on a checkout without it (a branch from
+  before Rigour) the hook does nothing. It pins the version that wrote it.
+
+The launcher runs, in order: the install it names (the machine's), Rigour in the repository's `node_modules`, Rigour on
+your `PATH`, and last `npx --yes @rigour-labs/cli@<version>` (the repository's runs only its pinned version, so a team
+whose clones install that version as a dev dependency, or globally, never waits on npx). So a hook keeps working after
+`npm uninstall -g @rigour-labs/cli`, a switch to another Node version with nvm or fnm (each has its own global
+packages), or a cleaned store: it says in one line what it ran instead and that `rigour setup` repairs it, never a
+Node stack trace. When nothing can run (no install, npx offline), it says so in one line and exits 1: git refuses the
+push (the gate fails closed), and an agent carries on (a hook error that does not block). `rigour doctor` names a
+hook whose launcher, or the install it names, is gone. A machine hook's `--if-enabled` is answered by the launcher
+before anything else loads, so in a repository you have not switched on a hook costs one `git rev-parse`, never an
+npx resolve. Node 22.13 or later is required, as `node` on the agent's `PATH`.
 
 ## Where the hooks go
 
@@ -140,9 +155,10 @@ Agent hooks only cover their agent. Git's `pre-push` hook covers every push from
 `rigour setup` and `rigour hooks init` install it where git looks for hooks (`core.hooksPath`
 included):
 
-- No `pre-push` hook yet: Rigour writes one that runs `<cli> hooks push --git "$@"`, with the installed Rigour
-  (above). When it runs through npx and npx cannot fetch Rigour (offline), the hook says so in one line after
-  npm's own error, and the push is refused. An earlier setup's npx line is moved to the installed Rigour.
+- No `pre-push` hook yet: Rigour writes one that runs `<cli> hooks push --git "$@"`, through the machine's launcher
+  (above). When it falls back to npx and npx cannot fetch Rigour (offline), the hook says so in one line after
+  npm's own error, and the push is refused. An earlier setup's npx line, or a line that ran an install by its path,
+  is moved to the launcher.
 - A `pre-push` hook another tool wrote: Rigour appends a comment and that one line, ending in
   `|| exit $?`. It never replaces that hook, and when the hook hands over with `exec` (a line after it
   would never run) Rigour leaves it as it is and prints the line to add yourself.

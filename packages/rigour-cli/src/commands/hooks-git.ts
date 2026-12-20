@@ -15,7 +15,8 @@ import os from 'os';
 import path from 'path';
 import { hookProfileConflict, pinnedHomeEnv } from '@rigour-labs/core/profile';
 import { pushGate } from './hooks-push.js';
-import { cliCommandLine, localCli, runsThroughNpx } from './hook-cli.js';
+import { cliCommandLine, hookCliVersion, localCli, runsThroughNpx } from './hook-cli.js';
+import { commandLabel, launcherOf, readLauncher, REPO_LAUNCHER, writeLauncher } from './launcher.js';
 
 const MARK = 'rigour hooks push --git';
 
@@ -93,8 +94,11 @@ export function gatePins(script: string): Array<{ version: string; line: string 
     });
 }
 
-/** A command Rigour wrote into a gate line: npx pinned to a version, or node on an installed Rigour's entry script. */
-const WRITTEN = /^(?:npx --yes @rigour-labs\/cli@[0-9A-Za-z.-]+|node (?:"[^"]*rigour[^"]*"|\S*rigour\S*))$/i;
+/**
+ * A command Rigour wrote into a gate line: npx pinned to a version, node on an installed Rigour's entry script, or a
+ * launcher's `node -e` loader (launcher.ts).
+ */
+const WRITTEN = /^(?:npx --yes @rigour-labs\/cli@[0-9A-Za-z.-]+|node (?:"[^"]*rigour[^"]*"|\S*rigour\S*)|node -e "[^"]*rigour\.mjs[^"]*")$/i;
 
 /** What a gate line runs Rigour with: the text before ` hooks push --git`, without a leading `exec`. */
 function gateCommandOf(line: string): string | undefined {
@@ -111,7 +115,8 @@ function refreshed(script: string, rigourCommand: string): { text: string; from?
     let from: string | undefined;
     const text = script.split('\n').map(line => {
         const was = gateCommandOf(line.replace(/\r$/, ''));
-        if (!was || was === rigourCommand || !WRITTEN.test(was)) return line;
+        // The repository's launcher pins nothing in the line (its version is in the committed launcher): never stale.
+        if (!was || was === rigourCommand || !WRITTEN.test(was) || launcherOf(was)?.kind === 'repository') return line;
         from ??= PIN.exec(was)?.[1] ?? was;
         return line.replace(was, rigourCommand);
     }).join('\n');
@@ -122,7 +127,7 @@ function refreshed(script: string, rigourCommand: string): { text: string; from?
 function refreshedHook(text: string, rigourCommand: string): { text: string; from?: string } {
     if (!isRigourHookScript(text)) return refreshed(text, rigourCommand);
     const was = text.split('\n').map(line => gateCommandOf(line.replace(/\r$/, ''))).find(Boolean);
-    if (!was || (was !== rigourCommand && !WRITTEN.test(was))) return { text };
+    if (!was || (was !== rigourCommand && !WRITTEN.test(was)) || launcherOf(was)?.kind === 'repository') return { text };
     return { text: gitHookScript(rigourCommand), ...(was !== rigourCommand ? { from: PIN.exec(was)?.[1] ?? was } : {}) };
 }
 
@@ -190,7 +195,7 @@ export function describePushGate(result: GitHookInstall, fallbackCommand: string
     if (result.action === 'managed elsewhere') return { ok: false, text: `Git pre-push hooks are managed outside this repository (${result.path}); Rigour leaves that file alone. To gate every push there, add: ${pushGateLine(rigourCommand)}` };
     if (result.action === 'add line' && result.stale?.line) return { ok: false, text: `Rigour leaves ${result.path} as it is (${result.reason}). Replace its line ${result.stale.line} with: ${result.stale.line.replace(PIN, `@rigour-labs/cli@${PIN.exec(rigourCommand)?.[1]}`)}` };
     if (result.action === 'add line') return { ok: false, text: `Rigour leaves ${result.path} as it is (${result.reason}). To gate every push, add this line to it: ${pushGateLine(rigourCommand)}` };
-    if (result.action === 'updated') return { ok: true, text: `UPDATE ${result.path}: Rigour's push gate moved to ${PIN.exec(rigourCommand)?.[1] ?? rigourCommand} (from ${result.stale?.version})` };
+    if (result.action === 'updated') return { ok: true, text: `UPDATE ${result.path}: Rigour's push gate moved to ${PIN.exec(rigourCommand)?.[1] ?? commandLabel(rigourCommand)} (from ${commandLabel(result.stale?.version ?? '')})` };
     return { ok: true, text: `Push gate: git's pre-push hook (${result.action}, ${result.path})` };
 }
 
@@ -269,7 +274,7 @@ export function selfTestCommandFor(cwd: string): string {
  * refuse (an export nothing uses, in a scratch team that blocks on dead code), then the fix, and reads the remote's refs: the exit code git
  * acted on is the evidence, not what the hook printed.
  */
-export async function selfTestGitPushHook(rigourCommand: string): Promise<SelfTest> {
+export async function selfTestGitPushHook(rigourCommand: string, source = process.cwd()): Promise<SelfTest> {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-hook-test-'));
     const steps: string[] = [];
     try {
@@ -288,9 +293,11 @@ export async function selfTestGitPushHook(rigourCommand: string): Promise<SelfTe
         git(clone, ['commit', '-qm', 'base']);
         git(clone, ['push', '-q', '-u', 'origin', 'HEAD:main']);
         git(clone, ['checkout', '-qb', 'feature']);
+        // A team's hook runs the repository's committed launcher: the scratch clone gets this repository's copy.
+        if (launcherOf(rigourCommand)?.kind === 'repository') copyRepoLauncher(source, clone);
         // The clone is in the temp folder, where another profile may match: the pushes keep this repository's home.
         const installed = installGitPushHook(clone, rigourCommand);
-        steps.push(`hook ${installed.action} at ${installed.path}, running ${rigourCommand}`);
+        steps.push(`hook ${installed.action} at ${installed.path}, running ${commandLabel(rigourCommand)}`);
         fs.writeFileSync(path.join(clone, 'src/util.ts'), 'export const used = 1;\nexport const forgotten = 2;\n');
         git(clone, ['commit', '-qam', 'adds an export nothing uses']);
         const refused = spawnSync('git', ['push', 'origin', 'feature'], { cwd: clone, encoding: 'utf8', env: { ...pinnedHomeEnv(), RIGOUR_TELEMETRY: '0' } });
@@ -309,6 +316,14 @@ export async function selfTestGitPushHook(rigourCommand: string): Promise<SelfTe
     } finally {
         fs.rmSync(scratch, { recursive: true, force: true });
     }
+}
+
+/** This repository's committed launcher into `clone` (one of this version when it has none), untracked there. */
+function copyRepoLauncher(source: string, clone: string): void {
+    const top = gitOutput(source, ['rev-parse', '--show-toplevel']);
+    let settings = { pin: hookCliVersion() };
+    try { settings = readLauncher(fs.readFileSync(path.join(top ?? source, REPO_LAUNCHER), 'utf8')) ?? settings; } catch { /* none: this version's */ }
+    writeLauncher(path.join(clone, REPO_LAUNCHER), { pin: settings.pin });
 }
 
 function git(cwd: string, args: string[]): string {

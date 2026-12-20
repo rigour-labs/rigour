@@ -107,7 +107,7 @@ function toolLines(offline: boolean): EgressLine[] {
     const own = (note: string): { state: EgressState; note: string } => ({ state: 'on', note: offline ? `${note}; not refused under RIGOUR_OFFLINE=1: it uses npm's or git's own settings` : note });
     return [
         line('tools', '`rigour setup` semantic library install (npm install)', "npm's configured registry", own('once, after a yes; --no-semantic skips it'), '', '', "npm's settings"),
-        line('tools', 'Agent hooks and the MCP server (npx @rigour-labs/cli, @rigour-labs/mcp)', "npm's configured registry", own('each hook run resolves the pinned version; a warm npm cache or an internal registry serves it'), '', '', "npm's settings"),
+        line('tools', 'Agent hooks and the MCP server (npx @rigour-labs/cli, @rigour-labs/mcp)', "npm's configured registry", own('the MCP server resolves its pinned version on each start; a hook only when no installed Rigour of its version is found (in the clone, on PATH); a warm npm cache or an internal registry serves it'), '', '', "npm's settings"),
         line('tools', '`rigour demo --repo <url>` (git clone)', 'the URL you give', own('only that command'), '', '', 'the command line'),
     ];
 }
