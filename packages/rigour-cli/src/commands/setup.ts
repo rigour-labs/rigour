@@ -10,7 +10,8 @@
  * `--instructions`. Only `--team` ever writes into the working tree: in a repository that commits its
  * own Rigour hooks, a plain `rigour setup` leaves every file as committed (the team's install runs).
  *
- * Both install semantic search once per machine (semantic.ts) unless --no-semantic, end with the
+ * Both offer semantic search once per machine (semantic.ts): a person at a terminal is asked, `--semantic` installs it
+ * and `--no-semantic` skips it for good; nothing is downloaded otherwise. Both end with the
  * same checks as `rigour doctor`, and are taken back out by `rigour uninstall`.
  */
 import chalk from 'chalk';
@@ -62,7 +63,7 @@ export async function setupCommand(cwd = process.cwd(), options: SetupOptions = 
     // rigour.yml is the team's file: only --team changes it (doctor's checks below name what is due).
     if (team) for (const change of applyConfigMigrations(cwd)) console.log(chalk.green(`✔ Migrated ${change}`));
     if (options.reportOnly || options.block) setGateMode(cwd, team, !!options.reportOnly);
-    if (options.semantic !== false) await setupSemantic(cwd);
+    await setupSemantic(cwd, options.semantic);
     await printRepoSetup(cwd);
     console.log(`See what Rigour does as your agents work: ${chalk.cyan('rigour studio')}`);
     console.log(chalk.dim(`Take it back out: rigour uninstall${team ? '' : ' (this repository) or rigour uninstall --machine (everywhere)'}\n`));

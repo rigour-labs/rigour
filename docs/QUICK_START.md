@@ -43,7 +43,7 @@ After an in-place global upgrade, `rigour` may be missing from your `PATH` altho
 - installs the agent hooks **once per machine**, for the agents installed on it (Claude Code, Cursor, Windsurf, Cline), in each one's user-level config. They are merged into what you have (your settings and own hooks stay), and each starts with a guard that stays silent in any repository you have not switched on;
 - installs git's `pre-push` hook in `.git/hooks`, so every tool and your terminal go through the same gate;
 - registers Rigour's MCP server at user level for Claude Code and Cursor;
-- installs semantic search, once per machine (about 250 MB on Linux, 280 MB on macOS, shared by every Rigour version). It lets "have we learned this before?" and "is there already a helper for this?" work by meaning. At a terminal, setup asks first, with the size (yes by default); a script or CI installs it without asking. Skip it with `--no-semantic`.
+- installs semantic search, once per machine (about 250 MB on Linux, 280 MB on macOS, shared by every Rigour version). It lets "have we learned this before?" and "is there already a helper for this?" work by meaning. At a terminal, setup asks first, with the size (yes by default). A script, an agent or CI downloads nothing unless you pass `--semantic`, and setup says so. `--no-semantic` (or no at the question) skips it and is remembered: a later `rigour setup --block` or `--report-only` never downloads it unasked; `rigour setup --semantic` installs it.
 
 Settings are Rigour's defaults until you want them shared. It ends by checking that each piece works.
 
