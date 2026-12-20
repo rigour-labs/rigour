@@ -90,7 +90,7 @@ export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Pr
     const { failures, branch } = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
     const log = writePushLog(repo, [...(logged.length ? [`## log\n${logged.join('\n')}`] : []), ...failures.log]);
     if (branch) appendTaskEvent(repo, { kind: 'push', passed: failures.lines.length === 0, failed: failures.lines.length });
-    const advice = failures.couldNotRun.length ? [`Rigour: ${failures.couldNotRun.length} check(s) could not run, so they did not check this push (not blocking):`, ...failures.couldNotRun].join('\n') : '';
+    const advice = couldNotRunAdvice(failures.couldNotRun);
     if (failures.lines.length === 0) return { exitCode: 0, message: [advice, branch ? await backgroundReviewNote(repo, branch.mainRef, config) : ''].filter(Boolean).join('\n') };
     const against = `${path.basename(repo)}${branch ? ` against ${branch.mainRef.replace(/^refs\/(remotes\/|heads\/)/, '')}` : ''}${log ? ` (full output: ${log})` : ''}`;
     if (reportOnly(repo, config)) return reportOnlyResult(failures, against, advice);
@@ -126,7 +126,7 @@ function pushedCommitCredentials(repo: string, pushed: PushedRange, config: Conf
     if (security?.enabled === false || security?.hardcoded_secrets === false) return new Set(); // the team turned the credential check off
     try {
         const result = pushedCredentials(repo, pushed);
-        if (result.unchecked) out.couldNotRun.push(`- ${result.unchecked} older commit(s) in this push were not read for credentials: only the newest ${result.checked} are`);
+        if (result.unchecked) out.couldNotRun.push({ line: `- ${result.unchecked} older commit(s) in this push were not read for credentials: only the newest ${result.checked} are`, checks: 1 });
         if (result.found.length === 0) return new Set();
         const { lines, help } = pushedCredentialLines(result.found);
         for (const line of lines) blockOn(out, line, true);
@@ -182,10 +182,20 @@ function reportOnlyResult(failures: GateFailures, against: string, advice: strin
 /**
  * `lines`: what blocks the push. `credentials`: the lines among them that block even in report-only (a real credential,
  * or a credential check that could not run: it fails closed); `credentialFound` when one is a credential found, not a
- * check that could not run. `couldNotRun`: checks that could not run, said, never a block. `help`: how to fix what
- * blocks, said once after the lines.
+ * check that could not run. `couldNotRun`: checks that could not run, said, never a block (a line, and how many checks
+ * it names). `help`: how to fix what blocks, said once after the lines.
  */
-interface GateFailures { lines: string[]; credentials: string[]; credentialFound: boolean; couldNotRun: string[]; log: string[]; help: string[] }
+interface GateFailures { lines: string[]; credentials: string[]; credentialFound: boolean; couldNotRun: NotRun[]; log: string[]; help: string[] }
+
+/** A line on checks that could not run, and how many checks it names (the project's tools one install stopped share one). */
+interface NotRun { line: string; checks: number }
+
+/** The note on what did not check this push: its count is the checks its lines name, never the lines. */
+function couldNotRunAdvice(notRun: NotRun[]): string {
+    if (!notRun.length) return '';
+    const checks = notRun.reduce((sum, entry) => sum + entry.checks, 0);
+    return [`Rigour: ${checks} check${checks === 1 ? '' : 's'} could not run, so ${checks === 1 ? 'it' : 'they'} did not check this push (not blocking):`, ...notRun.map(entry => entry.line)].join('\n');
+}
 
 async function gates(repo: string, base: string, mainRef: string, config: Config, out: GateFailures, historyFiles: Set<string>): Promise<void> {
     const review = await runReview(repo, base, config, out);
@@ -201,18 +211,18 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
     try {
         for (const f of branchFailures(repo, base, mainRef, config)) out.lines.push(`- ${finding(f)}`);
     } catch (error) {
-        out.couldNotRun.push(`- the branch checks (migrations, merge conflicts, deleted files) could not run: ${errorText(error)}`);
+        out.couldNotRun.push({ line: `- the branch checks (migrations, merge conflicts, deleted files) could not run: ${errorText(error)}`, checks: 1 });
     }
     // A check that could not run proves nothing either way: said, never a block, but the credential check fails closed.
     for (const id of review.gateErrors) {
         if (id === SECURITY_PATTERNS_GATE) blockOn(out, `- ${id} could not run, so this push was not checked for credentials`, true);
-        else out.couldNotRun.push(`- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`);
+        else out.couldNotRun.push({ line: `- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`, checks: 1 });
     }
     await toolchainFailures(repo, base, config, review, out);
     const settings = resolveReviewer(config);
     if (settings.enabled && settings.on_push === 'wait') {
         const reviewer = await runReviewer(repo, mainRef.replace(/^refs\/(remotes\/|heads\/)/, ''), config, undefined, undefined, { trigger: 'push', ...reviewerInputs(review) });
-        if (reviewer.outcome === 'unavailable') out.couldNotRun.push(...reviewerLines(reviewer));
+        if (reviewer.outcome === 'unavailable') out.couldNotRun.push(...reviewerLines(reviewer).map(line => ({ line, checks: 1 })));
         else if (reviewerBlocks(reviewer)) out.lines.push(...reviewerLines(reviewer));
     }
 }
@@ -251,9 +261,9 @@ async function toolchainFailures(repo: string, base: string, config: Config, rev
                 out.log.push(`## ${tool.tool}: ${tool.command}\n${tool.output ?? ''}`);
             } else if (tool.status === 'unavailable') (unavailable.get(tool.command) ?? unavailable.set(tool.command, []).get(tool.command)!).push(tool.tool);
         }
-        for (const [why, tools] of unavailable) out.couldNotRun.push(`- ${tools.join(', ')}: ${why}`);
+        for (const [why, tools] of unavailable) out.couldNotRun.push({ line: `- ${tools.join(', ')}: ${why}`, checks: tools.length });
     } catch (error) {
-        out.couldNotRun.push(`- the project's own tools could not run: ${errorText(error)}`);
+        out.couldNotRun.push({ line: `- the project's own tools could not run: ${errorText(error)}`, checks: 1 });
     }
 }
 

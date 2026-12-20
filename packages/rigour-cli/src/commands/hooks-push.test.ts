@@ -172,7 +172,7 @@ describe('rigour hooks push', () => {
         git('commit', '-qm', 'typed change, broken config');
         const result = await push();
         expect(result.exitCode).toBe(0);
-        expect(result.message).toContain('could not run, so they did not check this push (not blocking)');
+        expect(result.message).toMatch(/could not run, so (it|they) did not check this push \(not blocking\)/);
         expect(result.message).toContain('- typed-checks-unavailable could not run: ');
         expect(result.message).toContain('.generated/tsconfig.json');
         expect(readThread(repo, 'feature')?.events.map(e => [e.kind, e.passed, e.failed])).toEqual([['push', true, 0]]);
@@ -207,6 +207,10 @@ describe('rigour hooks push', () => {
         expect(result.exitCode).toBe(0);
         expect(result.message).toContain("the project's dependencies are not installed (no node_modules); run `pnpm install`");
         expect(result.message.match(/dependencies are not installed/g)).toHaveLength(1); // one line for every tool it stopped
+        // The count is the checks named, not the lines: one line here can name several tools.
+        const named = result.message.split('\n').filter(line => line.startsWith('- ')).flatMap(line => line.includes(': the project') ? line.slice(2, line.indexOf(': the project')).split(', ') : [line]);
+        expect(named.length).toBeGreaterThan(1);
+        expect(result.message).toContain(`Rigour: ${named.length} check${named.length === 1 ? '' : 's'} could not run`);
         expect(result.message).not.toMatch(/\bnpm\b/);
     });
 
