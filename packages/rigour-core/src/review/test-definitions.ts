@@ -185,18 +185,19 @@ function contextSkip(callback: ts.Expression, source: ts.SourceFile): { from: 'm
     return found;
 }
 
-/** How a definition runs: skipped, focused or as usual, and whether always or only where a condition holds. */
+/** A call that defines a test or a suite, as `testDefinitions` reads it. */
 interface Call {
     node: ts.CallExpression;
     /** The table or condition call that returns the runner (`it.each(rows)`, `it.skipIf(cond)`). */
-    table?: ts.LeftHandSideExpression;
+    table: ts.LeftHandSideExpression | undefined;
     modifiers: string[];
     /** The mode the runner's own name carries (`xit`, `fit`). */
-    aliasMode?: string;
+    aliasMode: string | undefined;
     /** A test's function, where a skip through its context is looked for. */
-    testBody?: ts.Expression;
+    testBody: ts.Expression | undefined;
 }
 
+/** How a definition runs: skipped, focused or as usual, and whether always or only where a condition holds. */
 function modeOf({ node, table, modifiers, aliasMode, testBody }: Call, source: ts.SourceFile) {
     const options = node.arguments.length > 2 && ts.isObjectLiteralExpression(node.arguments[1]) ? optionsMode(node.arguments[1], source) : undefined;
     // `skipIf` and `runIf` leave the test out when their condition says so: skipped, as far as a review can tell.
