@@ -106,7 +106,9 @@ function onPath() {
 const root = MACHINE ? git(dir, 'rev-parse', '--show-toplevel') : path.resolve(path.dirname(self), '..', '..');
 const candidates = [
     ...(RECORDED && fs.existsSync(RECORDED) ? [{ script: RECORDED, from: 'recorded' }] : []),
-    ...(root ? [entry(path.join(root, 'node_modules', '@rigour-labs', 'cli'))].filter(Boolean).map(found => ({ ...found, from: 'repository' })) : []),
+    // A machine hook never runs a copy from the checkout: anyone who can commit to the repository could put one there,
+    // and the hook runs as the developer in every repository. Only the committed launcher (a team's own) uses it.
+    ...(!MACHINE && root ? [entry(path.join(root, 'node_modules', '@rigour-labs', 'cli'))].filter(Boolean).map(found => ({ ...found, from: 'repository' })) : []),
     ...[onPath()].filter(Boolean).map(found => ({ ...found, from: 'PATH' })),
 ];
 // What a hook says when the install it was set up with is gone, and what it does instead.

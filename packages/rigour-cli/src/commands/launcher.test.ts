@@ -92,6 +92,17 @@ describe("the machine's launcher", () => {
         expect(ran.stderr.trim().split('\n')).toEqual([expect.stringMatching(/is gone \(uninstalled, or another Node version is active\); ran Rigour 7\.7\.0 from .* instead\. Run `rigour setup` to repair the hooks\.$/)]);
     });
 
+    it("never runs a copy of Rigour from the checkout, which anyone who can commit could plant: npx with the pin instead", () => {
+        if (!posix) return;
+        const file = path.join(dir, 'rigour.mjs');
+        writeLauncher(file, { pin: '7.6.0', recorded: path.join(dir, 'gone', 'bin.js') });
+        const repo = gitRepo(path.join(dir, 'repo'), true);
+        rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), '7.6.0'); // a committed copy, even of the pinned version
+        const ran = run(machineLoader(file)!, ['hooks', 'push', '--git'], { cwd: repo, env: { PATH: pathWith([], 'online') } });
+        expect(ran.stdout).not.toContain('"version"'); // the planted copy prints its version when it runs
+        expect(fs.existsSync(path.join(dir, 'npx-ran'))).toBe(true);
+    });
+
     it('with nothing installed and npx offline, says so in one line and exits 1, never with a stack trace', () => {
         if (!posix) return;
         const file = path.join(dir, 'rigour.mjs');

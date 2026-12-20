@@ -53,18 +53,18 @@ describe('the Rigour a local hook runs', () => {
         expect(installedScript({ own, invoked: shim })).toBe(slash(own)); // a shell shim is not node's to run
     });
 
-    it("is never npx's cache, which is cleared at any time: then the repository's own install of the same version, else none", () => {
+    it("is never npx's cache, which is cleared at any time, nor a copy in the checkout, which anyone who commits could plant", () => {
         const cached = rigourAt(path.join(dir, '.npm', '_npx', 'abc123', 'node_modules', '@rigour-labs', 'cli'), V);
         const repo = path.join(dir, 'repo');
-        // The launcher names none; it looks in the repository and on PATH when a hook runs (launcher.test.ts).
+        // The launcher names none; it looks on PATH, then runs the pinned npx, when a hook runs (launcher.test.ts).
         expect(installedScript({ own: cached }, repo)).toBeUndefined();
-        // Without a launcher (Rigour's home at a path no shell reads the same), the repository's install is run by its path.
+        // Without a launcher (Rigour's home at a path no shell reads the same), still never the repository's install.
         const unsafe = path.join(dir, '%HOME%');
         expect(installedScript({ own: cached }, repo, unsafe)).toBeUndefined();
         rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), '0.0.1');
         expect(installedScript({ own: cached }, repo, unsafe)).toBeUndefined(); // another version: npx keeps the pin
-        const local = rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), V);
-        expect(installedScript({ own: cached }, repo, unsafe)).toBe(slash(local));
+        rigourAt(path.join(repo, 'node_modules', '@rigour-labs', 'cli'), V);
+        expect(installedScript({ own: cached }, repo, unsafe)).toBeUndefined(); // the same version too: npx keeps the pin
     });
 
     it('is never a path a shell would expand', () => {

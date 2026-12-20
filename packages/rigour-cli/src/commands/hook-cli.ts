@@ -83,7 +83,7 @@ function installedCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'in
 
 /**
  * How a hook only this machine reads runs Rigour: the machine's launcher, written (again) here to name the install this
- * process runs from (none when it runs from npx's cache: the launcher then looks in the repository, on PATH, then npx).
+ * process runs from (none when it runs from npx's cache: the launcher then looks on PATH, then runs the pinned npx).
  * The install itself (`installedCli`) when Rigour's home is at a path no shell reads the same.
  */
 export function localCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 'invoked'> = { own: ownScript(), invoked: process.argv[1] }): CliCommand {
@@ -91,7 +91,9 @@ export function localCli(repo?: string, found: Pick<InstalledCliInputs, 'own' | 
     const own = installedCliScript({ ...found, version });
     const file = machineLauncherPath();
     const loader = machineLoader(file);
-    if (!loader) return installedCli(repo, found);
+    // Never the checkout's own node_modules: a machine hook runs as the developer in every repository, and anyone who
+    // can commit to one could put a copy there.
+    if (!loader) return installedCli(undefined, found);
     writeLauncher(file, { pin: version, recorded: own ? own.replace(/\\/g, '/') : '' });
     return loader;
 }
