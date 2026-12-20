@@ -10,16 +10,16 @@
  * A team that wants Rigour for everyone who clones uses `rigour setup --team` instead, which
  * commits its configuration to the repository.
  */
-import { spawnSync } from 'child_process';
 import { execaSync } from 'execa';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { rigourUserDir } from '@rigour-labs/core';
+import { ENABLED_MARKER, enabledHere, gitCommonDir } from '../enabled-marker.js';
 import { jsonText } from './json-file.js';
 import { isEmptyConfig, isRigourMcpEntry, namesRigourMcp, readInstallRecord, recordCreated, unchangedSinceInstall, withoutRigour } from './install-record.js';
 
-const MARKER = 'rigour-enabled';
+const MARKER = ENABLED_MARKER;
 
 /**
  * Where the agents keep their user-level configs: RIGOUR_AGENT_HOME when set (tests, a sandbox),
@@ -45,17 +45,7 @@ function claude(args: string[]): { ok: boolean; stdout: string } {
 }
 const EXCLUDE_LINE = '.rigour/';
 
-/** The repository's shared git directory (the same for every worktree), or undefined outside one. */
-function gitCommonDir(cwd: string): string | undefined {
-    const result = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' });
-    return result.status === 0 ? result.stdout.trim() : undefined;
-}
-
-/** Whether Rigour is switched on for this repository by a personal install. */
-export function enabledHere(cwd: string): boolean {
-    const common = gitCommonDir(cwd);
-    return !!common && fs.existsSync(path.join(common, MARKER));
-}
+export { enabledHere };
 
 /** Switches Rigour on here: the marker and the exclude line, both inside the git directory. */
 export function enableHere(cwd: string): boolean {

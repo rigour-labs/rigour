@@ -22,7 +22,7 @@ export {
     fingerprintDetection,
 } from './dlp-feedback.js';
 export type { DLPFeedbackEntry, DLPFeedbackStore, DLPBlockManifest } from './dlp-feedback.js';
-export { generateDLPHookFiles } from './dlp-templates.js';
+export { DLP_TOOL_MATCHER, generateDLPHookFiles } from './dlp-templates.js';
 export type { GeneratedDLPHookFile } from './dlp-templates.js';
 
 // Stop review ("before you say done")

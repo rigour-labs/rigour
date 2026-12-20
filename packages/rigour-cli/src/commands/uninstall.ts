@@ -20,7 +20,7 @@ import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
 import { jsonText } from './json-file.js';
-import { APPENDED_COMMENT, pushHookTarget } from './hooks-git.js';
+import { APPENDED_COMMENT, isRigourHookScript, pushHookTarget } from './hooks-git.js';
 import { disableHere, enabledHere, uninstallMachine } from './personal.js';
 import { setReportOnlyHere } from './report-only.js';
 import { isEmptyConfig, isRigourScript, readInstallRecord, unchangedSinceInstall, withoutRigour } from './install-record.js';
@@ -111,7 +111,8 @@ function gitHook(cwd: string, act: (change: string, run: () => void) => void, re
         return;
     }
     const lines = text.split('\n');
-    const own = lines.filter(line => line.trim() && !line.startsWith('#!') && !line.startsWith('#')).every(line => /hooks push --git/.test(line));
+    // Rigour's own script (its header first), npx's start-up check included, or one whose every line is the gate.
+    const own = isRigourHookScript(text) || lines.filter(line => line.trim() && !line.startsWith('#!') && !line.startsWith('#')).every(line => /hooks push --git/.test(line));
     if (own) {
         act(`delete the git pre-push hook (${path.relative(cwd, file)})`, () => fs.unlinkSync(file));
         return;

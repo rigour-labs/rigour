@@ -1,0 +1,95 @@
+/**
+ * The command a hook runs Rigour with. A hook only this machine reads (the personal install's agent hooks, git's
+ * pre-push in the git directory) runs the Rigour that setup ran from, by its absolute path: no download, no registry,
+ * so it works offline and starts fast. A hook a team commits (project hook files, a tracked Husky script) runs
+ * `npx --yes @rigour-labs/cli@<version>`, which works on every clone; so does a local hook when setup ran from npx's
+ * cache (cleared at any time) and the repository installs no Rigour of the same version.
+ */
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+export interface CliCommand { command: string; args: string[] }
+
+/** This CLI's own version, as its package.json says (the version a portable hook pins). */
+export function hookCliVersion(): string {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../package.json'), 'utf8')) as { version?: string };
+    const version = pkg.version?.trim();
+    if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Unable to resolve the installed Rigour CLI version');
+    return version;
+}
+
+/** `npx --yes @rigour-labs/cli@<version>`: the command a committed hook runs. */
+export function npxCli(version = hookCliVersion()): CliCommand {
+    return { command: 'npx', args: ['--yes', `@rigour-labs/cli@${version}`] };
+}
+
+/** Where npx keeps what it fetched: a cache, cleared at any time, so never a path a hook keeps. */
+const NPX_CACHE = /[\\/]_npx[\\/]/;
+/** A path every shell (bash, PowerShell, cmd) reads the same, quoted or not: nothing it would expand or split on. */
+const SHELL_SAFE = /^[^"$`%!\n\r]+$/;
+
+export interface InstalledCliInputs {
+    /** This running CLI's own entry script (dist/bin.js), when it exists. */
+    own?: string;
+    /** The script the person ran (process.argv[1]): kept when it is this CLI by another, stabler name (a global bin link). */
+    invoked?: string;
+    /** The repository a local hook is for: its own node_modules may install Rigour. */
+    repo?: string;
+    version: string;
+}
+
+/**
+ * The entry script of an installed Rigour of this version, or undefined when only npx can run it: the one this process
+ * runs from (by the name it was invoked with, when that is the same file), else the repository's own install.
+ */
+export function installedCliScript(inputs: InstalledCliInputs): string | undefined {
+    const real = (p: string) => { try { return fs.realpathSync(p); } catch { return undefined; } };
+    const usable = (p: string | undefined): p is string => !!p && !NPX_CACHE.test(p) && !NPX_CACHE.test(real(p) ?? '') && SHELL_SAFE.test(p) && fs.existsSync(p);
+    if (usable(inputs.own)) {
+        // A global install's bin link (/usr/local/bin/rigour) stays put across upgrades; the file it points at may move.
+        if (usable(inputs.invoked) && real(inputs.invoked) === real(inputs.own) && /\.(?:c|m)?js$|[\\/]rigour$/.test(inputs.invoked)) return inputs.invoked;
+        return inputs.own;
+    }
+    if (!inputs.repo) return undefined;
+    const local = path.join(inputs.repo, 'node_modules', '@rigour-labs', 'cli');
+    try {
+        const version = JSON.parse(fs.readFileSync(path.join(local, 'package.json'), 'utf8'))?.version;
+        const script = path.join(local, 'dist', 'bin.js');
+        return version === inputs.version && usable(script) ? script : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** This process's own entry script: dist/bin.js beside this module once built; none when run from source (tests). */
+function ownScript(): string | undefined {
+    const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin.js');
+    return fs.existsSync(script) ? script : undefined;
+}
+
+/**
+ * How a hook only this machine reads runs Rigour: `node <installed bin.js>`, with forward slashes (node reads them on
+ * every system, and a POSIX shell would read a backslash as an escape), or npx when no install can be found.
+ */
+export function localCli(repo?: string): CliCommand {
+    const version = hookCliVersion();
+    const script = installedCliScript({ own: ownScript(), invoked: process.argv[1], ...(repo ? { repo } : {}), version });
+    return script ? { command: 'node', args: [script.replace(/\\/g, '/')] } : npxCli(version);
+}
+
+/** One argument as every shell an agent runs hooks in reads it: bare when plain, else double-quoted (cmd has no single quotes). */
+function shellArg(arg: string): string {
+    if (/^[A-Za-z0-9_/@%+=:,.-]+$/.test(arg)) return arg;
+    return SHELL_SAFE.test(arg) ? `"${arg}"` : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+/** A command as one line a hook config holds. */
+export function cliCommandLine(cli: CliCommand): string {
+    return [cli.command, ...cli.args].map(shellArg).join(' ');
+}
+
+/** Whether a hook command runs Rigour through npx (fetched from the registry when not cached), not an installed copy. */
+export function runsThroughNpx(command: string): boolean {
+    return /^npx\s/.test(command.trim());
+}

@@ -12,7 +12,6 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import { randomUUID } from 'crypto';
-import { fileURLToPath } from 'url';
 import { fileBriefingContext } from './brief.js';
 import {
     allowLastDLPBlock,
@@ -25,6 +24,7 @@ import {
     scanInputForCredentials,
     updateAutomaticIndexForFiles,
     writeDLPBlockManifest,
+    DLP_TOOL_MATCHER,
     STOP_MAX_ATTEMPTS,
     recordHookPayload,
     recordSessionBaseline,
@@ -36,6 +36,7 @@ import { checkRepositories, foreignShellWrites, recordEditCatches } from './hook
 import { PUSH_HOOK_TIMEOUT_S } from './hook-timeouts.js';
 import { assertOwnRepository, hookProfileConflict } from '@rigour-labs/core/profile';
 import { describePushGate, installGitPushHook } from './hooks-git.js';
+import { cliCommandLine, hookCliVersion, localCli, npxCli, type CliCommand } from './hook-cli.js';
 import { isRigourScript, mergeHooksInto, recordCreated } from './install-record.js';
 import { agentHome, asUserLevel, installedAgents } from './personal.js';
 import { hookStdin } from './hook-input.js';
@@ -84,17 +85,6 @@ interface GeneratedFile {
 interface CheckerCommandSpec {
     command: string;
     args: string[];
-}
-
-function getHookCliVersion(): string {
-    const thisDir = path.dirname(fileURLToPath(import.meta.url));
-    const packagePath = path.resolve(thisDir, '../../package.json');
-    const pkg = fs.readJsonSync(packagePath) as { version?: string };
-    const version = pkg.version?.trim();
-    if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-        throw new Error('Unable to resolve the installed Rigour CLI version');
-    }
-    return version;
 }
 
 // ── Studio event logging ─────────────────────────────────────────────
@@ -160,17 +150,19 @@ function detectTools(cwd: string): HookTool[] {
     return detected;
 }
 
-function resolveCheckerCommand(): CheckerCommandSpec {
-    return {
-        command: 'npx',
-        args: ['--yes', `@rigour-labs/cli@${getHookCliVersion()}`, 'hooks', 'check'],
-    };
+/** `hooks check` run by `cli`: npx pinned to this version (a committed hook) unless told otherwise (hook-cli.ts). */
+function resolveCheckerCommand(cli: CliCommand = npxCli()): CheckerCommandSpec {
+    return { command: cli.command, args: [...cli.args, 'hooks', 'check'] };
 }
 
-/** This CLI, pinned to its version, as a hook runs it (`npx --yes @rigour-labs/cli@6.6.6`). */
+/** This CLI, pinned to its version, as a committed hook runs it (`npx --yes @rigour-labs/cli@6.6.6`). */
 export function pinnedCliCommand(): string {
-    const checker = resolveCheckerCommand();
-    return checkerToShellCommand({ command: checker.command, args: checker.args.slice(0, -2) });
+    return cliCommandLine(npxCli());
+}
+
+/** This CLI as a hook only this machine reads runs it: the installed one setup ran from (or `repo`'s own), else npx. */
+export function localCliCommand(repo?: string): string {
+    return cliCommandLine(localCli(repo));
 }
 
 /** The stop hook: same pinned CLI, `hooks stop` instead of `hooks check`. */
@@ -198,15 +190,8 @@ function pushHookCommand(checker: CheckerCommandSpec): string {
     return checkerToShellCommand({ command: checker.command, args: [...args, '--stdin'] });
 }
 
-function shellEscape(arg: string): string {
-    if (/^[A-Za-z0-9_/@%+=:,.-]+$/.test(arg)) {
-        return arg;
-    }
-    return `'${arg.replace(/'/g, `'\\''`)}'`;
-}
-
 function checkerToShellCommand(spec: CheckerCommandSpec): string {
-    return [spec.command, ...spec.args].map(shellEscape).join(' ');
+    return cliCommandLine(spec);
 }
 
 // ── Tool resolution (from --tool flag or auto-detect) ────────────────
@@ -265,10 +250,11 @@ function generateClaudeHooks(checker: CheckerCommandSpec, block: boolean, dlp: b
         matcher: "Bash",
         hooks: [{ type: "command" as const, command: pushHookCommand(checker), timeout: PUSH_HOOK_TIMEOUT_S }],
     }];
-    // DLP: credential warnings before any tool runs
+    // DLP: credentials in what the agent writes or runs, before it does; reads are recorded for observed context savings.
+    // Not every tool: each match starts a process, so a search, a web fetch or an MCP call is not scanned.
     if (dlp) {
         preToolUse.push({
-            matcher: ".*",
+            matcher: DLP_TOOL_MATCHER,
             hooks: [{
                 type: "command" as const,
                 // With --brief, the same process also briefs on a file's first edit: no second process before each edit.
@@ -612,7 +598,8 @@ function printNextSteps(tools: HookTool[], unavailableTools: Set<HookTool>): voi
  * Merged into the person's existing configs like a project install; recorded in Rigour's home.
  */
 export async function installMachineHooks(options: { block?: boolean; dlp?: boolean; brief?: boolean } = {}): Promise<{ agents: HookTool[]; written: number; failed: string[] }> {
-    const checker = resolveCheckerCommand();
+    // Only this machine reads these: they run the installed Rigour setup ran from, never a download (hook-cli.ts).
+    const checker = resolveCheckerCommand(localCli());
     const agents = installedAgents();
     const files = agents.flatMap(tool => GENERATORS[tool](checker, options.block !== false, options.dlp !== false, !!options.brief)).map(file => asUserLevel(file));
     const { written, failedPaths } = await writeHookFiles(agentHome(), files, true, path.dirname(rigourUserDir()));
@@ -677,7 +664,7 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
     }
 
     // Git's own pre-push hook: the same push gate for every tool and for a terminal, not only the agents above.
-    const gitHook = installGitPushHook(cwd, pinnedCliCommand());
+    const gitHook = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() });
     const gate = describePushGate(gitHook, pinnedCliCommand());
     if (gate && !gate.ok) console.log(chalk.yellow(`${gate.text}\n`));
     else if (gate) {
@@ -851,7 +838,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
         const messages = result.detections
             .map((d: any) => `[${d.type}] ${d.description} → ${d.recommendation}`)
             .join('\n');
-        const allowCommand = `npx --yes @rigour-labs/cli@${getHookCliVersion()} hooks check --dlp-allow-last`;
+        const allowCommand = `npx --yes @rigour-labs/cli@${hookCliVersion()} hooks check --dlp-allow-last`;
 
         // Return Cursor-compatible format if detected as Cursor hook
         if (cursorMode) {
