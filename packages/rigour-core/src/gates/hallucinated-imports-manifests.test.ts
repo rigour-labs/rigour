@@ -109,4 +109,12 @@ describe('named imports from the repository\'s own modules', () => {
         ]);
         expect(failures.every(f => mustFix(f))).toBe(true);
     });
+
+    it("counts a declaration file's top-level declarations as exported, as TypeScript does, with or without `export`", async () => {
+        write('package.json', '{"name":"app","type":"module"}\n');
+        write('src/api.d.ts', 'interface Options { name: string }\ntype Mode = "a" | "b";\nexport declare function run(opts: Options): void;\n');
+        write('src/app.ts', "import type { Options, Mode } from './api';\nimport { run, nothing } from './api';\nexport const go = (o: Options, m: Mode) => run(o);\n");
+        const failures = await new HallucinatedImportsGate({ enabled: true }).run({ cwd: repo, patterns: ['src/app.ts'] });
+        expect(failures.map(f => f.title)).toEqual(["Import 'nothing' from './api' does not exist"]);
+    });
 });

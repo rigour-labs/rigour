@@ -56,10 +56,14 @@ export function exportsOf(cwd: string, file: string, resolve: (from: string, spe
     if (/\bmodule\.exports\b|(^|[^.\w$])exports\.[\w$]+\s*=|\bexport\s*=|\bdeclare\s+module\b|Object\.defineProperty\s*\(\s*exports\b/.test(text)) return undefined;
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const names = new Set<string>();
+    // In a declaration file, a top-level declaration is exported without `export` (`interface Options {}` beside
+    // `export declare function run(opts: Options)` lets `import { Options }` compile), so every one of them counts.
+    const declarationFile = /\.d\.[cm]?ts$/.test(file);
     for (const statement of source.statements) {
         const own = declaredExports(statement);
         if (own) {
             for (const name of own) names.add(name);
+            if (declarationFile) for (const name of topLevelNames(statement)) names.add(name);
             continue;
         }
         // `export * from './x'`: everything x exports but its default.
@@ -97,6 +101,13 @@ function declaredExports(statement: ts.Statement): string[] | undefined {
     const named = statement as ts.Statement & { name?: ts.Node };
     if (named.name && ts.isIdentifier(named.name)) names.push(named.name.text);
     return names;
+}
+
+/** The names a top-level statement declares, exported or not. */
+function topLevelNames(statement: ts.Statement): string[] {
+    if (ts.isVariableStatement(statement)) return statement.declarationList.declarations.flatMap(d => bindingNames(d.name));
+    const named = statement as ts.Statement & { name?: ts.Node };
+    return named.name && ts.isIdentifier(named.name) ? [named.name.text] : [];
 }
 
 function bindingNames(name: ts.BindingName): string[] {
