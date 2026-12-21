@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">Rigour</title>
+  <desc id="desc">Rigour: your team fixed this bug once. Rigour remembers, and warns the next change before it repeats it.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#132a3d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.2" cy="0.5" r="0.6">
+      <stop offset="0" stop-color="#06B6D4" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="360" rx="24" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="24" fill="url(#glow)"/>
+  <g transform="translate(96 84) scale(0.375)">
+    <path d="M256 96L384 176V336L256 416L128 336V176L256 96Z" stroke="#06B6D4" stroke-width="16" fill="none"/>
+    <path d="M256 136L352 188V296L256 348L160 296V188L256 136Z" fill="#06B6D4" fill-opacity="0.15"/>
+    <path d="M200 256L240 296L312 216" stroke="#06B6D4" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <g font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="320" y="150" fill="#F8FAFC" font-size="72" font-weight="700" letter-spacing="-1">Rigour</text>
+    <text x="320" y="208" fill="#CBD5E1" font-size="30" font-weight="500">Your team fixed it once.</text>
+    <text x="320" y="250" fill="#CBD5E1" font-size="30" font-weight="500">Rigour remembers, and warns the next change before it repeats it.</text>
+    <text x="320" y="300" fill="#67E8F9" font-size="20" font-weight="500" letter-spacing="0.5">For Claude Code, Cursor, Codex and people  ·  Runs on your machine  ·  MIT licensed</text>
+  </g>
+</svg>

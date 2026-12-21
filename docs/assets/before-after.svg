@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 620" width="1280" height="620" role="img" aria-labelledby="title desc">
+  <title id="title">The same bug, with and without Rigour</title>
+  <desc id="desc">A real case from Vite. Without Rigour: in June 2026 one call that flashed a console window on Windows was fixed; two other calls had the same bug and were fixed five months later, in November. With Rigour: rigour learn turns the June fix into a check, which points at the two other calls with the June fix as the reason, so all three can be fixed together. A note, not a block.</desc>
+  <rect width="1280" height="620" rx="24" fill="#F8FAFC"/>
+  <g font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="640" y="62" text-anchor="middle" fill="#0F172A" font-size="30" font-weight="700">The same bug, twice. A real case from Vite.</text>
+    <text x="640" y="96" text-anchor="middle" fill="#475569" font-size="19">A console window flashed open on Windows. Vite fixed one call in June 2026. Two more calls had the same bug.</text>
+
+    <!-- Without -->
+    <rect x="48" y="132" width="568" height="440" rx="18" fill="#FFFFFF" stroke="#FECACA" stroke-width="2"/>
+    <text x="80" y="180" fill="#B91C1C" font-size="24" font-weight="700">Without Rigour</text>
+
+    <circle cx="96" cy="240" r="18" fill="#DCFCE7"/><path d="M87 240l6 6 12-13" stroke="#15803D" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="132" y="234" fill="#0F172A" font-size="21" font-weight="600">June: bug fixed</text>
+    <text x="132" y="260" fill="#64748B" font-size="17">One call fixed. The reason lives in a closed PR.</text>
+    <line x1="96" y1="262" x2="96" y2="330" stroke="#CBD5E1" stroke-width="3" stroke-dasharray="6 6"/>
+
+    <circle cx="96" cy="350" r="18" fill="#F1F5F9"/><text x="96" y="356" text-anchor="middle" fill="#64748B" font-size="18" font-weight="700">?</text>
+    <text x="132" y="344" fill="#0F172A" font-size="21" font-weight="600">Two other calls, same mistake</text>
+    <text x="132" y="370" fill="#64748B" font-size="17">Nobody links them to the June fix.</text>
+    <line x1="96" y1="372" x2="96" y2="440" stroke="#CBD5E1" stroke-width="3" stroke-dasharray="6 6"/>
+
+    <circle cx="96" cy="460" r="18" fill="#FEE2E2"/><path d="M89 453l14 14M103 453l-14 14" stroke="#B91C1C" stroke-width="4" stroke-linecap="round"/>
+    <text x="132" y="454" fill="#0F172A" font-size="21" font-weight="600">November: fixed a second time</text>
+    <text x="132" y="480" fill="#64748B" font-size="17">Five months later, the same fix again.</text>
+
+    <!-- With -->
+    <rect x="664" y="132" width="568" height="440" rx="18" fill="#FFFFFF" stroke="#A5F3FC" stroke-width="2"/>
+    <text x="696" y="180" fill="#0E7490" font-size="24" font-weight="700">With Rigour</text>
+
+    <circle cx="712" cy="240" r="18" fill="#DCFCE7"/><path d="M703 240l6 6 12-13" stroke="#15803D" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="748" y="234" fill="#0F172A" font-size="21" font-weight="600">June: bug fixed</text>
+    <text x="748" y="260" fill="#64748B" font-size="17">rigour learn turns the fix into a check.</text>
+    <line x1="712" y1="262" x2="712" y2="330" stroke="#67E8F9" stroke-width="3"/>
+
+    <circle cx="712" cy="350" r="18" fill="#CFFAFE"/>
+    <g transform="translate(700 338) scale(0.047)"><path d="M256 96L384 176V336L256 416L128 336V176L256 96Z" stroke="#0E7490" stroke-width="40" fill="none"/></g>
+    <text x="748" y="344" fill="#0F172A" font-size="21" font-weight="600">Two other calls, same mistake</text>
+    <text x="748" y="370" fill="#64748B" font-size="17">Rigour points at both, with the June fix as why.</text>
+    <line x1="712" y1="372" x2="712" y2="440" stroke="#67E8F9" stroke-width="3"/>
+
+    <circle cx="712" cy="460" r="18" fill="#DCFCE7"/><path d="M703 460l6 6 12-13" stroke="#15803D" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="748" y="454" fill="#0F172A" font-size="21" font-weight="600">All three fixed together</text>
+    <text x="748" y="480" fill="#64748B" font-size="17">A note, not a block. You decide.</text>
+
+    <rect x="696" y="512" width="504" height="40" rx="10" fill="#0F172A"/>
+    <text x="716" y="539" fill="#67E8F9" font-size="17" font-family="'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace">$ npx @rigour-labs/cli learn &lt;fix-commit&gt;</text>
+  </g>
+  <text x="640" y="600" text-anchor="middle" fill="#94A3B8" font-size="14" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Vite pull requests #22698 (June 25, 2026) and #24013 (November 9, 2026). Rule learned from the June fix with Rigour 7.6.0.</text>
+</svg>
