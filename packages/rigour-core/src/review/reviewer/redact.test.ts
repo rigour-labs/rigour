@@ -140,7 +140,9 @@ describe('redaction time, whatever a judge writes', () => {
         };
         redact('warm up');
         for (const [name, make] of Object.entries(inputs)) {
-            const measured = growth(make, redact, 2_000);
+            // A base of at least 20 ms, not the default 5: at about 10 ms a busy runner's pause in the larger run
+            // alone could pass the bound (measured 10.6 on CI).
+            const measured = growth(make, redact, 2_000, 20);
             // Four times the input in under ten times the time: linear is about 4, quadratic about 16 (growth.ts).
             expect(measured.ratio, `${name}: ${JSON.stringify(measured)}`).toBeLessThan(10);
         }
