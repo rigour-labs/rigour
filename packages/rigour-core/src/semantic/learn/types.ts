@@ -8,9 +8,13 @@
  */
 import { z } from 'zod';
 
-/** How a call is recognised: by its name, the declaration it resolves to, or its exact text. */
+/**
+ * How a call is recognised: by its name, the declaration it resolves to, the import it comes from
+ * (`child_process#exec`, `packages/vite/src/node/utils#normalizePath`: for code whose types do not resolve), or its
+ * exact text.
+ */
 export const CalleeMatcherSchema = z.object({
-    level: z.enum(['name', 'declaration', 'text']),
+    level: z.enum(['name', 'declaration', 'import', 'text']),
     key: z.string().min(1),
 });
 
@@ -39,7 +43,26 @@ export const RequireGuardSchema = z.object({
     scope: ScopeSchema.optional(),
 });
 
-export const LearnedPatternSchema = z.discriminatedUnion('template', [RequireOptionSchema, RequireGuardSchema]);
+/** A fix replaced one callee by another with the same arguments (`path.join(a, b)` -> `path.posix.join(a, b)`). */
+const PreferCalleeSchema = z.object({
+    template: z.literal('prefer-callee'),
+    callee: CalleeMatcherSchema,
+    /** The callee the fix used instead, as written there. */
+    replacement: z.string().min(1),
+    scope: ScopeSchema.optional(),
+});
+
+/** A fix wrapped one argument of a call (`fs.readFile(file)` -> `fs.readFile(normalizePath(file))`). */
+const RequireWrapperSchema = z.object({
+    template: z.literal('require-wrapper'),
+    callee: CalleeMatcherSchema,
+    argIndex: z.number().int().min(0),
+    /** The wrapping callee, as written in the fix. */
+    wrapper: z.string().min(1),
+    scope: ScopeSchema.optional(),
+});
+
+const LearnedPatternSchema = z.discriminatedUnion('template', [RequireOptionSchema, RequireGuardSchema, PreferCalleeSchema, RequireWrapperSchema]);
 
 export const LearnedRuleSchema = z.object({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),

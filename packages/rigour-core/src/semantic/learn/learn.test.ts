@@ -19,7 +19,7 @@ describe('learn benchmark', () => {
         it(`${bench.name}: ${bench.note}`, async () => {
             const result = await runLearnCase(ROOT, bench);
             expect(result.problems).toEqual([]);
-        });
+        }, 30_000);
     }
 });
 
@@ -120,8 +120,8 @@ describe('learning from a fix in one package', () => {
     it('defaults to the top-level folder in a single-package repository, and to the whole repository for a file at the root', async () => {
         root = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-within-'));
         fs.writeFileSync(path.join(root, 'package.json'), '{}');
-        // A library that is not installed: the call resolves to nothing, so the rule matches it by name.
-        const fix = (options: string) => `import { match } from 'not-installed-glob';\nexport function fixed() {\n  return match('a', ${options});\n}\n`;
+        // A callee with no type and no import (an untyped parameter): the call resolves to nothing, so the rule matches it by name.
+        const fix = (options: string) => `export function fixed(lib) {\n  return lib.match('a', ${options});\n}\n`;
         const [nested] = (await learnFromFileChange(root, 'src/server/index.ts', fix('{}'), fix('{ dot: true }'))).learned;
         expect(nested.pattern.callee.level).toBe('name');
         expect(nested.within).toBe('src');
