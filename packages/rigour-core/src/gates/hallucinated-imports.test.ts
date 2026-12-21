@@ -776,6 +776,23 @@ require_relative 'models/user'
         expect(failures.map(f => [f.title, f.line])).toEqual([["Import 'lib/helpers' does not resolve", 2], ["Import 'models/user' does not resolve", 3]]);
     });
 
+    it('keeps the grouped key of 7.5 on each import of a file with several, so its dismissal still holds', async () => {
+        (FileScanner.findFiles as any).mockResolvedValue(['app.rb', 'one.rb']);
+        mockReadFile.mockImplementation(async (filePath: string) =>
+            filePath.endsWith('one.rb') ? "require_relative 'lib/only'\n" : "\nrequire_relative 'lib/helpers'\nrequire_relative 'models/user'\n");
+        mockPathExists.mockResolvedValue(false);
+        mockPathExistsSync.mockReturnValue(false);
+
+        const failures = await gate.run(context);
+        const inApp = failures.filter(f => f.files?.[0] === 'app.rb');
+        // 7.5 wrote one finding for app.rb, its message listing both imports; that message is each one's legacy key.
+        const grouped = [inApp[0].details, inApp[1].details.split('\n')[1]].join('\n');
+        expect(grouped).toMatch(/^Hallucinated imports in app\.rb:\n  L2: import 'lib\/helpers' — .*\n  L3: import 'models\/user' — /);
+        expect(inApp.map(f => f.legacyKeyDetails)).toEqual([grouped, grouped]);
+        // A file with one import had that same message then, so it needs no legacy key.
+        expect(failures.find(f => f.files?.[0] === 'one.rb')?.legacyKeyDetails).toBeUndefined();
+    });
+
     it('should NOT flag require_relative that resolves to project files', async () => {
         const rbContent = `
 require_relative 'lib/helpers'
