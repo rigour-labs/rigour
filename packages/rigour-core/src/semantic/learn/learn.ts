@@ -92,13 +92,14 @@ export async function learnFromFix(input: LearnInput): Promise<LearnReport> {
 
 /**
  * The folders a candidate is tried in, widest first. `--within` decides when given. A call matched by its declaration
- * is the same API wherever it is called, so it is tried for the whole repository first, then for the package; a call
- * matched by name or text only for the package where the fix happened.
+ * or by the import it comes from is the same API wherever it is called, so it is tried for the whole repository first,
+ * then for the package; a call matched by name or text only for the package where the fix happened.
  */
 function foldersFor(input: LearnInput, pattern: LearnedPattern, file: string): Array<string | undefined> {
     if (input.within !== undefined) return [normalizeWithin(input.within)];
     const pkg = defaultWithin(input.repoDir, file);
-    if (pattern.scope || pattern.callee.level !== 'declaration' || !identifiesApi(pattern.callee.key)) return [pkg];
+    const api = (pattern.callee.level === 'declaration' && identifiesApi(pattern.callee.key)) || pattern.callee.level === 'import';
+    if (pattern.scope || !api) return [pkg];
     return pkg === undefined ? [undefined] : [undefined, pkg];
 }
 
@@ -235,6 +236,8 @@ function toRule(edit: ProposedEdit, pattern: LearnedPattern, commit: string | un
 
 function messageFor(pattern: LearnedPattern, file: string): string {
     const callee = (pattern.callee.key.split('#').pop() ?? pattern.callee.key).split('.').pop();
+    if (pattern.template === 'prefer-callee') return `${callee}() here may need to be ${pattern.replacement}(); a fix in ${file} made that change to a call with the same arguments.`;
+    if (pattern.template === 'require-wrapper') return `Argument ${pattern.argIndex + 1} of ${callee}() is not wrapped in ${pattern.wrapper}(); a fix in ${file} added that wrapper to the same call.`;
     if (pattern.template === 'require-option') {
         const value = pattern.value ? ` (e.g. '${pattern.value}')` : '';
         return `${callee}() is missing \`${pattern.property}\`${value}; a fix in ${file} added it to the same call.`;
@@ -251,5 +254,12 @@ function ruleId(pattern: LearnedPattern, within: string | undefined): string {
     const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
     const hashed = pattern.callee.level === 'declaration' ? { ...pattern, callee: { ...pattern.callee, key: legacyDeclarationKey(pattern.callee.key) } } : pattern;
     const hash = crypto.createHash('sha256').update(JSON.stringify(hashed) + (within ? `\u0000${within}` : '')).digest('hex').slice(0, 8);
-    return `${pattern.template}-${slug(pattern.property)}-${hash}`;
+    return `${pattern.template}-${slug(patternSubject(pattern))}-${hash}`;
+}
+
+/** What a rule is about, for its id and for searching a repository's history: the option, wrapper or new callee. */
+export function patternSubject(pattern: LearnedPattern): string {
+    if (pattern.template === 'prefer-callee') return pattern.replacement;
+    if (pattern.template === 'require-wrapper') return pattern.wrapper;
+    return pattern.property;
 }

@@ -6,6 +6,7 @@
  * function keys are name paths (`Class.method`, `outer>inner`), not positions.
  */
 import fs from 'fs';
+import { builtinModules } from 'module';
 import path from 'path';
 import ts from 'typescript';
 import { isFunctionLike, propertyNameText, symbolOf, unwrap } from '../ast.js';
@@ -111,7 +112,98 @@ function packageAt(dir: string): { name: string; root: string } | undefined {
 export function calleeKey(checker: ts.TypeChecker, cwd: string, call: Invocation, level: CalleeMatcher['level']): string | undefined {
     if (level === 'name') return calleeNameOf(call);
     if (level === 'text') return calleeTextOf(call);
+    if (level === 'import') return calleeImportOf(cwd, call);
     return calleeDeclarationOf(checker, cwd, call);
+}
+
+const BUILTINS = new Set(builtinModules);
+
+/**
+ * `<module>#<name>` of the import a callee comes from, read from the file's own imports and top-level `require`s, so
+ * a call is identified without its types (a checkout with no node_modules, plain JavaScript): `exec(...)` after
+ * `import { exec } from 'node:child_process'` is `child_process#exec`; `cp.execSync(...)` after
+ * `import cp from 'child_process'` is `child_process#execSync`; a relative import names the repository file without
+ * its extension (`packages/vite/src/node/utils#normalizePath`). Undefined for a callee bound any other way.
+ */
+export function calleeImportOf(cwd: string, call: Invocation): string | undefined {
+    const callee = unwrap(call.expression);
+    let local: string;
+    let member: string | undefined;
+    if (ts.isIdentifier(callee)) local = callee.text;
+    else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
+        local = callee.expression.text;
+        member = callee.name.text;
+    } else return undefined;
+    const sf = call.getSourceFile();
+    const binding = importBindings(cwd, sf).get(local);
+    if (!binding) return undefined;
+    const builtin = BUILTINS.has(binding.module);
+    if (binding.kind === 'named') return member ? `${binding.module}#${binding.name}.${member}` : `${binding.module}#${binding.name}`;
+    if (!member) return binding.kind === 'default' ? `${binding.module}#default` : undefined;
+    // A Node module's default export and namespace are the module itself: `cp.exec` is `child_process#exec`.
+    return binding.kind === 'namespace' || builtin ? `${binding.module}#${member}` : `${binding.module}#default.${member}`;
+}
+
+interface ImportBinding { module: string; kind: 'named' | 'default' | 'namespace'; name: string }
+
+const bindingsCache = new WeakMap<ts.SourceFile, Map<string, ImportBinding>>();
+
+/** Local name -> where it was imported from, for a file's static imports and top-level `require` calls. */
+function importBindings(cwd: string, sf: ts.SourceFile): Map<string, ImportBinding> {
+    const cached = bindingsCache.get(sf);
+    if (cached) return cached;
+    const bindings = new Map<string, ImportBinding>();
+    const add = (local: string, binding: ImportBinding) => { if (!bindings.has(local)) bindings.set(local, binding); };
+    for (const stmt of sf.statements) {
+        if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier) && stmt.importClause && !stmt.importClause.isTypeOnly) {
+            const module = moduleKey(cwd, sf, stmt.moduleSpecifier.text);
+            const clause = stmt.importClause;
+            if (clause.name) add(clause.name.text, { module, kind: 'default', name: 'default' });
+            const named = clause.namedBindings;
+            if (named && ts.isNamespaceImport(named)) add(named.name.text, { module, kind: 'namespace', name: '*' });
+            if (named && ts.isNamedImports(named)) {
+                for (const el of named.elements) if (!el.isTypeOnly) add(el.name.text, { module, kind: 'named', name: (el.propertyName ?? el.name).text });
+            }
+        }
+        if (ts.isVariableStatement(stmt)) {
+            for (const decl of stmt.declarationList.declarations) {
+                const specifier = requiredModule(decl.initializer);
+                if (specifier === undefined) continue;
+                const module = moduleKey(cwd, sf, specifier);
+                if (ts.isIdentifier(decl.name)) add(decl.name.text, { module, kind: 'namespace', name: '*' });
+                else if (ts.isObjectBindingPattern(decl.name)) {
+                    for (const el of decl.name.elements) {
+                        if (!ts.isIdentifier(el.name)) continue;
+                        const imported = el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName.text : el.name.text;
+                        add(el.name.text, { module, kind: 'named', name: imported });
+                    }
+                }
+            }
+        }
+    }
+    bindingsCache.set(sf, bindings);
+    return bindings;
+}
+
+/** `x` in `require('x')`. */
+function requiredModule(init: ts.Expression | undefined): string | undefined {
+    if (!init) return undefined;
+    const expr = unwrap(init);
+    if (!ts.isCallExpression(expr) || !ts.isIdentifier(expr.expression) || expr.expression.text !== 'require') return undefined;
+    const [arg] = expr.arguments;
+    return arg && ts.isStringLiteral(arg) ? arg.text : undefined;
+}
+
+/**
+ * A module as a stable key: a Node built-in without `node:` (`node:child_process` and `child_process` are one module),
+ * a package as written, a relative import as the repository-relative file without its extension or `/index`.
+ */
+function moduleKey(cwd: string, sf: ts.SourceFile, specifier: string): string {
+    const bare = specifier.replace(/^node:/, '');
+    if (BUILTINS.has(bare)) return bare;
+    if (!specifier.startsWith('.')) return specifier;
+    const from = path.relative(cwd, path.dirname(sf.fileName)).replace(/\\/g, '/');
+    return path.posix.normalize(path.posix.join(from, specifier)).replace(/\.(?:[cm]?[jt]sx?)$/, '').replace(/\/index$/, '');
 }
 
 /** Name path of a named declaration: `HttpDeps.fetch`, `Client.send`, `load`. */

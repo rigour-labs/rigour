@@ -3,10 +3,11 @@
  */
 import path from 'path';
 import ts from 'typescript';
-import { endLineOf, forEachNode, lineOf, relativeFile, snippet } from '../ast.js';
+import { endLineOf, forEachNode, lineOf, relativeFile, snippet, unwrap } from '../ast.js';
 import type { RuleContext, SemanticFinding, SemanticRule } from '../types.js';
 import { guardsOf, mentionsName, namesIn, optionState, propertiesNamed } from './conditions.js';
-import { calleeKey, functionKeyOf, invocationArgs, isInvocation, isLegacyDeclarationKey, legacyDeclarationKey, type Invocation } from './identity.js';
+import { calleeKey, calleeNameOf, calleeTextOf, functionKeyOf, invocationArgs, isInvocation, isLegacyDeclarationKey, legacyDeclarationKey, type Invocation } from './identity.js';
+import { isLiteral } from './extract.js';
 import type { LearnedPattern, LearnedRule } from './types.js';
 
 export const LEARNED_PREFIX = 'learned/';
@@ -31,8 +32,10 @@ export function compileLearnedRule(rule: LearnedRule, options: CompileOptions = 
             if (rule.pattern.scope && rule.pattern.scope.file !== file) return findings;
             if (!isWithin(file, rule.within)) return findings;
             forEachNode(ctx.sourceFile, (node) => {
-                if (!isInvocation(node) || !matchesCall(ctx, rule.pattern, node)) return;
-                const at = violation(ctx, rule.pattern, node, unknownIsUnset);
+                if (!isInvocation(node)) return;
+                const match = matchesCall(ctx, rule.pattern, node);
+                if (!match) return;
+                const at = violation(ctx, rule.pattern, node, unknownIsUnset, match === 'family');
                 if (!at) return;
                 const fn = functionKeyOf(node);
                 findings.push({
@@ -68,32 +71,53 @@ export function normalizeWithin(within: string | undefined): string | undefined 
     return dir === '.' || dir === '' ? undefined : dir;
 }
 
-function matchesCall(ctx: RuleContext, pattern: LearnedPattern, call: Invocation): boolean {
+/**
+ * Whether a call is one the rule is about: `exact` for the callee the fix changed, `family` for a sibling that takes
+ * the same options (an option rule only), false otherwise.
+ */
+function matchesCall(ctx: RuleContext, pattern: LearnedPattern, call: Invocation): 'exact' | 'family' | false {
     if (pattern.scope && functionKeyOf(call) !== pattern.scope.fn) return false;
     // A callee that resolves to nothing (or no longer to the fixed declaration) is not the API the fix was about:
     // the rule stays silent rather than falling back to the bare name.
     const found = calleeKey(ctx.checker, ctx.cwd, call, pattern.callee.level);
     if (found === undefined) return false;
-    if (found === pattern.callee.key) return true;
-    if (pattern.callee.level !== 'declaration') return false;
+    if (found === pattern.callee.key) return 'exact';
+    if (pattern.callee.level !== 'declaration' && pattern.callee.level !== 'import') return false;
     // A rule saved before declaration keys named the library's package (`lib:index.d.ts#request`) is matched in that
     // form, so it keeps working: as wide as it always was, never wider.
-    const key = isLegacyDeclarationKey(pattern.callee.key) ? legacyDeclarationKey(found) : found;
-    // `exec` and `execSync` from the same module take the same options: one fix teaches both.
-    return key === pattern.callee.key || syncFamily(key) === syncFamily(pattern.callee.key);
+    const key = pattern.callee.level === 'declaration' && isLegacyDeclarationKey(pattern.callee.key) ? legacyDeclarationKey(found) : found;
+    if (key === pattern.callee.key) return 'exact';
+    // `exec`, `execSync`, `spawn` and the rest of child_process take the same options: one fix teaches them all.
+    return pattern.template === 'require-option' && optionFamily(key) === optionFamily(pattern.callee.key) ? 'family' : false;
 }
 
-/** A declaration key with a trailing `Sync` dropped from its last name: `lib:node/child_process.d.ts#exec`. */
-function syncFamily(key: string): string {
+const CHILD_PROCESS = /^(?:lib:(?:@types\/)?node\/child_process\.d\.ts|child_process)#(?:exec|execFile|spawn|fork)(?:Sync)?$/;
+
+/**
+ * Callees that take the same options object: Node's process spawners (`child_process`, declared or imported), and a
+ * function with its `Sync` twin (`readFile`, `readFileSync`).
+ */
+function optionFamily(key: string): string {
+    if (CHILD_PROCESS.test(key)) return 'child_process#spawn';
     return key.replace(/Sync$/, '');
 }
 
 /** The node that breaks the rule in `call`, or undefined when the call complies. */
-function violation(ctx: RuleContext, pattern: LearnedPattern, call: Invocation, unknownIsUnset: boolean): ts.Node | undefined {
+function violation(ctx: RuleContext, pattern: LearnedPattern, call: Invocation, unknownIsUnset: boolean, family = false): ts.Node | undefined {
     const args = invocationArgs(call);
+    // The replacement's own body may call the old callee: that is how it wraps it, not the bug.
+    if (pattern.template === 'prefer-callee') return functionKeyOf(call).split('>').some(fn => fn.split('.').pop() === pattern.replacement.split('.').pop()) ? undefined : call;
+    if (pattern.template === 'require-wrapper') {
+        const arg = args[pattern.argIndex];
+        if (!arg || isLiteral(unwrap(arg)) || ts.isSpreadElement(arg)) return undefined;
+        return isWrappedIn(unwrap(arg), pattern.wrapper) ? undefined : arg;
+    }
     if (pattern.template === 'require-option') {
-        if (!parameterAccepts(ctx.checker, call, pattern.argIndex, pattern.property)) return undefined;
-        const state = optionState(ctx.checker, args[pattern.argIndex], pattern.property);
+        // A sibling may take its options at another position (`spawn(cmd, args, options)`): its last object argument.
+        const argIndex = family ? optionsIndex(args) : pattern.argIndex;
+        if (argIndex === undefined) return call;
+        if (!parameterAccepts(ctx.checker, call, argIndex, pattern.property)) return undefined;
+        const state = optionState(ctx.checker, args[argIndex], pattern.property);
         return state === 'unset' || (state === 'unknown' && unknownIsUnset) ? call : undefined;
     }
     for (const prop of args.flatMap(arg => propertiesNamed(arg, pattern.property))) {
@@ -101,6 +125,22 @@ function violation(ctx: RuleContext, pattern: LearnedPattern, call: Invocation, 
         if (applies && !namesIn(guardsOf(prop, call)).includes(pattern.guard)) return prop;
     }
     return undefined;
+}
+
+/** Index of the last argument that can be an options object (an object literal or a variable), if any. */
+function optionsIndex(args: readonly ts.Expression[]): number | undefined {
+    for (let i = args.length - 1; i > 0; i--) {
+        const arg = unwrap(args[i]);
+        if (ts.isObjectLiteralExpression(arg) || ts.isIdentifier(arg) || ts.isPropertyAccessExpression(arg)) return i;
+    }
+    return undefined;
+}
+
+/** Whether `expr` is a call to `wrapper` (by its text, or by its last name: `normalizePath`, `utils.normalizePath`). */
+function isWrappedIn(expr: ts.Expression, wrapper: string): boolean {
+    if (!isInvocation(expr)) return false;
+    const last = (text: string) => text.split('.').pop();
+    return calleeTextOf(expr) === wrapper || calleeNameOf(expr) === last(wrapper);
 }
 
 /**

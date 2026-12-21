@@ -25,7 +25,11 @@ export function toStudioRule(rule: LearnedRule): StudioLearnedRule {
     const { pattern } = rule;
     const requirement = pattern.template === 'require-option'
         ? `\`${pattern.property}\` in argument ${pattern.argIndex + 1}`
-        : `\`${pattern.property}\` conditional on \`${pattern.guard}\``;
+        : pattern.template === 'require-guard'
+            ? `\`${pattern.property}\` conditional on \`${pattern.guard}\``
+            : pattern.template === 'prefer-callee'
+                ? `\`${pattern.replacement}()\` instead`
+                : `argument ${pattern.argIndex + 1} wrapped in \`${pattern.wrapper}()\``;
     const appliesTo = pattern.scope
         ? `regression guard for ${pattern.scope.fn} in ${pattern.scope.file}`
         : `${pattern.callee.level} ${pattern.callee.key}`;

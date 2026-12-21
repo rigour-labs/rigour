@@ -10,7 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { analyzeFiles } from '../engine.js';
 import { compileLearnedRule } from './compile.js';
-import { learnFromFix, type LearnReport } from './learn.js';
+import { learnFromFix, patternSubject, type LearnReport } from './learn.js';
 import type { LearnedRule } from './types.js';
 
 export interface LearnCase {
@@ -71,7 +71,7 @@ function expectationProblems(bench: LearnCase, report: LearnReport): string[] {
     }
     const want = bench.expect;
     const matches = report.learned.filter(rule => rule.pattern.template === want.template
-        && rule.pattern.property === want.property
+        && patternSubject(rule.pattern) === want.property
         && (rule.pattern.template !== 'require-guard' || rule.pattern.guard === want.guard)
         && Boolean(rule.pattern.scope) === want.scoped);
     if (matches.length !== 1 || report.learned.length !== 1) {
