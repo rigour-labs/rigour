@@ -136,12 +136,33 @@ export function calleeImportOf(cwd: string, call: Invocation): string | undefine
     } else return undefined;
     const sf = call.getSourceFile();
     const binding = importBindings(cwd, sf).get(local);
-    if (!binding) return undefined;
+    if (!binding || isShadowed(call, local)) return undefined;
     const builtin = BUILTINS.has(binding.module);
     if (binding.kind === 'named') return member ? `${binding.module}#${binding.name}.${member}` : `${binding.module}#${binding.name}`;
     if (!member) return binding.kind === 'default' ? `${binding.module}#default` : undefined;
     // A Node module's default export and namespace are the module itself: `cp.exec` is `child_process#exec`.
     return binding.kind === 'namespace' || builtin ? `${binding.module}#${member}` : `${binding.module}#default.${member}`;
+}
+
+/** Whether `name` is declared again between `node` and the top level: a parameter or a local that hides the import. */
+function isShadowed(node: ts.Node, name: string): boolean {
+    for (let scope: ts.Node | undefined = node.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
+        if (isFunctionLike(scope) && scope.parameters.some(p => bindsName(p.name, name))) return true;
+        if (ts.isCatchClause(scope) && scope.variableDeclaration && bindsName(scope.variableDeclaration.name, name)) return true;
+        if ((ts.isForStatement(scope) || ts.isForOfStatement(scope) || ts.isForInStatement(scope)) && scope.initializer
+            && ts.isVariableDeclarationList(scope.initializer) && scope.initializer.declarations.some(d => bindsName(d.name, name))) return true;
+        const statements = ts.isBlock(scope) || ts.isModuleBlock(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope) ? scope.statements : undefined;
+        for (const stmt of statements ?? []) {
+            if (ts.isVariableStatement(stmt) && stmt.declarationList.declarations.some(d => bindsName(d.name, name))) return true;
+            if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name?.text === name) return true;
+        }
+    }
+    return false;
+}
+
+function bindsName(binding: ts.BindingName, name: string): boolean {
+    if (ts.isIdentifier(binding)) return binding.text === name;
+    return binding.elements.some(el => !ts.isOmittedExpression(el) && bindsName(el.name, name));
 }
 
 interface ImportBinding { module: string; kind: 'named' | 'default' | 'namespace'; name: string }

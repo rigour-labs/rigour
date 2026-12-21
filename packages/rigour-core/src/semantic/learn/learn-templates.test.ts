@@ -38,12 +38,16 @@ describe('a callee identified by its import', () => {
             "import helpers, { normalizePath } from '../utils/index.ts';",
             "const { spawnSync } = require('child_process');",
             'run(a); cp.execSync(a); fsp.readFile(a); normalizePath(a); helpers.clean(a); spawnSync(a); local(a); re.exec(a);',
+            'function invoke(run) { run(a); }',
+            'function inner() { const cp = other(); cp.execSync(a); }',
         ].join('\n');
         const keys = callsIn(cwd, 'src/node/server.ts', text).map(call => calleeImportOf(cwd, call));
         expect(keys).toEqual([
             undefined, // require('child_process') itself
             'child_process#exec', 'child_process#execSync', 'fs/promises#readFile', 'src/utils#normalizePath',
             'src/utils#default.clean', 'child_process#spawnSync', undefined, undefined,
+            undefined, // a parameter that hides the import
+            undefined, undefined, // other(), and a local that hides the import
         ]);
     });
 
@@ -58,6 +62,8 @@ describe('a callee identified by its import', () => {
                 "export const d = fork('worker.js');",
                 "export const e = readFileSync(p, {});",
                 "export const f = writeFile(p, {});",
+                "export const g = spawn('git', ['status'], options());",
+                "export const h = spawn('git', ['status'], ready ? a : b);",
                 '',
             ].join('\n'),
         });

@@ -114,8 +114,11 @@ function violation(ctx: RuleContext, pattern: LearnedPattern, call: Invocation, 
     }
     if (pattern.template === 'require-option') {
         // A sibling may take its options at another position (`spawn(cmd, args, options)`): its last object argument.
-        const argIndex = family ? optionsIndex(args) : pattern.argIndex;
-        if (argIndex === undefined) return call;
+        const found = family ? optionsIndex(args) : pattern.argIndex;
+        if (found === 'none') return call;
+        // An argument that may hold the options but cannot be read (a call result, a condition) is not a missing one.
+        if (found === 'unknown') return unknownIsUnset ? call : undefined;
+        const argIndex = found;
         if (!parameterAccepts(ctx.checker, call, argIndex, pattern.property)) return undefined;
         const state = optionState(ctx.checker, args[argIndex], pattern.property);
         return state === 'unset' || (state === 'unknown' && unknownIsUnset) ? call : undefined;
@@ -127,13 +130,20 @@ function violation(ctx: RuleContext, pattern: LearnedPattern, call: Invocation, 
     return undefined;
 }
 
-/** Index of the last argument that can be an options object (an object literal or a variable), if any. */
-function optionsIndex(args: readonly ts.Expression[]): number | undefined {
+/**
+ * Where a sibling's options are: the index of its last argument that is an object literal or a variable; `unknown`
+ * when the last argument that could hold them cannot be read (a call result, a condition, a spread); `none` when no
+ * argument after the first could (only strings, numbers, arrays and callbacks).
+ */
+function optionsIndex(args: readonly ts.Expression[]): number | 'none' | 'unknown' {
     for (let i = args.length - 1; i > 0; i--) {
         const arg = unwrap(args[i]);
         if (ts.isObjectLiteralExpression(arg) || ts.isIdentifier(arg) || ts.isPropertyAccessExpression(arg)) return i;
+        if (isLiteral(arg) || ts.isArrayLiteralExpression(arg) || ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)
+            || ts.isTemplateExpression(arg)) continue;
+        return 'unknown';
     }
-    return undefined;
+    return 'none';
 }
 
 /** Whether `expr` is a call to `wrapper` (by its text, or by its last name: `normalizePath`, `utils.normalizePath`). */
