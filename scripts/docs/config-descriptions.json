@@ -167,7 +167,7 @@
         },
         "gates.verification_integrity": {
             "title": "Test changes",
-            "summary": "Compares Jest and Vitest definitions across a change and shows newly skipped, focused and removed tests.",
+            "summary": "Compares Jest, Vitest and node:test definitions across a change and shows newly skipped, focused and removed tests.",
             "blocks": "Never"
         },
         "gates.migration_order": {
@@ -246,7 +246,7 @@
         "gates.file_size.block": "A change that takes a file over `max_file_lines` (a new long file included) blocks the edit, the agent's stop and the push. Growing a file that was already over never blocks. Off by default: a file's length is a team's preference, so it is a note.",
         "gates.forbid_todos": "When on, comments that start with TODO are reported, outside test files and examples.",
         "gates.forbid_fixme": "When on, comments that start with FIXME are reported, outside test files and examples.",
-        "gates.required_files": "Files, relative to the repository root, that must exist; each one missing is reported, and an empty list turns the check off.",
+        "gates.required_files": "Files, relative to the repository root, that must exist; each one missing is reported. None by default, which turns the check off.",
         "gates.ast.complexity": "Maximum cyclomatic complexity per function (for Go, Rust, Java, C# and Ruby, a nesting-weighted complexity score); functions above it are reported.",
         "gates.ast.max_methods": "Maximum number of methods in one class in JavaScript, TypeScript and Python; larger classes are reported.",
         "gates.ast.max_params": "Maximum number of parameters per function in JavaScript, TypeScript and Python; functions with more are reported.",
@@ -421,7 +421,7 @@
         "gates.deep.checks.code_smells": "Set to false to stop asking the model about code smells (complex conditionals, magic numbers, hardcoded config) in a whole-repository model review.",
         "hooks.require_review_ack": "When true, the agent stop hook holds the agent until each risky changed function has been acknowledged with rigour_review_ack.",
         "hooks.report_only": "A team's first week: the edit check, the stop review and the push gate (git's pre-push hook too) say what they would have blocked and block nothing. A real credential is still refused: before a tool call, and by the push gate when the push would add one. `rigour setup --team --report-only` sets it; `rigour setup --team --block` sets it to `false`. Unset, a person can choose it for their clone with `rigour setup --report-only` (a marker in .git, nothing committed); an explicit `false` is the team's floor, which no person's switch lowers.",
-        "brief.enabled": "The kill switch for briefings: false stops the prompt hook, rigour brief and rigour_brief alike. The prompt hook itself is installed only with rigour hooks init --brief; RIGOUR_BRIEF=0 stops briefings for one person.",
+        "brief.enabled": "The kill switch for briefings: false stops the prompt hook, rigour brief and rigour_brief alike. rigour setup installs the prompt hook unless given --no-brief (rigour hooks init only with --brief); RIGOUR_BRIEF=0 stops briefings for one person.",
         "brief.max_items": "The most items a briefing gives, between 1 and 10.",
         "output.report_path": "The file, relative to the repository root, that rigour check writes its JSON report to and that other commands read it from.",
         "review.include_heuristics": "When true, heuristic findings (size, complexity, guessed intent) can decide the verdict and block, instead of only findings that prove a defect.",

@@ -105,7 +105,7 @@ export function renderDeepScanResults(report: Report, stackSignals: StackSignals
     if (report.status === 'FAIL') {
         console.log(chalk.bold('Next steps:'));
         console.log(`  ${chalk.cyan('rigour explain')}      — plain-English fix suggestions`);
-        console.log(`  ${chalk.cyan('rigour init')}         — add quality gates to your project`);
+        console.log(`  ${chalk.cyan('rigour setup')}        — brief and check your coding agents here`);
     } else {
         console.log(chalk.green.bold('✓ This repo is clean.'));
     }

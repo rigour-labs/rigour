@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readThread } from '@rigour-labs/core';
-import { briefCommand, hooksBriefCommand, hooksBriefFileCommand } from './brief.js';
+import { briefCommand, briefFileArgumentRefusal, hooksBriefCommand, hooksBriefFileCommand } from './brief.js';
 import { hooksCheckCommand, hooksInitCommand } from './hooks.js';
 
 let repo: string;
@@ -63,6 +63,32 @@ describe('the prompt hook', () => {
         write('rigour.yml', 'version: 1\nbrief:\n  max_items: 3\n');
         const text = JSON.parse(await hooksBriefCommand(payload('s3', 'retry job'), '/')).hookSpecificOutput.additionalContext as string;
         expect(text.split('\n').filter(l => /^\d+\. /.test(l))).toHaveLength(3);
+    });
+});
+
+describe('an empty briefing', () => {
+    it('says outside git that there is no repository to read, and inside one that nothing applies yet', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-empty-'));
+        const said = async () => {
+            const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            await briefCommand(dir, 'fix the retry', { files: 'src/a.ts' });
+            const text = out.mock.calls.flat().join('\n').replace(/\x1b\[[0-9;]*m/g, '');
+            out.mockRestore();
+            return text;
+        };
+        try {
+            expect(await said()).toMatch(/^Nothing to brief: this folder is not a git repository\./);
+            execFileSync('git', ['init', '-q'], { cwd: dir });
+            expect(await said()).toBe('Nothing to brief: no rule, lesson, build script or history of this repository applies to src/a.ts yet.');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('rigour hooks brief-file <file> at a terminal', () => {
+    it('says the hook reads its payload on stdin and names the command that briefs one file', () => {
+        expect(briefFileArgumentRefusal('src/retry.ts')).toBe("rigour hooks brief-file reads an agent's hook payload on stdin, not a file name. For the brief on src/retry.ts: rigour brief --files src/retry.ts");
     });
 });
 

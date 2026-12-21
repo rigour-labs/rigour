@@ -8,7 +8,7 @@ export { Gate, GateContext } from './gates/base.js';
 export { RetryLoopBreakerGate } from './gates/retry-loop-breaker.js';
 export { SideEffectAnalysisGate } from './gates/side-effect-analysis/index.js';
 export { FrontendSecretExposureGate } from './gates/frontend-secret-exposure.js';
-export { isCredentialFinding, SECURITY_PATTERNS_GATE } from './gates/security-patterns.js';
+export { findCredentials, isCredentialFinding, SECURITY_PATTERNS_GATE, type CredentialMatch } from './gates/security-patterns.js';
 export * from './utils/logger.js';
 export { envProxyState, proxyVariable, useEnvProxy, type EnvProxy } from './utils/env-proxy.js';
 export { isOffline, offlineRefusal, OfflineRefused, refuseWhenOffline } from './utils/offline.js';
@@ -20,6 +20,7 @@ export { diffInScope } from './review/scoped-diff.js';
 export { deepAnalysisError } from './utils/deep-status.js';
 export { findingSummary } from './utils/finding-text.js';
 export { scratchDir } from './utils/scratch-dir.js';
+export { localStateDir, localStatePath, isLocalStateFile, inLocalState, isTeamSetup, sharedStateDir, excludeSharedStateDir, LOCAL_STATE_ENTRIES } from './utils/local-state.js';
 export { homeFor, rigourUserDir, repoStateDir, legacyStateNote, planStateMerge, applyStateMerge, type StateMergeStep } from './utils/user-state.js';
 export { locateTransformers, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, semanticRuntimeInstalled, TRANSFORMERS_SPEC } from './pattern-index/semantic-runtime.js';
 export { testChangeText, type TestComparison, type TestChange } from './review/verification-integrity.js';
@@ -74,10 +75,12 @@ export { lessonsForDiff, lessonsSection, type LessonMode } from './review-learni
 export { recordAgentWrites, captureHumanEdits } from './review-learning/human-edits.js';
 export { readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
 export { diffFromGit, GitDiffError, type DiffSource } from './review/git-diff.js';
+export { defaultBaseRef, gitSourceProblem, isGitRepository, type GitSourceOptions } from './review/git-base.js';
 export { checkPrecisions, checkId, precisionOf, isMuted, readOutcomes, reportedCheck, MUTE_MIN_OUTCOMES, MUTE_BELOW, type CheckPrecision, type CheckOutcome } from './review/check-outcomes.js';
 export { recordReviewOutcome, recheckOpenFindings, listResolvedFixes, removeResolvedFix, openFindingCount, listOpenFindings, type ResolvedFix, type FixCapture } from './review/agent-fixes.js';
 export { appendStory, readStories, compactDiff, STORIES_FILE, type Story, type CatchStage } from './review/stories.js';
 export { recordLessonsServed, recordPrCatches, recordReuseSuggested, type LessonChannel } from './review/learning-events.js';
+export { briefKinds, briefToldText, type BriefKinds } from './brief/brief-kinds.js';
 export { computeEffectiveness, readAgentEvents, appendAgentEvent, findingKeys, type AgentEvent, type ReviewEffectiveness } from './review/effectiveness.js';
 export { parseDiff, changedLinesByFile } from './utils/diff.js';
 export { FileScanner } from './utils/scanner.js';
@@ -176,7 +179,7 @@ export { exportReviewContexts, type ReviewContextExport, type ReviewContextOptio
 export type { CallSite, HandledBy } from './semantic/sites/call-sites.js';
 export { learnFromFix, learnFromFileChange, type LearnReport, type Rejection } from './semantic/learn/learn.js';
 export { extractFixTrees, type FixTrees } from './semantic/learn/git-trees.js';
-export { saveLearnedRule, loadLearnedRules, LEARNED_RULES_DIR } from './semantic/learn/store.js';
+export { saveLearnedRule, replaceLearnedRule, loadLearnedRules, LEARNED_RULES_DIR } from './semantic/learn/store.js';
 export type { LearnedRule, LearnedPattern } from './semantic/learn/types.js';
 export {
     recordContextEvent,

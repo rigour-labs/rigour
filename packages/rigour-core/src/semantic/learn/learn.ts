@@ -3,13 +3,13 @@
  *
  * For each supported edit, candidates are tried from most general to most
  * specific. The first one that fires on the code before the fix, is silent on
- * the fixed code, and fires on at most `maxHits` places in the repository is
- * kept. Nothing is kept on a guess: an edit whose candidates all fail is
- * reported with the reason the most specific one failed.
+ * the fixed code, and fires on at most `maxHits` places in the repository as it
+ * was at the fix is kept. Nothing is kept on a guess: an edit whose candidates
+ * all fail is reported with the reason the most specific one failed. Where the
+ * kept rules fire in today's checkout is listed to review, apart.
  */
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { analyzeFiles } from '../engine.js';
 import { NOT_SOURCE, sourceFiles } from './source-files.js';
@@ -17,21 +17,28 @@ import { programBatches, loadProjectConfig } from '../program.js';
 import { compileLearnedRule, LEARNED_PREFIX, normalizeWithin } from './compile.js';
 import { extractEdits, type ProposedEdit, type TreeFile } from './extract.js';
 import { endLineOf, forEachNode, lineOf } from '../ast.js';
-import { functionKeyOf, isInvocation } from './identity.js';
+import { functionKeyOf, isInvocation, legacyDeclarationKey } from './identity.js';
 import type { LearnedPattern, LearnedRule } from './types.js';
+import { scratchDir } from '../../utils/scratch-dir.js';
 
 export interface LearnInput {
     beforeDir: string;
     afterDir: string;
-    /** Repository the rules will guard; hits here are listed for review. */
+    /**
+     * The repository as it was at the fix (for a commit, the tree after it): other hits are counted here, as at fix
+     * time, so code written since never narrows or rejects a rule; a rule's default folder is found here too.
+     */
     repoDir: string;
+    /** The checkout as it is today, when it is not `repoDir`: each kept rule's hits here are listed to review now, never used to reject it. */
+    currentDir?: string;
     /** Changed files, relative to both trees. */
     files: string[];
     commit?: string;
     maxHits?: number;
     /**
-     * The folder the rules apply to, repository-relative (`.` for the whole repository). Default: the package where
-     * each fix happened (see `defaultWithin`).
+     * The folder the rules apply to, repository-relative (`.` for the whole repository). Default: the whole repository
+     * for a call matched by the declaration it resolves to (a function of this repository, or a library member such as
+     * `RolldownBuild.write`) when that holds at the fix, else the package where the fix happened (see `defaultWithin`).
      */
     within?: string;
 }
@@ -45,6 +52,8 @@ export interface LearnReport {
     learned: LearnedRule[];
     rejected: Rejection[];
     unsupported: Array<{ file: string; fn: string }>;
+    /** Per kept rule id, where it fires in today's checkout (`currentDir`): places to review now. */
+    openNow?: Record<string, string[]>;
 }
 
 const DEFAULT_MAX_HITS = 3;
@@ -62,8 +71,7 @@ export async function learnFromFix(input: LearnInput): Promise<LearnReport> {
     }
     if (edits.length === 0) return report;
 
-    const withinOf = (file: string) => (input.within !== undefined ? normalizeWithin(input.within) : defaultWithin(input.repoDir, file));
-    const candidates = edits.flatMap(edit => edit.candidates.map(pattern => toRule(edit, pattern, input.commit, maxHits, withinOf(edit.file))));
+    const candidates = edits.flatMap(edit => edit.candidates.flatMap(pattern => foldersFor(input, pattern, edit.file).map(within => toRule(edit, pattern, input.commit, maxHits, within))));
     const repoFiles = await sourceFiles(input.repoDir);
     const counts = countFindings(input, candidates, files, repoFiles);
     const seen = new Set<string>();
@@ -78,12 +86,42 @@ export async function learnFromFix(input: LearnInput): Promise<LearnReport> {
             report.rejected.push({ edit, reason: failure(counts.get(tried[tried.length - 1].id)!, maxHits) ?? 'no candidate' });
         }
     }
+    if (input.currentDir && report.learned.length > 0) report.openNow = await hitsIn(input.currentDir, report.learned);
     return report;
 }
 
-/** Learn from one file's before and after (e.g. an agent's fix), validated against the repository at `repoDir`. */
+/**
+ * The folders a candidate is tried in, widest first. `--within` decides when given. A call matched by its declaration
+ * is the same API wherever it is called, so it is tried for the whole repository first, then for the package; a call
+ * matched by name or text only for the package where the fix happened.
+ */
+function foldersFor(input: LearnInput, pattern: LearnedPattern, file: string): Array<string | undefined> {
+    if (input.within !== undefined) return [normalizeWithin(input.within)];
+    const pkg = defaultWithin(input.repoDir, file);
+    if (pattern.scope || pattern.callee.level !== 'declaration' || !identifiesApi(pattern.callee.key)) return [pkg];
+    return pkg === undefined ? [undefined] : [undefined, pkg];
+}
+
+/**
+ * Whether a declaration key names one API: any declaration in this repository, and a library member qualified by its
+ * owner (`lib:rolldown.d.ts#RolldownBuild.write`). A library's bare export (`lib:index.d.ts#default`) could be any
+ * package's, so its rule stays in the package.
+ */
+function identifiesApi(key: string): boolean {
+    return !key.startsWith('lib:') || /#[^#]+\.[^#]+$/.test(key);
+}
+
+/** Where each rule fires in a checkout, as `file:line`, by rule id. */
+async function hitsIn(dir: string, rules: LearnedRule[]): Promise<Record<string, string[]>> {
+    const compiled = rules.map(rule => compileLearnedRule(rule));
+    const findings = analyzeFiles(dir, await sourceFiles(dir), { rules: compiled });
+    return Object.fromEntries(rules.map(rule => [rule.id, [...new Set(findings.filter(f => f.rule === `${LEARNED_PREFIX}${rule.id}`).map(f => `${f.file}:${f.line}`))]]));
+}
+
+/** Learn from one file's before and after (e.g. an agent's fix, just made), validated against the repository at `repoDir`. */
 export async function learnFromFileChange(repoDir: string, file: string, before: string, after: string, maxHits?: number, within?: string): Promise<LearnReport> {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-learn-'));
+    const scratch = scratchDir('rigour-learn-');
+    const root = scratch.dir;
     try {
         const place = (tree: string, content: string) => {
             const target = path.join(root, tree, file);
@@ -93,7 +131,7 @@ export async function learnFromFileChange(repoDir: string, file: string, before:
         };
         return await learnFromFix({ beforeDir: place('before', before), afterDir: place('after', after), repoDir, files: [file], maxHits, within });
     } finally {
-        fs.rmSync(root, { recursive: true, force: true });
+        scratch.remove();
     }
 }
 
@@ -169,9 +207,9 @@ function failure(counts: Counts, maxHits: number): string | null {
 }
 
 /**
- * The folder a rule learned from a fix in `file` applies to by default: the nearest folder above it with a
- * package.json (the package it belongs to), short of the repository root; in a single-package repository, the
- * file's top-level folder (`src`); undefined (the whole repository) for a file at the root.
+ * The package of a fix in `file`, the folder a rule matched by name or text applies to by default: the nearest folder
+ * above it with a package.json, short of the repository root; in a single-package repository, the file's top-level
+ * folder (`src`); undefined (the whole repository) for a file at the root.
  */
 function defaultWithin(repoDir: string, file: string): string | undefined {
     const dirs = file.replace(/\\/g, '/').split('/').slice(0, -1);
@@ -204,9 +242,14 @@ function messageFor(pattern: LearnedPattern, file: string): string {
     return `\`${pattern.property}\` in ${callee}() is not conditional on \`${pattern.guard}\`; a fix in ${file} added that condition.`;
 }
 
-/** Stable for the same pattern and folder: the same rule learned for two packages is two rules, not one overwriting the other. */
+/**
+ * Stable for the same pattern and folder: the same rule learned for two packages is two rules, not one overwriting the
+ * other. A library declaration's key goes into the id in the form it had before keys named the package, so learning a
+ * fix again rewrites the rule it learned then instead of adding a second rule that fires on the same calls.
+ */
 function ruleId(pattern: LearnedPattern, within: string | undefined): string {
     const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
-    const hash = crypto.createHash('sha256').update(JSON.stringify(pattern) + (within ? `\u0000${within}` : '')).digest('hex').slice(0, 8);
+    const hashed = pattern.callee.level === 'declaration' ? { ...pattern, callee: { ...pattern.callee, key: legacyDeclarationKey(pattern.callee.key) } } : pattern;
+    const hash = crypto.createHash('sha256').update(JSON.stringify(hashed) + (within ? `\u0000${within}` : '')).digest('hex').slice(0, 8);
     return `${pattern.template}-${slug(pattern.property)}-${hash}`;
 }

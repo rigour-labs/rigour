@@ -15,8 +15,11 @@ export interface TestChange {
     change: 'skipped' | 'focused' | 'removed' | 'possibly-moved';
     /** `setting`: a line of CI or test-runner config that turns tests off (added-skips.ts). */
     kind: 'suite' | 'test' | 'setting';
-    /** A skip that is a note (low): one that applies only on some platforms, versions or installs, or one the change moved. */
-    note?: 'conditional' | 'moved';
+    /**
+     * A skip that is a note (low): one that applies only on some platforms, versions or installs, or one the change moved.
+     * `retitled`: a `possibly-moved` test whose place now holds one new definition with another title and a body that changed too much to say.
+     */
+    note?: 'conditional' | 'moved' | 'retitled';
     before?: TestLocation;
     after?: TestLocation;
 }
@@ -71,6 +74,7 @@ function changesBetween(before: Definition[], after: Definition[], partial: Part
     match(d => JSON.stringify([d.file, d.kind, d.group, d.name]));
     match(d => JSON.stringify([d.kind, d.group, d.name]), true);
     match(d => d.body && JSON.stringify([d.kind, d.body]), true);
+    const renamed = pairRenamed(before, after, paired, available);
     const changes: TestChange[] = [];
     const modified = (d: Definition, old?: Definition) => {
         if (d.mode === 'normal' || d.mode === old?.mode) return;
@@ -83,9 +87,73 @@ function changesBetween(before: Definition[], after: Definition[], partial: Part
         const gone = candidate ? undefined : unmatched(old, partial);
         if (candidate) modified(candidate, old);
         if (gone) changes.push(gone);
+        // Retitled in place with a body that shares little with the old one: maybe the same test, maybe a replacement.
+        if (candidate && renamed.has(old) && old.kind === 'test' && old.runnable) changes.push({ change: 'possibly-moved', kind: old.kind, note: 'retitled', before: location(old), after: location(candidate) });
     }
-    for (const d of available) modified(d);
+    // A new test that is skipped or focused by itself (`.skip`, `.only`) is reported; one that runs only where its
+    // condition holds (`runIf(isBuild)`, `skipIf(isWindows)`) took nothing away: it never ran before this change.
+    for (const d of available) if (d.modeFrom !== 'condition') modified(d);
     return changes;
+}
+
+/** Words, numbers and strings of a body, for telling how much of a test a retitled one kept. */
+function tokens(body: string | undefined): Set<string> {
+    return new Set((body ?? '').match(/[A-Za-z_$][\w$]*|\d+(?:\.\d+)?|'[^'\n]*'|"[^"\n]*"|`[^`]*`/g) ?? []);
+}
+
+function similarity(a: Definition, b: Definition): number {
+    const x = tokens(a.body), y = tokens(b.body);
+    if (!x.size || !y.size) return 0;
+    let shared = 0;
+    for (const t of x) if (y.has(t)) shared++;
+    return shared / (x.size + y.size - shared);
+}
+
+/** How much of its body a retitled test must keep to count as the same test. */
+const SAME_TEST = 0.5;
+
+/**
+ * Pair definitions retitled in place: in one file and group, an old definition and a new one left over by every other
+ * match, when the new body keeps most of the old one, or when they are the only ones left there and sit in the same
+ * place among their neighbours. The pairs of the second kind come back, for a note: the body changed too much to say.
+ */
+function pairRenamed(before: Definition[], after: Definition[], paired: Map<Definition, Definition>, available: Set<Definition>): Set<Definition> {
+    const weak = new Set<Definition>();
+    const key = (d: Definition) => JSON.stringify([d.file, d.kind, d.group]);
+    const olds = new Map<string, Definition[]>(), news = new Map<string, Definition[]>();
+    const add = (map: Map<string, Definition[]>, d: Definition) => {
+        const list = map.get(key(d));
+        if (list) list.push(d);
+        else map.set(key(d), [d]);
+    };
+    for (const d of before) if (!paired.has(d)) add(olds, d);
+    for (const d of available) add(news, d);
+    const pair = (old: Definition, candidate: Definition) => { paired.set(old, candidate); available.delete(candidate); };
+    for (const [k, left] of olds) {
+        const right = news.get(k);
+        if (!right?.length) continue;
+        const scored = left.flatMap(old => right.map(candidate => ({ old, candidate, score: similarity(old, candidate) })))
+            .filter(p => p.score >= SAME_TEST).sort((a, b) => b.score - a.score);
+        for (const { old, candidate } of scored) if (!paired.has(old) && available.has(candidate)) pair(old, candidate);
+        const oldLeft = left.filter(d => !paired.has(d)), newLeft = right.filter(d => available.has(d));
+        if (oldLeft.length === 1 && newLeft.length === 1 && samePlace(oldLeft[0], newLeft[0], before, after, paired)) {
+            pair(oldLeft[0], newLeft[0]);
+            weak.add(oldLeft[0]);
+        }
+    }
+    return weak;
+}
+
+/** Whether a new definition sits where the old one did: after the same neighbour, or before it, in the same file and group. */
+function samePlace(old: Definition, candidate: Definition, before: Definition[], after: Definition[], paired: Map<Definition, Definition>): boolean {
+    const siblings = (list: Definition[], d: Definition) => list.filter(o => o.file === d.file && o.group === d.group);
+    const olds = siblings(before, old), news = siblings(after, candidate);
+    const i = olds.indexOf(old), j = news.indexOf(candidate);
+    const neighbour = (offset: number) => {
+        const o = olds[i + offset], n = news[j + offset];
+        return o === undefined ? n === undefined : n !== undefined && paired.get(o) === n;
+    };
+    return neighbour(-1) || neighbour(1);
 }
 
 /** Diff headers abbreviate a Git object ID. Verify every hunk arrived before claiming a comparison. */
@@ -169,7 +237,8 @@ export function testChangeTitle(change: TestChange): string {
 
 export function testChangeText(change: TestChange): string {
     const where = (d: TestLocation) => d.file + ':' + d.line + ' ' + d.declaration;
-    const note = change.change === 'possibly-moved' ? ' (its file is only partly read)'
+    const note = change.note === 'retitled' ? ' (a test with another title and a different body took its place)'
+        : change.change === 'possibly-moved' ? ' (its file is only partly read)'
         : change.note === 'conditional' ? ' (only on some platforms, versions or installs)'
         : change.note === 'moved' ? ' (moved: the same skip was removed elsewhere in the change)' : '';
     return [headline(change) + note, ...(change.before ? ['base ' + where(change.before)] : []),

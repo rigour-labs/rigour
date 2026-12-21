@@ -1,7 +1,7 @@
 import fs from 'fs-extra';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { verifyArbitrationDecision } from '@rigour-labs/core';
+import { localStatePath, verifyArbitrationDecision } from '@rigour-labs/core';
 
 /**
  * Fail-closed: timeout with no human decision → timeout-deny (not approve).
@@ -10,7 +10,7 @@ import { verifyArbitrationDecision } from '@rigour-labs/core';
 export async function pollArbitration(
     cwd: string, rid: string, token: string, timeout: number, signal?: AbortSignal,
 ): Promise<string> {
-    const eventsPath = path.join(cwd, '.rigour/events.jsonl');
+    const eventsPath = localStatePath(cwd, 'events.jsonl');
     const deadline = Date.now() + timeout;
     for (;;) {
         signal?.throwIfAborted();

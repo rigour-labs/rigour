@@ -42,6 +42,44 @@ export interface TestQualityIssue {
     line: number;
     pattern: string;
     reason: string;
+    /** The test's own name (`it('…')`, `def test_…`, `func Test…`, a JUnit method), when it could be read. */
+    test?: string;
+}
+
+/** What each pattern says about a test, for the finding's title. */
+const PROBLEM: Record<string, string> = {
+    'empty-test': 'has an empty body',
+    'no-assertion': 'asserts nothing',
+    'tautological-assertion': 'asserts something that is always true',
+    'mock-heavy': 'mocks so much it may test only its mocks',
+    'async-no-await': 'is async but never awaits',
+};
+
+/** Where a test starts, in each language: its name is the last group. */
+const TEST_NAME_PATTERNS = [
+    /\b(?:it|test)(?:\.\w+)?\s*\(\s*(['"`])(.*?)\1/,
+    /^\s*(?:async\s+)?def\s+(test_\w+)\s*\(/,
+    /^\s*func\s+(Test\w+)\s*\(/,
+    /^\s*(?:public\s+|private\s+|protected\s+)?(?:static\s+)?(?:void|fun|suspend\s+fun)\s+(\w+)\s*\(/,
+];
+
+/** The name of the test that holds `line` (1-based): the nearest test start at or above it. */
+function testNameAt(lines: string[], line: number): string | undefined {
+    for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) {
+        for (const pattern of TEST_NAME_PATTERNS) {
+            const match = lines[i].match(pattern);
+            if (match) return match[match.length - 1];
+        }
+    }
+    return undefined;
+}
+
+/** The finding's title: the test, and what is wrong with it (and how many more such tests the file has). */
+function issueTitle(issues: TestQualityIssue[]): string {
+    const [first] = issues;
+    const who = first.test ? `Test "${first.test}"` : `A test in ${path.basename(first.file)}`;
+    const more = issues.length > 1 ? ` (+${issues.length - 1} more in this file)` : '';
+    return `${who} ${PROBLEM[first.pattern] ?? 'may not verify real behavior'}${more}`;
 }
 
 export interface TestQualityConfig {
@@ -138,7 +176,8 @@ export class TestQualityGate extends Gate {
                         });
                         break;
                 }
-                return localIssues;
+                const lines = content.split('\n');
+                return localIssues.map(issue => ({ ...issue, test: issue.test ?? testNameAt(lines, issue.line) }));
             }));
             for (const result of results) {
                 if (result.status === 'fulfilled') issues.push(...result.value);
@@ -159,7 +198,7 @@ export class TestQualityGate extends Gate {
                 `AI test quality issues in ${file}:\n${details}`,
                 [file],
                 `These test patterns indicate AI-generated tests that may not verify actual behavior. Review each test to ensure it validates real business logic, not just AI assumptions.`,
-                'AI Test Quality',
+                issueTitle(fileIssues),
                 fileIssues[0].line,
                 undefined,
                 'medium'

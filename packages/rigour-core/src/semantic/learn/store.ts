@@ -7,15 +7,51 @@ import path from 'path';
 import { Logger } from '../../utils/logger.js';
 import { ZodError } from 'zod';
 import { LearnedRuleSchema, type LearnedRule } from './types.js';
+import { sharedStateDir } from '../../utils/local-state.js';
 
 export const LEARNED_RULES_DIR = path.join('.rigour', 'rules');
 
 export function saveLearnedRule(cwd: string, rule: LearnedRule): string {
-    const dir = path.join(cwd, LEARNED_RULES_DIR);
+    const dir = path.join(sharedStateDir(cwd), 'rules');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${rule.id}.json`);
     fs.writeFileSync(file, `${JSON.stringify(LearnedRuleSchema.parse(rule), null, 2)}\n`);
     return file;
+}
+
+/**
+ * Save a rule in place of any saved rule with the same pattern (the same call, option or guard, and scope): learning
+ * the same fix again, with another `--within` or `--block`, updates the rule rather than adding a second one that
+ * reports the same line twice. Returns the file and the ids it replaced.
+ */
+export function replaceLearnedRule(cwd: string, rule: LearnedRule): { file: string; replaced: string[] } {
+    const dir = path.join(cwd, LEARNED_RULES_DIR);
+    const replaced: string[] = [];
+    if (fs.existsSync(dir)) {
+        const pattern = canonical(rule.pattern);
+        for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+            const file = path.join(dir, name);
+            try {
+                const saved = LearnedRuleSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
+                if (saved.id !== rule.id && canonical(saved.pattern) === pattern) {
+                    fs.rmSync(file);
+                    replaced.push(saved.id);
+                }
+            } catch {
+                // not a rule: left for loadLearnedRules to warn about
+            }
+        }
+    }
+    return { file: saveLearnedRule(cwd, rule), replaced };
+}
+
+/** JSON with keys sorted, so two equal patterns compare equal however their file was written. */
+function canonical(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+    if (value && typeof value === 'object') {
+        return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value);
 }
 
 export function loadLearnedRules(cwd: string): LearnedRule[] {

@@ -45,7 +45,7 @@ describe('rigour setup, semantic search', () => {
             fs.mkdirSync(path.join(bin, where), { recursive: true });
             fs.writeFileSync(path.join(bin, where, 'runtime.bin'), 'x');
         }
-        await setupSemantic(home);
+        await setupSemantic(home, true);
         expect(npm.calls).toEqual([{ args: ['install', '--no-audit', '--no-fund', '--omit=dev', TRANSFORMERS_SPEC], env: { ONNXRUNTIME_NODE_INSTALL: 'skip' } }]);
         expect(fs.readdirSync(bin)).toEqual([process.platform]);
         expect(fs.readdirSync(path.join(bin, process.platform))).toEqual([process.arch]);
@@ -55,7 +55,7 @@ describe('rigour setup, semantic search', () => {
         const old = path.join(semanticRuntimeDir(), 'node_modules', '@xenova', 'transformers');
         fs.mkdirSync(old, { recursive: true });
         fs.writeFileSync(path.join(old, 'package.json'), '{}');
-        await setupSemantic(home);
+        await setupSemantic(home, true);
         expect(npm.calls.map(c => c.args.slice(0, 1).concat(c.args.slice(-1)))).toEqual([['install', TRANSFORMERS_SPEC], ['uninstall', '@xenova/transformers']]);
     });
 });
@@ -87,15 +87,41 @@ describe('rigour setup, semantic search, at a terminal', () => {
         expect(npm.calls.map(c => c.args[0])).toEqual(['install']);
     });
 
-    it('never asks a script, a pipe or CI: it installs as before', async () => {
+    it('never downloads for a script, a pipe, an agent or CI without --semantic, and says how to install it', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         tty(false);
         await setupSemantic(home);
         expect(prompt.asked).toEqual([]);
-        expect(npm.calls.map(c => c.args[0])).toEqual(['install']);
+        expect(npm.calls).toEqual([]);
+        expect(log.mock.calls.map(call => String(call[0])).join('\n')).toContain('`rigour setup --semantic` installs it');
         tty(true);
         vi.stubEnv('CI', 'true');
-        npm.calls = [];
-        npm.installed = false;
+        await setupSemantic(home);
+        expect(prompt.asked).toEqual([]);
+        expect(npm.calls).toEqual([]);
+        await setupSemantic(home, true); // asked for by name
+        expect(npm.calls.map(c => c.args[0])).toEqual(['install']);
+    });
+
+    it('keeps a no for every later setup: --no-semantic, then --block or --report-only without a terminal, downloads nothing', async () => {
+        tty(true);
+        await setupSemantic(home, false);
+        expect(JSON.parse(fs.readFileSync(path.join(home, '.rigour', 'settings.json'), 'utf8'))).toMatchObject({ semantic: false });
+        await setupSemantic(home); // a later setup at a terminal: not even asked again
+        tty(false);
+        await setupSemantic(home);
+        expect(prompt.asked).toEqual([]);
+        expect(npm.calls).toEqual([]);
+        await setupSemantic(home, true); // --semantic installs it and forgets the no
+        expect(npm.calls.map(c => c.args[0])).toEqual(['install']);
+        expect(JSON.parse(fs.readFileSync(path.join(home, '.rigour', 'settings.json'), 'utf8')).semantic).toBeUndefined();
+    });
+
+    it('remembers a no given at the question', async () => {
+        tty(true);
+        prompt.answer = false;
+        await setupSemantic(home);
+        prompt.asked = [];
         await setupSemantic(home);
         expect(prompt.asked).toEqual([]);
     });

@@ -7,30 +7,22 @@
     },
     "license": "MIT",
     "homepage": "https://github.com/rigour-labs/rigour#readme",
+    "bugs": {
+        "url": "https://github.com/rigour-labs/rigour/issues"
+    },
     "keywords": [
-        "ai",
-        "llm",
-        "ai-code-quality",
-        "ai-agent",
-        "quality-gates",
-        "cli",
-        "linter",
-        "static-analysis",
-        "security",
-        "vibe-coding",
-        "claude",
+        "coding-agent",
+        "claude-code",
+        "codex",
         "cursor",
-        "cline",
-        "windsurf",
         "mcp",
         "code-review",
-        "ci-cd",
-        "fix-packets",
-        "agent-governance",
-        "claude-code",
-        "coding-agent",
         "agent-memory",
-        "github-action"
+        "review-lessons",
+        "pull-request",
+        "git-hooks",
+        "github-action",
+        "cli"
     ],
     "type": "module",
     "bin": {
@@ -38,6 +30,7 @@
     },
     "files": [
         "dist",
+        "README.md",
         "studio-dist",
         "templates",
         "!dist/**/*.test.js",
@@ -46,7 +39,8 @@
     ],
     "repository": {
         "type": "git",
-        "url": "https://github.com/rigour-labs/rigour"
+        "url": "https://github.com/rigour-labs/rigour",
+        "directory": "packages/rigour-cli"
     },
     "publishConfig": {
         "access": "public",

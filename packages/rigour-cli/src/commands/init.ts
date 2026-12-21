@@ -12,14 +12,14 @@ import { askTelemetryOnce } from './telemetry-consent.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { jsonText } from './json-file.js';
 import { assertOwnRepository } from '@rigour-labs/core/profile';
+import { localStatePath } from '@rigour-labs/core';
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, ".rigour");
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, "events.jsonl");
+        const eventsPath = localStatePath(cwd, "events.jsonl");
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry = JSON.stringify({
             id: randomUUID(),
             timestamp: new Date().toISOString(),
@@ -32,7 +32,7 @@ async function logStudioEvent(cwd: string, event: any) {
 }
 
 /** What setup adds to .gitignore: Rigour's state stays local except what a team shares (dismissals, the functions reviewed before the PR, the backtest ledger). Uninstall removes exactly these. */
-export const GITIGNORE_PATTERNS = ['rigour-report.json', 'rigour-fix-packet.json', '.rigour/*', '!.rigour/dismissed.json', '!.rigour/dismissed-review-items.json', '!.rigour/reviewed.json', '!.rigour/backtest.json'];
+export const GITIGNORE_PATTERNS = ['rigour-report.json', 'rigour-fix-packet.json', '.rigour/*', '!.rigour/dismissed.json', '!.rigour/dismissed-review-items.json', '!.rigour/reviewed.json', '!.rigour/backtest.json', '!.rigour/rules/', '!.rigour/bin/'];
 
 export interface InitOptions {
     preset?: string;
@@ -46,6 +46,8 @@ export interface InitOptions {
     instructions?: boolean;
     /** Also install the team's briefing hooks (rigour setup turns it on; plain init leaves it to hooks init --brief). */
     brief?: boolean;
+    /** Warnings only: `rigour setup --team` says itself what it wrote, and what to commit. */
+    quiet?: boolean;
 }
 
 type DetectedIDE = 'cursor' | 'vscode' | 'cline' | 'claude' | 'gemini' | 'codex' | 'windsurf' | 'unknown';
@@ -114,7 +116,20 @@ function agentsToSetUp(cwd: string, asked?: string): DetectedIDE[] {
     return found.length ? found : ['claude'];
 }
 
+/**
+ * A folder with nothing in it yet but git and dotfiles: where a framework's scaffolding tool (create-next-app and the
+ * like) would refuse to run once Rigour's files are there. The tip about running it first is for such a folder only.
+ */
+function isEmptyProject(cwd: string): boolean {
+    try {
+        return fs.readdirSync(cwd).every(name => name.startsWith('.'));
+    } catch {
+        return false;
+    }
+}
+
 export async function initCommand(cwd: string, options: InitOptions = {}) {
+    const emptyAtStart = isEmptyProject(cwd);
     const discovery = new DiscoveryService();
     const result = await discovery.discover(cwd);
     let recommendedConfig = result.config;
@@ -179,7 +194,8 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
         console.log(chalk.dim(`  Backed up existing config to rigour.yml.bak`));
     }
 
-    console.log(chalk.bold.blue('\n🔍 Rigour Auto-Discovery:'));
+    const quiet = !!options.quiet;
+    if (!quiet) console.log(chalk.bold.blue('\n🔍 Rigour Auto-Discovery:'));
 
     const requestId = randomUUID();
     await logStudioEvent(cwd, {
@@ -188,13 +204,13 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
         tool: "rigour_init",
         arguments: options
     });
-    if (recommendedConfig.preset) {
+    if (recommendedConfig.preset && !quiet) {
         console.log(chalk.cyan(`   Role: `) + chalk.bold(recommendedConfig.preset.toUpperCase()));
     }
-    if (recommendedConfig.paradigm) {
+    if (recommendedConfig.paradigm && !quiet) {
         console.log(chalk.cyan(`   Paradigm: `) + chalk.bold(recommendedConfig.paradigm.toUpperCase()));
     }
-    console.log('');
+    if (!quiet) console.log('');
 
     // Rigour does not create empty documents to satisfy a gate; a team that wants required docs lists them.
     recommendedConfig.gates.required_files = [];
@@ -206,19 +222,19 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
 
 `;
     await fs.writeFile(configPath, yamlHeader + yaml.stringify(recommendedConfig));
-    console.log(chalk.green('✔ Created rigour.yml'));
+    if (!quiet) console.log(chalk.green('✔ Created rigour.yml'));
 
     if (options.instructions) await writeAgentInstructions(cwd, options.force);
 
     // 3. Hooks and the MCP server for the agents this repository uses, and no others.
     const agents = agentsToSetUp(cwd, options.ide);
-    await initHooksForAllDetectedTools(cwd, agents, !!options.brief);
-    await initMCPForDetectedTools(cwd, agents, options.force);
+    await initHooksForAllDetectedTools(cwd, agents, !!options.brief, quiet);
+    await initMCPForDetectedTools(cwd, agents, options.force, quiet);
     const others = HOOK_AGENTS.filter(agent => !agents.includes(agent));
     if (others.length) console.log(chalk.dim(`   Set up for ${agents.join(', ')}. Another agent later: rigour hooks init --tool ${others.join('|')}`));
 
     // 5. Update .gitignore: Rigour's state stays out of git, except what the team shares (the
-    //    dismissals and the backtest ledger). A whole-directory `.rigour/` would hide those too,
+    //    dismissals, the backtest ledger, learned rules). A whole-directory `.rigour/` would hide those too,
     //    since git cannot re-include a file under an excluded directory, so it becomes `.rigour/*`.
     const gitignorePath = path.join(cwd, '.gitignore');
     const ignorePatterns = GITIGNORE_PATTERNS;
@@ -234,21 +250,20 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
             const separator = content.endsWith('\n') ? '' : '\n';
             const newContent = `${content}${separator}\n# Rigour Artifacts\n${toAdd.join('\n')}\n`;
             await fs.writeFile(gitignorePath, newContent);
-            console.log(chalk.green('✔ Updated .gitignore'));
+            if (!quiet) console.log(chalk.green('✔ Updated .gitignore'));
         }
     } catch (e) {
         // Failing to update .gitignore isn't fatal
     }
 
     // 6. Auto-build pattern index (with semantic embeddings)
-    await buildPatternIndex(cwd, options.force);
+    await buildPatternIndex(cwd, options.force, quiet);
 
-    console.log(chalk.blue('\nRigour is ready. Run `rigour review` to check your work.'));
+    if (!quiet) console.log(chalk.blue('\nRigour is ready. Run `rigour review` to check your work.'));
 
-    // Bootstrap initial memory for the Studio
-    const rigourDir = path.join(cwd, ".rigour");
-    await fs.ensureDir(rigourDir);
-    const memPath = path.join(rigourDir, "memory.json");
+    // Bootstrap initial memory for the Studio, in this checkout's local state (never the working tree)
+    const memPath = localStatePath(cwd, "memory.json");
+    await fs.ensureDir(path.dirname(memPath));
     if (!(await fs.pathExists(memPath))) {
         await fs.writeJson(memPath, {
             memories: {
@@ -260,9 +275,11 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
         }, { spaces: 2 });
     }
 
-    console.log(chalk.dim('\n💡 Tip: Planning to use a framework like Next.js?'));
-    console.log(chalk.dim('   Run its scaffolding tool (e.g., npx create-next-app) BEFORE rigour init,'));
-    console.log(chalk.dim('   or move rigour.yml and docs/ aside temporarily to satisfy empty-directory checks.'));
+    if (emptyAtStart && !quiet) {
+        console.log(chalk.dim('\n💡 Tip: Planning to use a framework like Next.js?'));
+        console.log(chalk.dim('   Run its scaffolding tool (e.g., npx create-next-app) BEFORE rigour setup,'));
+        console.log(chalk.dim('   or move rigour.yml and docs/ aside temporarily to satisfy empty-directory checks.'));
+    }
 
     await logStudioEvent(cwd, {
         type: "tool_response",
@@ -273,7 +290,7 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
     });
 
     // 5. Auto-prerequisites check
-    await checkPrerequisites();
+    if (!quiet) await checkPrerequisites();
 
     // 6. The one-time telemetry question (a person at a terminal only; never in CI)
     await askTelemetryOnce();
@@ -316,9 +333,9 @@ const PRIMARY_HOOK_PATH: Record<string, string> = {
  * background on first use (an explicit `rigour index --no-semantic` opts out).
  * Non-fatal — if indexing fails, init still succeeds.
  */
-async function buildPatternIndex(cwd: string, force?: boolean): Promise<void> {
+async function buildPatternIndex(cwd: string, force?: boolean, quiet = false): Promise<void> {
     try {
-        console.log(chalk.dim('\n   Building pattern index (this enables duplicate detection)...'));
+        if (!quiet) console.log(chalk.dim('\n   Building pattern index (this enables duplicate detection)...'));
         const {
             PatternIndexer,
             savePatternIndex,
@@ -339,7 +356,7 @@ async function buildPatternIndex(cwd: string, force?: boolean): Promise<void> {
         }
 
         await savePatternIndex(index, indexPath);
-        console.log(chalk.green(`✔ Pattern index built: ${index.stats.totalPatterns} patterns across ${index.stats.totalFiles} files`));
+        if (!quiet) console.log(chalk.green(`✔ Pattern index built: ${index.stats.totalPatterns} patterns across ${index.stats.totalFiles} files`));
     } catch (err: any) {
         console.log(chalk.dim(`   (Pattern index build skipped: ${err?.message || err})`));
     }
@@ -352,14 +369,15 @@ async function buildPatternIndex(cwd: string, force?: boolean): Promise<void> {
 async function initHooksForAllDetectedTools(
     cwd: string,
     detectedIDEs: DetectedIDE[],
-    brief: boolean
+    brief: boolean,
+    quiet: boolean,
 ): Promise<string[]> {
     // No hook support for vscode, gemini, codex. One run for every agent: one summary, one DLP note, one git hook line.
     const hookTools = detectedIDEs.map(ide => IDE_TO_HOOK_TOOL[ide]).filter((tool): tool is string => !!tool);
     if (hookTools.length === 0) return [];
     try {
-        console.log(chalk.dim(`\n   Setting up real-time hooks for ${hookTools.join(', ')}...`));
-        await hooksInitCommand(cwd, { tool: hookTools.join(','), dlp: true, force: true, block: true, brief });
+        if (!quiet) console.log(chalk.dim(`\n   Setting up real-time hooks for ${hookTools.join(', ')}...`));
+        await hooksInitCommand(cwd, { tool: hookTools.join(','), dlp: true, force: true, block: true, brief, quiet });
     } catch (err: any) {
         console.log(chalk.dim(`   (Hooks setup failed: ${err?.message || err})`));
     }
@@ -418,8 +436,8 @@ function pinnedMcpEntry(current: unknown, wanted: { command: string; args: strin
 }
 
 /** `rigour setup` on a repository that already has rigour.yml: the MCP server for its agents, written or re-pinned. */
-export async function registerProjectMcp(cwd: string): Promise<void> {
-    await initMCPForDetectedTools(cwd, agentsToSetUp(cwd), false);
+export async function registerProjectMcp(cwd: string, quiet = false): Promise<void> {
+    await initMCPForDetectedTools(cwd, agentsToSetUp(cwd), false, quiet);
 }
 
 /** The Rigour MCP server for the agents set up: Cursor in .cursor/mcp.json, Claude Code in .mcp.json. */
@@ -427,15 +445,16 @@ async function initMCPForDetectedTools(
     cwd: string,
     detectedIDEs: DetectedIDE[],
     force?: boolean,
+    quiet = false,
 ): Promise<void> {
     const mcpServerConfig = resolveMCPServerConfig();
 
     for (const ide of detectedIDEs) {
         try {
             if (ide === 'cursor') {
-                await setupCursorMCP(cwd, mcpServerConfig, force);
+                await setupCursorMCP(cwd, mcpServerConfig, force, quiet);
             } else if (ide === 'claude') {
-                await setupClaudeMCP(cwd, mcpServerConfig, force);
+                await setupClaudeMCP(cwd, mcpServerConfig, force, quiet);
             }
             // Other IDEs: MCP not yet supported or handled differently
         } catch {
@@ -448,6 +467,7 @@ async function setupCursorMCP(
     cwd: string,
     serverConfig: { command: string; args: string[] },
     force?: boolean,
+    quiet = false,
 ): Promise<void> {
     const mcpPath = path.join(cwd, '.cursor', 'mcp.json');
     await fs.ensureDir(path.dirname(mcpPath));
@@ -472,7 +492,8 @@ async function setupCursorMCP(
 
     await fs.writeFile(mcpPath, jsonText(existing, before));
     if (created) recordCreated(cwd, path.join('.cursor', 'mcp.json'), await fs.readFile(mcpPath, 'utf-8'));
-    console.log(chalk.green(`✔ Registered Rigour MCP server (.cursor/mcp.json${kept ? ', your other settings kept' : ''})`));
+    // Quiet (rigour setup --team lists the file): said only when the team's own keys on the entry were kept.
+    if (!quiet || kept) console.log(chalk.green(`✔ Registered Rigour MCP server (.cursor/mcp.json${kept ? ', your other settings kept' : ''})`));
 }
 
 /**
@@ -484,6 +505,7 @@ async function setupClaudeMCP(
     cwd: string,
     serverConfig: { command: string; args: string[] },
     force?: boolean,
+    quiet = false,
 ): Promise<void> {
     const mcpPath = path.join(cwd, '.mcp.json');
     const created = !(await fs.pathExists(mcpPath));
@@ -517,5 +539,6 @@ async function setupClaudeMCP(
     } catch {
         // no settings file, or not ours to repair
     }
-    console.log(chalk.green(`✔ Registered Rigour MCP server (.mcp.json${kept ? ', your other settings kept' : ''})`));
+    // Quiet (rigour setup --team lists the file): said only when the team's own keys on the entry were kept.
+    if (!quiet || kept) console.log(chalk.green(`✔ Registered Rigour MCP server (.mcp.json${kept ? ', your other settings kept' : ''})`));
 }

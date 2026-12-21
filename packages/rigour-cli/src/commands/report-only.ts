@@ -15,8 +15,8 @@ import type { Config } from '@rigour-labs/core';
 
 const MARKER = 'rigour-report-only';
 
-/** What a gate says instead of blocking. */
-export const REPORT_ONLY_PREFIX = 'Rigour (report only; nothing was blocked, `rigour setup --block` makes it block):';
+/** What a gate says instead of blocking: this gate did not block (a credential is still refused where the gate says so). */
+export const REPORT_ONLY_PREFIX = 'Rigour (report only: not blocked; `rigour setup --block` makes it block):';
 
 function markerPath(cwd: string): string | undefined {
     const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' });

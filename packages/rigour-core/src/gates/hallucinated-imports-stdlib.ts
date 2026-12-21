@@ -69,6 +69,8 @@ export function isPythonStdlib(modulePath: string): boolean {
         'webbrowser', 'winreg', 'winsound', 'wsgiref', 'xdrlib', 'xml',
         'xmlrpc', 'zipapp', 'zipfile', 'zipimport', 'zlib',
         '_thread', '__future__', '__main__',
+        'zoneinfo', 'graphlib', 'asynchat', 'asyncore', 'imp', 'msvcrt', 'ntpath', 'genericpath', 'nturl2path',
+        'opcode', 'pyexpat', 'crypt', 'msilib', 'this', 'annotationlib', 'xxsubtype',
     ]);
     return stdlibs.has(topLevel);
 }

@@ -18,7 +18,8 @@ import { Gate, GateContext } from './base.js';
 import { Failure, Provenance } from '../types/index.js';
 import { FileScanner } from '../utils/scanner.js';
 import { Logger } from '../utils/logger.js';
-import { FIX_BY_TYPE, FIX_UNKNOWN, VULNERABILITY_PATTERNS } from './security-patterns-data.js';
+import { FIX_BY_TYPE, FIX_UNKNOWN, ROTATE_BY_STATE, VULNERABILITY_PATTERNS } from './security-patterns-data.js';
+import { isLineCommitted } from '../utils/committed-line.js';
 import { isPlaceholderSecret, secretValueOf } from './secret-values.js';
 import { findUnsafeShellCalls } from './security-command-execution.js';
 import fs from 'fs-extra';
@@ -41,10 +42,15 @@ function fileKind(file: string): string {
     return /^\.env(?:\.|$)/.test(path.basename(file)) ? 'env' : path.extname(file).slice(1);
 }
 
-/** The fix for this kind of finding, after what was found; a secret is shown by its first characters only. */
-function securityHint(vuln: Pick<SecurityVulnerability, 'type' | 'match'>): string {
+/**
+ * The fix for this kind of finding, after what was found; a secret is shown by its first characters only. A hard-coded
+ * secret's fix says to rotate the key only when its line is in a commit (`committed`), never for code not yet committed.
+ */
+function securityHint(vuln: Pick<SecurityVulnerability, 'type' | 'match'>, committed?: boolean): string {
     const found = vuln.type === 'hardcoded_secrets' || vuln.type === 'secret_assignment' ? `${vuln.match.slice(0, 4)}…` : `${vuln.match.slice(0, 60)}…`;
-    return `Found: "${found}". ${FIX_BY_TYPE[vuln.type] ?? FIX_UNKNOWN}`;
+    const fix = FIX_BY_TYPE[vuln.type] ?? FIX_UNKNOWN;
+    if (vuln.type !== 'hardcoded_secrets') return `Found: "${found}". ${fix}`;
+    return `Found: "${found}". ${fix} ${ROTATE_BY_STATE[committed === undefined ? 'unknown' : committed ? 'committed' : 'uncommitted']}`;
 }
 
 /** The gate's id: in a review's summary, and among its `gateErrors` when it crashed (the credential check could not run). */
@@ -94,6 +100,80 @@ export function isDocumentedExampleKey(match: string): boolean {
     return /^AKIA[0-9A-Z]*EXAMPLE$/.test(match) || /^(?:sk|rk)_live_(?:x+|0+)$/i.test(match) || /^(?:sk|rk)_live_\w*your/i.test(match);
 }
 
+/** Files the credential and pattern scans pass over: tests, fixtures, examples, build output, .env templates. */
+function isSkippedSecurityFile(file: string): boolean {
+    const normalized = file.replace(/\\/g, '/');
+    // Skip common non-source directories
+    if (/\/(?:examples|studio-dist|dist|build|coverage|target|out)\//.test(`/${normalized}`)) return true;
+    // Skip test directories: __tests__/, tests/, test/, __test__/, e2e/, fixtures/, mocks/
+    if (/\/(?:__tests__|tests|test|__test__|e2e|fixtures|__fixtures__|mocks|__mocks__|testdata)\//.test(`/${normalized}`)) return true;
+    // A .env template documents the variables, it holds no secret: .env.example, .env.sample, .env.template.
+    if (/(?:^|\/)\.env\.(?:example|sample|template|dist)$/i.test(normalized)) return true;
+    if (/\/commands\/demo(?:-|\/)/.test(`/${normalized}`)) return true;
+    if (/\/gates\/deprecated-apis-rules(?:-node|-lang)?\.ts$/i.test(normalized)) return true;
+    // Skip test files: *.test.ts, *.spec.ts (JS/TS/Java)
+    if (/\.(test|spec)\.(?:ts|tsx|js|jsx|py|java|go)$/i.test(normalized)) return true;
+    // Skip Go test files: *_test.go
+    if (/_test\.go$/i.test(normalized)) return true;
+    // Skip Python test files: test_*.py, *_test.py, conftest.py
+    if (/(?:^|\/)test_[^/]+\.py$/i.test(normalized)) return true;
+    if (/_test\.py$/i.test(normalized)) return true;
+    if (/(?:^|\/)conftest\.py$/i.test(normalized)) return true;
+    // Skip Java/Kotlin test files in src/test/ directories
+    if (/\/src\/test\//.test(`/${normalized}`)) return true;
+    // Skip E2E test files by naming convention
+    if (/[._-]e2e[._-]/i.test(normalized) || /E2E/i.test(path.basename(normalized))) return true;
+    return false;
+}
+
+/**
+ * Whether the review reads this file for credentials: its default file set (the gate's `scanPatterns` and `ignore`)
+ * less the files it skips (`isSkippedSecurityFile`).
+ */
+function scannedForCredentials(file: string): boolean {
+    const normalized = file.replace(/\\/g, '/');
+    if (/(?:^|\/)(?:node_modules|dist|build|\.next|coverage)\//.test(normalized)) return false;
+    if (/(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|composer\.lock|[^/]*\.lock\.json)$/.test(normalized)) return false;
+    if (!/\.(?:ts|js|tsx|jsx|py|java|go|json|yml|yaml|toml|properties|ini)$/i.test(normalized) && !/^\.env/.test(path.basename(normalized))) return false;
+    return !isSkippedSecurityFile(normalized);
+}
+
+/** Whether a pattern reads files of this kind (`ts`, `env`, ...). */
+function appliesTo(pattern: { languages: string[] }, ext: string): boolean {
+    return pattern.languages.includes('*') || pattern.languages.includes(ext);
+}
+
+/** A secret's value that is a placeholder, a reference, a test value or a documented example is no secret. */
+function isNoSecret(match: string): boolean {
+    const value = secretValueOf(match);
+    return (value !== undefined && isPlaceholderSecret(value)) || isDocumentedExampleKey(match);
+}
+
+/** A credential in a real secret's format (a `hardcoded_secrets` pattern), found in some text of a file. */
+export interface CredentialMatch { line: number; description: string; match: string }
+
+/**
+ * The credentials in a real secret's format in `content`, read as the text of `file`: what the review reports as
+ * `Security: HARDCODED SECRETS`, with the same files skipped (tests, fixtures, examples) and the same placeholders and
+ * documented example keys passed over. `content` may be any lines of the file (a commit's added lines): `lines`, when
+ * given, is the file's line number of each line of `content`.
+ */
+export function findCredentials(content: string, file: string, lines?: number[]): CredentialMatch[] {
+    if (!scannedForCredentials(file)) return [];
+    const ext = fileKind(file);
+    const found: CredentialMatch[] = [];
+    for (const pattern of VULNERABILITY_PATTERNS) {
+        if (pattern.type !== 'hardcoded_secrets' || !appliesTo(pattern, ext)) continue;
+        const regex = new RegExp(pattern.regex.source, pattern.regex.flags.includes('g') ? pattern.regex.flags : `${pattern.regex.flags}g`);
+        for (let match = regex.exec(content); match; match = regex.exec(content)) {
+            if (isNoSecret(match[0])) continue;
+            const index = content.slice(0, match.index).split('\n').length - 1;
+            found.push({ line: lines?.[index] ?? index + 1, description: pattern.description, match: match[0] });
+        }
+    }
+    return found.sort((a, b) => a.line - b.line);
+}
+
 export class SecurityPatternsGate extends Gate {
     private config: SecurityPatternsConfig;
     private severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -136,7 +216,7 @@ export class SecurityPatternsGate extends Gate {
             ignore: [...(context.ignore || []), '**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**', '**/coverage/**', '**/package-lock.json', '**/pnpm-lock.yaml', '**/*.lock.json', '**/composer.lock'],
         });
 
-        const scanFiles = files.filter(file => !this.shouldSkipSecurityFile(file));
+        const scanFiles = files.filter(file => !isSkippedSecurityFile(file));
         Logger.info(`Security Patterns Gate: Scanning ${scanFiles.length} files`);
 
         for (const file of scanFiles) {
@@ -183,7 +263,7 @@ export class SecurityPatternsGate extends Gate {
                     ...this.createFailure(
                         `[${vuln.cwe}] ${vuln.description}`,
                         [vuln.file],
-                        securityHint(vuln),
+                        securityHint(vuln, vuln.type === 'hardcoded_secrets' ? isLineCommitted(context.cwd, vuln.file, vuln.line) : undefined),
                         typeTitle(vuln.type),
                         vuln.line,
                         vuln.line,
@@ -200,31 +280,6 @@ export class SecurityPatternsGate extends Gate {
         }
 
         return failures;
-    }
-
-    private shouldSkipSecurityFile(file: string): boolean {
-        const normalized = file.replace(/\\/g, '/');
-        // Skip common non-source directories
-        if (/\/(?:examples|studio-dist|dist|build|coverage|target|out)\//.test(`/${normalized}`)) return true;
-        // Skip test directories: __tests__/, tests/, test/, __test__/, e2e/, fixtures/, mocks/
-        if (/\/(?:__tests__|tests|test|__test__|e2e|fixtures|__fixtures__|mocks|__mocks__|testdata)\//.test(`/${normalized}`)) return true;
-        // A .env template documents the variables, it holds no secret: .env.example, .env.sample, .env.template.
-        if (/(?:^|\/)\.env\.(?:example|sample|template|dist)$/i.test(normalized)) return true;
-        if (/\/commands\/demo(?:-|\/)/.test(`/${normalized}`)) return true;
-        if (/\/gates\/deprecated-apis-rules(?:-node|-lang)?\.ts$/i.test(normalized)) return true;
-        // Skip test files: *.test.ts, *.spec.ts (JS/TS/Java)
-        if (/\.(test|spec)\.(?:ts|tsx|js|jsx|py|java|go)$/i.test(normalized)) return true;
-        // Skip Go test files: *_test.go
-        if (/_test\.go$/i.test(normalized)) return true;
-        // Skip Python test files: test_*.py, *_test.py, conftest.py
-        if (/(?:^|\/)test_[^/]+\.py$/i.test(normalized)) return true;
-        if (/_test\.py$/i.test(normalized)) return true;
-        if (/(?:^|\/)conftest\.py$/i.test(normalized)) return true;
-        // Skip Java/Kotlin test files in src/test/ directories
-        if (/\/src\/test\//.test(`/${normalized}`)) return true;
-        // Skip E2E test files by naming convention
-        if (/[._-]e2e[._-]/i.test(normalized) || /E2E/i.test(path.basename(normalized))) return true;
-        return false;
     }
 
     private scanFileForVulnerabilities(
@@ -248,9 +303,7 @@ export class SecurityPatternsGate extends Gate {
         const isCode = codeOffsets(content, ext);
         for (const pattern of VULNERABILITY_PATTERNS) {
             // Check if pattern applies to this file type
-            if (!pattern.languages.includes('*') && !pattern.languages.includes(ext)) {
-                continue;
-            }
+            if (!appliesTo(pattern, ext)) continue;
 
             // Reset regex state
             pattern.regex.lastIndex = 0;
@@ -259,9 +312,7 @@ export class SecurityPatternsGate extends Gate {
             while ((match = pattern.regex.exec(content)) !== null) {
                 if (pattern.where !== 'anywhere' && !isCode(match.index)) continue;
                 // A secret's value that is a placeholder, a reference, a test value or a documented example is no secret.
-                if ((pattern.type === 'hardcoded_secrets' || pattern.type === 'secret_assignment') && (this.isDummySecretValue(match[0]) || isDocumentedExampleKey(match[0]))) {
-                    continue;
-                }
+                if ((pattern.type === 'hardcoded_secrets' || pattern.type === 'secret_assignment') && isNoSecret(match[0])) continue;
 
                 // For XSS: check if innerHTML/dangerouslySetInnerHTML is wrapped in a sanitizer
                 if (pattern.type === 'xss' && this.isSanitizedAssignment(match[0])) {
@@ -284,16 +335,6 @@ export class SecurityPatternsGate extends Gate {
                 });
             }
         }
-    }
-
-    /**
-     * Check if a hardcoded secret match is actually a dummy/placeholder value.
-     * Filters out test values, placeholder defaults, env-var-name assignments,
-     * store action types, and low-entropy constants.
-     */
-    private isDummySecretValue(matchText: string): boolean {
-        const value = secretValueOf(matchText);
-        return value !== undefined && isPlaceholderSecret(value);
     }
 
     /**

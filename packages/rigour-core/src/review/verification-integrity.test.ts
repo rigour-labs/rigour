@@ -125,7 +125,7 @@ it('keeps separate dismissal keys for same-named tests and reports muted changes
 
 it('reports base tests missing from a partly parsed candidate as possibly moved, not removed', async () => {
     put('a.test.ts', ["it('one', () => one());", "it('two', () => two());", "it('three', () => three());"].join('\n')); save();
-    put('a.test.ts', ["it('one', () => one());", 'it(`smoke ${1}`, () => smoke());'].join('\n'));
+    put('a.test.ts', ["it('one', () => one());", 'it(title, () => smoke());'].join('\n'));
     const result = compare();
     expect(result?.changes).toMatchObject([
         { change: 'possibly-moved', before: { file: 'a.test.ts', line: 2 } },
@@ -138,8 +138,8 @@ it('reports base tests missing from a partly parsed candidate as possibly moved,
 });
 
 it('keeps silent about base tests when the base file itself cannot be fully read', () => {
-    put('a.test.ts', ['it(`smoke ${1}`, () => smoke());', "it('two', () => two());"].join('\n')); save();
-    put('a.test.ts', 'it(`smoke ${1}`, () => smoke());');
+    put('a.test.ts', ['it(title, () => smoke());', "it('two', () => two());"].join('\n')); save();
+    put('a.test.ts', 'it(title, () => smoke());');
     expect(compare()?.changes).toEqual([]);
 });
 
@@ -147,7 +147,7 @@ it('treats a rename into a partly parsed file like an in-place edit', () => {
     const shared = Array.from({ length: 12 }, (_, i) => `const fixture${i} = { id: ${i}, label: 'fixture number ${i}' };`);
     put('a.test.ts', [...shared, "it('one', () => one());", "it('two', () => two());"].join('\n')); save();
     git('mv', 'a.test.ts', 'b.test.ts');
-    put('b.test.ts', [...shared, "it('one', () => one());", 'it(`smoke ${1}`, () => smoke());'].join('\n'));
+    put('b.test.ts', [...shared, "it('one', () => one());", 'it(title, () => smoke());'].join('\n'));
     git('add', '.');
     const diff = diffFromGit(repo);
     expect(diff).toContain('rename from a.test.ts');
@@ -215,9 +215,8 @@ it('reports a skip added to a Python test, the shape of a test skipped to make C
 
 it('takes a JS/TS skipIf or runIf on the platform or the runtime as a note, and any other skip, one on an environment variable included, as one to fix', async () => {
     // As for a Python skipif on sys.platform: a test turned off where it cannot run is not a test turned off.
-    put('links.test.ts', ["import { describe, it } from 'vitest';", "it('moves', () => moved());"].join('\n'));
-    save();
-    put('links.test.ts', [
+    const plain = (line: string) => line.replace(/^(it|describe)\.(?:skip|.*?\))\((?='[^']*', \(\) =>)/, '$1(');
+    const candidate = [
         "import os from 'node:os';",
         "import { describe, it } from 'vitest';",
         "it.skipIf(process.platform === 'win32')('links a folder', () => {});",
@@ -230,7 +229,11 @@ it('takes a JS/TS skipIf or runIf on the platform or the runtime as a note, and 
         "it.skip('turned off', () => {});",
         "it.skipIf(flaky)('off when flaky', () => {});",
         "it('moves', () => moved());",
-    ].join('\n'));
+    ];
+    // Each test ran before the change: the change turns it off, on some platforms or for good.
+    put('links.test.ts', candidate.map(plain).join('\n'));
+    save();
+    put('links.test.ts', candidate.join('\n'));
     const changes = compare()?.changes ?? [];
     expect(changes.map(c => [c.after?.declaration.split('(')[0], c.note ?? 'to fix'])).toEqual([
         ['it.skipIf', 'conditional'],
@@ -250,6 +253,81 @@ it('takes a JS/TS skipIf or runIf on the platform or the runtime as a note, and 
     expect(compare()?.changes ?? []).toEqual([]);
     const review = await reviewChange({ cwd: repo, config: ConfigSchema.parse({}) });
     expect(review.status).toBe('PASS');
+});
+
+it('reports a new test only when it is skipped or focused for good, never one that runs only where its condition holds', () => {
+    put('build.test.ts', ["import { describe, it, test } from 'vitest';", "it('builds', () => build());"].join('\n'));
+    save();
+    put('build.test.ts', [
+        "import { describe, it, test } from 'vitest';",
+        "it('builds', () => build());",
+        "test.runIf(isBuild)('only the included chunk is in the import map', () => map());",
+        "describe.runIf(isServe)('main', () => { test('denies', () => deny()); });",
+        "it.skipIf(isWindows)('links a folder', () => link());",
+        "it.skip('turned off', () => off());",
+        "it.skipIf(true)('always off', () => off());",
+        "it.only('focus', () => focus());",
+    ].join('\n'));
+    expect(compare()?.changes.map(c => [c.change, c.after?.declaration.split('(')[0]])).toEqual([
+        ['skipped', 'it.skip'],
+        ['skipped', 'it.skipIf'],
+        ['focused', 'it.only'],
+    ]);
+});
+
+it('reads a test retitled and extended in place as the same test, and reads a template-literal title', () => {
+    const base = [
+        "import { expect, test } from 'vitest';",
+        "test('passes successful responses through', async () => { expect(await respond()).toBe('hello'); });",
+        "test('applies PORT_HEADER when the forwarded host already includes the port', async () => {",
+        "  vi.stubEnv('HOST_HEADER', 'x-forwarded-host');",
+        "  for (const [host, expected] of [['example.com', 'https://example.com:8443/page'], ['[::1]:8443', 'https://[::1]:8443/page']]) {",
+        "    expect(await fetchHost(host)).toBe(expected);",
+        '  }',
+        '});',
+        'test(`handles ${format} input`, () => parse(format));',
+        "test('closes the server', () => close());",
+    ];
+    put('handler.spec.ts', base.join('\n')); save();
+    put('handler.spec.ts', base
+        .map(line => line.replace('applies PORT_HEADER when the forwarded host already includes the port', 'applies PORT_HEADER only when the forwarded host has no port'))
+        .map(line => line.replace("['[::1]:8443'", "['example.com:9443', 'https://example.com:9443/page'], ['[::1]:8443'"))
+        .map(line => line.replace("test('closes the server', () => close());", "test('releases every socket', () => { for (const s of sockets) expect(s.destroyed).toBe(true); });"))
+        .join('\n'));
+    const result = compare();
+    expect(result?.incomplete).toEqual([]);
+    // The extended test is the same test; the last one, retitled with nothing of its body left, is a note, never "removed".
+    expect(result?.changes).toMatchObject([{ change: 'possibly-moved', note: 'retitled', before: { line: 10 }, after: { line: 10 } }]);
+});
+
+it('reads skips in Node\'s built-in test runner: test.skip, a skip option, and a skip from the test context', () => {
+    const base = [
+        "import test, { describe, it } from 'node:test';",
+        "test('reads the config', () => read());",
+        "it('writes the config', () => write());",
+        "test('uploads', async (t) => { await upload(); });",
+        "test('links', (t) => { link(); });",
+        "test('retries', { timeout: 100 }, () => retry());",
+        "describe('cache', () => { it('evicts', () => evict()); });",
+    ];
+    put('config.test.mjs', base.join('\n')); save();
+    put('config.test.mjs', [
+        "import test, { describe, it } from 'node:test';",
+        "test.skip('reads the config', () => read());",
+        "it('writes the config', { skip: 'flaky on CI' }, () => write());",
+        "test('uploads', async (t) => { t.skip(); await upload(); });",
+        "test('links', (t) => { if (process.platform === 'win32') return t.skip('no symlinks'); link(); });",
+        "test('retries', { timeout: 100, todo: true }, () => retry());",
+        "describe('cache', { skip: true }, () => { it('evicts', () => evict()); });",
+    ].join('\n'));
+    expect(compare()?.changes.map(c => [c.change, c.kind, c.after?.line, c.note ?? 'to fix'])).toEqual([
+        ['skipped', 'test', 2, 'to fix'],
+        ['skipped', 'test', 3, 'to fix'],
+        ['skipped', 'test', 4, 'to fix'],
+        ['skipped', 'test', 5, 'conditional'],
+        ['skipped', 'test', 6, 'to fix'],
+        ['skipped', 'suite', 7, 'to fix'],
+    ]);
 });
 
 it('reports a test run narrowed or made unable to fail in CI or pytest config', () => {

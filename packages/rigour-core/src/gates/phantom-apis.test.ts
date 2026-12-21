@@ -82,6 +82,23 @@ const dir = path.dirname(file);
         expect(failures).toHaveLength(0);
     });
 
+    it('should NOT flag a call on a parameter or local that hides the module, and still flag the module outside that scope', async () => {
+        mockFindFiles.mockResolvedValue(['src/forwardConsole.ts']);
+        mockReadFile.mockResolvedValue(`
+import path from 'node:path';
+export function isInternal(path: string) {
+    return path.startsWith('/@vite/') || path.endsWith('.map');
+}
+const relative = (from: string) => { const path = from.trim(); return path.includes('node_modules'); };
+try { run(); } catch (path) { path.message; }
+const joined = path.combine('a', 'b');
+        `);
+        const failures = await gate.run({ cwd: '/project' });
+        expect(failures).toHaveLength(1);
+        expect(failures[0].details).toContain('combine');
+        expect(failures[0].details).not.toMatch(/startsWith|endsWith|includes/);
+    });
+
     it('should NOT flag real path methods', async () => {
         mockFindFiles.mockResolvedValue(['src/paths.ts']);
         mockReadFile.mockResolvedValue(`

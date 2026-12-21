@@ -212,7 +212,7 @@ export class StyleDriftGate extends Gate {
 
             for (const deviation of deviations) {
                 if (deviation.score > this.config.deviation_threshold) {
-                    failures.push(this.createFailure(
+                    failures.push({ ...this.createFailure(
                         `Style drift in ${file}: ${deviation.dimension} deviates ${(deviation.score * 100).toFixed(0)}% from ${adapter.id} baseline (${deviation.detail}).`,
                         [file],
                         `This file's ${deviation.dimension} doesn't match the ${adapter.id} project convention. ${deviation.suggestion}`,
@@ -220,7 +220,7 @@ export class StyleDriftGate extends Gate {
                         undefined,
                         undefined,
                         'low'
-                    ));
+                    ), keyDetails: `${adapter.id} ${deviation.dimension}` }); // keyed on the dimension: the share moves with every edit
                 }
             }
         }

@@ -9,7 +9,7 @@
  * when a change adds or moves a dependency onto a deprecated version.
  *
  * Opt-in and advisory: it sends package names and versions to the registry
- * (as `npm install` does). Answers are cached for a day in .rigour/; a slow or
+ * (as `npm install` does). Answers are cached for a day in the local state; a slow or
  * unreachable registry means no findings, never a failed check.
  */
 import fs from 'fs-extra';
@@ -22,6 +22,7 @@ import { checkoutAddressRefusal, type ConfigBase } from '../review/config-at-bas
 import { ciConfigBase } from '../review/ci-base.js';
 import { isCi } from '../utils/ci.js';
 import { withoutTrailingSlashes } from '../utils/url-display.js';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface DeprecatedDependenciesConfig {
     enabled?: boolean;
@@ -30,7 +31,7 @@ export interface DeprecatedDependenciesConfig {
 
 type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; json(): Promise<any> }>;
 
-const CACHE_FILE = path.join('.rigour', 'deprecated-dependencies.json');
+const CACHE_FILE = 'deprecated-dependencies.json';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 3000;
 const CONCURRENCY = 8;
@@ -68,7 +69,7 @@ export class DeprecatedDependenciesGate extends Gate {
 
     /** Deprecation messages for installed versions, from the day's cache and then the registry. */
     private async deprecations(cwd: string, installed: Map<string, string>, configBase?: ConfigBase): Promise<Map<string, string>> {
-        const cachePath = path.join(cwd, CACHE_FILE);
+        const cachePath = localStatePath(cwd, CACHE_FILE);
         const cache: Record<string, CacheEntry> = await fs.readJson(cachePath).catch(() => ({}));
         const now = Date.now();
         let stale = [...installed].filter(([name, version]) => !(cache[`${name}@${version}`]?.checkedAt > now - CACHE_TTL_MS));

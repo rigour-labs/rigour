@@ -12,6 +12,7 @@ import { namesRigourMcp } from './install-record.js';
 import { isOldEditHook } from './setup-migrations.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { gatePins, pushHookTarget } from './hooks-git.js';
+import { readLauncher, REPO_LAUNCHER } from './launcher.js';
 import { checkoutRoots, eventsAcross } from './studio-checkouts.js';
 import { liveWindsurfHooks, rigourHooksIgnored, WINDSURF_HOOKS } from './windsurf-hooks.js';
 import { githubWorkflowChecks } from './github-workflow-checks.js';
@@ -45,13 +46,19 @@ export async function checkRepoSetup(cwd: string, now = new Date(), toolCalls?: 
     const mcpConfig = read('.mcp.json') + read('.cursor/mcp.json') + home('.claude.json') + home('.cursor/mcp.json');
     // The repository's own committed install: only `rigour setup --team` changes it (a plain setup leaves it as committed).
     const setup = !personal && /rigour/i.test(agents.map(a => a.config).join('\n')) ? 'rigour setup --team' : 'rigour setup';
-    const version = versionCheck(agents.map(a => a.config).join('\n'), mcpConfig, installed, setup, pushGateIn(cwd, personal));
+    const gate = pushGateIn(cwd, personal);
+    const hookText = [...agents.map(a => a.config), gate?.text ?? ''].join('\n');
+    // The repository's launcher holds the version its committed hooks run (launcher.ts): its pin is theirs.
+    const repoLauncher = hookText.includes(REPO_LOADER_MARK) ? read(REPO_LAUNCHER) : '';
+    const version = versionCheck(`${agents.map(a => a.config).join('\n')}\n${repoLauncher}`, mcpConfig, installed, setup, gate, repoLauncher ? throughNpx(cwd, readLauncher(repoLauncher)?.pin) : false);
+    const binary = hookBinaryCheck(cwd, hookText, setup);
     return [
         configCheck(cwd, personal),
         editCheck(agents, now, events, setup),
         stopCheck(agents.map(a => a.config).join('\n'), now, events, setup),
         mcpCheck(mcpConfig, now, calls, nameTaken(readFrom(agentHome()))),
         ...(version ? [version] : []),
+        ...(binary ? [binary] : []),
         ...(rigourHooksIgnored(read) ? [windsurfFileCheck(windsurfFile, setup)] : []),
         ...githubWorkflowChecks(cwd),
     ];
@@ -79,7 +86,7 @@ export function agentHookConfigs(cwd: string): Array<{ name: string; config: str
  * (`@rigour-labs/cli@6.12.4`), so an upgrade reaches them only when `rigour setup` rewrites the pin.
  * Nothing to say when nothing pins a version (a source checkout runs its own build).
  */
-function versionCheck(hooks: string, mcp: string, installed: string, setup: string, gate?: PushGatePin): SetupCheck | undefined {
+function versionCheck(hooks: string, mcp: string, installed: string, setup: string, gate?: PushGatePin, npx = false): SetupCheck | undefined {
     const pins = (text: string, pkg: string) => [...new Set([...text.matchAll(new RegExp(`@rigour-labs/${pkg}@([0-9A-Za-z.-]+)`, 'g'))].map(m => m[1]))];
     const hookPins = pins(hooks, 'cli');
     const mcpPins = pins(mcp, 'mcp');
@@ -87,7 +94,8 @@ function versionCheck(hooks: string, mcp: string, installed: string, setup: stri
     const wrapped = /sh -c '[^\n]*@rigour-labs\/cli@/.test(hooks);
     const staleGate = gate?.pins.find(pin => pin.version !== installed);
     if (!hookPins.length && !mcpPins.length && !gate?.pins.length) return undefined;
-    const name = 'Agent hooks and tools run the installed Rigour';
+    // Pinned to the installed version is not the same as running an installed copy: say which the committed hooks do.
+    const name = 'Agent hooks and tools are pinned to the installed version';
     const stale = [
         ...(wrapped ? ['hooks run through a shell wrapper PowerShell cannot run'] : []),
         ...hookPins.filter(v => v !== installed).map(v => `hooks run ${v}`),
@@ -100,10 +108,10 @@ function versionCheck(hooks: string, mcp: string, installed: string, setup: stri
     const fix = !staleGate || !gate!.tracked ? setup : gate!.personal ? (others ? `${setup}, then ${paste}` : paste!) : 'rigour setup --team';
     return stale.length
         ? { id: 'version', name, state: 'broken', detail: `${stale.join(', ')}; installed is ${installed}`, fix }
-        : { id: 'version', name, state: 'working', detail: installed };
+        : { id: 'version', name, state: 'working', detail: npx ? `${installed}; the committed hooks run it through npx (a download when not cached), since no install of it is in this clone or on PATH: npm install -D @rigour-labs/cli@${installed} makes them start fast` : installed };
 }
 
-interface PushGatePin { file: string; pins: Array<{ version: string; line: string }>; tracked: boolean; personal: boolean }
+interface PushGatePin { file: string; pins: Array<{ version: string; line: string }>; tracked: boolean; personal: boolean; text: string }
 
 /**
  * Rigour's push-gate line wherever git runs it (a husky script, an in-tree hooksPath script, .git/hooks), and the
@@ -115,7 +123,66 @@ function pushGateIn(cwd: string, personal: boolean): PushGatePin | undefined {
     let text = '';
     try { text = fs.readFileSync(target.file, 'utf8'); } catch { return undefined; }
     const top = path.relative(cwd, target.file);
-    return { file: top && !top.startsWith('..') ? top : target.file, pins: gatePins(text), tracked: !!target.managed, personal };
+    return { file: top && !top.startsWith('..') ? top : target.file, pins: gatePins(text), tracked: !!target.managed, personal, text };
+}
+
+/** What the repository's launcher loader names: the hooks that carry it run the committed launcher. */
+const REPO_LOADER_MARK = ".rigour','bin','rigour.mjs'";
+
+/**
+ * Whether the committed launcher, pinned to `pin`, would run through npx here: no Rigour of that version in the
+ * clone's node_modules or on PATH (as launcher.ts looks for one).
+ */
+function throughNpx(cwd: string, pin: string | undefined): boolean {
+    if (!pin) return false;
+    const versionAt = (pkg: string) => { try { return JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')).version; } catch { return undefined; } };
+    const pkgs = [path.join(cwd, 'node_modules', '@rigour-labs', 'cli')];
+    for (const bin of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+        try {
+            const link = fs.realpathSync(path.join(bin, 'rigour'));
+            if (/[\\/]dist[\\/]bin\.js$/.test(link)) pkgs.push(path.dirname(path.dirname(link)));
+        } catch { /* not here */ }
+        pkgs.push(path.join(bin, 'node_modules', '@rigour-labs', 'cli'), path.join(bin, '..', 'lib', 'node_modules', '@rigour-labs', 'cli'));
+    }
+    return !pkgs.some(pkg => versionAt(pkg) === pin && fs.existsSync(path.join(pkg, 'dist', 'bin.js')));
+}
+
+/**
+ * Whether every hook finds the Rigour it runs: an install by its path (hooks from before the launcher), the machine's
+ * launcher and the install it names, the repository's committed launcher. A path that is gone (`npm uninstall -g`,
+ * another Node version under nvm, a cleaned store) is named, with what the hooks do instead. Undefined when no hook
+ * runs Rigour by a path.
+ */
+function hookBinaryCheck(cwd: string, hooks: string, setup: string): SetupCheck | undefined {
+    const name = 'Hooks find the Rigour they run';
+    const problems: string[] = [];
+    let found = false;
+    for (const match of hooks.matchAll(/\bnode\s+(?:"([^"]+)"|([^\s"-][^\s"]*))\s+hooks\s/g)) {
+        // Read from settings.json's text, a Windows path keeps JSON's doubled backslashes: undo them.
+        const script = (match[1] ?? match[2]).replace(/\\\\/g, '\\');
+        if (!/rigour/i.test(script)) continue;
+        found = true;
+        if (!fs.existsSync(script)) problems.push(`hooks run ${script}, which is gone: every hook and push there fails`);
+    }
+    for (const match of hooks.matchAll(/const s='([^']+)'/g)) {
+        const file = match[1].replace(/\\x27/g, "'");
+        found = true;
+        if (!fs.existsSync(file)) {
+            problems.push(`hooks run Rigour's launcher ${file}, which is gone: they say so and do nothing`);
+            continue;
+        }
+        const recorded = readLauncher(fs.readFileSync(file, 'utf8'))?.recorded;
+        if (recorded && !fs.existsSync(recorded)) problems.push(`the launcher runs ${recorded}, which is gone (uninstalled, or another Node version is active): hooks fall back to Rigour on PATH, else npx, and say so on every call`);
+    }
+    if (hooks.includes(REPO_LOADER_MARK)) {
+        found = true;
+        if (!fs.existsSync(path.join(cwd, REPO_LAUNCHER))) problems.push(`the committed hooks run ${REPO_LAUNCHER}, which this checkout does not have: they do nothing`);
+    }
+    if (!found) return undefined;
+    const problem = [...new Set(problems)];
+    return problem.length
+        ? { id: 'hook-binary', name, state: 'broken', detail: problem.join('; '), fix: problem.some(p => p.includes(REPO_LAUNCHER)) ? 'rigour setup --team, then commit .rigour/bin/rigour.mjs' : setup }
+        : { id: 'hook-binary', name, state: 'working', detail: 'every hook finds the Rigour it runs' };
 }
 
 /** Rigour's Windsurf hooks are only in the legacy file, which Devin Desktop ignores while `.devin/hooks.json` defines hooks. */

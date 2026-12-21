@@ -87,14 +87,14 @@ describe('rigour hooks push', () => {
         setReportOnlyHere(repo, true); // the person's switch, in the git directory
         const reported = await push();
         expect(reported.exitCode).toBe(0);
-        expect(reported.message).toContain('Rigour (report only; nothing was blocked');
+        expect(reported.message).toContain('Rigour (report only: not blocked;');
         expect(reported.message).toContain('the push would have been blocked');
         expect(pushHookOutput(reported, true).stderr).toContain('would have been blocked'); // git's pre-push: the terminal
         expect(pushHookOutput(reported, false).stdout).toContain('would have been blocked'); // the agent: context it sees
         setReportOnlyHere(repo, false);
         write('rigour.yml', 'version: 1\ngates:\n  unused_exports:\n    block: true\nhooks:\n  report_only: true\n'); // the team's switch
         expect((await push()).exitCode).toBe(0);
-    });
+    }, 60_000); // three pushes, each a whole gate run
 
     it("never lets a person's report-only lower a team that requires blocking", async () => {
         write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');
@@ -172,7 +172,7 @@ describe('rigour hooks push', () => {
         git('commit', '-qm', 'typed change, broken config');
         const result = await push();
         expect(result.exitCode).toBe(0);
-        expect(result.message).toContain('could not run, so they did not check this push (not blocking)');
+        expect(result.message).toMatch(/could not run, so (it|they) did not check this push \(not blocking\)/);
         expect(result.message).toContain('- typed-checks-unavailable could not run: ');
         expect(result.message).toContain('.generated/tsconfig.json');
         expect(readThread(repo, 'feature')?.events.map(e => [e.kind, e.passed, e.failed])).toEqual([['push', true, 0]]);
@@ -207,6 +207,10 @@ describe('rigour hooks push', () => {
         expect(result.exitCode).toBe(0);
         expect(result.message).toContain("the project's dependencies are not installed (no node_modules); run `pnpm install`");
         expect(result.message.match(/dependencies are not installed/g)).toHaveLength(1); // one line for every tool it stopped
+        // The count is the checks named, not the lines: one line here can name several tools.
+        const named = result.message.split('\n').filter(line => line.startsWith('- ')).flatMap(line => line.includes(': the project') ? line.slice(2, line.indexOf(': the project')).split(', ') : [line]);
+        expect(named.length).toBeGreaterThan(1);
+        expect(result.message).toContain(`Rigour: ${named.length} check${named.length === 1 ? '' : 's'} could not run`);
         expect(result.message).not.toMatch(/\bnpm\b/);
     });
 
@@ -216,15 +220,63 @@ describe('rigour hooks push', () => {
         git('commit', '-qam', 'adds a key');
         const result = await push();
         expect(result.exitCode).toBe(2);
-        expect(result.message).toContain('Push blocked: report-only still refuses a real credential, and this push adds one');
+        expect(result.message).toContain('Push blocked: this push adds a credential, which report-only still refuses');
         expect(result.message).toContain('src/util.ts:3');
-        expect(result.message).toContain('other check(s) would have blocked it'); // the unused exports: reported only
-        expect(result.message.split('would have blocked it')[0]).not.toContain('Unused export');
-        // Without the key, report-only lets the rest through.
+        // What was blocked (the credential) and what was not (the rest) are said apart, never "nothing was blocked".
+        expect(result.message).not.toContain('nothing was blocked');
+        expect(result.message).toContain('Not blocked (report only; `rigour setup --block` makes them block): 2 other check(s) failed that would have blocked this push:');
+        expect(result.message.split('Not blocked (report only')[0]).not.toContain('Unused export');
+        // Removing the key in a new commit is not enough: the commit that added it is still pushed.
         write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');
         git('commit', '-qam', 'key removed');
+        const history = await push();
+        expect(history.exitCode).toBe(2);
+        expect(history.message).toMatch(/commit [0-9a-f]{7} \("adds a key"\) adds a credential: src\/util\.ts:3/);
+        expect(history.message).toContain('git rebase -i');
+        // Out of history (the two commits squashed into one without the key), report-only lets the rest through.
+        git('reset', '-q', '--soft', 'main');
+        git('commit', '-qm', 'forgotten, no key');
         expect((await push()).exitCode).toBe(0);
     }, 60_000); // several pushes, each a whole gate run
+
+    it('refuses a push whose later commit removes a key an earlier commit added, and names that commit (block mode)', async () => {
+        write('src/k.ts', `export const k = '${AWS_KEY}';\n`);
+        git('add', '-A');
+        git('commit', '-qm', 'add k');
+        const added = git('rev-parse', '--short=7', 'HEAD').trim();
+        fs.rmSync(path.join(repo, 'src/k.ts'));
+        git('add', '-A');
+        git('commit', '-qm', 'remove k');
+        const result = await push();
+        expect(result.exitCode).toBe(2);
+        expect(result.message).toContain(`- [CRITICAL] commit ${added} ("add k") adds a credential: src/k.ts:1`);
+        expect(result.message).toContain(`git rebase -i ${added}~1`);
+        expect(result.message).toContain('Rotate the key');
+    }, 60_000);
+
+    it('keeps the gates\' logging out of the verdict: a log in the git directory, named only when the push fails', async () => {
+        const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        try {
+            write('src/util.ts', 'export const used = 2;\n');
+            git('commit', '-qam', 'tweak');
+            const clean = await push();
+            expect(clean).toEqual({ exitCode: 0, message: '' });
+            expect([...stderr.mock.calls, ...errors.mock.calls].map(call => String(call[0])).join('')).not.toMatch(/info: .*Scanning/);
+            const log = path.join(repo, '.git', 'rigour', 'push-gates.log');
+            expect(fs.readFileSync(log, 'utf8')).toContain('Scanning'); // the logging is kept, out of the output
+            write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');
+            git('commit', '-qam', 'add forgotten');
+            const failed = await push();
+            // The printed path is the real one (macOS's /var is /private/var; Windows may shorten a folder name).
+            const printed = failed.message.match(/\(full output: (.+?push-gates\.log)\)/)?.[1];
+            expect(printed && fs.realpathSync.native(printed)).toBe(fs.realpathSync.native(log));
+            expect(fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('rigour-push-') && fs.statSync(path.join(os.tmpdir(), name)).mtimeMs > Date.now() - 60_000)).toEqual([]);
+        } finally {
+            stderr.mockRestore();
+            errors.mockRestore();
+        }
+    }, 60_000);
 
     it('blocks a push that adds an export nothing uses, saying where', async () => {
         write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');

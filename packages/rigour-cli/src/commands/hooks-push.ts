@@ -9,25 +9,29 @@
  *     waits for its verdict; with `background` (the default) the push goes through once the checks
  *     above pass and the pushed commit is reviewed in a worktree of its own, the verdict reaching
  *     the store, a notification and `rigour review --status`.
- * Exit 2 blocks the push and tells the agent each failure; the full output goes to a log file.
+ * Every commit the push sends is also read on its own for credentials (push-history.ts): a key one commit adds and a
+ * later one removes still reaches the remote's history.
+ * Exit 2 blocks the push and tells the agent each failure; the full output goes to a log file in the git directory
+ * (.git/rigour/push-gates.log, overwritten on each push), named only when the push fails.
  * A check that could not run (a gate that crashed, a tool missing, dependencies not installed) is
  * said and never blocks, except the credential check, which fails closed. In report-only every
- * failure is only said, except a real credential the push would add, which is still refused.
+ * failure is only said, except a real credential the push would add (at the tip or in any pushed commit), which is
+ * still refused.
  * Any other Bash command, or `git push --dry-run`, passes untouched.
  */
 import { spawnSync } from 'child_process';
-import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { gateInOwnProfile } from './push-elsewhere.js';
 import {
     appendTaskEvent, branchBase, branchFailures, isCredentialFinding, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
-    type Config, type Failure, type ReviewerResult,
+    Logger, type Config, type Failure, type ReviewerResult,
 } from '@rigour-labs/core';
-import { loadHookConfig } from './hooks-stop.js';
+import { loadHookConfig, writeHookLog } from './hooks-stop.js';
 import { recordToolStart, toolCallId } from './shell-writes.js';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
+import { HEAD_PUSH, pushedCredentialLines, pushedCredentials, type PushedRange } from './push-history.js';
 
 /** The typed checks' time limit at push: a minute, since a person waits on it. */
 const PUSH_TYPED_TIMEOUT_MS = 60_000;
@@ -68,48 +72,97 @@ export function pushHookOutput(result: { exitCode: number; message: string }, gi
     return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: result.message } }) };
 }
 
-/** The gate itself, on the repository's branch against main: shared by the agent hook and git's pre-push (hooks-git.ts). */
-export async function pushGate(dir: string): Promise<PushGateResult> {
+/**
+ * The gate itself, on the repository's branch against main: shared by the agent hook and git's pre-push (hooks-git.ts).
+ * `pushed` is what the push sends, every commit of it read for credentials (push-history.ts): the checked-out commit
+ * less what any remote has, unless git's pre-push says more. The gates' own logging goes to a log file in the git
+ * directory, overwritten on each push: the output is the verdict and the findings, and names the log only on a failure.
+ */
+export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Promise<PushGateResult> {
     const repo = repositoryOf(dir);
     if (!repo) return { exitCode: 0, message: '' };
-    const branch = branchBase(repo);
-    if (!branch) return { exitCode: 0, message: '' }; // no main branch to measure against: nothing to gate
-    const base = mergeBaseOf(repo, branch.mainRef);
     const config = await loadHookConfig(repo);
+    const logged: string[] = [];
+    const run = () => gateRun(repo, pushed, config);
+    // RIGOUR_VERBOSE: the gates' logging on stderr as it happens, as before.
+    const { failures, branch } = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
+    const log = writePushLog(repo, [...(logged.length ? [`## log\n${logged.join('\n')}`] : []), ...failures.log]);
+    if (branch) appendTaskEvent(repo, { kind: 'push', passed: failures.lines.length === 0, failed: failures.lines.length });
+    const advice = couldNotRunAdvice(failures.couldNotRun);
+    if (failures.lines.length === 0) return { exitCode: 0, message: [advice, branch ? await backgroundReviewNote(repo, branch.mainRef, config) : ''].filter(Boolean).join('\n') };
+    const against = `${path.basename(repo)}${branch ? ` against ${branch.mainRef.replace(/^refs\/(remotes\/|heads\/)/, '')}` : ''}${log ? ` (full output: ${log})` : ''}`;
+    if (reportOnly(repo, config)) return reportOnlyResult(failures, against, advice);
+    return {
+        exitCode: 2,
+        message: [`Push blocked: ${failures.lines.length} check(s) failed for ${against}. Fix each, then push again:`, ...failures.lines, ...failures.help, ...(advice ? [advice] : [])].join('\n'),
+    };
+}
+
+/** Every gate the push runs: the pushed commits' credentials, then (with a main branch to measure against) the branch's. */
+async function gateRun(repo: string, pushed: PushedRange, config: Config): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
+    const out: GateFailures = { lines: [], credentials: [], credentialFound: false, couldNotRun: [], log: [], help: [] };
+    const historyFiles = pushedCommitCredentials(repo, pushed, config, out);
+    const branch = branchBase(repo);
+    if (!branch) return { failures: out }; // no main branch to measure against: only the credential check applies
+    const base = mergeBaseOf(repo, branch.mainRef);
     try {
         captureHumanEdits(repo); // a person's change to what an agent wrote, before it leaves the machine
     } catch {
         // learning never blocks a push
     }
-    const failures = await gates(repo, base, branch.mainRef, config);
-    appendTaskEvent(repo, { kind: 'push', passed: failures.lines.length === 0, failed: failures.lines.length });
-    const advice = failures.couldNotRun.length ? [`Rigour: ${failures.couldNotRun.length} check(s) could not run, so they did not check this push (not blocking):`, ...failures.couldNotRun].join('\n') : '';
-    if (failures.lines.length === 0) return { exitCode: 0, message: [advice, await backgroundReviewNote(repo, branch.mainRef, config)].filter(Boolean).join('\n') };
-    const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-push-')), 'gates.log');
-    fs.writeFileSync(log, failures.log.join('\n\n'));
-    const against = `${path.basename(repo)} against ${branch.mainRef.replace(/^refs\/(remotes\/|heads\/)/, '')} (full output: ${log})`;
-    if (reportOnly(repo, config)) return reportOnlyResult(failures, against, advice);
-    return {
-        exitCode: 2,
-        message: [`Push blocked: ${failures.lines.length} check(s) failed for ${against}. Fix each, then push again:`, ...failures.lines, ...(advice ? [advice] : [])].join('\n'),
-    };
+    await gates(repo, base, branch.mainRef, config, out, historyFiles);
+    return { failures: out, branch };
 }
 
 /**
+ * Each pushed commit's own added lines, read for credentials: a key one commit adds and a later one removes is still in
+ * the history the push sends, which the branch's net change never shows. Fails closed. The files named, so the review's
+ * own credential finding in the same file is not said twice.
+ */
+function pushedCommitCredentials(repo: string, pushed: PushedRange, config: Config, out: GateFailures): Set<string> {
+    const security = config.gates?.security;
+    if (security?.enabled === false || security?.hardcoded_secrets === false) return new Set(); // the team turned the credential check off
+    try {
+        const result = pushedCredentials(repo, pushed);
+        if (result.unchecked) out.couldNotRun.push({ line: `- ${result.unchecked} older commit(s) in this push were not read for credentials: only the newest ${result.checked} are`, checks: 1 });
+        if (result.found.length === 0) return new Set();
+        const { lines, help } = pushedCredentialLines(result.found);
+        for (const line of lines) blockOn(out, line, true);
+        out.credentialFound = true;
+        out.help.push(help);
+        return new Set(result.found.map(found => found.file));
+    } catch (error) {
+        blockOn(out, `- the pushed commits could not be read, so this push was not checked for credentials: ${errorText(error)}`, true);
+        return new Set();
+    }
+}
+
+/** The gates' log, in the git directory, overwritten on each push; undefined when it cannot be written. */
+function writePushLog(repo: string, sections: string[]): string | undefined {
+    return writeHookLog(repo, PUSH_LOG, sections);
+}
+
+/** The push gate's log file, in the repository's `.git/rigour/`. */
+const PUSH_LOG = 'push-gates.log';
+
+/**
  * A team's first week: the push goes ahead, and the agent and the terminal are told what would have stopped it. A real
- * credential is the exception: setup and --help promise it is still refused, and a pushed key cannot be taken back.
+ * credential is the exception: setup and --help promise it is still refused, and a pushed key cannot be taken back. The
+ * message says which is which: what was blocked (the credential) and what would have been blocked but was not.
  */
 function reportOnlyResult(failures: GateFailures, against: string, advice: string): PushGateResult {
     if (failures.credentials.length === 0) {
         return { exitCode: 0, message: [`${REPORT_ONLY_PREFIX} the push would have been blocked: ${failures.lines.length} check(s) failed for ${against}:`, ...failures.lines, ...(advice ? [advice] : [])].join('\n') };
     }
     const others = failures.lines.filter(line => !failures.credentials.includes(line));
+    const what = failures.credentialFound ? 'this push adds a credential' : 'this push could not be checked for credentials';
     return {
         exitCode: 2,
         message: [
-            `Push blocked: report-only still refuses a real credential, and this push adds one or could not be checked for them, for ${against}. Remove the credential (read it from an environment variable or a secrets file; rotate it if it was ever pushed), then push again:`,
+            `Push blocked: ${what}, which report-only still refuses (a pushed key cannot be taken back), for ${against}. Remove it (read it from an environment variable or a secrets file), then push again:`,
             ...failures.credentials,
-            ...(others.length ? [`${REPORT_ONLY_PREFIX} ${others.length} other check(s) would have blocked it:`, ...others] : []),
+            ...failures.help,
+            ...(others.length ? [`Not blocked (report only; \`rigour setup --block\` makes them block): ${others.length} other check(s) failed that would have blocked this push:`, ...others] : []),
             ...(advice ? [advice] : []),
         ].join('\n'),
     };
@@ -117,34 +170,50 @@ function reportOnlyResult(failures: GateFailures, against: string, advice: strin
 
 /**
  * `lines`: what blocks the push. `credentials`: the lines among them that block even in report-only (a real credential,
- * or a credential check that could not run: it fails closed). `couldNotRun`: checks that could not run, said, never a block.
+ * or a credential check that could not run: it fails closed); `credentialFound` when one is a credential found, not a
+ * check that could not run. `couldNotRun`: checks that could not run, said, never a block (a line, and how many checks
+ * it names). `help`: how to fix what blocks, said once after the lines.
  */
-interface GateFailures { lines: string[]; credentials: string[]; couldNotRun: string[]; log: string[] }
+interface GateFailures { lines: string[]; credentials: string[]; credentialFound: boolean; couldNotRun: NotRun[]; log: string[]; help: string[] }
 
-async function gates(repo: string, base: string, mainRef: string, config: Config): Promise<GateFailures> {
-    const out: GateFailures = { lines: [], credentials: [], couldNotRun: [], log: [] };
+/** A line on checks that could not run, and how many checks it names (the project's tools one install stopped share one). */
+interface NotRun { line: string; checks: number }
+
+/** The note on what did not check this push: its count is the checks its lines name, never the lines. */
+function couldNotRunAdvice(notRun: NotRun[]): string {
+    if (!notRun.length) return '';
+    const checks = notRun.reduce((sum, entry) => sum + entry.checks, 0);
+    return [`Rigour: ${checks} check${checks === 1 ? '' : 's'} could not run, so ${checks === 1 ? 'it' : 'they'} did not check this push (not blocking):`, ...notRun.map(entry => entry.line)].join('\n');
+}
+
+async function gates(repo: string, base: string, mainRef: string, config: Config, out: GateFailures, historyFiles: Set<string>): Promise<void> {
     const review = await runReview(repo, base, config, out);
-    if (!review) return out;
-    // What the review reports is what must be fixed (quiet.ts `mustFix`); the stop hook uses the same set.
-    for (const f of review.findings) blockOn(out, `- ${finding(f)}`, isCredentialFinding(f));
+    if (!review) return;
+    // What the review reports is what must be fixed (quiet.ts `mustFix`); the stop hook uses the same set. A credential a
+    // pushed commit adds is already said, with the commit, by the history check.
+    for (const f of review.findings) {
+        const credential = isCredentialFinding(f);
+        if (credential && historyFiles.has(f.files?.[0] ?? '')) continue;
+        blockOn(out, `- ${finding(f)}`, credential);
+        if (credential) out.credentialFound = true;
+    }
     try {
         for (const f of branchFailures(repo, base, mainRef, config)) out.lines.push(`- ${finding(f)}`);
     } catch (error) {
-        out.couldNotRun.push(`- the branch checks (migrations, merge conflicts, deleted files) could not run: ${errorText(error)}`);
+        out.couldNotRun.push({ line: `- the branch checks (migrations, merge conflicts, deleted files) could not run: ${errorText(error)}`, checks: 1 });
     }
     // A check that could not run proves nothing either way: said, never a block, but the credential check fails closed.
     for (const id of review.gateErrors) {
         if (id === SECURITY_PATTERNS_GATE) blockOn(out, `- ${id} could not run, so this push was not checked for credentials`, true);
-        else out.couldNotRun.push(`- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`);
+        else out.couldNotRun.push({ line: `- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`, checks: 1 });
     }
     await toolchainFailures(repo, base, config, review, out);
     const settings = resolveReviewer(config);
     if (settings.enabled && settings.on_push === 'wait') {
         const reviewer = await runReviewer(repo, mainRef.replace(/^refs\/(remotes\/|heads\/)/, ''), config, undefined, undefined, { trigger: 'push', ...reviewerInputs(review) });
-        if (reviewer.outcome === 'unavailable') out.couldNotRun.push(...reviewerLines(reviewer));
+        if (reviewer.outcome === 'unavailable') out.couldNotRun.push(...reviewerLines(reviewer).map(line => ({ line, checks: 1 })));
         else if (reviewerBlocks(reviewer)) out.lines.push(...reviewerLines(reviewer));
     }
-    return out;
 }
 
 /** A line that blocks the push; `credential`: in report-only too. */
@@ -181,9 +250,9 @@ async function toolchainFailures(repo: string, base: string, config: Config, rev
                 out.log.push(`## ${tool.tool}: ${tool.command}\n${tool.output ?? ''}`);
             } else if (tool.status === 'unavailable') (unavailable.get(tool.command) ?? unavailable.set(tool.command, []).get(tool.command)!).push(tool.tool);
         }
-        for (const [why, tools] of unavailable) out.couldNotRun.push(`- ${tools.join(', ')}: ${why}`);
+        for (const [why, tools] of unavailable) out.couldNotRun.push({ line: `- ${tools.join(', ')}: ${why}`, checks: tools.length });
     } catch (error) {
-        out.couldNotRun.push(`- the project's own tools could not run: ${errorText(error)}`);
+        out.couldNotRun.push({ line: `- the project's own tools could not run: ${errorText(error)}`, checks: 1 });
     }
 }
 

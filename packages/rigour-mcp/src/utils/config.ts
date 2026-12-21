@@ -10,14 +10,14 @@ import fs from "fs-extra";
 import path from "path";
 import yaml from "yaml";
 import { randomUUID } from "crypto";
-import { ConfigSchema, rigourUserDir } from "@rigour-labs/core";
+import { ConfigSchema, localStatePath, rigourUserDir } from "@rigour-labs/core";
 import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // ─── Config Loading ───────────────────────────────────────────────
 /**
  * The repository's rigour.yml, or Rigour's defaults when it has none. A tool
- * call never writes into the user's repository to create one (run `rigour init`
- * for that), so the first call in a new repository behaves like `rigour review`.
+ * call never writes into the user's repository to create one (`rigour setup --team`
+ * writes one), so the first call in a new repository behaves like `rigour review`.
  */
 export async function loadConfig(cwd: string) {
     const configPath = path.join(cwd, "rigour.yml");
@@ -34,7 +34,7 @@ const notedMissingConfig = new Set<string>();
 function noteMissingConfig(cwd: string): void {
     if (notedMissingConfig.has(cwd)) return;
     notedMissingConfig.add(cwd);
-    console.error(`[RIGOUR] No rigour.yml in ${cwd}; using defaults. Run \`npx rigour init\` to configure gates and hooks.`);
+    console.error(`[RIGOUR] No rigour.yml in ${cwd}; using defaults. To set up hooks run \`npx @rigour-labs/cli setup\`; \`npx @rigour-labs/cli setup --team\` also writes a rigour.yml to tune the checks.`);
 }
 
 // ─── Memory Persistence ───────────────────────────────────────────
@@ -59,13 +59,13 @@ export function resolveCwd(args: unknown): string {
     return typeof given === 'string' && given ? given : process.env.RIGOUR_CWD || process.cwd();
 }
 
-/** Where memories live: `repo` in this checkout's .rigour/, `user` in ~/.rigour/ for every repository. */
+/** Where memories live: `repo` in this checkout's local state (in its git directory), `user` in ~/.rigour/ for all. */
 export type LocalMemoryScope = 'repo' | 'user';
 
 export async function getMemoryPath(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<string> {
-    const rigourDir = scope === 'user' ? rigourUserDir() : path.join(cwd, ".rigour");
-    await fs.ensureDir(rigourDir);
-    return path.join(rigourDir, "memory.json");
+    const file = scope === 'user' ? path.join(rigourUserDir(), "memory.json") : localStatePath(cwd, "memory.json");
+    await fs.ensureDir(path.dirname(file));
+    return file;
 }
 
 export async function loadMemory(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<MemoryStore> {
@@ -101,9 +101,9 @@ const DEFAULT_MCP_SETTINGS: McpSettings = {
 };
 
 export async function getMcpSettingsPath(cwd: string): Promise<string> {
-    const rigourDir = path.join(cwd, ".rigour");
-    await fs.ensureDir(rigourDir);
-    return path.join(rigourDir, "mcp-settings.json");
+    const file = localStatePath(cwd, "mcp-settings.json");
+    await fs.ensureDir(path.dirname(file));
+    return file;
 }
 
 export async function loadMcpSettings(cwd: string): Promise<McpSettings> {
@@ -134,9 +134,8 @@ export async function saveMcpSettings(cwd: string, settings: McpSettings): Promi
 export async function logStudioEvent(cwd: string, event: any): Promise<boolean> {
     if (!assertOwnRepository(cwd)) return false;
     try {
-        const rigourDir = path.join(cwd, ".rigour");
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, "events.jsonl");
+        const eventsPath = localStatePath(cwd, "events.jsonl");
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry =
             JSON.stringify({
                 id: randomUUID(),

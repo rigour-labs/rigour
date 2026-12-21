@@ -14,6 +14,7 @@ import { defaultExec, type Exec, type Progress } from './reviewer/exec.js';
 import { replayWarnings } from './backtest-replay.js';
 import { matches, runBacktest, unadjudicatedLine, unadjudicatedTotal, type BacktestItem, type BacktestOptions, type Ledger, type LedgerRound, type RoundResult } from './backtest.js';
 import { mergedPrs, roundsForPr } from './backtest-init.js';
+import { sharedStateDir } from '../utils/local-state.js';
 
 export const LAST_LEDGER_PATH = '.rigour/backtest-last.json';
 const GIT_TIMEOUT_MS = 5 * 60_000;
@@ -74,7 +75,7 @@ export async function backtestLast(cwd: string, config: Config, options: LastOpt
     }
     if (rounds.length === 0) throw new Error(`none of the last ${options.last} merged pull requests has a review by a person whose commits are reachable${skipped.length ? `:\n  ${skipped.join('\n  ')}` : ''}`);
     const ledger: Ledger = { rounds };
-    fs.mkdirSync(path.join(cwd, path.dirname(LAST_LEDGER_PATH)), { recursive: true });
+    sharedStateDir(cwd);
     fs.writeFileSync(path.join(cwd, LAST_LEDGER_PATH), JSON.stringify(ledger, null, 2));
     progress(`backtest: ${rounds.length} round(s) from ${prs.length} merged pull request(s), ledger written to ${LAST_LEDGER_PATH}`);
     const results = await runBacktest(cwd, config, ledger, { reviewer: options.reviewer, exec, progress, collect: options.collect, shareDeps: options.shareDeps, configNow: options.configNow, configFile: options.configFile, depsEnv: options.depsEnv });

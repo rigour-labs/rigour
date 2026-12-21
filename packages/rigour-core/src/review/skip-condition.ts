@@ -8,5 +8,5 @@
 export const PLATFORM_CONDITION = new RegExp([
     /\bsys\.platform\b|\bplatform\.(?:system|machine|python_implementation)\b|\bsys\.version_info\b|\bos\.name\b|\bimportorskip\b/.source,
     /\bprocess\.(?:platform|arch|versions?)\b|\bos\.(?:platform|type|arch|release)\s*\(/.source,
-    /\bwin32\b|\bdarwin\b|\bIS_(?:WINDOWS|MAC|LINUX)\b/.source,
+    /\bwin32\b|\bdarwin\b|\bIS_(?:WINDOWS|MAC|LINUX)\b|\bis_?(?:Windows|Win32|Win|Mac|MacOS|OSX|Darwin|Linux|Posix)\b/.source,
 ].join('|'), 'i');

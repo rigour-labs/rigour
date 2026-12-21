@@ -20,10 +20,12 @@ import path from 'path';
 import type { Failure } from '../types/index.js';
 import { checkId, recordOutcome } from './check-outcomes.js';
 import { appendStory, compactDiff, type CatchStage } from './stories.js';
-import { dismissedKeys, findingKey } from './quiet.js';
+import { dismissedKeys, findingKey, legacyFindingKey } from './quiet.js';
+import { identifyFinding, lineReader } from './finding-identity.js';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
-const DIR = path.join('.rigour', 'agent-fixes');
+const DIR = 'agent-fixes';
 const MAX_FILE_BYTES = 200_000;
 const OPEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -39,6 +41,8 @@ interface OpenFinding {
     stage?: CatchStage;
     /** Its dismissal key (quiet.ts): a finding someone dismissed was not fixed. */
     key?: string;
+    /** Its legacy dismissal key, when it differs (quiet.ts legacyFindingKey): a dismissal recorded with it counts too. */
+    legacyKey?: string;
     /** The version of the checks that reported it (CHECKER_VERSION); absent in entries captured before it was kept. */
     checker?: string;
 }
@@ -104,7 +108,7 @@ function resolveGone(cwd: string, open: Record<string, OpenFinding>, current: Ma
             entry.checker = CHECKER_VERSION; // still reported by these checks: theirs now
             continue;
         }
-        if (entry.key && dismissed.has(entry.key)) {
+        if (isDismissedEntry(dismissed, entry)) {
             delete open[key]; // gone because a person dismissed it, not because anyone fixed it
             continue;
         }
@@ -167,19 +171,24 @@ export async function recheckOpenFindings(cwd: string, stage: CatchStage, check:
 
 function openNew(cwd: string, open: Record<string, OpenFinding>, current: Map<string, Failure>, stage: CatchStage): number {
     let opened = 0;
+    const read = lineReader(cwd);
     for (const [key, finding] of current) {
         if (open[key]) continue;
         const file = finding.files![0];
         const before = readSmall(cwd, file);
         if (before === null) continue;
-        open[key] = { file, rule: finding.id, title: finding.title, details: finding.details, before, openedAt: new Date().toISOString(), stage, key: findingKey(finding), checker: CHECKER_VERSION };
+        // Keyed as a review keys it (finding-identity.ts), so a dismissal made from the review's key matches.
+        const identified = identifyFinding(finding, read);
+        const legacy = legacyFindingKey(identified);
+        const dismissKey = findingKey(identified);
+        open[key] = { file, rule: finding.id, title: finding.title, details: finding.details, before, openedAt: new Date().toISOString(), stage, key: dismissKey, ...(legacy !== dismissKey ? { legacyKey: legacy } : {}), checker: CHECKER_VERSION };
         opened++;
     }
     return opened;
 }
 
 export function listResolvedFixes(cwd: string): ResolvedFix[] {
-    const dir = path.join(cwd, DIR, 'resolved');
+    const dir = path.join(localStatePath(cwd, DIR), 'resolved');
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir).filter(n => n.endsWith('.json')).sort().flatMap(name => {
         try {
@@ -191,7 +200,7 @@ export function listResolvedFixes(cwd: string): ResolvedFix[] {
 }
 
 export function removeResolvedFix(cwd: string, id: string): void {
-    fs.rmSync(path.join(cwd, DIR, 'resolved', `${id}.json`), { force: true });
+    fs.rmSync(path.join(localStatePath(cwd, DIR), 'resolved', `${id}.json`), { force: true });
 }
 
 export function openFindingCount(cwd: string): number {
@@ -202,14 +211,14 @@ export function openFindingCount(cwd: string): number {
 export function listOpenFindings(cwd: string): Array<Omit<OpenFinding, 'before'>> {
     const dismissed = dismissedKeys(cwd);
     return Object.values(readOpen(cwd))
-        .filter(entry => !(entry.key && dismissed.has(entry.key)))
+        .filter(entry => !isDismissedEntry(dismissed, entry))
         .map(({ before: _before, ...rest }) => rest)
         .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
 }
 
 function readOpen(cwd: string): Record<string, OpenFinding> {
     try {
-        return JSON.parse(fs.readFileSync(path.join(cwd, DIR, 'open.json'), 'utf8'));
+        return JSON.parse(fs.readFileSync(path.join(localStatePath(cwd, DIR), 'open.json'), 'utf8'));
     } catch {
         return {};
     }
@@ -217,8 +226,8 @@ function readOpen(cwd: string): Record<string, OpenFinding> {
 
 function writeOpen(cwd: string, open: Record<string, OpenFinding>): void {
     try {
-        fs.mkdirSync(path.join(cwd, DIR), { recursive: true });
-        fs.writeFileSync(path.join(cwd, DIR, 'open.json'), JSON.stringify(open));
+        fs.mkdirSync(localStatePath(cwd, DIR), { recursive: true });
+        fs.writeFileSync(path.join(localStatePath(cwd, DIR), 'open.json'), JSON.stringify(open));
     } catch {
         // Capture is best-effort; it must never break a review.
     }
@@ -228,8 +237,8 @@ function writeResolved(cwd: string, entry: OpenFinding, after: string): Resolved
     const id = crypto.createHash('sha256').update(`${entry.rule}\0${entry.file}\0${entry.before}\0${after}`).digest('hex').slice(0, 16);
     const fix: ResolvedFix = { id, file: entry.file, rule: entry.rule, title: entry.title, details: entry.details, before: entry.before, after, resolvedAt: new Date().toISOString(), ...(entry.stage ? { stage: entry.stage } : {}), openedAt: entry.openedAt };
     try {
-        fs.mkdirSync(path.join(cwd, DIR, 'resolved'), { recursive: true });
-        fs.writeFileSync(path.join(cwd, DIR, 'resolved', `${id}.json`), JSON.stringify(fix));
+        fs.mkdirSync(path.join(localStatePath(cwd, DIR), 'resolved'), { recursive: true });
+        fs.writeFileSync(path.join(localStatePath(cwd, DIR), 'resolved', `${id}.json`), JSON.stringify(fix));
     } catch {
         // Best-effort, as above.
     }
@@ -244,4 +253,8 @@ function readSmall(cwd: string, file: string): string | null {
     } catch {
         return null;
     }
+}
+
+function isDismissedEntry(dismissed: Set<string>, entry: OpenFinding): boolean {
+    return [entry.key, entry.legacyKey].some(key => key !== undefined && dismissed.has(key));
 }

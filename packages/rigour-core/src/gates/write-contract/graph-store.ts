@@ -1,10 +1,10 @@
 /**
- * The import graph kept on disk (`.rigour/import-graph.json`) for the repository state it was read at, so each new
- * hook process need not read it again. Paths are kept relative to the repository; a graph past its size bound is not
- * kept. A read that failed is remembered for that state instead, so later edits say so at once rather than each pay
+ * The import graph kept on disk (import-graph.json in the checkout's local state, utils/local-state.ts) for the
+ * repository state it was read at, so each new hook process need not read it again. Paths are kept relative to the
+ * repository; a graph past its size bound is not kept. A read that failed is remembered for that state instead, so later edits say so at once rather than each pay
  * for the read again; that record is never read as a graph. A read git ran out of time for is tried again after a
  * minute, then twice as long on each repeat (up to ten); a hard failure (git failing, a graph too large or that cannot
- * be written) after ten minutes. Where the repository's `.rigour` cannot be written, the record is kept in the user's,
+ * be written) after ten minutes. Where the local state cannot be written, the record is kept in the user's `.rigour`,
  * and read only while that is still so; those records are pruned after a week.
  */
 import crypto from 'crypto';
@@ -15,8 +15,9 @@ import type { ImportGraph } from './git-imports.js';
 import { pathKey } from './path-key.js';
 import type { RepositoryKey } from './git-run.js';
 import { assertOwnRepository } from '../../utils/profile.js';
+import { localStateDir, localStatePath } from '../../utils/local-state.js';
 
-const STORE = path.join('.rigour', 'import-graph.json');
+const STORE = 'import-graph.json';
 const MAX_BYTES = 32 * 1024 * 1024;
 const VERSION = 4;
 const FIRST_RETRY_MS = 60 * 1000;
@@ -33,7 +34,7 @@ interface StoredFailure extends Identity { failed: string; transient: boolean; r
 export interface Kept { graph?: ImportGraph; dirty?: string[]; failed?: string }
 
 export function readKept(cwd: string, key: RepositoryKey, now = Date.now()): Kept {
-    const local = readStore(path.join(cwd, STORE));
+    const local = readStore(localStatePath(cwd, STORE));
     const stored = local && sameState(local, key) ? local : !writable(cwd) ? readStore(fallback(key)) : undefined;
     if (!stored || !sameState(stored, key)) return {};
     if (isGraph(stored)) {
@@ -50,7 +51,7 @@ export function storeGraph(cwd: string, key: RepositoryKey, graph: ImportGraph, 
     const stored: StoredGraph = { ...identity(key), files: graph.files.map(relative), imports: graph.imports.map(([file, specifier]) => [relative(file), specifier]), writes: graph.writes.map(relative), dirty };
     const text = JSON.stringify(stored);
     if (Buffer.byteLength(text) > MAX_BYTES) rememberFailure(cwd, key, TOO_LARGE, false);
-    else if (writeStore(path.join(cwd, STORE), text)) fs.rmSync(fallback(key), { force: true });
+    else if (writeStore(localStatePath(cwd, STORE), text)) fs.rmSync(fallback(key), { force: true });
     else rememberFailure(cwd, key, NOT_KEPT, false);
 }
 
@@ -60,12 +61,12 @@ export function storeGraph(cwd: string, key: RepositoryKey, graph: ImportGraph, 
  */
 export function rememberFailure(cwd: string, key: RepositoryKey, reason: string, transient: boolean, now = Date.now()): string {
     if (!assertOwnRepository(cwd)) return reason;
-    const last = readStore(path.join(cwd, STORE)) ?? readStore(fallback(key));
+    const last = readStore(localStatePath(cwd, STORE)) ?? readStore(fallback(key));
     const repeats = transient && last && sameState(last, key) && isFailure(last) && last.transient ? last.repeats + 1 : 0;
     const wait = transient ? Math.min(FIRST_RETRY_MS * 2 ** repeats, LAST_RETRY_MS) : LAST_RETRY_MS;
     const record: StoredFailure = { ...identity(key), failed: reason, transient, repeats, until: now + wait };
     const text = JSON.stringify(record);
-    if (writeStore(path.join(cwd, STORE), text)) fs.rmSync(fallback(key), { force: true });
+    if (writeStore(localStatePath(cwd, STORE), text)) fs.rmSync(fallback(key), { force: true });
     else keepFallback(key, text, now);
     return retryNote(record, now);
 }
@@ -82,17 +83,16 @@ function sameState(stored: Identity, key: RepositoryKey): boolean {
     return stored.version === VERSION && stored.top === key.top && stored.state === key.state;
 }
 
-/** Whether the repository's `.rigour` can be written now (or made). */
+/** Whether the checkout's local state folder can be written now (or made in the nearest folder that exists). */
 function writable(cwd: string): boolean {
-    for (const dir of [path.join(cwd, '.rigour'), cwd]) {
+    for (let dir = localStateDir(cwd); ; dir = path.dirname(dir)) {
         try {
             fs.accessSync(dir, fs.constants.W_OK);
             return true;
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(dir) === dir) return false;
         }
     }
-    return false;
 }
 
 /** One file per repository (and place in it) in the user's `.rigour`. */

@@ -80,6 +80,27 @@ describe('repository rules', () => {
         expect(splitRules('AGENTS.md', 'Release notes are written for the people who upgrade, not for us:\n\nKeep them short.').map(r => r.text)).toEqual(['Release notes are written for the people who upgrade, not for us:']);
     });
 
+    it('keeps a short rule worded as a requirement or naming code, and drops short prose', () => {
+        const text = [
+            '- Always pass timeout= to get_json.',
+            '- Never call requests without a timeout.',
+            '- Use `pnpm`, never npm.',
+            '- Prefer get_json() over requests.',
+            '- Every call to get_json must pass timeout explicitly.',
+            '',
+            'Keep them short.',
+            '',
+            '- Be nice.',
+        ].join('\n');
+        expect(splitRules('AGENTS.md', text).map(r => r.text)).toEqual([
+            'Always pass timeout= to get_json.',
+            'Never call requests without a timeout.',
+            'Use `pnpm`, never npm.',
+            'Prefer get_json() over requests.',
+            'Every call to get_json must pass timeout explicitly.',
+        ]);
+    });
+
     it('keeps a rule\'s "Why" and "How to apply" paragraphs with it, and ranks a rule naming the change above one that only shares its words', () => {
         const text = '- **Use the design system.** Every control comes from `src/lib/ui`.\n\n**Why:** one source of styling.\n\n**How to apply:** import from `$lib/ui`, never a raw `<button>`.\n\n- Bound both ends of every time window a scheduled job reads.\n\n- Name the index a new query relies on in the migrations.\n';
         const rules = splitRules('AGENTS.md', text);

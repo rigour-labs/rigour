@@ -160,6 +160,39 @@ describe('the git pre-push hook', () => {
         }
     }, 120_000);
 
+    it('refuses a real git push of two commits, one adding a key and the next removing it, in block mode and in report-only', () => {
+        const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'key-remote-'));
+        const key = 'AKIA' + 'Z9X8C7V6B5N4M3L2'; // built at run time: no credential-shaped literal in the repository
+        try {
+            execFileSync('git', ['init', '-q', '--bare', remote]);
+            git('remote', 'add', 'origin', remote);
+            fs.writeFileSync(path.join(repo, '.gitignore'), '.rigour/\n');
+            git('add', '-A');
+            git('commit', '-qm', 'ignore');
+            git('push', '-q', 'origin', 'HEAD:main');
+            git('checkout', '-qb', 'sneaky');
+            installGitPushHook(repo, built);
+            fs.writeFileSync(path.join(repo, 'k.ts'), `export const k = '${key}';\n`);
+            git('add', '-A');
+            git('commit', '-qm', 'add k');
+            const added = git('rev-parse', '--short=7', 'HEAD');
+            fs.rmSync(path.join(repo, 'k.ts'));
+            git('add', '-A');
+            git('commit', '-qm', 'remove k');
+            const env = { ...process.env, RIGOUR_TELEMETRY: '0' };
+            for (const reportOnly of [false, true]) {
+                setReportOnlyHere(repo, reportOnly);
+                const pushed = spawnSync('git', ['push', 'origin', 'sneaky'], { cwd: repo, encoding: 'utf8', env });
+                expect(pushed.status).not.toBe(0);
+                expect(pushed.stderr).toContain(`commit ${added} ("add k") adds a credential: k.ts:1`);
+                expect(pushed.stderr).not.toMatch(/^info: /m); // the verdict, not the gates' logging
+                expect(spawnSync('git', ['-C', remote, 'rev-parse', '--verify', '-q', 'refs/heads/sneaky']).status).not.toBe(0);
+            }
+        } finally {
+            fs.rmSync(remote, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    }, 120_000);
+
     it('holds under a real git push: a change the gate must refuse is refused, the fix lands, read from the remote', async () => {
         const result = await selfTestGitPushHook(built);
         expect(result.steps.join('\n')).toContain('was refused');

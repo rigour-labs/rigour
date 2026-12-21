@@ -10,6 +10,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import type { SecurityEntry, SecurityResult } from './types.js';
+import { localStatePath } from '../utils/local-state.js';
 
 interface SecurityCache {
     lockfileHash: string;
@@ -29,7 +30,7 @@ export class SecurityDetector {
 
     constructor(rootDir: string) {
         this.rootDir = rootDir;
-        this.cachePath = path.join(rootDir, '.rigour', 'security-cache.json');
+        this.cachePath = localStatePath(rootDir, 'security-cache.json');
     }
 
     /**

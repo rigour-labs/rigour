@@ -51,7 +51,7 @@ export async function baseFindings(cwd: string, config: Config, commit: string, 
         // The team's commands find nothing to compare per finding (they report no file), so the base copy never runs them.
         // Quietly: its "Scanning …" lines read as every check running twice. Warnings and errors still show.
         // Held for this pass only: a review running beside it keeps its own level.
-        const report = await Logger.atLeast(LogLevel.WARN, async () => new GateRunner({ ...config, commands: {} }).run(dir, await normalizeScopePatterns(dir, files), undefined, { record: false }));
+        const report = await Logger.atLeast(LogLevel.WARN, async () => new GateRunner({ ...config, commands: {} }).run(dir, await normalizeScopePatterns(dir, files), undefined, { record: false, markNotes: false }));
         return { failures: report.failures, added };
     } finally {
         scratch.remove();

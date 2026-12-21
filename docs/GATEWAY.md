@@ -240,7 +240,7 @@ Each row is what triggers the call and how to turn it off or redirect it.
 | Local model files and version check | `huggingface.co` | `--deep` without a key, `rigour deep pull`; the version check at most once a day | `HF_ENDPOINT`; `--model-path`; offline refuses |
 | llama.cpp engine | `github.com/ggml-org/llama.cpp/releases` | The first local model run without a working `llama-cli` | Install `llama-cli` on `PATH`; offline refuses |
 | Embedding model | `huggingface.co` (`Xenova/all-MiniLM-L6-v2`) | The first embedding after `rigour setup` installed the library | `HF_ENDPOINT`; `rigour setup --no-semantic`; offline uses the cache only |
-| Semantic library install | Your npm registry | `rigour setup`, once, after a yes | npm's own registry setting; `--no-semantic` |
+| Semantic library install | Your npm registry | `rigour setup`, once, after a yes at a terminal, or with `--semantic` | npm's own registry setting; `--no-semantic` |
 | Deprecated-dependencies registry | `registry.npmjs.org` | `rigour check`, only when `gates.deprecated_dependencies.enabled` is true | `gates.deprecated_dependencies.registry`; offline asks only that |
 | `--deep` providers | The provider's API, Anthropic's through its SDK | `--deep`, `--pro`, `--max` or `-k` with a key | `--api-base-url`; offline refuses without it |
 | API judge | `review.reviewer.api.url` | A review that names `api` in `reviewers` | The `url` itself |

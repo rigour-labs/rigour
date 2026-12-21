@@ -4,6 +4,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkRepoSetup } from './repo-setup.js';
+import { cliCommandLine } from './hook-cli.js';
+import { launcherScript, machineLoader, repoLoader } from './launcher.js';
 
 let cwd: string;
 const write = (rel: string, body: string) => { fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true }); fs.writeFileSync(path.join(cwd, rel), body); };
@@ -126,5 +128,53 @@ describe("doctor's version check and the push-gate line", () => {
         execFileSync('git', ['-C', cwd, 'config', 'core.hooksPath', '.git/hooks']);
         write('.git/hooks/pre-push', gate('7.0.2'));
         expect(await version()).toMatchObject({ state: 'broken', detail: expect.stringContaining('runs 7.0.2'), fix: 'rigour setup' });
+    });
+});
+
+describe('whether every hook finds the Rigour it runs (doctor)', () => {
+    const hook = (command: string) => JSON.stringify({ hooks: { PostToolUse: [{ hooks: [{ command: `${command} hooks check --stdin` }] }] } });
+    /** doctor's check, with the project's Claude Code hooks running `command`. */
+    const binaryCheck = async (config: string) => {
+        write('.claude/settings.json', config);
+        return (await checkRepoSetup(cwd, now, [])).find(c => c.id === 'hook-binary');
+    };
+
+    it('names a hook that runs an install by a path that is gone (npm uninstall -g, an nvm switch)', async () => {
+        const gone = path.join(cwd, 'old-node', 'lib', 'node_modules', '@rigour-labs', 'cli', 'dist', 'bin.js');
+        expect(await binaryCheck(hook(`node ${gone}`))).toMatchObject({ state: 'broken', detail: expect.stringContaining(`hooks run ${gone}, which is gone`), fix: 'rigour setup --team' }); // a committed install
+        write('bin.js', '');
+        expect(await binaryCheck(hook(`node ${path.join(cwd, 'bin.js')}`))).toMatchObject({ state: 'working' });
+        expect(await binaryCheck(hook('npx --yes @rigour-labs/cli@7.6.0'))).toBeUndefined(); // no path to lose
+    });
+
+    it("names the machine's launcher when it, or the install it names, is gone", async () => {
+        const launcher = path.join(cwd, 'home', '.rigour', 'bin', 'rigour.mjs');
+        const command = cliCommandLine(machineLoader(launcher)!);
+        expect((await binaryCheck(hook(command)))?.detail).toContain("hooks run Rigour's launcher");
+        write('home/.rigour/bin/rigour.mjs', launcherScript({ pin: '7.6.0', recorded: path.join(cwd, 'gone', 'bin.js') }));
+        expect(await binaryCheck(hook(command))).toMatchObject({ state: 'broken', detail: expect.stringContaining('which is gone (uninstalled, or another Node version is active): hooks fall back to Rigour on PATH, else npx') });
+        write('gone/bin.js', '');
+        expect(await binaryCheck(hook(command))).toMatchObject({ state: 'working' });
+    });
+
+    it('names committed hooks whose launcher this checkout does not have', async () => {
+        const command = cliCommandLine(repoLoader());
+        expect(await binaryCheck(hook(command))).toMatchObject({ state: 'broken', fix: 'rigour setup --team, then commit .rigour/bin/rigour.mjs' });
+        write('.rigour/bin/rigour.mjs', launcherScript({ pin: '7.6.0' }));
+        expect(await binaryCheck(hook(command))).toMatchObject({ state: 'working' });
+    });
+
+    it('in doctor, says the committed hooks are pinned to the installed version and run it through npx when no copy is installed', async () => {
+        execFileSync('git', ['init', '-q'], { cwd });
+        write('.claude/settings.json', hook(cliCommandLine(repoLoader())));
+        write('.rigour/bin/rigour.mjs', launcherScript({ pin: '7.6.0' }));
+        const version = (await checkRepoSetup(cwd, now, [], '7.6.0')).find(c => c.id === 'version')!;
+        expect(version.name).toBe('Agent hooks and tools are pinned to the installed version');
+        expect(version.name).not.toContain('run the installed Rigour');
+        expect(version).toMatchObject({ state: 'working', detail: expect.stringContaining('the committed hooks run it through npx (a download when not cached)') });
+        write('node_modules/@rigour-labs/cli/package.json', JSON.stringify({ version: '7.6.0' }));
+        write('node_modules/@rigour-labs/cli/dist/bin.js', '');
+        expect((await checkRepoSetup(cwd, now, [], '7.6.0')).find(c => c.id === 'version')).toMatchObject({ state: 'working', detail: '7.6.0' });
+        expect((await checkRepoSetup(cwd, now, [], '7.7.0')).find(c => c.id === 'version')).toMatchObject({ state: 'broken', detail: expect.stringContaining('hooks run 7.6.0') });
     });
 });

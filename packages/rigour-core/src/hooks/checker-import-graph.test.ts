@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import yaml from 'yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localStateDir } from '../utils/local-state.js';
 
 let repo: string;
 let shims: string | undefined;
@@ -33,7 +34,7 @@ const hook = async (file: string, budget = 60_000, cwd = repo) => {
     const { runHookChecker } = await import('./checker.js');
     return runHookChecker({ cwd, files: [file], write_budget_ms: budget });
 };
-const stored = () => JSON.parse(fs.readFileSync(path.join(repo, '.rigour', 'import-graph.json'), 'utf8'));
+const stored = () => JSON.parse(fs.readFileSync(path.join(localStateDir(repo), 'import-graph.json'), 'utf8'));
 /** Puts a `git` first on PATH that runs `script` (sh) for the `git grep` of imports, and the real git otherwise; the log records each. */
 const shimGrep = (script: string) => {
     shims = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-git-shim-'));
@@ -115,7 +116,7 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         expect((await hook('src/build.ts')).info).toEqual(limit);
         expect((await hook('src/build.ts')).info).toEqual(limit);
         expect(greps()).toBe(1);
-        fs.writeFileSync(path.join(repo, '.rigour', 'import-graph.json'), JSON.stringify({ ...stored(), until: Date.now() - 1 }));
+        fs.writeFileSync(path.join(localStateDir(repo), 'import-graph.json'), JSON.stringify({ ...stored(), until: Date.now() - 1 }));
         expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
         expect(greps()).toBe(2);
     }, 30_000);
@@ -130,17 +131,17 @@ describe.skipIf(process.platform === 'win32')('the import graph the edit hook re
         expect(greps()).toBe(1);
     });
 
-    it('remembers a graph it could not keep (an unwritable .rigour) in the user\'s state, and says so at once', async () => {
+    it('remembers a graph it could not keep (an unwritable local state folder) in the user\'s state, and says so at once', async () => {
         commit(FIELD);
         shimGrep('true');
-        fs.mkdirSync(path.join(repo, '.rigour'), { mode: 0o555 });
+        fs.mkdirSync(localStateDir(repo), { mode: 0o555 });
         try {
             write('src/build.ts', OPTIONAL);
             expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
             expect((await hook('src/build.ts')).info).toEqual([expect.stringContaining('write contract: importers not searched: the import graph could not be kept; tried again in')]);
             expect(greps()).toBe(1);
         } finally {
-            fs.chmodSync(path.join(repo, '.rigour'), 0o755);
+            fs.chmodSync(localStateDir(repo), 0o755);
         }
     });
 
@@ -284,7 +285,7 @@ describe.skipIf(process.platform === 'win32')('a stop is never silent', () => {
         commit(FIELD);
         await hook('src/build.ts');
         const record = stored();
-        fs.writeFileSync(path.join(repo, '.rigour', 'import-graph.json'), JSON.stringify({ ...record, files: record.files.filter((f: string) => f !== 'src/build.ts'), imports: [] }));
+        fs.writeFileSync(path.join(localStateDir(repo), 'import-graph.json'), JSON.stringify({ ...record, files: record.files.filter((f: string) => f !== 'src/build.ts'), imports: [] }));
         write('src/build.ts', OPTIONAL);
         expect((await hook('src/build.ts')).notes).toEqual([expect.objectContaining({ message: expect.stringContaining('(the upsert at `src/store.ts:3`)') })]);
     });

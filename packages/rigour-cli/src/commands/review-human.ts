@@ -26,6 +26,10 @@ export interface HumanContext {
     all?: boolean;
     notes?: boolean;
     showReceipt?: boolean;
+    /** With nothing to review: what to run instead (the other source). */
+    nothingHint?: string;
+    /** Lines printed right under the "Rigour reviewed …" header (an incomplete test comparison). */
+    afterHeader?: string[];
     /** --reviewer was asked for and no model ran: why (core reviewer.ts). The verdict says so instead of "nothing to fix". */
     reviewerUnavailable?: string;
 }
@@ -47,11 +51,13 @@ function reviewerUnavailableLines(reason: string, checksFoundNothing: boolean): 
 export function printHuman(result: ReviewResult, context: HumanContext): void {
     if (!result.report) {
         console.log(chalk.green('No changes to review.'));
+        if (context.nothingHint) console.log(chalk.dim(context.nothingHint));
         return;
     }
     const files = Object.keys(result.changedLines).length;
     const commits = context.commits ? `${context.commits} commit${context.commits === 1 ? '' : 's'}, ` : '';
     console.log(`\nRigour reviewed ${context.scope}: ${commits}${files} file${files === 1 ? '' : 's'}, ${seconds(context.ms)}.\n`);
+    if (context.afterHeader?.length) console.log(context.afterHeader.join('\n') + '\n');
 
     const unfinished = notFinished(result, context.cwd);
     const shouldFix = testsTurnedOff(result);

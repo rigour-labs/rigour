@@ -3,7 +3,7 @@
  * a briefing with nothing to tell are routine (counted on the page, not listed), so the feed keeps what a person reads: briefings, findings, blocks,
  * what an agent was sent back to fix, pushes, and the fixes that followed.
  */
-import type { Story } from '@rigour-labs/core';
+import { briefToldText, type Story } from '@rigour-labs/core';
 import type { DevRecord, DevStage } from './studio-development-parts.js';
 
 export type FeedTone = 'ok' | 'warn' | 'info' | 'plain';
@@ -33,9 +33,7 @@ type Said = Pick<FeedItem, 'text' | 'tone' | 'detail'>;
 
 const SAY: Record<DevStage, (r: DevRecord, files: string) => Said> = {
     brief: (r, files) => {
-        const told = typeof r.rules === 'number' && r.rules > 0 && r.rules <= r.count
-            ? [count(r.rules, 'rule'), r.count - r.rules ? count(r.count - r.rules, 'lesson') : ''].filter(Boolean).join(' and ')
-            : count(r.count, 'item');
+        const told = briefToldText(r.count, r.rules ?? 0, r.kinds ?? undefined);
         return { tone: 'info', text: `Briefed before writing: ${told}${r.files.length ? ` for ${files}` : ''}` };
     },
     edit: (r, files) => ({ tone: 'warn', text: r.held ? `Blocked an edit to ${files}: ${count(r.count, 'problem')}` : `Reported ${count(r.count, 'problem')} on an edit to ${files}` }),

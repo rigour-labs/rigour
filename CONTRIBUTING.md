@@ -5,7 +5,7 @@ how releases work.
 
 ## Set up
 
-You need Node 22.13 or later, pnpm and git.
+You need Node 22.13 or later, pnpm 10 (the version CI uses) and git.
 
 ```bash
 pnpm install
@@ -27,7 +27,8 @@ A change to core is seen by the CLI and the MCP server only after core is rebuil
 (`pnpm --filter @rigour-labs/core build`). A change to Studio ships only after the CLI is rebuilt, which
 copies it into `studio-dist`; commit that output with the change.
 
-To try your build on a repository: `node packages/rigour-cli/dist/bin.js review --base origin/main`.
+To try your build on another repository, run it there against that repository's default branch:
+`node /path/to/rigour/packages/rigour-cli/dist/bin.js review --base origin/main`.
 
 ## Rules for every change
 

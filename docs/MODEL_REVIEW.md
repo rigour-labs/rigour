@@ -230,7 +230,7 @@ A cloud run records input and output tokens and a cost in USD:
 
 Where to see it: `rigour review --json` (the `deep` object: `model`, `input_tokens`,
 `output_tokens`, `cost_usd`, `tool_calls`, and `router` with how many functions were ranked,
-routed and already reviewed); `.rigour/deep-runs.jsonl`, one line per run, which Studio sums
+routed and already reviewed); `.git/rigour/deep-runs.jsonl`, one line per run, which Studio sums
 into observed spend; and the PR comment the GitHub Action posts, which names the model and
 cost. The prompt that repeats every turn of a tool conversation is marked for caching with
 Anthropic models, directly or through OpenRouter.

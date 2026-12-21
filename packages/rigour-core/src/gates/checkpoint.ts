@@ -25,6 +25,7 @@ import { Failure, Provenance } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface CheckpointEntry {
     checkpointId: string;
@@ -274,23 +275,20 @@ export function abortCheckpointSession(cwd: string, reason: string): void {
  */
 export function clearCheckpointSession(cwd: string): void {
     currentCheckpointSession = null;
-    const sessionPath = path.join(cwd, '.rigour', 'checkpoint-session.json');
+    const sessionPath = localStatePath(cwd, 'checkpoint-session.json');
     if (fs.existsSync(sessionPath)) {
         fs.unlinkSync(sessionPath);
     }
 }
 
 function persistCheckpointSession(cwd: string): void {
-    const rigourDir = path.join(cwd, '.rigour');
-    if (!fs.existsSync(rigourDir)) {
-        fs.mkdirSync(rigourDir, { recursive: true });
-    }
-    const sessionPath = path.join(rigourDir, 'checkpoint-session.json');
+    const sessionPath = localStatePath(cwd, 'checkpoint-session.json');
+    fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
     fs.writeFileSync(sessionPath, JSON.stringify(currentCheckpointSession, null, 2));
 }
 
 function loadCheckpointSession(cwd: string): void {
-    const sessionPath = path.join(cwd, '.rigour', 'checkpoint-session.json');
+    const sessionPath = localStatePath(cwd, 'checkpoint-session.json');
     if (fs.existsSync(sessionPath)) {
         try {
             const data = JSON.parse(fs.readFileSync(sessionPath, 'utf-8'));

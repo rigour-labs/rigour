@@ -9,6 +9,7 @@ import path from 'path';
 import { execa } from 'execa';
 import type { AttestationBundle, TransactionRecord } from './types.js';
 import { rigourUserDir } from '../utils/user-state.js';
+import { localStatePath } from '../utils/local-state.js';
 
 const KEY_FILE = 'attestation.key';
 
@@ -149,10 +150,10 @@ export async function createAttestation(
         .digest('hex');
 
     const bundle: AttestationBundle = { ...unsigned, signedAt, signature };
-    const outDir = path.join(cwd, '.rigour', 'attestations');
+    const outDir = localStatePath(cwd, 'attestations');
     await fs.ensureDir(outDir);
     await fs.writeJson(path.join(outDir, `${bundle.transactionId}.json`), bundle, { spaces: 2 });
-    await fs.writeJson(path.join(cwd, '.rigour', 'attestation-latest.json'), bundle, { spaces: 2 });
+    await fs.writeJson(localStatePath(cwd, 'attestation-latest.json'), bundle, { spaces: 2 });
     return bundle;
 }
 
@@ -167,7 +168,7 @@ export async function verifyAttestation(cwd: string, bundle: AttestationBundle):
 }
 
 export async function loadLatestAttestation(cwd: string): Promise<AttestationBundle | null> {
-    const p = path.join(cwd, '.rigour', 'attestation-latest.json');
+    const p = localStatePath(cwd, 'attestation-latest.json');
     if (!(await fs.pathExists(p))) return null;
     try {
         return await fs.readJson(p);

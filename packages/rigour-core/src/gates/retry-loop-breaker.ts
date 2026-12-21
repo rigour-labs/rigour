@@ -2,6 +2,7 @@ import { Gate, GateContext } from './base.js';
 import { Failure, Gates, Provenance } from '../types/index.js';
 import fs from 'fs-extra';
 import path from 'path';
+import { localStatePath } from '../utils/local-state.js';
 
 interface FailureRecord {
     category: string;
@@ -36,6 +37,9 @@ export class RetryLoopBreakerGate extends Gate {
     }
 
     protected get provenance(): Provenance { return 'governance'; }
+
+    /** It tells an agent to stop and read the documentation: never advice to list and pass. */
+    get decisive(): boolean { return true; }
 
     async run(context: GateContext): Promise<Failure[]> {
         const state = await this.loadState(context.cwd);
@@ -136,7 +140,7 @@ export class RetryLoopBreakerGate extends Gate {
     }
 
     private static async loadStateStatic(cwd: string): Promise<RigourState> {
-        const statePath = path.join(cwd, '.rigour', 'state.json');
+        const statePath = localStatePath(cwd, 'state.json');
         if (await fs.pathExists(statePath)) {
             try {
                 const data = await fs.readJson(statePath);
@@ -149,7 +153,7 @@ export class RetryLoopBreakerGate extends Gate {
     }
 
     private static async saveStateStatic(cwd: string, state: RigourState): Promise<void> {
-        const statePath = path.join(cwd, '.rigour', 'state.json');
+        const statePath = localStatePath(cwd, 'state.json');
         await fs.ensureDir(path.dirname(statePath));
         await fs.writeJson(statePath, state, { spaces: 2 });
     }

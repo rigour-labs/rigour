@@ -1,12 +1,16 @@
 {
   "name": "@rigour-labs/brain-linux-x64",
   "version": "1.0.0",
-  "description": "Rigour sidecar inference binary package for linux-x64",
+  "description": "Local model launcher for Rigour on Linux x64. Installed by @rigour-labs/core as an optional dependency; not for direct use.",
   "license": "MIT",
-  "homepage": "https://rigour.run",
+  "homepage": "https://github.com/rigour-labs/rigour#readme",
+  "bugs": {
+    "url": "https://github.com/rigour-labs/rigour/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/rigour-labs/rigour"
+    "url": "https://github.com/rigour-labs/rigour",
+    "directory": "packages/brain-linux-x64"
   },
   "os": [
     "linux"

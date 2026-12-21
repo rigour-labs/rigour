@@ -211,11 +211,10 @@ export class TypeScriptHandler extends ASTHandler {
                         ts.isWhileStatement(n) || ts.isDoStatement(n) || ts.isConditionalExpression(n)) {
                         complexity++;
                     }
-                    if (ts.isBinaryExpression(n)) {
-                        if (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-                            n.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
-                            complexity++;
-                        }
+                    // A chain of the same operator (`a && b && c`) is one decision, as cognitive complexity counts it:
+                    // only where the operator starts or changes does it add one.
+                    if (ts.isBinaryExpression(n) && isLogical(n.operatorToken.kind) && !continuesChain(n)) {
+                        complexity++;
                     }
                     ts.forEachChild(n, countComplexity);
                 };
@@ -229,8 +228,9 @@ export class TypeScriptHandler extends ASTHandler {
                     addFailure({
                         id: 'AST_COMPLEXITY',
                         title: `Function '${name}' has cyclomatic complexity of ${complexity} (max: ${maxComplexity})`,
-                        // No line here: a finding's key comes from its details, and a dismissal must outlast an edit above it.
                         details: `Function '${name}' in ${relativePath} has cyclomatic complexity ${complexity}, over the limit of ${maxComplexity}`,
+                        // Keyed on the function, never its line or its complexity: a dismissal outlasts an edit above it or a new branch.
+                        keyDetails: `cyclomatic complexity of '${name}'`,
                         files: [relativePath],
                         line,
                         lines: Array.from({ length: end - line + 1 }, (_, i) => line + i),
@@ -311,4 +311,15 @@ function isWrittenThrough(access: ts.Node): boolean {
     while (target.parent && (ts.isPropertyAccessExpression(target.parent) || ts.isElementAccessExpression(target.parent)) && target.parent.expression === target) target = target.parent;
     const parent = target.parent;
     return !!parent && ts.isBinaryExpression(parent) && parent.left === target && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+}
+
+function isLogical(kind: ts.SyntaxKind): boolean {
+    return kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken;
+}
+
+/** Whether a `&&` or `||` is part of a chain of the same operator around it (parentheses aside). */
+function continuesChain(n: ts.BinaryExpression): boolean {
+    let parent = n.parent;
+    while (parent && ts.isParenthesizedExpression(parent)) parent = parent.parent;
+    return !!parent && ts.isBinaryExpression(parent) && parent.operatorToken.kind === n.operatorToken.kind;
 }

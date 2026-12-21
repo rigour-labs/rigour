@@ -16,12 +16,8 @@ export const GatesSchema = z.object({
     file_size: z.object({ block: z.boolean().optional().default(false) }).optional().default({}),
     forbid_todos: z.boolean().optional().default(true),
     forbid_fixme: z.boolean().optional().default(true),
-    required_files: z.array(z.string()).optional().default([
-        'docs/SPEC.md',
-        'docs/ARCH.md',
-        'docs/DECISIONS.md',
-        'docs/TASKS.md',
-    ]),
+    /** Files the repository's own rigour.yml asks for. None by default: Rigour does not ask a repository for documents it never chose. */
+    required_files: z.array(z.string()).optional().default([]),
     ast: z.object({
         complexity: z.number().optional().default(10),
         max_methods: z.number().optional().default(10),
@@ -139,7 +135,7 @@ export const GatesSchema = z.object({
         ]),
         allowlist_env_names: z.array(z.string()).optional().default([]),
     }).optional().default({}),
-    // v2.16+ AI-Native Drift Detection Gates
+    // AI-Native Drift Detection Gates
     duplication_drift: z.object({
         enabled: z.boolean().optional().default(true),
         similarity_threshold: z.number().min(0).max(1).optional().default(0.8),
@@ -172,7 +168,7 @@ export const GatesSchema = z.object({
         check_unsafe_fetch: z.boolean().optional().default(true),
         ignore_patterns: z.array(z.string()).optional().default([]),
     }).optional().default({}),
-    // v3.1+ Extended Hallucination Detection
+    // Extended Hallucination Detection
     phantom_apis: z.object({
         enabled: z.boolean().optional().default(true),
         check_node: z.boolean().optional().default(true),
@@ -201,7 +197,7 @@ export const GatesSchema = z.object({
         check_assertion_free_async: z.boolean().optional().default(true),
         max_mocks_per_test: z.number().optional().default(5),
     }).optional().default({}),
-    // v4.2+ Memory & Skills Governance
+    // Memory & Skills Governance
     governance: z.object({
         enabled: z.boolean().optional().default(true),
         /**
@@ -252,7 +248,7 @@ export const GatesSchema = z.object({
             '.windsurf/hooks.json',    // Rigour's own hook config
         ]),
     }).optional().default({}),
-    // v4.3+ Side-Effect Safety Analysis
+    // Side-Effect Safety Analysis
     // On by default: full scans of three real repositories reported no finding that was not a real defect.
     // A supabase-js read no index can serve, proved from the repository's own migrations (advisory, off by default).
     unindexed_reads: z.object({
@@ -338,14 +334,14 @@ export const GatesSchema = z.object({
         block: z.boolean().optional().default(false),
         ignore_patterns: z.array(z.string()).optional().default([]),
     }).optional().default({}),
-    // v5.1+ Style Drift Detection
+    // Style Drift Detection
     style_drift: z.object({
         enabled: z.boolean().optional().default(true),
         deviation_threshold: z.number().min(0).max(1).optional().default(0.25),
         sample_size: z.number().optional().default(100),
         baseline_path: z.string().optional().default('.rigour/style-baseline.json'),
     }).optional().default({}),
-    // v5.1+ Logic Drift Foundation
+    // Logic Drift Foundation
     logic_drift: z.object({
         enabled: z.boolean().optional().default(true),
         baseline_path: z.string().optional().default('.rigour/logic-baseline.json'),
@@ -627,6 +623,12 @@ export const FailureSchema = z.object({
     /** A proven check the team keeps as a note (its `block: false`): shown, never blocking. */
     advisory: z.boolean().optional(),
     /**
+     * In a whole-repository check's report (`rigour check`, MCP `rigour_check`): true when the finding never decides the
+     * run, because `rigour review` would not block it either (review/quiet.ts mustFix) or its gate keeps findings as
+     * notes. Listed with the run. Unset in a review, which decides by the change's lines.
+     */
+    note: z.boolean().optional(),
+    /**
      * How sure the check is that the defect exists, set by the rule that found it: proven (it traced the defect or
      * states a fact) blocks on a changed line; likely is shown, never blocking; possible is a hint. Severity says how
      * bad the defect would be, never whether it blocks. Unset: the gate-level rule decides (review/quiet.ts mustFix).
@@ -635,10 +637,16 @@ export const FailureSchema = z.object({
     /** Every line a finding that groups a file's violations names: one on a changed line puts it in the change, anchored there (review/changed-lines.ts). */
     lines: z.array(z.number()).optional(),
     /**
-     * A grouped finding narrowed to the change's lines: its details as the check wrote them, which its key is built
-     * from, so a dismissal holds whichever of its lines a later change touches (review/quiet.ts findingKey).
+     * What the finding is about, without where it is: the material its dismissal key is built from instead of its
+     * details (review/quiet.ts findingKey), set by a check that knows its subject (an import specifier, a function, a
+     * rule and its call) or by review/finding-identity.ts. Never a line number, count or percentage.
      */
     keyDetails: z.string().optional(),
+    /**
+     * The material its key was built from before keys left out lines and counts, when that was not its details (a
+     * learned rule's key, a grouped finding's whole message): a dismissal recorded then still matches (legacyFindingKey).
+     */
+    legacyKeyDetails: z.string().optional(),
 });
 export type Failure = z.infer<typeof FailureSchema>;
 

@@ -109,8 +109,17 @@ function closesFence(line: string, fence: OpenFence): boolean {
 
 /** A top-level list item: a bullet or a numbered item (`1.`, `2)`). Each is a rule of its own. */
 const ITEM = /^(?:[-*]|\d+[.)])\s+/;
-/** A rule is at least this long; a shorter list item is a part of the sentence that introduces its list. */
+/** A rule is at least this long; a shorter list item is a part of the sentence that introduces its list... */
 const MIN_RULE_CHARS = 40;
+/** ...unless it is a short rule of its own: three words or more, worded as a requirement or naming code (`timeout=`). */
+const MIN_SHORT_RULE_WORDS = 3;
+
+/** Whether a block is a rule by itself: long enough, or a short imperative ("Always pass timeout= to get_json."). */
+function standsAlone(text: string): boolean {
+    if (text.length >= MIN_RULE_CHARS) return true;
+    if (text.split(/\s+/).filter(Boolean).length < MIN_SHORT_RULE_WORDS) return false;
+    return REQUIREMENT.test(text) || /`[^`]+`/.test(text) || /^(?:use|pass|prefer|avoid|call|run|keep|add|write|return|wrap|check|set)\b.*(?:\w_\w|\w=|\w\(\)|\w\.\w)/i.test(text);
+}
 /** A lead-in that asks something of the reader ("must call one of these:") is a rule, not prose. */
 const ASKS = new RegExp(`${REQUIREMENT.source}|\\bshould\\b`, 'i');
 
@@ -169,16 +178,16 @@ export function splitRules(source: string, text: string): RepoRule[] {
         const part = parts[i];
         const leadIn = !part.item && part.text.endsWith(':') && !!parts[i + 1]?.item;
         if (!leadIn) {
-            if (part.text.length >= MIN_RULE_CHARS) kept.push(part);
+            if (standsAlone(part.text)) kept.push(part);
             continue;
         }
         let j = i + 1;
         while (parts[j]?.item) j++;
         const items = parts.slice(i + 1, j);
-        if (items.every(it => it.text.length < MIN_RULE_CHARS)) {
+        if (items.every(it => !standsAlone(it.text))) {
             kept.push({ text: `${part.text} ${items.map(it => it.text).join('; ')}`, line: part.line });
             i = j - 1;
-        } else if (ASKS.test(part.text) && part.text.length >= MIN_RULE_CHARS) {
+        } else if (ASKS.test(part.text) && standsAlone(part.text)) {
             kept.push(part);
         }
     }

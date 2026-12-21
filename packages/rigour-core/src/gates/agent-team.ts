@@ -16,6 +16,7 @@ import { Failure, Provenance } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { localStatePath } from '../utils/local-state.js';
 
 export interface AgentRegistration {
     agentId: string;
@@ -84,23 +85,20 @@ export function getSession(cwd: string): AgentTeamSession | null {
  */
 export function clearSession(cwd: string): void {
     currentSession = null;
-    const sessionPath = path.join(cwd, '.rigour', 'agent-session.json');
+    const sessionPath = localStatePath(cwd, 'agent-session.json');
     if (fs.existsSync(sessionPath)) {
         fs.unlinkSync(sessionPath);
     }
 }
 
 function persistSession(cwd: string): void {
-    const rigourDir = path.join(cwd, '.rigour');
-    if (!fs.existsSync(rigourDir)) {
-        fs.mkdirSync(rigourDir, { recursive: true });
-    }
-    const sessionPath = path.join(rigourDir, 'agent-session.json');
+    const sessionPath = localStatePath(cwd, 'agent-session.json');
+    fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
     fs.writeFileSync(sessionPath, JSON.stringify(currentSession, null, 2));
 }
 
 function loadSession(cwd: string): void {
-    const sessionPath = path.join(cwd, '.rigour', 'agent-session.json');
+    const sessionPath = localStatePath(cwd, 'agent-session.json');
     if (fs.existsSync(sessionPath)) {
         try {
             const data = JSON.parse(fs.readFileSync(sessionPath, 'utf-8'));

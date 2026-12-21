@@ -4,7 +4,7 @@
  * `rigour learn` turns the fix into a rule the next review runs.
  */
 import chalk from 'chalk';
-import { buildFileBriefing, fileBriefingText, reviewChange } from '@rigour-labs/core';
+import { buildFileBriefing, fileBriefingText, reviewChange, type ReviewResult } from '@rigour-labs/core';
 import type { DemoOptions } from './demo-helpers.js';
 import { narrate, printCommand, printStep, simulateCodeWrite } from './demo-display.js';
 import {
@@ -76,12 +76,13 @@ export async function runNextChangeStep(dir: string, options: DemoOptions): Prom
  * `rigour review` of the uncommitted changes: the command's own verdict and findings, as it prints them. The readiness
  * table it prints after them is left out to keep the demo short. Keeps nothing in ~/.rigour: not the person's history.
  */
-export async function review(dir: string, options: DemoOptions): Promise<void> {
+export async function review(dir: string, options: DemoOptions): Promise<ReviewResult> {
     await printCommand('rigour review', options);
     const started = Date.now();
     const config = await loadConfig(dir, {});
     const result = await reviewChange({ cwd: dir, config, record: false, typed: true });
     printHuman(result, { cwd: dir, scope: 'your uncommitted changes', ms: Date.now() - started, receipt: null });
+    return result;
 }
 
 function lines(text: string): string[] {
