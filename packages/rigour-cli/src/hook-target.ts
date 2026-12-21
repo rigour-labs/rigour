@@ -14,10 +14,13 @@ export interface HookTarget {
     stdin?: string;
 }
 
-/** For `rigour hooks <payload hook>`: the payload and the repository it names; for anything else, `cwd`. */
-export async function hookTarget(args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env, input: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin): Promise<HookTarget> {
+/**
+ * For `rigour hooks <payload hook>`: the payload and the repository it names; for anything else, `cwd`. `preset`: the
+ * payload as Rigour's launcher already read it from stdin (launcher.ts), instead of reading stdin again.
+ */
+export async function hookTarget(args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env, input: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin, preset?: string): Promise<HookTarget> {
     if (!readsPayload(args)) return { dir: cwd };
-    const stdin = await readAll(input);
+    const stdin = preset ?? await readAll(input);
     return { dir: hookRepository(stdin, args.includes('--if-enabled'), env, cwd), stdin };
 }
 

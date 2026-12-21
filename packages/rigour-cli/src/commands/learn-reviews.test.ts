@@ -187,3 +187,31 @@ describe('rigour learn-reviews and a trusted bot on a shared login', () => {
         expect(warned[0]).not.toContain('acme-review[bot]');
     });
 });
+
+describe('rigour learn-reviews when GitHub refuses the token', () => {
+    it('says the credentials were refused and exits 1', async () => {
+        execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/guessed-name.git']);
+        vi.stubEnv('GH_TOKEN', '');
+        vi.stubEnv('GITHUB_TOKEN', 'expired-token');
+        vi.stubEnv('RIGOUR_OFFLINE', '');
+        vi.stubGlobal('fetch', async () => ({ ok: false, status: 401, json: async () => ({ message: 'Bad credentials' }) }));
+        const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const exitCode = process.exitCode;
+        let code: typeof process.exitCode;
+        try {
+            await learnReviewsCommand(repo, {});
+            code = process.exitCode;
+        } finally {
+            process.exitCode = exitCode;
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
+        expect(code).toBe(1);
+        const printed = err.mock.calls.flat().join('\n');
+        expect(printed).toContain('GitHub refused the credentials of the token in GITHUB_TOKEN (HTTP 401');
+        expect(printed).toContain('acme/guessed-name');
+        expect(printed).not.toContain('expired-token');
+        expect(out.mock.calls.flat().join('\n')).not.toContain('✔');
+    });
+});

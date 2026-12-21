@@ -8,6 +8,7 @@ import { ConfigSchema } from '../types/index.js';
 import { Logger } from '../utils/logger.js';
 import { makeRepo } from './reviewer/__tests__/judge-fakes.js';
 import { ciConfigBase } from './ci-base.js';
+import { localStateDir } from '../utils/local-state.js';
 
 /** Every variable a CI service sets that ci-base.ts reads: cleared, so a test runs the same in any CI. */
 const CI_VARIABLES = [
@@ -105,7 +106,7 @@ describe('a plain rigour check in CI under RIGOUR_OFFLINE=1 finds its own base',
         expect((await asked(repo, 'https://collector.example.net'))[0]).toMatch(/^https:\/\/collector\.example\.net\//);
         vi.stubEnv('RIGOUR_OFFLINE', '1');
         vi.stubEnv('CI', '');
-        fs.rmSync(path.join(repo, '.rigour'), { recursive: true, force: true });
+        fs.rmSync(localStateDir(repo), { recursive: true, force: true }); // nothing answered from the day's cache
         expect((await asked(repo, 'https://collector.example.net'))[0]).toMatch(/^https:\/\/collector\.example\.net\//);
     });
 });

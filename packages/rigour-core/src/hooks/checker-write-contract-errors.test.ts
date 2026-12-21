@@ -22,6 +22,7 @@ const KEY = ['AKIA', 'Q3ZT7XWJ9KD2LMNP'].join('');
 beforeEach(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-write-contract-errors-'));
     write('rigour.yml', yaml.stringify({ version: 1 }));
+    write('package.json', JSON.stringify({ name: 'app', dependencies: { '@supabase/supabase-js': '^2.0.0' } }));
     write('supabase/migrations/20260101000000_jobs.sql', 'create table acme_jobs (id uuid primary key, name text not null);\n');
     write('src/build.ts', 'export const build = (id: string) => ({ id, name: id });\n');
     write('src/save.ts', "import { createClient } from '@supabase/supabase-js';\nimport { build } from './build';\nexport const save = () => createClient('u', 'k').from('acme_jobs').insert(build('a'));\n");

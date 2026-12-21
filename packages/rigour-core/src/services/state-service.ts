@@ -1,6 +1,7 @@
 import fs from 'fs-extra';
 import path from 'path';
 import crypto from 'crypto';
+import { localStatePath } from '../utils/local-state.js';
 
 /**
  * Local Calibration State Service
@@ -24,7 +25,6 @@ interface LocalState {
     violations: Record<string, ViolationStats>; // Rule ID -> stats
 }
 
-const STATE_DIR = '.rigour';
 const STATE_FILE = 'state.json';
 const CURRENT_VERSION = 1;
 
@@ -33,7 +33,7 @@ export class StateService {
     private state: LocalState;
 
     constructor(cwd: string) {
-        this.statePath = path.join(cwd, STATE_DIR, STATE_FILE);
+        this.statePath = localStatePath(cwd, STATE_FILE);
         this.state = this.load();
     }
 

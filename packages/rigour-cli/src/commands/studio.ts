@@ -13,7 +13,7 @@ import { loadStudioLearnedRules } from './studio-learned-rules.js';
 import { loadPrePrReview } from './studio-pre-pr.js';
 import { createStudioGuard, refuseStudioRequest, STUDIO_KEY_HEADER, studioLaunchUrl, type StudioGuard } from './studio-guard.js';
 import { enabledHere } from './personal.js';
-import { repositoryTop, rigourUserDir } from '@rigour-labs/core';
+import { localStatePath, repositoryTop, rigourUserDir } from '@rigour-labs/core';
 
 type StudioContext = {
     cwd: string;
@@ -39,7 +39,7 @@ async function mergeMemoryStores(cwd: string): Promise<{ memories: Record<string
     const sources: string[] = [];
     const memories: Record<string, any> = {};
 
-    const projectPath = path.join(cwd, '.rigour/memory.json');
+    const projectPath = localStatePath(cwd, 'memory.json');
     // Same home the MCP server writes user-scope memory to (RIGOUR_HOME when set).
     const globalPath = path.join(rigourUserDir(), 'memory.json');
 
@@ -213,7 +213,7 @@ async function handleApiRequest(
 
     if (url.pathname === '/api/index-stats') {
         try {
-            const indexPath = path.join(cwd, '.rigour/patterns.json');
+            const indexPath = localStatePath(cwd, 'patterns.json');
             if (await fs.pathExists(indexPath)) {
                 // Embeddings are 384 numbers per pattern and the view never draws them.
                 const index = await fs.readJson(indexPath);
@@ -493,7 +493,7 @@ export const studioCommand = new Command('studio')
         const cwd = repositoryTop(process.cwd()) ?? process.cwd();
         const studioPort = String(options.port);
         const apiPort = parseInt(studioPort, 10) + 1;
-        const eventsPath = path.join(cwd, '.rigour/events.jsonl');
+        const eventsPath = localStatePath(cwd, 'events.jsonl');
         const __dirname = path.dirname(new URL(import.meta.url).pathname);
         const candidates = [
             path.join(__dirname, '../studio-dist'),

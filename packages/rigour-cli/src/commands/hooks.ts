@@ -12,7 +12,6 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import { randomUUID } from 'crypto';
-import { fileURLToPath } from 'url';
 import { fileBriefingContext } from './brief.js';
 import {
     allowLastDLPBlock,
@@ -25,17 +24,21 @@ import {
     scanInputForCredentials,
     updateAutomaticIndexForFiles,
     writeDLPBlockManifest,
+    DLP_TOOL_MATCHER,
     STOP_MAX_ATTEMPTS,
     recordHookPayload,
     recordSessionBaseline,
     recordAgentWrites,
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
-import { rigourUserDir } from '@rigour-labs/core';
+import { localStatePath, rigourUserDir } from '@rigour-labs/core';
 import { checkRepositories, foreignShellWrites, recordEditCatches } from './hooks-check-repos.js';
 import { PUSH_HOOK_TIMEOUT_S } from './hook-timeouts.js';
 import { assertOwnRepository, hookProfileConflict } from '@rigour-labs/core/profile';
 import { describePushGate, installGitPushHook } from './hooks-git.js';
+import { cliCommandLine, hookCliVersion, localCli, npxCli, repoCli, type CliCommand } from './hook-cli.js';
+import { launcherScript, REPO_LAUNCHER } from './launcher.js';
+import { spawnSync } from 'child_process';
 import { isRigourScript, mergeHooksInto, recordCreated } from './install-record.js';
 import { agentHome, asUserLevel, installedAgents } from './personal.js';
 import { hookStdin } from './hook-input.js';
@@ -57,6 +60,8 @@ export interface HooksOptions {
     dlp?: boolean;
     /** Also brief the agent from its first prompt (Claude Code's UserPromptSubmit). Off unless asked. */
     brief?: boolean;
+    /** Warnings and the push gate's line only: `rigour setup --team` says itself what it wrote. */
+    quiet?: boolean;
 }
 
 export interface HooksCheckOptions {
@@ -86,17 +91,6 @@ interface CheckerCommandSpec {
     args: string[];
 }
 
-function getHookCliVersion(): string {
-    const thisDir = path.dirname(fileURLToPath(import.meta.url));
-    const packagePath = path.resolve(thisDir, '../../package.json');
-    const pkg = fs.readJsonSync(packagePath) as { version?: string };
-    const version = pkg.version?.trim();
-    if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-        throw new Error('Unable to resolve the installed Rigour CLI version');
-    }
-    return version;
-}
-
 // ── Studio event logging ─────────────────────────────────────────────
 
 const MAX_EVENT_LOG_LINES = 2000;
@@ -104,9 +98,8 @@ const MAX_EVENT_LOG_LINES = 2000;
 async function logStudioEvent(cwd: string, event: Record<string, unknown>): Promise<void> {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, '.rigour');
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, 'events.jsonl');
+        const eventsPath = localStatePath(cwd, 'events.jsonl');
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry = JSON.stringify({
             id: randomUUID(),
             timestamp: new Date().toISOString(),
@@ -160,17 +153,54 @@ function detectTools(cwd: string): HookTool[] {
     return detected;
 }
 
-function resolveCheckerCommand(): CheckerCommandSpec {
+/** `hooks check` run by `cli`: the repository's committed launcher (a committed hook) unless told otherwise (hook-cli.ts). */
+function resolveCheckerCommand(cli: CliCommand = repoCli()): CheckerCommandSpec {
+    return { command: cli.command, args: [...cli.args, 'hooks', 'check'] };
+}
+
+/**
+ * This CLI, pinned to its version, through npx (`npx --yes @rigour-labs/cli@6.6.6`): the line a personal install gives
+ * for a tracked script it does not write, which runs on every clone without the repository's launcher.
+ */
+export function pinnedCliCommand(): string {
+    return cliCommandLine(npxCli());
+}
+
+/** How a hook a team commits runs Rigour: the repository's committed launcher (launcher.ts). */
+function repoCliCommand(): string {
+    return cliCommandLine(repoCli());
+}
+
+/** The repository's launcher, committed with the hooks that run it: the installed Rigour of this version, else npx. */
+function repoLauncherFile(): GeneratedFile {
     return {
-        command: 'npx',
-        args: ['--yes', `@rigour-labs/cli@${getHookCliVersion()}`, 'hooks', 'check'],
+        path: REPO_LAUNCHER,
+        content: launcherScript({ pin: hookCliVersion() }),
+        executable: true,
+        description: `Rigour's launcher: the committed hooks run Rigour ${hookCliVersion()} installed in the clone or on PATH, else through npx`,
     };
 }
 
-/** This CLI, pinned to its version, as a hook runs it (`npx --yes @rigour-labs/cli@6.6.6`). */
-export function pinnedCliCommand(): string {
-    const checker = resolveCheckerCommand();
-    return checkerToShellCommand({ command: checker.command, args: checker.args.slice(0, -2) });
+/**
+ * Whether git ignores the committed launcher here. A team's .gitignore from before it existed ignores all of `.rigour/`:
+ * Rigour's own block gets `!.rigour/bin/` (and a whole-directory `.rigour/` becomes `.rigour/*`, which git can re-include
+ * from), so the launcher is committed with the hooks that run it.
+ */
+function launcherIgnored(cwd: string): boolean {
+    const ignored = () => spawnSync('git', ['check-ignore', '-q', REPO_LAUNCHER], { cwd }).status === 0;
+    if (!ignored()) return false;
+    const file = path.join(cwd, '.gitignore');
+    if (!fs.existsSync(file)) return true;
+    const text = fs.readFileSync(file, 'utf8');
+    const lines = text.split('\n').map(line => line.trim());
+    if (!lines.includes('.rigour/') && !lines.includes('.rigour/*')) return true;
+    if (!lines.includes('!.rigour/bin/')) fs.writeFileSync(file, `${text.replace(/^\.rigour\/$/m, '.rigour/*')}${text.endsWith('\n') ? '' : '\n'}!.rigour/bin/\n`);
+    return ignored();
+}
+
+/** This CLI as a hook only this machine reads runs it: the installed one setup ran from (or `repo`'s own), else npx. */
+export function localCliCommand(repo?: string): string {
+    return cliCommandLine(localCli(repo));
 }
 
 /** The stop hook: same pinned CLI, `hooks stop` instead of `hooks check`. */
@@ -198,22 +228,15 @@ function pushHookCommand(checker: CheckerCommandSpec): string {
     return checkerToShellCommand({ command: checker.command, args: [...args, '--stdin'] });
 }
 
-function shellEscape(arg: string): string {
-    if (/^[A-Za-z0-9_/@%+=:,.-]+$/.test(arg)) {
-        return arg;
-    }
-    return `'${arg.replace(/'/g, `'\\''`)}'`;
-}
-
 function checkerToShellCommand(spec: CheckerCommandSpec): string {
-    return [spec.command, ...spec.args].map(shellEscape).join(' ');
+    return cliCommandLine(spec);
 }
 
 // ── Tool resolution (from --tool flag or auto-detect) ────────────────
 
 const ALL_TOOLS: HookTool[] = ['claude', 'cursor', 'cline', 'windsurf'];
 
-function resolveTools(cwd: string, toolFlag?: string): HookTool[] {
+function resolveTools(cwd: string, toolFlag?: string, quiet = false): HookTool[] {
     if (toolFlag === 'all') {
         return ALL_TOOLS;
     }
@@ -235,7 +258,7 @@ function resolveTools(cwd: string, toolFlag?: string): HookTool[] {
         return ['claude'];
     }
 
-    console.log(chalk.green(`Detected tools: ${detected.join(', ')}`));
+    if (!quiet) console.log(chalk.green(`Detected tools: ${detected.join(', ')}`));
     return detected;
 }
 
@@ -265,10 +288,11 @@ function generateClaudeHooks(checker: CheckerCommandSpec, block: boolean, dlp: b
         matcher: "Bash",
         hooks: [{ type: "command" as const, command: pushHookCommand(checker), timeout: PUSH_HOOK_TIMEOUT_S }],
     }];
-    // DLP: credential warnings before any tool runs
+    // DLP: credentials in what the agent writes or runs, before it does; reads are recorded for observed context savings.
+    // Not every tool: each match starts a process, so a search, a web fetch or an MCP call is not scanned.
     if (dlp) {
         preToolUse.push({
-            matcher: ".*",
+            matcher: DLP_TOOL_MATCHER,
             hooks: [{
                 type: "command" as const,
                 // With --brief, the same process also briefs on a file's first edit: no second process before each edit.
@@ -487,7 +511,7 @@ const GENERATORS: Record<HookTool, (checker: CheckerCommandSpec, block: boolean,
 /** Every project file Rigour's hooks are written to, for every agent: what a team commits when it installs Rigour. */
 export function projectHookPaths(): string[] {
     const checker = resolveCheckerCommand();
-    return [...new Set([...(Object.keys(GENERATORS) as HookTool[]).flatMap(tool => GENERATORS[tool](checker, true).map(file => file.path)), DEVIN_HOOKS])];
+    return [...new Set([...(Object.keys(GENERATORS) as HookTool[]).flatMap(tool => GENERATORS[tool](checker, true).map(file => file.path)), DEVIN_HOOKS, REPO_LAUNCHER])];
 }
 
 /** One agent's project files, Windsurf's at the path Devin Desktop reads here (windsurf-hooks.ts). */
@@ -514,7 +538,7 @@ function printDryRun(files: GeneratedFile[]): void {
 
 /** `recordRoot`: where the install record lives (the repository, or Rigour's home for a machine install). */
 async function writeHookFiles(
-    cwd: string, files: GeneratedFile[], force: boolean, recordRoot = cwd
+    cwd: string, files: GeneratedFile[], force: boolean, recordRoot = cwd, quiet = false
 ): Promise<{ written: number; skipped: number; failedPaths: Set<string> }> {
     let written = 0;
     let skipped = 0;
@@ -533,8 +557,10 @@ async function writeHookFiles(
                 const next = jsonText(mergeHooksInto(JSON.parse(current), JSON.parse(file.content)), current);
                 if (next.trimEnd() === current.trimEnd()) continue; // already as it should be: a committed file stays untouched
                 await fs.writeFile(fullPath, next, 'utf-8');
-                console.log(chalk.green(`  MERGE ${file.path}`));
-                console.log(chalk.dim(`         ${file.description} (your other settings kept)`));
+                if (!quiet) {
+                    console.log(chalk.green(`  MERGE ${file.path}`));
+                    console.log(chalk.dim(`         ${file.description} (your other settings kept)`));
+                }
                 written++;
             } catch (error) {
                 console.error(chalk.yellow(`  SKIP ${file.path} (not valid JSON, so Rigour leaves it alone: ${error instanceof Error ? error.message : String(error)})`));
@@ -565,8 +591,10 @@ async function writeHookFiles(
                 await fs.chmod(fullPath, 0o755);
             }
 
-            console.log(chalk.green(`  ${exists ? 'UPDATE' : 'CREATE'} ${file.path}`));
-            console.log(chalk.dim(`         ${file.description}`));
+            if (!quiet) {
+                console.log(chalk.green(`  ${exists ? 'UPDATE' : 'CREATE'} ${file.path}`));
+                console.log(chalk.dim(`         ${file.description}`));
+            }
             written++;
         } catch (error) {
             const code = error instanceof Error && 'code' in error
@@ -612,7 +640,8 @@ function printNextSteps(tools: HookTool[], unavailableTools: Set<HookTool>): voi
  * Merged into the person's existing configs like a project install; recorded in Rigour's home.
  */
 export async function installMachineHooks(options: { block?: boolean; dlp?: boolean; brief?: boolean } = {}): Promise<{ agents: HookTool[]; written: number; failed: string[] }> {
-    const checker = resolveCheckerCommand();
+    // Only this machine reads these: they run the installed Rigour setup ran from, never a download (hook-cli.ts).
+    const checker = resolveCheckerCommand(localCli());
     const agents = installedAgents();
     const files = agents.flatMap(tool => GENERATORS[tool](checker, options.block !== false, options.dlp !== false, !!options.brief)).map(file => asUserLevel(file));
     const { written, failedPaths } = await writeHookFiles(agentHome(), files, true, path.dirname(rigourUserDir()));
@@ -620,7 +649,8 @@ export async function installMachineHooks(options: { block?: boolean; dlp?: bool
 }
 
 export async function hooksInitCommand(cwd: string, options: HooksOptions = {}): Promise<void> {
-    console.log(chalk.blue('\nRigour Hooks Setup\n'));
+    const quiet = !!options.quiet;
+    if (!quiet) console.log(chalk.blue('\nRigour Hooks Setup\n'));
 
     await logStudioEvent(cwd, {
         type: 'tool_call',
@@ -628,7 +658,7 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         arguments: { tool: options.tool, dryRun: options.dryRun, dlp: options.dlp },
     });
 
-    const tools = resolveTools(cwd, options.tool);
+    const tools = resolveTools(cwd, options.tool, quiet);
     const checker = resolveCheckerCommand();
     const block = !!options.block;
     // DLP is ON by default — user must explicitly pass --no-dlp to disable
@@ -639,16 +669,21 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
     for (const tool of tools) {
         allFiles.push(...projectFilesFor(cwd, tool, checker, { block, dlp, brief: !!options.brief }));
     }
+    // The launcher the committed hooks run Rigour through, committed with them.
+    allFiles.push(repoLauncherFile());
 
     if (options.dryRun) {
         printDryRun(allFiles);
         return;
     }
 
-    const { written, skipped, failedPaths } = await writeHookFiles(cwd, allFiles, !!options.force);
+    const { written, skipped, failedPaths } = await writeHookFiles(cwd, allFiles, !!options.force, cwd, quiet);
     if (tools.includes('windsurf') && allFiles.some(file => file.path === DEVIN_HOOKS) && !failedPaths.has(DEVIN_HOOKS)) {
         const moved = removeFromLegacy(cwd);
         if (moved) console.log(chalk.green(`  MOVE Windsurf hooks to ${DEVIN_HOOKS}`) + chalk.dim(`\n         Devin Desktop reads it and ignores ${WINDSURF_HOOKS}; ${moved}`));
+    }
+    if (!failedPaths.has(REPO_LAUNCHER) && launcherIgnored(cwd)) {
+        console.log(chalk.yellow(`  ${REPO_LAUNCHER} is ignored by git here: commit it anyway (git add -f ${REPO_LAUNCHER}), since the committed hooks run Rigour through it.`));
     }
     const failed = failedPaths.size;
     const unavailableTools = new Set(tools.filter(tool => {
@@ -656,8 +691,8 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         return generatedPaths.every(filePath => failedPaths.has(filePath));
     }));
 
-    console.log('');
-    if (written > 0) {
+    if (!quiet) console.log('');
+    if (written > 0 && !quiet) {
         console.log(chalk.green.bold(`Created ${written} hook file(s).`));
     }
     if (skipped > 0) {
@@ -667,9 +702,9 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         console.log(chalk.yellow(`Skipped ${failed} incompatible hook file(s); other tools were configured.`));
     }
 
-    printNextSteps(tools, unavailableTools);
+    if (!quiet) printNextSteps(tools, unavailableTools);
 
-    if (dlp) {
+    if (dlp && !quiet) {
         console.log(chalk.yellow.bold('  ⚠ DLP warnings ACTIVE'));
         console.log(chalk.dim('  Possible credentials will be reported before agent actions.'));
         console.log(chalk.dim('  Use --block only when every input path is covered by the same policy.'));
@@ -677,9 +712,10 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
     }
 
     // Git's own pre-push hook: the same push gate for every tool and for a terminal, not only the agents above.
-    const gitHook = installGitPushHook(cwd, pinnedCliCommand());
-    const gate = describePushGate(gitHook, pinnedCliCommand());
+    const gitHook = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: repoCliCommand() });
+    const gate = describePushGate(gitHook, repoCliCommand());
     if (gate && !gate.ok) console.log(chalk.yellow(`${gate.text}\n`));
+    else if (gate && quiet) console.log(chalk.green(`✔ ${gate.text}`));
     else if (gate) {
         console.log(chalk.green(gate.text));
         console.log(chalk.dim('  Every push from any tool or terminal goes through the gate; `rigour hooks selftest` proves it with a real push.\n'));
@@ -851,7 +887,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
         const messages = result.detections
             .map((d: any) => `[${d.type}] ${d.description} → ${d.recommendation}`)
             .join('\n');
-        const allowCommand = `npx --yes @rigour-labs/cli@${getHookCliVersion()} hooks check --dlp-allow-last`;
+        const allowCommand = `npx --yes @rigour-labs/cli@${hookCliVersion()} hooks check --dlp-allow-last`;
 
         // Return Cursor-compatible format if detected as Cursor hook
         if (cursorMode) {
@@ -1027,8 +1063,19 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
             process.stderr.write(`[rigour/${failure.gate}] ${failure.file}${loc}: ${failure.message}\n`);
         }
         if (blocking) process.exitCode = 2;
-        else if (options.block) process.stderr.write(`${REPORT_ONLY_PREFIX} the edit would have been blocked for the above.\n`);
+        else if (options.block) process.stderr.write(`${reportOnlyEditNote(result.failures)}\n`);
     }
+}
+
+/**
+ * What a report-only edit check says: the edit was not blocked. A credential among the findings is not let through for
+ * good: the push gate still refuses a push that adds one, so the agent is told to take it out now, not that nothing is.
+ */
+function reportOnlyEditNote(failures: HookCheckerResult['failures']): string {
+    // A vendor's key format (core hooks/checker.ts `checkVendorKeys`: "<kind> in code"), not a guess from a variable's name.
+    const credential = failures.some(f => f.gate === 'security-patterns' && / in code$/.test(f.message));
+    const note = `${REPORT_ONLY_PREFIX} the edit would have been blocked for the above.`;
+    return credential ? `${note} A credential is still refused at push, in report-only too: remove it before you commit.` : note;
 }
 
 /** The write-contract notes, as the warning the agent is given; empty when there are none. */

@@ -24,6 +24,7 @@ import { configAtCommit, formatReplay, lessonsEnvIgnored, notIsolated, replayMom
 import { backtestJudgeHomes } from './reviewer/judge-isolation.js';
 import { readLessons } from '../review-learning/lessons.js';
 import { withLessonCutoff } from '../review-learning/lesson-cutoff.js';
+import { sharedStateDir } from '../utils/local-state.js';
 
 const Match = z.object({
     /** A regular expression over the finding's file path. */
@@ -281,7 +282,7 @@ function asItem(failure: Failure, blocking: boolean): BacktestItem {
 /** The score and every item reported, beside the worktrees, so a pattern that missed can be checked against what was there. */
 function record(cwd: string, result: RoundResult): void {
     try {
-        const dir = path.join(cwd, '.rigour', 'backtest');
+        const dir = path.join(sharedStateDir(cwd), 'backtest');
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, `${result.round}-${result.head.slice(0, 12)}.json`), JSON.stringify(result, null, 2));
     } catch {

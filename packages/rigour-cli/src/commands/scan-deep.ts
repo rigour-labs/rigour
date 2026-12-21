@@ -1,7 +1,7 @@
 import path from 'path';
 import chalk from 'chalk';
 import type { Failure, Report, Config } from '@rigour-labs/core';
-import { getScoreTrend, localTier, resolveDeepOptions } from '@rigour-labs/core';
+import { findingSummary, getScoreTrend, localTier, resolveDeepOptions } from '@rigour-labs/core';
 import type { DeepOptions } from '@rigour-labs/core';
 import type { ScanOptions, StackSignals } from './scan.js';
 import { extractHallucinatedImports, renderCoverageWarnings } from './scan.js';
@@ -105,7 +105,7 @@ export function renderDeepScanResults(report: Report, stackSignals: StackSignals
     if (report.status === 'FAIL') {
         console.log(chalk.bold('Next steps:'));
         console.log(`  ${chalk.cyan('rigour explain')}      — plain-English fix suggestions`);
-        console.log(`  ${chalk.cyan('rigour init')}         — add quality gates to your project`);
+        console.log(`  ${chalk.cyan('rigour setup')}        — brief and check your coding agents here`);
     } else {
         console.log(chalk.green.bold('✓ This repo is clean.'));
     }
@@ -143,7 +143,7 @@ function renderCategorizedFindings(failures: Failure[]): void {
     if (deep.length > 0) {
         console.log(chalk.bold(`  ── Deep Analysis (${deep.length} verified) ──\n`));
         for (const f of deep.slice(0, 6)) {
-            const desc = (f.details || f.title).substring(0, 120);
+            const desc = findingSummary(f.details || f.title);
             console.log(`  ${severityIcon(f.severity)} [${f.id}] ${f.files?.[0] || ''}`);
             console.log(`       ${desc}`);
             if (f.hint) console.log(`       → ${f.hint}`);

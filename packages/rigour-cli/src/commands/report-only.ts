@@ -1,7 +1,8 @@
 /**
  * Report-only: a team's first week. Every gate (the edit check, the stop review, the push gate, git's pre-push hook
  * included) says what it would have blocked and lets the work through; `rigour setup --block` makes them block.
- * The scan for credentials before a tool call is not one of them and keeps denying a real secret.
+ * A real credential is the exception everywhere: the scan before a tool call keeps denying it, and the push gate keeps
+ * refusing a push that adds one (hooks-push.ts).
  *
  * Read at run time, so the hook commands never change between the first week and after: from rigour.yml
  * (`hooks.report_only`, a team's choice, written by `rigour setup --team --report-only`) or from a marker in the
@@ -14,8 +15,8 @@ import type { Config } from '@rigour-labs/core';
 
 const MARKER = 'rigour-report-only';
 
-/** What a gate says instead of blocking. */
-export const REPORT_ONLY_PREFIX = 'Rigour (report only; nothing was blocked, `rigour setup --block` makes it block):';
+/** What a gate says instead of blocking: this gate did not block (a credential is still refused where the gate says so). */
+export const REPORT_ONLY_PREFIX = 'Rigour (report only: not blocked; `rigour setup --block` makes it block):';
 
 function markerPath(cwd: string): string | undefined {
     const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' });

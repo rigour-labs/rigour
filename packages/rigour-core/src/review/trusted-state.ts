@@ -9,10 +9,14 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { isLocalStateFile } from '../utils/local-state.js';
 
-/** Paths that steer Rigour itself; a change touching them is called out in the review. */
+/**
+ * Paths that steer Rigour itself; a change touching them is called out in the review. Machine-local state an earlier
+ * version wrote into `.rigour/` (an event log, a cache) steers nothing: it is never called out (utils/local-state.ts).
+ */
 export function isControlFile(file: string): boolean {
-    return file === 'rigour.yml' || file.startsWith('.rigour/');
+    return file === 'rigour.yml' || (file.startsWith('.rigour/') && !isLocalStateFile(file));
 }
 
 /** A repository file's content at `ref`, or in the working tree when no ref is given; null when absent. */

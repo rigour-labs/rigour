@@ -22,9 +22,14 @@ describe('buildActivity', () => {
         ]);
     });
 
-    it("says what a briefing told the agent, rules and lessons apart, and for which files", () => {
+    it("says what a briefing told the agent, each kind by name, and for which files", () => {
+        const [item] = buildActivity({ events: [{ type: 'lessons_served', timestamp: '2026-10-09T10:00:00Z', via: 'brief', lessons: ['Every job takes withLock()', 'Bound the window', 'a93e1c6 fix: pass timeoutMs', 'pnpm test'], rules: 3, kinds: { rules: 1, lessons: 1, history: 1, commands: 1 }, ids: ['r1', 'l1', 'f1', 'c1'], files: ['src/jobs/retry.ts'] }], ledger: [], stories: [] });
+        expect(item).toMatchObject({ kind: 'taught', text: 'Briefed the agent before it wrote: 1 rule, 1 lesson, 1 from git history and the build and test commands for src/jobs/retry.ts' });
+    });
+
+    it("never calls an older briefing's commands and history rules: it says they came from the repository", () => {
         const [item] = buildActivity({ events: [{ type: 'lessons_served', timestamp: '2026-10-09T10:00:00Z', via: 'brief', lessons: ['Every job takes withLock()', 'Bound the window'], rules: 1, ids: ['r1', 'l1'], files: ['src/jobs/retry.ts'] }], ledger: [], stories: [] });
-        expect(item).toMatchObject({ kind: 'taught', text: 'Briefed the agent before it wrote: 1 rule and 1 lesson for src/jobs/retry.ts', detail: 'Every job takes withLock() · Bound the window' });
+        expect(item).toMatchObject({ kind: 'taught', text: 'Briefed the agent before it wrote: 1 from the repository and 1 lesson for src/jobs/retry.ts', detail: 'Every job takes withLock() · Bound the window' });
     });
 
     it('names what held the agent at the stop, as the edit line names what it stopped', () => {

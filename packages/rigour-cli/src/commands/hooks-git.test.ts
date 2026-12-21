@@ -6,12 +6,15 @@ import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { pinnedHomeEnv } from '@rigour-labs/core/profile';
 import { setReportOnlyHere } from './report-only.js';
-import { describePushGate, gitPushGateCommand, installGitPushHook, pushHookTarget, selfTestCommand, selfTestGitPushHook } from './hooks-git.js';
+import { describePushGate, gitPushGateCommand, installGitPushHook, pushHookTarget, selfTestCommandFor, selfTestGitPushHook } from './hooks-git.js';
+import { cliCommandLine } from './hook-cli.js';
 import { uninstall } from './uninstall.js';
 
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../dist/bin.js');
+/** The built CLI as a local hook runs it: node on its entry script. */
+const built = cliCommandLine({ command: 'node', args: [bin.replace(/\\/g, '/')] });
 
 beforeEach(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'git-hook-'));
@@ -32,7 +35,7 @@ describe('the git pre-push hook', () => {
         const first = installGitPushHook(repo, 'npx --yes @rigour-labs/cli@9.9.9');
         expect(first.action).toBe('installed');
         const text = fs.readFileSync(first.path, 'utf8');
-        expect(text).toContain('exec npx --yes @rigour-labs/cli@9.9.9 hooks push --git "$@"');
+        expect(text).toContain('\nnpx --yes @rigour-labs/cli@9.9.9 hooks push --git "$@"\n');
         if (process.platform !== 'win32') expect(fs.statSync(first.path).mode & 0o111).toBeTruthy(); // no execute bit on Windows
         expect(installGitPushHook(repo, 'npx --yes @rigour-labs/cli@9.9.9').action).toBe('present');
 
@@ -49,7 +52,7 @@ describe('the git pre-push hook', () => {
         const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'global-hooks-'));
         fs.writeFileSync(path.join(elsewhere, 'pre-push'), '#!/bin/sh\nexit 0\n');
         git('config', 'core.hooksPath', elsewhere);
-        expect(installGitPushHook(repo, 'rigour')).toEqual({ path: path.join(elsewhere, 'pre-push'), action: 'managed elsewhere' });
+        expect(installGitPushHook(repo, 'rigour')).toEqual({ path: path.join(elsewhere, 'pre-push'), action: 'managed elsewhere', command: 'rigour' });
         expect(fs.readFileSync(path.join(elsewhere, 'pre-push'), 'utf8')).toBe('#!/bin/sh\nexit 0\n');
         fs.rmSync(elsewhere, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
@@ -144,7 +147,7 @@ describe('the git pre-push hook', () => {
             git('commit', '-qm', 'team');
             git('push', '-q', 'origin', 'HEAD:main');
             git('checkout', '-qb', 'feature');
-            installGitPushHook(repo, selfTestCommand(bin));
+            installGitPushHook(repo, built);
             fs.writeFileSync(path.join(repo, 'a.ts'), 'export const a = 1;\nexport const forgotten = 2;\n');
             git('commit', '-qam', 'adds an export nothing uses');
             setReportOnlyHere(repo, true);
@@ -157,8 +160,41 @@ describe('the git pre-push hook', () => {
         }
     }, 120_000);
 
+    it('refuses a real git push of two commits, one adding a key and the next removing it, in block mode and in report-only', () => {
+        const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'key-remote-'));
+        const key = 'AKIA' + 'Z9X8C7V6B5N4M3L2'; // built at run time: no credential-shaped literal in the repository
+        try {
+            execFileSync('git', ['init', '-q', '--bare', remote]);
+            git('remote', 'add', 'origin', remote);
+            fs.writeFileSync(path.join(repo, '.gitignore'), '.rigour/\n');
+            git('add', '-A');
+            git('commit', '-qm', 'ignore');
+            git('push', '-q', 'origin', 'HEAD:main');
+            git('checkout', '-qb', 'sneaky');
+            installGitPushHook(repo, built);
+            fs.writeFileSync(path.join(repo, 'k.ts'), `export const k = '${key}';\n`);
+            git('add', '-A');
+            git('commit', '-qm', 'add k');
+            const added = git('rev-parse', '--short=7', 'HEAD');
+            fs.rmSync(path.join(repo, 'k.ts'));
+            git('add', '-A');
+            git('commit', '-qm', 'remove k');
+            const env = { ...process.env, RIGOUR_TELEMETRY: '0' };
+            for (const reportOnly of [false, true]) {
+                setReportOnlyHere(repo, reportOnly);
+                const pushed = spawnSync('git', ['push', 'origin', 'sneaky'], { cwd: repo, encoding: 'utf8', env });
+                expect(pushed.status).not.toBe(0);
+                expect(pushed.stderr).toContain(`commit ${added} ("add k") adds a credential: k.ts:1`);
+                expect(pushed.stderr).not.toMatch(/^info: /m); // the verdict, not the gates' logging
+                expect(spawnSync('git', ['-C', remote, 'rev-parse', '--verify', '-q', 'refs/heads/sneaky']).status).not.toBe(0);
+            }
+        } finally {
+            fs.rmSync(remote, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    }, 120_000);
+
     it('holds under a real git push: a change the gate must refuse is refused, the fix lands, read from the remote', async () => {
-        const result = await selfTestGitPushHook(selfTestCommand(bin));
+        const result = await selfTestGitPushHook(built);
         expect(result.steps.join('\n')).toContain('was refused');
         expect(result).toMatchObject({ ok: true });
     }, 120_000);
@@ -197,7 +233,7 @@ describe("an upgrade and Rigour's push-gate line", () => {
     it("re-pins git's own hook and an in-tree hooksPath script the same way", () => {
         const own = installGitPushHook(repo, OLD);
         expect(installGitPushHook(repo, NOW)).toMatchObject({ action: 'updated', path: own.path });
-        expect(fs.readFileSync(own.path, 'utf8')).toContain(`exec ${NOW} hooks push --git "$@"`);
+        expect(fs.readFileSync(own.path, 'utf8')).toContain(`\n${NOW} hooks push --git "$@"\n`);
         git('config', 'core.hooksPath', 'hooks');
         fs.mkdirSync(path.join(repo, 'hooks'));
         fs.writeFileSync(path.join(repo, 'hooks/pre-push'), script(OLD));
@@ -299,4 +335,63 @@ describe('the push gate where a tool manages git hooks', () => {
         spy.mockRestore();
         expect(log.join('\n')).toContain('Push gate: managed by husky; the Rigour line is absent from');
     });
+});
+
+describe('what the push gate runs Rigour with', () => {
+    const NPX = 'npx --yes @rigour-labs/cli@7.5.1';
+    const LOCAL = 'node /usr/lib/node_modules/@rigour-labs/cli/dist/bin.js';
+
+    it('runs the installed Rigour in git\'s own hooks directory, and npx in a script a team commits', () => {
+        const own = installGitPushHook(repo, { local: LOCAL, portable: NPX });
+        expect(own).toMatchObject({ action: 'installed', command: LOCAL });
+        expect(fs.readFileSync(own.path, 'utf8')).toContain(`exec ${LOCAL} hooks push --git "$@"`);
+        fs.rmSync(own.path);
+        git('config', 'core.hooksPath', '.husky');
+        fs.mkdirSync(path.join(repo, '.husky'));
+        fs.writeFileSync(path.join(repo, '.husky/pre-push'), '#!/bin/sh\nnpm test\n');
+        expect(installGitPushHook(repo, { local: LOCAL, portable: NPX })).toMatchObject({ action: 'appended', command: NPX });
+        expect(fs.readFileSync(path.join(repo, '.husky/pre-push'), 'utf8')).toContain(`${NPX} hooks push --git "$@" || exit $?`);
+    });
+
+    it('moves a hook an earlier setup pinned to npx onto the installed Rigour, and says so', () => {
+        const file = path.join(repo, '.git/hooks/pre-push');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        // As 7.5.1 wrote it.
+        fs.writeFileSync(file, `#!/bin/sh\n# Rigour push gate (rigour hooks init): the same gate for every tool and the terminal.\n# \`git push --no-verify\` is not for agents.\nexec ${NPX} hooks push --git "$@"\n`);
+        const moved = installGitPushHook(repo, { local: LOCAL, portable: NPX });
+        expect(moved).toMatchObject({ action: 'updated', stale: { version: '7.5.1' } });
+        expect(fs.readFileSync(file, 'utf8')).toContain(`exec ${LOCAL} hooks push --git "$@"`);
+        expect(describePushGate(moved, NPX)?.text).toContain(`moved to ${LOCAL} (from 7.5.1)`);
+        expect(installGitPushHook(repo, { local: LOCAL, portable: NPX }).action).toBe('present');
+        expect(selfTestCommandFor(repo)).toBe(LOCAL); // the self-test proves the command the hook runs
+    });
+
+    it('through npx, says in one line that Rigour could not start when npx cannot fetch it, and nothing more when the gate itself ran', () => {
+        if (process.platform === 'win32') return; // git runs the hook under its own sh; the fake npx here is a POSIX script
+        const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'npx-remote-'));
+        const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-npx-'));
+        // npx offline fails with npm's own error; online it runs the CLI it was asked for (here: the built one).
+        fs.writeFileSync(path.join(fake, 'npx'), `#!/bin/sh\nif [ "$FAKE_NPX" = offline ]; then echo "npm error code ENOTFOUND" >&2; exit 1; fi\nshift 2\nexec node "${bin}" "$@"\n`, { mode: 0o755 });
+        const env = (mode: string) => ({ ...process.env, PATH: [fake, process.env.PATH ?? ''].join(path.delimiter), FAKE_NPX: mode, RIGOUR_TELEMETRY: '0' });
+        try {
+            execFileSync('git', ['init', '-q', '--bare', remote]);
+            git('remote', 'add', 'origin', remote);
+            fs.writeFileSync(path.join(repo, '.gitignore'), '.rigour/\n');
+            git('add', '-A');
+            git('commit', '-qm', 'ignore');
+            installGitPushHook(repo, NPX);
+            const offline = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: repo, encoding: 'utf8', env: env('offline') });
+            expect(offline.status).not.toBe(0);
+            expect(offline.stderr).toContain('Rigour: the push gate could not start: npx could not fetch @rigour-labs/cli@7.5.1 (offline, or the registry cannot be reached)');
+            const online = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: repo, encoding: 'utf8', env: env('online') });
+            expect(online.status).toBe(0);
+            expect(online.stderr).not.toContain('could not start');
+            // rigour uninstall knows the whole script as Rigour's.
+            uninstall(repo);
+            expect(fs.existsSync(path.join(repo, '.git/hooks/pre-push'))).toBe(false);
+        } finally {
+            fs.rmSync(remote, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+            fs.rmSync(fake, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    }, 120_000);
 });

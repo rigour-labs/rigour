@@ -106,8 +106,9 @@ The categories are the checks, the changed units (reviewed by the model or befor
 as not reviewed), the team's rules, the team's lessons (covered by compiled checks, answered not repeated,
 repeated, not answered), human review points (resolved, open, to answer in the reply) and each acceptance
 criterion. Without a reviewer verdict, the rules, lessons and review points rows say the model review did
-not run; a part a stored record from an older Rigour does not have reads "not in the stored record". The
-terminal and `--ci` text show one row per category, wrapped to the terminal's width, naming every failed,
+not run; a part a stored record from an older Rigour does not have reads "not in the stored record". In the
+terminal, `rigour review` prints the readiness line and one line saying what it is; `rigour review --all` adds the
+table. `--all` in the terminal and the `--ci` text show one row per category, wrapped to the terminal's width, naming every failed,
 noted and not verified item (the first six, then a count); the markdown table has the same columns and
 points at the JSON report (the job's report artifact) for the rest. `--json` and the MCP tool carry every
 row under `readiness.coverage`, beside `readiness.technical`, `readiness.product` and the printed
@@ -128,7 +129,7 @@ what must be fixed, use `filtered_failures` (or `failures.length`).
   what the run cost.
 - **The job summary** gets the same summary text.
 
-Each inline comment ends with the `rigour dismiss <key>` command for that finding.
+Each inline comment ends with the `rigour dismiss <key>` command for that finding. It works in a checkout where `rigour review` has reported that finding (run `rigour review --base <branch>` there first): a key Rigour never reported is refused.
 
 ### Test changes in the review
 
@@ -415,7 +416,7 @@ Notes on the workflow:
 - **A provider named without a key is an error,** not a quiet switch to another model. That is why the
   workflow adds `--provider` only when the secret is set.
 - **Install Rigour as a devDependency instead, if you prefer.** Then `npm ci` installs the version your
-  lockfile pins, it goes through your normal dependency review, and you run `npx rigour` in the two
+  lockfile pins, it goes through your normal dependency review, and you run `npx --no-install rigour` in the two
   steps instead of the install above. The enforcing check below should not do this
   ([why](#make-it-a-required-check)).
 
@@ -543,7 +544,7 @@ With `--independent` the review trusts nothing the pull request wrote:
   enforcing check.
 
 **2. Use the pinned install, first, by absolute path.** Keep the "Install Rigour" step before the project's
-install and call Rigour by its absolute path, not `rigour` or `npx rigour`: the pull request's own lockfile, its
+install and call Rigour by its absolute path, not `rigour` or `npx --no-install rigour`: the pull request's own lockfile, its
 install scripts and its `PATH` should not choose the binary that judges it. Remove the project's install step: an
 enforcing job installs nothing from the pull request.
 

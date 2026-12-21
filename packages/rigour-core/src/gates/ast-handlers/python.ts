@@ -75,6 +75,8 @@ export class PythonHandler extends ASTHandler {
                             id: 'AST_MAX_PARAMS',
                             title: `Function '${item.name}' has ${item.parameters} parameters (max: ${maxParams})`,
                             details: `High parameter count detected in ${context.file} at line ${item.lineno}`,
+                            // Keyed on the function, never its line or its count: a dismissal outlasts edits above it.
+                            keyDetails: `parameter count of '${item.name}'`,
                             files: [context.file],
                             hint: `Reduce number of parameters or use an options object.`
                         });
@@ -84,6 +86,7 @@ export class PythonHandler extends ASTHandler {
                             id: 'AST_COMPLEXITY',
                             title: `Function '${item.name}' has complexity of ${item.complexity} (max: ${maxComplexity})`,
                             details: `High complexity detected in ${context.file} at line ${item.lineno}`,
+                            keyDetails: `complexity of '${item.name}'`,
                             files: [context.file],
                             hint: `Refactor '${item.name}' into smaller, more focused functions.`
                         });
@@ -94,6 +97,7 @@ export class PythonHandler extends ASTHandler {
                             id: 'AST_MAX_METHODS',
                             title: `Class '${item.name}' has ${item.methods} methods (max: ${maxMethods})`,
                             details: `God Object pattern detected in ${context.file} at line ${item.lineno}`,
+                            keyDetails: `method count of '${item.name}'`,
                             files: [context.file],
                             hint: `Split class '${item.name}' into smaller services.`
                         });

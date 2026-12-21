@@ -11,8 +11,8 @@ one before.
 | Moment | What runs | What happens on a problem |
 | --- | --- | --- |
 | **After every edit** | Fast checks on each file the agent just changed, whichever tool changed it: in Claude Code an Edit or Write, a notebook edit, or a shell command (a heredoc, a redirect, `sed -i`, a formatter). Secrets, imports and APIs that do not exist, unsafe promises, security patterns. Under a second or two. | The agent sees the finding at once and fixes it in the same turn. |
-| **Before the agent says "done"** | The whole branch against main: findings on the lines it changed, code nothing uses, risky query shapes, a merge conflict with main. | The agent is told what to fix and keeps working, at most three times, so it can never loop forever. |
-| **Before `git push`** | The same branch review, plus your own formatter, linter, type check and the tests that touch the change. Optionally the model [reviewer](./REVIEWER.md). | The push is refused, with one line per problem. |
+| **Before the agent says "done"** | The whole branch against main: findings on the lines it changed, code nothing uses, risky query shapes, a merge conflict with main. | The agent is told what to fix and keeps working, at most three times, so it can never loop forever. Nothing else is printed; what the checks logged is in `.git/rigour/stop-review.log`. |
+| **Before `git push`** | The same branch review, plus your own formatter, linter, type check and the tests that touch the change, and every pushed commit read on its own for credentials. Optionally the model [reviewer](./REVIEWER.md). | The push is refused, with one line per problem. Nothing else is printed; what the checks logged is in `.git/rigour/push-gates.log`, named when a push fails. |
 
 ### Which agent gets which moment
 
@@ -28,6 +28,11 @@ terminal. Claude Code also checks a push before it reaches git. It checks the co
 out, so it refuses a push of any other commit (`git push origin other-branch` from `main`): push a
 branch from that branch.
 
+A credential is checked commit by commit, not only on the branch's final state: a key one commit adds
+and a later commit removes still reaches the remote's history, so the push is refused, naming the commit,
+the file and the line. Removing the key in a new commit is not enough; take it out of the commit that
+added it (`git rebase -i <commit>~1`, mark it `edit`, or squash the branch), push again, and rotate the key.
+
 ## What blocks, and what does not
 
 Rigour blocks only on what it can show is wrong. One rule decides it, the same at every moment and in
@@ -40,8 +45,10 @@ the pull request bot:
   (`rigour review --notes`), never as work.
 - **Only your change:** problems the code already had before your branch are counted, not listed.
   You are never asked to fix someone else's old code to get yours in.
-- **Report only, for a first week:** with `rigour setup --report-only` nothing blocks; each moment says
-  what it would have blocked. `rigour setup --block` turns blocking back on.
+- **Report only, for a first week:** with `rigour setup --report-only` nothing blocks but a real credential
+  (refused before the agent writes it, and at the push, in any pushed commit); each moment says what it
+  would have blocked, and a refused push says apart what was blocked (the credential) and what was not.
+  `rigour setup --block` turns blocking back on.
 
 ## Reviewing a change yourself
 
@@ -68,8 +75,9 @@ Every finding from a check has a key. If it is not a bug, say so once:
 rigour dismiss 3f9a1c2e7b4d8a60 --reason "the scheduler holds the lock one level up"
 ```
 
-It never comes back in this repository. Commit `.rigour/dismissed.json` so your team and the pull
-request bot see the same judgement. Checks a team keeps dismissing go quiet on their own
+It never comes back in this repository. In a team setup, commit `.rigour/dismissed.json` so your team and the pull
+request bot see the same judgement. A personal setup keeps `.rigour/` out of git (`.git/info/exclude`), so there the
+dismissal stays on your machine; `rigour dismiss` says which applies. Checks a team keeps dismissing go quiet on their own
 (`rigour precision` shows which).
 
 Findings from the model reviewer work differently: whether they can be dismissed at all is your team's

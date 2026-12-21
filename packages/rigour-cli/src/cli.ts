@@ -17,10 +17,10 @@ import { hooksStopCommand } from './commands/hooks-stop.js';
 import { backtestCommand, backtestInitCommand } from './commands/backtest.js';
 import { threadCommand } from './commands/thread.js';
 import { outcomesCommand } from './commands/outcomes.js';
-import { briefCommand, hooksBriefCommand, hooksBriefFileCommand } from './commands/brief.js';
+import { briefCommand, briefFileArgumentRefusal, hooksBriefCommand, hooksBriefFileCommand } from './commands/brief.js';
 import { hooksPushCommand, pushHookOutput } from './commands/hooks-push.js';
 import { hooksReviewBackgroundCommand } from './commands/hooks-review-background.js';
-import { gitPushGateCommand, selfTestCommand, selfTestGitPushHook } from './commands/hooks-git.js';
+import { gitPushGateCommand, selfTestCommandFor, selfTestGitPushHook } from './commands/hooks-git.js';
 import { profileAddCommand, profileListCommand, profileWhichCommand } from './commands/profile.js';
 import { uninstallCommand } from './commands/uninstall.js';
 import { settingsShowCommand, settingsSetKeyCommand, settingsRemoveKeyCommand, settingsSetCommand, settingsGetCommand, settingsResetCommand, settingsPathCommand } from './commands/settings.js';
@@ -36,7 +36,7 @@ import { learnReviewsCommand } from './commands/learn-reviews.js';
 import { dismissCommand } from './commands/dismiss.js';
 import { precisionCommand } from './commands/precision.js';
 import { telemetryCommand } from './commands/telemetry.js';
-import { durationBucket, flushDailyUsage, trackUsage, useEnvProxy } from '@rigour-labs/core';
+import { defaultBaseRef, durationBucket, flushDailyUsage, trackUsage, useEnvProxy } from '@rigour-labs/core';
 import { exportTrainingSitesCommand } from './commands/export-training-sites.js';
 import { scanRulesCommand } from './commands/scan-rules.js';
 import { exportReviewContextCommand } from './commands/export-review-context.js';
@@ -50,7 +50,8 @@ import { checkForUpdates } from './utils/version.js';
 import { getCliVersion } from './utils/cli-version.js';
 import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
 import { ownFileListOrExit, ownPathsOrExit } from './commands/own-paths.js';
-import { configureHelp } from './cli-help.js';
+import { configureHelp, isBareInvocation, TAGLINE, welcomeText } from './cli-help.js';
+import { reportUncaught } from './cli-error.js';
 import chalk from 'chalk';
 
 const CLI_VERSION = getCliVersion();
@@ -71,7 +72,7 @@ program.addCommand(createFirewallCommand());
 
 program
     .name('rigour')
-    .description('🛡️ Rigour: The Quality Gate Loop for AI-Assisted Engineering')
+    .description(TAGLINE)
     .version(CLI_VERSION)
     .addHelpText('before', chalk.bold.cyan(`
    ____  _                               
@@ -84,7 +85,7 @@ program
 
 program
     .command('init')
-    .description('Initialize Rigour in the current directory')
+    .description('Write rigour.yml and the agent hooks into this repository from a template (rigour setup --team runs it; start with rigour setup)')
     .option('-p, --preset <name>', 'Project preset (ui, api, infra, data, healthcare, fintech, government)')
     .option('--paradigm <name>', 'Coding paradigm (oop, functional, minimal)')
     .option('--ide <names>', 'Agents to set up: claude, cursor, cline, windsurf or all, comma-separated. Default: the ones this repository shows signs of')
@@ -106,7 +107,7 @@ Examples:
 
 program
     .command('check')
-    .description('Run quality gate checks')
+    .description('Run every check on the whole repository, not only a change; exit 1 only for what rigour review would block (advice never fails)')
     .argument('[files...]', 'Specific files or directories to check')
     .option('--ci', 'CI mode (minimal output, non-zero exit on fail)')
     .option('--json', 'Output report in JSON format')
@@ -122,6 +123,7 @@ program
     .option('--model-name <name>', 'Override cloud model name')
     .option('--agents <count>', 'Number of parallel agents for deep scan (cloud-only, default: 1)', '1')
     .option('--no-cache', 'Force full scan even if no files changed')
+    .option('--strict', 'Fail on every finding, advice included (by default only what rigour review would block fails the check)')
     .addHelpText('after', `
 Examples:
   $ rigour check                                          # AST only. Instant. Free.
@@ -140,7 +142,7 @@ Examples:
 
 program
     .command('scan')
-    .description('Run zero-config scan with auto-detected stack and existing gates')
+    .description('Scan the whole repository with no setup: the stack is detected, and rigour.yml is used when there is one')
     .argument('[files...]', 'Specific files or directories to scan')
     .option('--ci', 'CI mode (minimal output, non-zero exit on fail)')
     .option('--json', 'Output report in JSON format')
@@ -171,7 +173,7 @@ Examples:
 
 program
     .command('explain')
-    .description('Explain the last quality gate report with actionable bullets')
+    .description('Explain the last rigour check report: what to fix first, and what is only advice')
     .addHelpText('after', `
 Examples:
   $ rigour explain                     # Get a human-readable violation summary
@@ -182,7 +184,7 @@ Examples:
 
 program
     .command('run')
-    .description('Execute an agent command in a loop until quality gates pass')
+    .description('Run an agent command in a loop until rigour check passes')
     .argument('[command...]', 'The agent command to run (e.g., cursor-agent ...)')
     .option('-c, --max-cycles <number>', 'Maximum number of loop iterations', '3')
     .option('--fail-fast', 'Abort loop immediately on first gate failure')
@@ -217,18 +219,20 @@ Examples:
 
 program
     .command('demo')
-    .description('Run a live demo — see Rigour catch AI drift, security issues, and structural violations')
-    .option('--cinematic', 'Screen-recording mode: typewriter effects, simulated AI agent, before/after scores')
-    .option('--hooks', 'Focus on real-time hooks catching issues as AI writes code')
+    .description('Run a short demo on a sample project: the brief before an agent writes, the review of its change, and a rule rigour learn takes from the fix')
+    .option('--cinematic', 'Screen-recording mode: typed narration, the agent writing line by line, the edit hook\'s per-file brief')
+    .option('--hooks', 'Also show the brief Claude Code\'s edit hook gives before the agent\'s first edit of a file')
     .option('--speed <speed>', 'Pacing: fast, normal, slow (default: normal)', 'normal')
-    .option('--repo <url>', 'Clone a real GitHub repo and inject drift into it (festival mode)')
+    .option('--repo <url>', 'Clone a real GitHub repository and run the brief and the review on a change the demo writes there')
+    .option('--keep', 'Keep the sample project (or the clone) afterwards and print where it is; by default the demo removes it')
     .addHelpText('after', `
 Examples:
-  $ rigour demo                                              # Flagship demo (synthetic project)
-  $ rigour demo --cinematic                                  # Screen-recording optimized
+  $ rigour demo                                              # Setup, brief, review, learn on a sample project
+  $ rigour demo --cinematic                                  # Screen-recording optimized, about 30 seconds
   $ rigour demo --cinematic --speed slow                     # Slower pacing for presentations
-  $ rigour demo --cinematic --repo https://github.com/fastapi/fastapi  # Live demo on real repo
-  $ rigour demo --hooks                                      # Focus on real-time hooks
+  $ rigour demo --repo https://github.com/fastapi/fastapi    # Brief and review on a clone of a real repository
+  $ rigour demo --hooks                                      # Include the edit hook's per-file brief
+  $ rigour demo --keep                                       # Keep the sample project afterwards to look around
   $ npx @rigour-labs/cli demo                                # Try without installing
     `)
     .action(async (options: any) => {
@@ -237,12 +241,13 @@ Examples:
             hooks: !!options.hooks,
             speed: options.speed || 'normal',
             repo: options.repo,
+            keep: !!options.keep,
         });
     });
 
 program
     .command('guide')
-    .description('Show the interactive engineering guide')
+    .description('The first commands to run, in order')
     .action(async () => {
         await guideCommand();
     });
@@ -252,7 +257,8 @@ program
     .description('Set up Rigour here and check it works. Personal by default: agent hooks once per machine, this repository switched on inside .git, nothing in your working tree. --team commits it to the repository. rigour uninstall takes it out')
     .option('--team', 'Commit Rigour to this repository (rigour.yml, project hooks, .mcp.json) so everyone who clones gets it. Default: personal, nothing in your working tree')
     .option('--instructions', 'With --team: also write AGENTS.md, and a one-line CLAUDE.md that imports it, where the project has none')
-    .option('--no-semantic', 'Skip installing semantic search (recall and pattern matching then use keywords)')
+    .option('--semantic', 'Install semantic search (about 250 MB, once per machine) without asking: a script or an agent installs it only with this flag')
+    .option('--no-semantic', 'Do not install semantic search, now or in a later setup on this machine (recall and pattern matching then use keywords)')
     .option('--no-brief', 'Do not brief the agent with the team\'s rules and lessons (on by default: from each session\'s first prompt, and on the first edit of each file)')
     .option('--report-only', 'A team\'s first week: the edit check, the stop review and the push gate (git\'s pre-push hook too) say what they would block and block nothing. A real credential is still refused. With --team, for everyone (rigour.yml)')
     .option('--block', 'Make the gates block again after --report-only')
@@ -269,7 +275,7 @@ program
             console.error('Choose one: --report-only or --block.');
             process.exit(2);
         }
-        await setupCommand(process.cwd(), options);
+        process.exitCode = await setupCommand(process.cwd(), options);
     });
 
 program
@@ -279,12 +285,13 @@ program
     .option('--merge-state', 'Merge what a home ending in .rigour from before 6.11.1 left over into the live state directory (a dry run; add --yes)')
     .option('--yes', 'With --merge-state: do it')
     .action(async (options: { cleanCache?: boolean; mergeState?: boolean; yes?: boolean }) => {
-        await doctorCommand(options);
+        // Any failed check (a ✘ line) exits 1, so a script sees what a person reads.
+        if (await doctorCommand(options)) process.exitCode = 1;
     });
 
 program
     .command('review')
-    .description('Review a change against quality gates, filtered to the lines it touches')
+    .description('Review your change before you push: what must be fixed on the lines it touched (uncommitted work, or the branch with --base)')
     .option('--json', 'Output report in JSON format (total_failures also counts advisory and out-of-change findings: count what must be fixed with filtered_failures, or failures.length)')
     .option('--ci', 'CI mode (minimal output)')
     .option('--github-summary', 'Bounded, privacy-safe Markdown summary for GitHub Actions')
@@ -314,7 +321,7 @@ program
     .option('--no-orchestrator', 'With --reviewer: one judge for the whole review, for this run (a team that requires the orchestrator refuses this)')
     .option('--blind', 'With --reviewer: review the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed; also RIGOUR_REVIEWER_BLIND=1)')
     .option('--status', 'What the background reviewer has done for this branch: running, last verdict, open items')
-    .option('--all', 'Show every finding, not the first five')
+    .option('--all', 'Show every finding, not the first five, and the readiness table: what was verified, check by check')
     .option('--notes', 'List the notes that never block')
     .option('--receipt', 'Show the receipt of agent reviews even before agents have reviewed anything here')
     .option('--scope [pr]', "In a fix round: the files changed since the latest human review that no point of it cited (the branch's pull request unless one is named)")
@@ -388,7 +395,7 @@ program
 
 program
     .command('dismiss <key>')
-    .description('Mark a finding as not a bug, a check\'s or the reviewer\'s: it never blocks again here (commit .rigour/dismissed.json and .rigour/dismissed-review-items.json to share)')
+    .description('Mark a finding as not a bug, a check\'s or the reviewer\'s: it never blocks again here (kept in .rigour/dismissed.json and .rigour/dismissed-review-items.json: commit them to share in a team setup; a personal setup keeps them on this machine)')
     .requiredOption('--reason <reason>', 'Why it is not a bug')
     .action(async (key: string, options: any) => {
         await dismissCommand(process.cwd(), key, options);
@@ -412,7 +419,7 @@ program
 
 program
     .command('export-training-sites')
-    .description('Export awaited call sites as JSON lines for model training (used by the driftbench fix miner)')
+    .description('Export awaited call sites as JSON lines, for training Rigour\'s models')
     .argument('[files...]', 'Files to export (default: tracked, non-test source files)')
     .action((files: string[]) => {
         exportTrainingSitesCommand(process.cwd(), files ?? []);
@@ -420,7 +427,7 @@ program
 
 program
     .command('export-review-context')
-    .description('Print the prompt the max tier reviews for each changed file, as JSON lines (used by the driftbench review miner)')
+    .description('Print the prompt the max tier reviews for each changed file, as JSON lines, for evaluating the review')
     .requiredOption('--diff <path>', 'Unified diff of the change')
     .option('--pr-body <path>', 'File with the PR description')
     .action(async (options: { diff: string; prBody?: string }) => {
@@ -429,7 +436,7 @@ program
 
 program
     .command('scan-rules')
-    .description('Run semantic rules only and print findings as JSON lines (used by the driftbench rule validator)')
+    .description('Run the semantic rules only and print their findings as JSON lines, for validating rules')
     .argument('[files...]', 'Files to scan (default: tracked, non-test source files)')
     .option('--rules <ids>', 'Comma-separated rule ids (default: all built-in rules)')
     .action((files: string[], options: { rules?: string }) => {
@@ -485,18 +492,29 @@ program
     .option('--before <file>', 'The file before the fix (with --after, instead of a commit)')
     .option('--after <file>', 'The file after the fix')
     .option('--agent-fixes', 'Learn from fixes agents made to Rigour findings (captured by rigour_review and the stop hook)')
-    .option('--max-hits <n>', 'Reject a rule that fires on more than n other places in the repository', '3')
+    .option('--max-hits <n>', 'Reject a rule that fires on more than n other places in the repository as it was at the fix', '3')
     .option('--dry-run', 'Report what would be learned without saving rules')
+    .option('--block', 'Save the rules as blocking: a finding stops a review and a push (default: they advise)')
+    .option('--within <dir>', 'Folder the rules apply to, relative to the repository; . for all of it (default: the whole repository for a call matched by its declaration, else the package where the fix happened)')
     .option('--json', 'Output the report as JSON')
     .addHelpText('after', `
 A rule is kept only if it fires on the code before the fix, is silent on the
-fixed code, and fires on at most --max-hits other places (listed for review).
-Kept rules are saved to .rigour/rules/ and run by the semantic-bugs gate.
+fixed code, and fires on at most --max-hits other places in the repository as
+it was at the fix. Where it fires in the code as it is now is listed to review,
+and never rejects it. A call matched by the declaration it resolves to is
+guarded in the whole repository when that holds at the fix; a call matched by
+name, and one that fires too often repository-wide, in the package where the
+fix happened (the nearest folder with a package.json, else the file's top-level
+folder); --within picks the folder. Learning the same fix again replaces its
+rule. Kept rules are saved to .rigour/rules/ and run by the semantic-bugs gate.
+They advise until you make them block (--block, or set "blocking": true in the
+rule file).
 
 Examples:
   $ rigour learn a1b2c3d                              # Learn from a fix commit
   $ rigour learn --before old/http.ts --after src/http.ts
   $ rigour learn a1b2c3d --dry-run --json
+  $ rigour learn a1b2c3d --within . --block           # Whole repository, blocking
   $ rigour learn --agent-fixes                        # Fixes agents made to Rigour findings
     `)
     .action(async (commit: string | undefined, options: any) => {
@@ -522,13 +540,13 @@ const IF_ENABLED = 'Run only in a repository rigour setup switched on, from the 
 
 const hooksCmd = program
     .command('hooks')
-    .description('Manage AI coding tool hook integrations (file checks + DLP credential scanning)')
+    .description('The agent and git hooks rigour setup installs: what each hook runs, plus init and selftest')
     .addHelpText('after', `
 DLP false-positive learning:
   When a hook warns about your prompt incorrectly, teach Rigour once:
   $ rigour hooks check --dlp-allow-last
 
-  Learned patterns are stored per-project in .rigour/dlp-feedback.json.
+  Learned patterns are stored per-project in .git/rigour/dlp-feedback.json (this machine only).
   Real secrets (provider API keys, AWS keys) are never learned away.
 
 Examples:
@@ -563,7 +581,7 @@ Examples:
 
 hooksCmd
     .command('brief')
-    .description('Prompt hook: brief the agent once per session from its first prompt (installed by rigour hooks init --brief); reads the hook payload on stdin')
+    .description('Prompt hook: brief the agent once per session from its first prompt (installed by rigour setup); reads the hook payload on stdin')
     .option('--if-enabled', IF_ENABLED)
     .action(async () => {
         const stdin = await hookStdin();
@@ -573,9 +591,14 @@ hooksCmd
 
 hooksCmd
     .command('brief-file')
-    .description('Edit hook: the team\'s word on a file the first time a session edits it (installed by rigour hooks init --brief); reads the hook payload on stdin')
+    .description('Edit hook: the team\'s word on a file the first time a session edits it, and its git history where that leaves room (installed by rigour setup); reads the hook payload on stdin. For one file at a terminal: rigour brief --files <file>')
+    .argument('[file]', 'Not read: the hook takes its file from the payload on stdin')
     .option('--if-enabled', IF_ENABLED)
-    .action(async () => {
+    .action(async (file: string | undefined) => {
+        if (file !== undefined) {
+            console.error(briefFileArgumentRefusal(file));
+            process.exit(2);
+        }
         const stdin = await hookStdin();
         const reply = await hooksBriefFileCommand(stdin, process.cwd());
         if (reply) process.stdout.write(reply + '\n');
@@ -595,7 +618,7 @@ hooksCmd
 
 program
     .command('brief [goal]')
-    .description('The briefing for the task in this checkout: the repository\'s rules, the team\'s verified lessons and settled points for the files it will likely touch, at most 10, each cited. Goal: the argument, else the pull request\'s title and description, else the branch')
+    .description('The briefing for the task in this checkout: the repository\'s rules, the team\'s verified lessons and settled points for the files it will likely touch, its build and test commands, and git history for those files (past fixes, files that change with them), at most 10, each cited. Goal: the argument, else the pull request\'s title and description, else the branch')
     .option('--files <list>', 'The files the task will touch, comma separated (default: the branch\'s changes and files the goal names)')
     .option('--json', 'Output the briefing in JSON format')
     .action(async (goal: string | undefined, options: any) => {
@@ -658,8 +681,8 @@ backtestCmd
 program
     .command('uninstall')
     .description('Take Rigour back out of this repository: switched off (personal), or its hook entries and MCP server out of the committed configs (team; your other settings stay), the files it created that you have not edited, and its git pre-push hook. Keeps rigour.yml and .rigour/ unless --all; --machine also removes it from this machine')
-    .option('--all', 'Also remove rigour.yml, .rigour/ (dismissals, ledger) and Rigour\'s .gitignore lines')
-    .option('--machine', 'Also remove Rigour from this machine: the user-level agent hooks and MCP server, and the shared semantic search runtime')
+    .option('--all', 'Also remove rigour.yml, .rigour/ (dismissals, ledger), Rigour\'s .gitignore lines and its state in the git directory (.git/rigour*); with --machine, Rigour\'s whole home (~/.rigour)')
+    .option('--machine', 'Also remove Rigour from this machine: every other repository setup switched on here, the user-level agent hooks and MCP server, the shared semantic search runtime, and what ~/.rigour holds for the install')
     .option('--dry-run', 'Say what would be removed, change nothing')
     .action((options: { all?: boolean; dryRun?: boolean; machine?: boolean }) => process.exit(uninstallCommand(process.cwd(), options)));
 
@@ -701,9 +724,9 @@ hooksCmd
 
 hooksCmd
     .command('selftest')
-    .description('Prove the git pre-push hook: in a scratch clone of a scratch remote, a push the gate must refuse is refused and the fixed push lands, read from the remote\'s refs')
+    .description('Prove the git pre-push hook: in a scratch clone of a scratch remote, with the command this repository\'s installed hook runs (else the one setup would install), a push the gate must refuse is refused and the fixed push lands, read from the remote\'s refs')
     .action(async () => {
-        const result = await selfTestGitPushHook(selfTestCommand());
+        const result = await selfTestGitPushHook(selfTestCommandFor(process.cwd()));
         for (const step of result.steps) console.log(`  ${step}`);
         console.log(result.ok ? chalk.green('  The push gate holds.') : chalk.red('  The push gate does not hold.'));
         process.exit(result.ok ? 0 : 1);
@@ -747,7 +770,7 @@ Examples:
 
 DLP learning:
   After a false-positive warning, run --dlp-allow-last to store a safe fingerprint
-  in .rigour/dlp-feedback.json. Future scans allow matching generic patterns.
+  in .git/rigour/dlp-feedback.json. Future scans allow matching generic patterns.
   Provider keys and high-confidence secrets are never learned away.
     `)
     .action(async (options: any) => {
@@ -805,6 +828,9 @@ settingsCmd
 
 // Check for updates before parsing (non-blocking)
 (async () => {
+    // `rigour` alone: what it does and what to try first, then exit 0 (never the full help with exit 1).
+    const bare = isBareInvocation(process.argv);
+    if (bare) console.log(welcomeText(defaultBaseRef(process.cwd())));
     try {
         const updateInfo = await checkForUpdates(CLI_VERSION);
         // Suppress update message when stdout must be clean JSON:
@@ -820,6 +846,7 @@ settingsCmd
     } catch {
         // Ignore version check errors
     }
+    if (bare) return;
     // Usage telemetry (opt-in, anonymous): which commands run and how they end. Agent hooks run on
     // every edit and are left out; `review` reports itself before it exits.
     let commandStart = Date.now();
@@ -830,5 +857,10 @@ settingsCmd
         await trackUsage('command_run', { command, outcome: process.exitCode ? 'fail' : 'ok', duration: durationBucket(Date.now() - commandStart) }, { version: CLI_VERSION });
         await flushDailyUsage({ version: CLI_VERSION });
     });
-    await program.parseAsync(configureHelp(program, process.argv));
+    try {
+        await program.parseAsync(configureHelp(program, process.argv));
+    } catch (error) {
+        // Whatever a command did not catch: one readable line and exit 1, never a stack trace (cli-error.ts).
+        process.exit(reportUncaught(error));
+    }
 })();

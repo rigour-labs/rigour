@@ -42,7 +42,7 @@ describe('Rust imports, read from the crate\'s own manifest', () => {
 
     it('still blocks a crate its manifest does not declare, and a re-exported name is never a crate elsewhere', async () => {
         write('native/crates/core_db/src/settings.rs', 'use rusqlite::Connection;\nuse madeup_crate::Thing;\nuse de::Deserialize;\n');
-        expect(flagged(await run(['native/crates/core_db/src/settings.rs']))).toEqual([['native/crates/core_db/src/settings.rs', 'block', ['madeup_crate', 'de']]]);
+        expect(flagged(await run(['native/crates/core_db/src/settings.rs']))).toEqual([['native/crates/core_db/src/settings.rs', 'block', ['madeup_crate']], ['native/crates/core_db/src/settings.rs', 'block', ['de']]]);
     });
 
     it('notes, never blocks, a crate it cannot check because no Cargo.toml was found', async () => {
@@ -72,6 +72,49 @@ describe('Go imports, read from go.mod', () => {
 
     it('still blocks an in-module package that does not exist, and a folder that only shares a prefix', async () => {
         write('cmd/main.go', 'package main\n\nimport (\n\t"example.com/app/nope"\n\t"example.com/app/internal/uti"\n)\n');
-        expect(flagged(await run(['cmd/main.go']))).toEqual([['cmd/main.go', 'block', ['example.com/app/nope', 'example.com/app/internal/uti']]]);
+        expect(flagged(await run(['cmd/main.go']))).toEqual([['cmd/main.go', 'block', ['example.com/app/nope']], ['cmd/main.go', 'block', ['example.com/app/internal/uti']]]);
+    });
+});
+
+describe('named imports from the repository\'s own modules', () => {
+    it('reports a name the module does not export, and judges only a module whose exports are known whole', async () => {
+        write('package.json', '{"name":"app","type":"module"}\n');
+        write('src/util.js', [
+            'export function connect() {}',
+            'export const { host, port } = config();',
+            'export { helper as assist };',
+            'function helper() {}',
+            'export default 1;',
+            '/** @typedef {{ id: string }} Row */',
+            '/**', ' * @typedef {{', ' *   id: string;', ' * }} Wide', ' */',
+        ].join('\n') + '\n');
+        write('src/barrel.ts', "export * from './util.js';\nexport * as shapes from './shapes';\nexport type { Shape } from './shapes';\n");
+        write('src/shapes.ts', 'export interface Shape { sides: number }\nexport enum Kind { A }\n');
+        write('src/legacy.js', 'exports.old = 1;\n');
+        write('src/far.ts', "export * from 'some-package';\n");
+        write('src/app.ts', [
+            "import def, { connect, host, port, assist, nope, default as d2 } from './util.js';",
+            "import type { Row, Wide } from './util.js';",
+            "import { connect as c2, shapes, Shape, Kind, missing } from './barrel';",
+            "import { anything } from './legacy.js';",
+            "import { whatever } from './far';",
+            "export { gone } from './shapes';",
+        ].join('\n') + '\n');
+        const failures = await new HallucinatedImportsGate({ enabled: true }).run({ cwd: repo, patterns: ['src/app.ts'] });
+        expect(failures.map(f => [f.line, f.hint?.match(/is not exported by (\S+)/)?.[1], f.title])).toEqual([
+            [1, 'src/util.js.', "Import 'nope' from './util.js' does not exist"],
+            [3, 'src/barrel.ts.', "Import 'Kind' from './barrel' does not exist"],
+            [3, 'src/barrel.ts.', "Import 'missing' from './barrel' does not exist"],
+            [6, 'src/shapes.ts.', "Import 'gone' from './shapes' does not exist"],
+        ]);
+        expect(failures.every(f => mustFix(f))).toBe(true);
+    });
+
+    it("counts a declaration file's top-level declarations as exported, as TypeScript does, with or without `export`", async () => {
+        write('package.json', '{"name":"app","type":"module"}\n');
+        write('src/api.d.ts', 'interface Options { name: string }\ntype Mode = "a" | "b";\nexport declare function run(opts: Options): void;\n');
+        write('src/app.ts', "import type { Options, Mode } from './api';\nimport { run, nothing } from './api';\nexport const go = (o: Options, m: Mode) => run(o);\n");
+        const failures = await new HallucinatedImportsGate({ enabled: true }).run({ cwd: repo, patterns: ['src/app.ts'] });
+        expect(failures.map(f => f.title)).toEqual(["Import 'nothing' from './api' does not exist"]);
     });
 });

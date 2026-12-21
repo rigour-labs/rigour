@@ -4,6 +4,7 @@
  * Studio joins them with stories (stories.ts) to show each lesson's path from where it was
  * learned to whether the same mistake still reaches a PR.
  */
+import type { BriefKinds } from '../brief/brief-kinds.js';
 import type { Failure } from '../types/index.js';
 import { appendAgentEvent } from './effectiveness.js';
 import { countUsage } from '../telemetry/telemetry.js';
@@ -16,7 +17,7 @@ const MAX_LISTED = 20;
  * Lessons (and, from a briefing, rules) an agent was given before or while writing code. `ids` and `files` say which items
  * and for which files, when the channel knows them (a briefing). Nothing is written when none were.
  */
-export function recordLessonsServed(cwd: string, via: LessonChannel, subjects: string[], detail: { ids?: string[]; files?: string[]; rules?: number } = {}): void {
+export function recordLessonsServed(cwd: string, via: LessonChannel, subjects: string[], detail: { ids?: string[]; files?: string[]; rules?: number; kinds?: BriefKinds } = {}): void {
     const unique = [...new Set(subjects.filter(Boolean))].slice(0, MAX_LISTED);
     if (!unique.length) return;
     appendAgentEvent(cwd, {
@@ -24,6 +25,7 @@ export function recordLessonsServed(cwd: string, via: LessonChannel, subjects: s
         ...(detail.ids?.length ? { ids: detail.ids.slice(0, MAX_LISTED) } : {}),
         ...(detail.files?.length ? { files: detail.files.slice(0, MAX_LISTED) } : {}),
         ...(detail.rules ? { rules: detail.rules } : {}),
+        ...(detail.kinds ? { kinds: detail.kinds } : {}),
     });
 }
 

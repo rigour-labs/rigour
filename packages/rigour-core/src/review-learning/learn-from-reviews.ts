@@ -23,6 +23,7 @@ import type { NotRequestReason } from './requests.js';
 import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
 import { rulesFromReviews, type RuleWriter } from './rules-from-reviews.js';
 import { githubApiOfflineRefusal } from '../utils/github-offline.js';
+import { sharedStateDir } from '../utils/local-state.js';
 
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
@@ -153,11 +154,13 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
 }
 
 /**
- * Why a GitHub read failed. With several accounts, 401, 403 and 404 most often mean this account cannot see the
+ * Why a GitHub read failed. A 401 is a token GitHub refused. With several accounts, 403 and 404 most often mean this account cannot see the
  * repository, not that it is the wrong one: say which account read it, and how to name another. Never the token.
  */
 function cannotRead(options: LearnFromReviewsOptions, status: number, path: string): string {
-    if (status !== 401 && status !== 403 && status !== 404) return `GitHub ${path}: HTTP ${status}`;
+    // 401 is the credentials themselves, whatever the repository: say that plainly, not "may not have access".
+    if (status === 401) return `GitHub refused the credentials of ${options.readAs ?? 'this token'} (HTTP 401: the token is wrong, expired or revoked), so ${options.repo} could not be read: sign in again with \`gh auth login\`, or set a valid GH_TOKEN or GITHUB_TOKEN. Asked for ${path}.`;
+    if (status !== 403 && status !== 404) return `GitHub ${path}: HTTP ${status}`;
     return `can't read ${options.repo} as ${options.readAs ?? 'this token'} (HTTP ${status}): the account may not have access; name another with review.github_account / RIGOUR_GITHUB_ACCOUNT, or check gh auth status. Asked for ${path}.`;
 }
 
@@ -306,6 +309,7 @@ function auditRules(cwd: string, points: ReviewLesson[], kept: ReviewLesson[]): 
         return JSON.stringify({ at, pr: e.pr, author: e.author, said: p.text, rule: rule && rule.text !== p.text ? rule.text : rule ? '(kept as said)' : null });
     });
     const file = path.join(path.dirname(lessonsPath(cwd)), 'review-rules-log.jsonl');
+    if (path.dirname(file) === path.join(cwd, '.rigour')) sharedStateDir(cwd);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${lines.join('\n')}\n`);
 }

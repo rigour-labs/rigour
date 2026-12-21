@@ -2,7 +2,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import yaml from 'yaml';
-import { GateRunner, ConfigSchema, normalizeScopePatterns, noteLine, reportNotes, unjudgedLines, type Report, deepAnalysisError, Failure, recordScore, getScoreTrend, resolveDeepOptions, loadSettings, generateTemporalDriftReport, getProvenanceTrends, getQualityTrend, IncrementalCache, renderFullReport, type RenderOptions } from '@rigour-labs/core';
+import { GateRunner, ConfigSchema, Logger, LogLevel, findingSummary, normalizeScopePatterns, noteLine, reportNotes, unjudgedLines, type Report, deepAnalysisError, Failure, recordScore, getScoreTrend, resolveDeepOptions, loadSettings, generateTemporalDriftReport, getProvenanceTrends, getQualityTrend, IncrementalCache, renderFullReport, type RenderOptions } from '@rigour-labs/core';
 import type { DeepOptions } from '@rigour-labs/core';
 import { input, select, Separator } from '@inquirer/prompts';
 import { randomUUID } from 'crypto';
@@ -11,7 +11,9 @@ import { EXIT_PASS, EXIT_FAIL, EXIT_CONFIG_ERROR, EXIT_INTERNAL_ERROR, exitCodeF
 import { deepProvider } from './deep-provider.js';
 import { UsageError } from './review-config.js';
 import { scoreNote } from './score-note.js';
+import { checkOutputs } from './check-outputs.js';
 import { assertOwnRepository } from '@rigour-labs/core/profile';
+import { localStatePath } from '@rigour-labs/core';
 
 export interface CheckOptions {
     ci?: boolean;
@@ -30,15 +32,17 @@ export interface CheckOptions {
     apiBaseUrl?: string;
     modelName?: string;
     agents?: string; // String from CLI, parsed to number
+    /** Every finding decides, advice included (the verdict before advice stopped failing a check). */
+    strict?: boolean;
 }
+
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
     if (!assertOwnRepository(cwd)) return;
     try {
-        const rigourDir = path.join(cwd, ".rigour");
-        await fs.ensureDir(rigourDir);
-        const eventsPath = path.join(rigourDir, "events.jsonl");
+        const eventsPath = localStatePath(cwd, "events.jsonl");
+        await fs.ensureDir(path.dirname(eventsPath));
         const logEntry = JSON.stringify({
             id: randomUUID(),
             timestamp: new Date().toISOString(),
@@ -52,24 +56,31 @@ async function logStudioEvent(cwd: string, event: any) {
 
 export async function checkCommand(cwd: string, files: string[] = [], options: CheckOptions = {}) {
     const configPath = options.config ? path.resolve(cwd, options.config) : path.join(cwd, 'rigour.yml');
+    const hasConfigFile = await fs.pathExists(configPath);
 
-    if (!(await fs.pathExists(configPath))) {
+    // A file named with -c must exist; without one, a repository with no rigour.yml is checked with the defaults, as review does.
+    if (!hasConfigFile && options.config) {
         if (options.json) {
             console.log(JSON.stringify({ error: 'CONFIG_ERROR', message: `Config file not found: ${configPath}` }));
         } else if (!options.ci) {
-            console.error(chalk.red(`Error: Config file not found at ${configPath}. Run \`rigour init\` first or provide a valid path.`));
+            console.error(chalk.red(`Error: Config file not found at ${configPath}.`));
         }
         process.exit(EXIT_CONFIG_ERROR);
     }
 
     try {
-        const configContent = await fs.readFile(configPath, 'utf-8');
-        const rawConfig = yaml.parse(configContent);
-        const config = ConfigSchema.parse(rawConfig);
+        const configContent = hasConfigFile ? await fs.readFile(configPath, 'utf-8') : '';
+        const rawConfig = hasConfigFile ? yaml.parse(configContent) : {};
+        const config = ConfigSchema.parse(rawConfig ?? {});
+        const outputs = checkOutputs(cwd, config.output.report_path, hasConfigFile);
 
         const isDeep = !!options.deep || !!options.pro || !!options.max || !!options.apiKey;
         const isSilent = !!options.ci || !!options.json;
-        const useCache = options.cache !== false && !options.noCache && !isDeep; // Cache only for non-deep runs
+        // A person reads the verdict, not each gate's progress; warnings and errors still show (as in review).
+        if (!isSilent) Logger.setLevel(LogLevel.WARN);
+        if (!hasConfigFile && !isSilent) console.log(chalk.dim("No rigour.yml here: checking with Rigour's defaults (rigour setup --team writes one to tune them).\n"));
+        // Cache only for non-deep runs; --strict decides differently from the cached run.
+        const useCache = options.cache !== false && !options.noCache && !isDeep && !options.strict;
 
         // ── Incremental Cache: skip scan if no files changed ──
         if (useCache && files.length === 0) {
@@ -85,8 +96,7 @@ export async function checkCommand(cwd: string, files: string[] = [], options: C
                     }
 
                     // Still write the report and record score
-                    const reportPath = path.join(cwd, config.output.report_path);
-                    await fs.writeJson(reportPath, result.report, { spaces: 2 });
+                    await fs.outputJson(outputs.report, result.report, { spaces: 2 });
                     recordScore(cwd, result.report);
 
                     if (options.json) {
@@ -191,13 +201,12 @@ export async function checkCommand(cwd: string, files: string[] = [], options: C
         }
 
         const scope = files.length > 0 ? await normalizeScopePatterns(cwd, files) : undefined;
-        const report = await runner.run(cwd, scope, deepOpts);
+        const report = await runner.run(cwd, scope, deepOpts, { strict: !!options.strict });
         const deepError = deepAnalysisError(report);
         if (deepError && !options.json) console.error(chalk.red(`Deep analysis did not run: ${deepError}`));
 
         // Write machine report
-        const reportPath = path.join(cwd, config.output.report_path);
-        await fs.writeJson(reportPath, report, { spaces: 2 });
+        await fs.outputJson(outputs.report, report, { spaces: 2 });
 
         // Record score for trend tracking
         recordScore(cwd, report);
@@ -228,8 +237,7 @@ export async function checkCommand(cwd: string, files: string[] = [], options: C
             const { FixPacketService } = await import('@rigour-labs/core');
             const fixPacketService = new FixPacketService();
             const fixPacket = fixPacketService.generate(report, config);
-            const fixPacketPath = path.join(cwd, 'rigour-fix-packet.json');
-            await fs.writeJson(fixPacketPath, fixPacket, { spaces: 2 });
+            await fs.outputJson(outputs.fixPacket, fixPacket, { spaces: 2 });
         }
 
         // JSON output mode - use stdout.write for large outputs to avoid truncation
@@ -269,7 +277,7 @@ export async function checkCommand(cwd: string, files: string[] = [], options: C
 
         if (isDeep) {
             // Deep analysis output format (from product bible)
-            renderDeepOutput(report, config, options, resolvedDeepMode);
+            renderDeepOutput(report, outputs.report, options, resolvedDeepMode);
         } else {
             // Standard AST-only output
             renderStandardOutput(report, config);
@@ -339,7 +347,7 @@ export async function checkCommand(cwd: string, files: string[] = [], options: C
  */
 function renderDeepOutput(
     report: any,
-    config: any,
+    reportPath: string,
     options: CheckOptions,
     resolvedDeepMode?: { isLocal: boolean; provider: string }
 ) {
@@ -436,9 +444,8 @@ function renderDeepOutput(
                 fileLocation = failure.files[0];
             }
 
-            // Description: up to 120 chars
-            const description = failure.details ? failure.details.substring(0, 120) : failure.title.substring(0, 120);
-            const descDisplay = description.length > 120 ? description.substring(0, 117) + '...' : description;
+            // Description: its first sentence, whole; only one past CLIP_AT characters is cut, at a word.
+            const descDisplay = findingSummary(failure.details || failure.title);
 
             // Suggestion from hint
             const suggestion = failure.hint || failure.suggestion || '';
@@ -513,7 +520,7 @@ function renderDeepOutput(
         console.log('');
     }
 
-    console.log(chalk.yellow(`  See ${config.output.report_path} for full details.`));
+    console.log(chalk.yellow(`  See ${reportPath} for full details.`));
 }
 
 /**
@@ -527,11 +534,8 @@ function printCiNotes(report: Report): void {
 
 function renderStandardOutput(report: any, _config: any) {
     const trend = getScoreTrend(process.cwd());
-    const renderOpts: RenderOptions = {
-        showBrain: true,
-        brainPatterns: 0,
-        brainTrend: 'stable',
-    };
+    // No Brain line: a check does not count learned patterns, and "learned 0 patterns" on every run said nothing.
+    const renderOpts: RenderOptions = { showBrain: false };
 
     if (trend && trend.recentScores.length >= 3) {
         renderOpts.recentScores = trend.recentScores;

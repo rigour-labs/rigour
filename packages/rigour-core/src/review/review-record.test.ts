@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { getProjectStats } from '../storage/local-memory.js';
 import { reviewChange } from './review.js';
+import { localStateDir } from '../utils/local-state.js';
 
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
@@ -44,8 +45,8 @@ describe("what a review keeps in the person's own database", () => {
         expect(await scans()).toBe(1);
     }, 60_000);
 
-    it("writes nothing into the checkout's .rigour for an independent review, and its findings record for an own one", async () => {
-        const reported = path.join(repo, '.rigour', 'reported-findings.json');
+    it("writes nothing into the checkout's local state for an independent review, and its findings record for an own one", async () => {
+        const reported = path.join(localStateDir(repo), 'reported-findings.json');
         await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, record: false });
         expect(fs.existsSync(reported)).toBe(false);
         await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, trustedRef: git('rev-parse', 'main') });

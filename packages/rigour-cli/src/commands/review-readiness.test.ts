@@ -39,6 +39,13 @@ describe('readiness in rigour review', () => {
         expect(out).toContain('                       not verified: migration-order (not run)');
     });
 
+    it('says in one line what the readiness line is, in place of the table, unless the table is asked for (--all)', () => {
+        printReadiness(readiness({ review: review({ 'semantic-bugs': 'PASS', 'migration-order': 'SKIP' }), receipt: null, description: DESCRIPTION, reviewerAsked: false }), false, 120, { table: false });
+        expect(out[0]).toMatch(/^Technically ready: /);
+        expect(out[1]).toBe('  What this review could verify; it never changes the verdict. Check by check: rigour review --all (docs/CI.md, "Ready, and what was verified")');
+        expect(out.join('\n')).not.toContain('not verified: migration-order');
+    });
+
     it('adds the same line and table to the GitHub summary', () => {
         const r = readiness({ review: review({ 'semantic-bugs': 'PASS' }), receipt: null, reviewerAsked: true });
         const markdown = renderGithubSummary(buildCiReviewSummary([], 0, {})) + readinessSummary(r);

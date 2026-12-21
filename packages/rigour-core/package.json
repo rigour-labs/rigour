@@ -7,27 +7,18 @@
     },
     "license": "MIT",
     "homepage": "https://github.com/rigour-labs/rigour#readme",
+    "bugs": {
+        "url": "https://github.com/rigour-labs/rigour/issues"
+    },
     "keywords": [
-        "ai",
-        "llm",
-        "ai-code-quality",
-        "quality-gates",
-        "static-analysis",
-        "ast",
-        "drift-detection",
+        "coding-agent",
+        "claude-code",
         "code-review",
-        "linter",
-        "fix-packets",
-        "agent-governance",
-        "vibe-coding",
-        "security",
+        "agent-memory",
+        "review-lessons",
+        "static-analysis",
         "typescript",
         "python",
-        "golang",
-        "claude-code",
-        "coding-agent",
-        "agent-memory",
-        "github-action",
         "mcp"
     ],
     "type": "module",
@@ -57,14 +48,15 @@
     },
     "repository": {
         "type": "git",
-        "url": "https://github.com/rigour-labs/rigour"
+        "url": "https://github.com/rigour-labs/rigour",
+        "directory": "packages/rigour-core"
     },
     "publishConfig": {
         "access": "public",
         "provenance": true
     },
     "scripts": {
-        "build": "tsc",
+        "build": "tsc && node -e \"require('fs').copyFileSync('src/gates/ast-handlers/python_parser.py', 'dist/gates/ast-handlers/python_parser.py')\"",
         "test": "vitest run"
     },
     "dependencies": {
@@ -76,7 +68,7 @@
         "semver": "^7.7.3",
         "typescript": "^5.9.3",
         "web-tree-sitter": "^0.26.3",
-        "yaml": "^2.3.4",
+        "yaml": "^2.8.3",
         "zod": "^3.22.4"
     },
     "optionalDependencies": {

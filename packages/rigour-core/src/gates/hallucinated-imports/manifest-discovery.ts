@@ -9,6 +9,7 @@
 
 import fs from 'fs-extra';
 import path from 'path';
+import { FileScanner } from '../../utils/scanner.js';
 
 export interface LoadPackageJsonResult {
     dependencies?: Record<string, string>;
@@ -34,11 +35,10 @@ export async function loadPackageJson(cwd: string): Promise<LoadPackageJsonResul
 }
 
 /**
- * Discover workspace packages from pnpm-workspace.yaml, package.json workspaces, lerna.json.
- * Returns a set of package names that are valid imports.
+ * The workspace globs a repository declares: pnpm-workspace.yaml, the root package.json's workspaces, lerna.json.
  */
-export async function discoverWorkspacePackages(cwd: string, allProjectFiles: Set<string>): Promise<Set<string>> {
-    const packages = new Set<string>();
+async function workspacePatterns(cwd: string): Promise<string[]> {
+    const patterns: string[] = [];
 
     // 1. Check pnpm-workspace.yaml
     const pnpmWorkspacePath = path.join(cwd, 'pnpm-workspace.yaml');
@@ -46,28 +46,15 @@ export async function discoverWorkspacePackages(cwd: string, allProjectFiles: Se
         try {
             const content = await fs.readFile(pnpmWorkspacePath, 'utf-8');
             const packagesMatch = content.match(/packages:\s*\n((?:\s+-\s+['"]?[^\n]+\n?)*)/);
-            if (packagesMatch) {
-                const globs = packagesMatch[1].match(/-\s+['"]?([^'"\n]+)/g);
-                if (globs) {
-                    for (const g of globs) {
-                        const pattern = g.replace(/-\s+['"]?/, '').replace(/['"]?\s*$/, '').trim();
-                        await addWorkspacePackagesFromGlob(cwd, pattern, allProjectFiles, packages);
-                    }
-                }
-            }
+            const globs = packagesMatch?.[1].match(/-\s+['"]?([^'"\n]+)/g);
+            for (const g of globs ?? []) patterns.push(g.replace(/-\s+['"]?/, '').replace(/['"]?\s*$/, '').trim());
         } catch { /* skip */ }
     }
 
     // 2. Check root package.json workspaces field
     try {
-        const rootPkg = await loadPackageJson(cwd);
-        const workspaces = rootPkg?.workspaces;
-        if (workspaces) {
-            const patterns = Array.isArray(workspaces) ? workspaces : workspaces.packages || [];
-            for (const pattern of patterns) {
-                await addWorkspacePackagesFromGlob(cwd, pattern, allProjectFiles, packages);
-            }
-        }
+        const workspaces = (await loadPackageJson(cwd))?.workspaces;
+        if (workspaces) patterns.push(...(Array.isArray(workspaces) ? workspaces : workspaces.packages || []));
     } catch { /* skip */ }
 
     // 3. Check lerna.json
@@ -75,14 +62,35 @@ export async function discoverWorkspacePackages(cwd: string, allProjectFiles: Se
     if (await fs.pathExists(lernaPath)) {
         try {
             const lerna = await fs.readJson(lernaPath);
-            const patterns = lerna.packages || ['packages/*'];
-            for (const pattern of patterns) {
-                await addWorkspacePackagesFromGlob(cwd, pattern, allProjectFiles, packages);
-            }
+            patterns.push(...(lerna.packages || ['packages/*']));
         } catch { /* skip */ }
     }
 
+    return patterns;
+}
+
+/**
+ * Discover workspace packages from pnpm-workspace.yaml, package.json workspaces, lerna.json.
+ * Returns a set of package names that are valid imports.
+ */
+export async function discoverWorkspacePackages(cwd: string, allProjectFiles: Set<string>): Promise<Set<string>> {
+    const packages = new Set<string>();
+    for (const pattern of await workspacePatterns(cwd)) {
+        await addWorkspacePackagesFromGlob(cwd, pattern, allProjectFiles, packages);
+    }
     return packages;
+}
+
+/**
+ * The package.json files of a repository's workspace packages, found from its workspace globs alone rather than a
+ * listing of every file: what the edit hook reads workspace packages from, within its time limit.
+ */
+export async function workspaceManifests(cwd: string): Promise<string[]> {
+    const patterns = (await workspacePatterns(cwd)).map(p => p.trim().replace(/\/+$/, '')).filter(Boolean);
+    const included = patterns.filter(p => !p.startsWith('!')).map(p => `${p}/package.json`);
+    if (!included.length) return [];
+    const excluded = patterns.filter(p => p.startsWith('!')).map(p => `${p.slice(1)}/**`);
+    return FileScanner.findFiles({ cwd, patterns: included, ignore: ['**/node_modules/**', ...excluded] });
 }
 
 /**

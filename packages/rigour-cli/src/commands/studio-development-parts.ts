@@ -2,7 +2,8 @@
  * The four moments of an agent's development loop (briefed, each edit checked, the stop review when it says done, the
  * push), one record each, from the two places Rigour writes them:
  * - the task threads in the git common folder (every worktree, with the branch and, where the hook knows it, the agent);
- * - each checkout's .rigour/events.jsonl (what the check said: the findings, whether the edit was blocked, what held the stop).
+ * - each checkout's events.jsonl, in its git directory (what the check said: the findings, whether the edit was
+ *   blocked, what held the stop).
  * A hook writes both at the same moment, so a check in both is one check: the thread's record, with the event's detail.
  * An event no thread holds (written before threads were kept, or on a detached head) is counted from the event alone.
  */
@@ -30,8 +31,10 @@ export interface DevRecord {
     said: string[];
     /** stop: nothing had changed since the last review. null when not recorded. */
     nothingToReview?: boolean | null;
-    /** brief: how many of the items were the repository's rules. null when not recorded. */
+    /** brief: how many of the items were not lessons (the repository's rules, commands and history). null when not recorded. */
     rules?: number | null;
+    /** brief: the items by kind (brief-kinds.ts). null when not recorded (an older record). */
+    kinds?: AgentEvent['kinds'] | null;
 }
 
 /** Thread lines of the four development kinds, from files written to since `since` (older files cannot hold newer lines). */
@@ -119,7 +122,7 @@ export function fromEvents(events: AgentEvent[], since: number): DevRecord[] {
             return [{ ...base, stage: 'stop', agent: recordedAgent(event.tool), count: event.blocking ?? held.length, held: event.blocked === true, said, nothingToReview: event.nothing_to_review === true }];
         }
         if (event.type === 'lessons_served' && event.via === 'brief') {
-            return [{ ...base, stage: 'brief', agent: null, count: event.lessons?.length ?? 0, held: null, said: event.lessons ?? [], rules: event.rules ?? 0 }];
+            return [{ ...base, stage: 'brief', agent: null, count: event.lessons?.length ?? 0, held: null, said: event.lessons ?? [], rules: event.rules ?? 0, kinds: event.kinds ?? null }];
         }
         return [];
     });
@@ -181,7 +184,7 @@ function withDetail(thread: DevRecord, event: DevRecord): DevRecord {
         held: thread.stage === 'edit' ? event.held : thread.held,
         said: event.said,
         ...(thread.stage === 'stop' ? { nothingToReview: event.nothingToReview } : {}),
-        ...(thread.stage === 'brief' ? { rules: event.rules } : {}),
+        ...(thread.stage === 'brief' ? { rules: event.rules, kinds: event.kinds } : {}),
     };
 }
 

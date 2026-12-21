@@ -5,6 +5,10 @@ verified lessons and the points the team settled against, for the files the task
 each cited to where it came from. The same rules and lessons the reviewer checks a change against, given before the
 code exists instead of after it.
 
+On a repository Rigour has no record of yet, the briefing is built from what the repository already holds: how it
+builds and tests, its contributor and agent rules summarized, and what git history says about the task's files (see
+[A repository with no record yet](#a-repository-with-no-record-yet)).
+
 ```text
 Rigour briefing for PROJ-123: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.
 1. [must] Every job in `src/jobs/` must take `withLock()` before its first read; a job that reads first double-sends. (AGENTS.md)
@@ -17,9 +21,10 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
 - **The first edit of a file** (the main one). The first time a session edits a file, the agent is told what the team
   asks of that file: the requirement rules that name it or its folder, the lessons learned on it, then those a person
   widened to its folder or to the whole repository (`rigour learn-reviews --scope <id> --to folder|repo`, see
-  [the reviewer](./REVIEWER.md)), the points settled against on it. At most three, each cited; nothing when nothing
-  applies. Once per file per session. This is when the
-  task's files are known, and so when a briefing can be specific.
+  [the reviewer](./REVIEWER.md)), the points settled against on it; then, where those leave room, the file's recent
+  fixes and the files that usually change with it (from git history), and the guidance rules that name it. At most
+  three, each cited; nothing when nothing applies. Once per file per session. This is when the task's files are known,
+  and so when a briefing can be specific.
 - **The start of a session.** From the session's first prompt, up to ten items for the task as a whole. At that moment
   often only the goal's words are known, so this briefing is the thinner of the two.
 
@@ -35,10 +40,15 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
    lessons live in the checkout (`.rigour/review-lessons.json`), so a throwaway worktree briefs with none until
    `rigour learn-reviews` runs there (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
 3. Points the team settled against, so the agent neither does them nor raises them.
-4. Guidance rules.
+4. How the repository builds and tests (one item).
+5. Past fixes on the task's files, and the files that usually change with them (from git history).
+6. Guidance rules that name the task's files.
+7. The repository's own rules for any task, summarized: up to four.
 
 At most `brief.max_items` (default and ceiling 10). A rules file is read one rule per top-level bullet, numbered
-item or paragraph, never cut mid-sentence. A paragraph that introduces a list ("…must call one of these:") joins its
+item or paragraph, never cut mid-sentence. A block under 40 characters is a rule only when it has three words or more
+and is worded as a requirement (must, never, always, only, every, do not) or names code (`` `pnpm` ``, `timeout=`,
+`get_json()`): "Always pass timeout= to get_json." is a rule, "Keep them short." is not. A paragraph that introduces a list ("…must call one of these:") joins its
 items as one rule when they are too short to be rules alone (`withLock()`); before items that are rules, it is a rule
 of its own only if it asks something (must, never, should…), and otherwise it is not a rule ("The rules below:"). A
 rule over 400 characters is served as its first sentence and where the whole rule is (`full rule: AGENTS.md:12`),
@@ -49,6 +59,36 @@ A lesson is cited by the pull requests it was learned in. With a [team database]
 approved or rejected also says who, by the display name the team database holds, never a login or an email:
 `(learned in PR #12, approved by Jane D. (team))`; "a teammate" when the administrator set no name.
 
+## A repository with no record yet
+
+A repository Rigour has never reviewed has no lessons and often no rules that name the task's files. The briefing then
+says what the repository itself already holds, with no model and no network, every item cited:
+
+- **How it builds and tests.** The package manager (`packageManager` in `package.json`, else the lockfile: pnpm, yarn,
+  bun, npm; npm when there is neither) and the scripts named like `build`, `test`, `test:unit`/`test-unit`, `lint`,
+  `typecheck` and `format`, as commands (`pnpm run test`). When every one of the task's files sits in a package of its
+  own below the root, that package's scripts too. Without a `package.json`: `cargo` for a `Cargo.toml`, `go` for a
+  `go.mod`, the `build`, `test`, `lint`, `check` and `format` targets of a `Makefile`, `pytest` when `pyproject.toml`
+  names it. Cited to the files read (`package.json scripts, pnpm-lock.yaml`).
+- **Past fixes here.** The newest three commits whose subject says fix or revert (a dependency bump aside) and that
+  touched the task's files, by short hash, subject and date; when none did, those in the files' folders, said to be the
+  folder's. They are listed, not learned: `rigour learn <hash>` turns one into a rule when a person decides to.
+- **What usually changes with them.** The files most tied to the task's files in history: changed in the same commits,
+  ranked by how many of those commits against how often the file changes at all, so a lockfile that changes with
+  everything ranks below the test that changes with these files alone; at least twice, and in at least one in twenty
+  of the commits that touched the task's files.
+- **The repository's rules, summarized.** From `AGENTS.md`, `CLAUDE.md`, `REVIEW.md`, `.github/copilot-instructions.md`,
+  `.cursor/rules`, `.cursorrules` and `CONTRIBUTING.md` (root, `.github/` or `docs/`): the rules that ask something
+  (must, never, always, do not, should, avoid, prefer, make sure, please) or share two words with the goal, strongest
+  and most relevant first, each served as the sentence that asks, at most 160 characters, cited to its file and line
+  (`CONTRIBUTING.md:264`). A rule that names a path is about that path, so it is served whole when the task touches
+  it and never as advice for any task; a rule that only says to run a command the briefing already gives is left out;
+  none is marked `[must]`, since only the rules the reviewer checks a change against block.
+
+History is read once per briefing: the last 2,000 commits, merges left out, and a commit touching more than 50 files
+(a formatting sweep, a rename) does not count. Which of the task's files it is read for: the ones given (up to five),
+else the likeliest one the goal points at.
+
 ## The goal and the files
 
 A briefing is read from the repository's top, wherever in it the agent or the command starts, so a session started in
@@ -57,7 +97,10 @@ a subfolder is briefed with the same rules and lessons, and the same `rigour.yml
 The goal is what the task is for: the session's first prompt (the hook), the argument or tool parameter (`rigour brief`,
 `rigour_brief`), else the pull request's title and description (`rigour brief`, when `gh` can read them within five
 seconds), else the branch name. The files are the ones given, else the branch's own changes and the tracked files whose
-path names a word of the goal.
+path names a word of the goal, likeliest first: by how many of the goal's words the path names and how often the last
+2,000 commits changed it, a test or fixture just after the code it shares a name with; a file the commits whose subject
+shares the goal's words kept changing counts too. The name of a default branch (`main`, `master`, `trunk`, `develop`,
+`next`, `dev`) picks no files: on it, with no goal, the briefing gives the commands and rules for any task.
 
 ## Getting it
 
@@ -65,18 +108,20 @@ path names a word of the goal.
 | --- | --- |
 | Claude Code | `rigour setup` installs it (`--no-brief` leaves it out); `rigour hooks init --brief` adds the briefing to Claude Code's hooks: each file's first edit is briefed by the credential-scan hook that already runs before every tool (`--brief`, one process for both), or by an edit hook of its own (`rigour hooks brief-file`) when that scan is off; the session's first prompt by a prompt hook (`rigour hooks brief`) |
 | Any agent with MCP | `rigour_brief` with `files` and no `goal` before editing them (the team's word on each), or with a `goal` for the task as a whole |
-| A person, a script, any agent with a shell | `rigour brief [goal] [--files a,b] [--json]` |
+| A person, a script, any agent with a shell | `rigour brief [goal] [--files a,b] [--json]` (the JSON holds the goal, the files, the items and `text`, exactly what the plain output prints) |
 
 Every briefing is recorded on the [task thread](./THREAD.md) (`brief`: how many items, their ids, the files), so a later
 review can be read against what the agent was told.
 
 ## Cost
 
-The edit briefing rides on the credential-scan hook that already runs before every tool call, so it starts no process
+The edit briefing rides on the credential-scan hook that already runs before every write, shell command and read, so it starts no process
 of its own. Measured on Rigour's own repository (1,023 files, median of 9 runs): the scan alone 336 ms; with the
 briefing, a file's first edit in a session 457 ms (+121 ms) and every later edit 358 ms (+22 ms, the check that the file
 was already briefed). With the credential scan switched off, the edit hook of its own starts a process, about as long
-as the scan alone, before every edit.
+as the scan alone, before every edit. When the team's own word on a file leaves room, a file's first edit also reads
+the last 2,000 commits: on Vite (10,061 commits, 3,061 files) that `git log` takes about 0.25 s, and `rigour brief`
+with a goal takes about 2 to 2.5 s end to end on a shared machine (7.5.1 took 1.5 to 2.4 s there), most of it starting Node.
 
 ## Off, and the kill switch
 
@@ -88,9 +133,10 @@ run with `--no-brief`; `rigour hooks init` installs them only with `--brief`. Wh
 ## What it is not
 
 It is deterministic and local: no model call, nothing uploaded. It only says what the team's own rules and verified
-lessons say; it does not invent advice. Whether a briefing makes an agent's work need fewer review rounds is not yet
+lessons, the repository's manifests and its git history say; it does not invent advice. Whether a briefing makes an agent's work need fewer review rounds is not yet
 measured on live use; see the release note.
 
 A briefing knows the task's files only when they are given, the branch has changed them, or the goal names them. At
-the very start of a session, on a new branch, that is often only the goal's words, and the briefing is thin. It is as
-good as the team's recorded knowledge: a team with few verified lessons gets mostly its written rules.
+the very start of a session, on a new branch, that is often only the goal's words, and the files are a guess: the past
+fixes and companion files are those of the likeliest guess, named in the item's citation. It is as good as the team's
+recorded knowledge: a team with few verified lessons gets mostly its written rules, its commands and its history.

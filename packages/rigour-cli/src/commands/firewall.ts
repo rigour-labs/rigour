@@ -31,6 +31,7 @@ import {
     validateGatewayConfig,
     verifyExecutionReceiptChain,
 } from '@rigour-labs/core';
+import { localStatePath } from '@rigour-labs/core';
 
 async function loadFirewallConfig(cwd: string) {
     const configPath = path.join(cwd, 'rigour.yml');
@@ -137,7 +138,7 @@ export async function firewallStatusCommand(cwd: string) {
     const current = await loadCurrentTransaction(cwd);
     const txs = await listTransactions(cwd);
     const attestation = await loadLatestAttestation(cwd);
-    const advPath = path.join(cwd, '.rigour', 'adversarial-report.json');
+    const advPath = localStatePath(cwd, 'adversarial-report.json');
     const adv = await fs.pathExists(advPath) ? await fs.readJson(advPath) : null;
 
     console.log(chalk.bold('Firewall status'));

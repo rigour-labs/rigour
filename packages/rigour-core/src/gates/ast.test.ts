@@ -218,6 +218,36 @@ describe('ASTGate ignore behavior', () => {
         expect(found?.details).toBe("Function 'formatComment' in branchy.ts has cyclomatic complexity 4, over the limit of 2");
     });
 
+    it('counts a chain of the same && or || once, and each change of operator', async () => {
+        const gate = new ASTGate({ ast: { complexity: 2 } } as never);
+        fs.writeFileSync(path.join(testDir, 'guards.ts'), [
+            'export function flat(a: boolean, b: boolean, c: boolean, d: boolean, e: boolean): boolean {',
+            '    return a && b && (c && d) && e;',
+            '}',
+            'export function mixed(a: boolean, b: boolean, c: boolean, d: boolean): boolean {',
+            '    return (a && b) || (c && d);',
+            '}',
+        ].join('\n'), 'utf-8');
+        const titles = (await gate.run({ cwd: testDir, ignore: [] })).filter((failure) => failure.id === 'AST_COMPLEXITY').map((failure) => failure.title);
+        // flat: 1 + one chain = 2, within the limit. mixed: 1 + || + two && chains = 4.
+        expect(titles).toEqual(["Function 'mixed' has cyclomatic complexity of 4 (max: 2)"]);
+    });
+
+    it('counts a Python chain of and/or once', async () => {
+        const gate = new ASTGate({ ast: { complexity: 2 } } as never);
+        fs.writeFileSync(path.join(testDir, 'guards.py'), [
+            'def flat(a, b, c, d, e):',
+            '    return a and b and c and d and e',
+            '',
+            'def branchy(a, b):',
+            '    if a and b:',
+            '        return 1',
+            '    return a or b',
+        ].join('\n'), 'utf-8');
+        const titles = (await gate.run({ cwd: testDir, ignore: [] })).filter((failure) => failure.id === 'AST_COMPLEXITY').map((failure) => failure.title);
+        expect(titles).toEqual(["Function 'branchy' has complexity of 4 (max: 2)"]);
+    });
+
     it('keeps a complexity finding the same, so a dismissal holds, when lines are added above its function', async () => {
         const gate = new ASTGate({ ast: { complexity: 2 } } as never);
         const body = ['export function formatComment(kind: string, body: string): string {', "    if (kind === 'a') return body;", "    if (kind === 'b') return body.trim();", "    if (kind === 'c') return body.toUpperCase();", '    return body;', '}'];

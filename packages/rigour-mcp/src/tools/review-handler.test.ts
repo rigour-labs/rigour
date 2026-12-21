@@ -72,9 +72,11 @@ describe('rigour_review', () => {
         expect(second.quality_receipt).toMatchObject({ reviewed: 1, not_covered: [], reviewers: { agent: 1 } });
     });
 
-    it('reports a bad base ref as a tool error, not a crash', async () => {
+    it('reports a bad base ref as a tool error, not a crash, naming the default branch instead of git plumbing', async () => {
         const result = await handleReview(config, repo, { base: 'no-such-branch' });
         expect(result.isError).toBe(true);
-        expect(JSON.parse(result.content[0].text).error).toContain('merge-base');
+        const error = JSON.parse(result.content[0].text).error;
+        expect(error).toMatch(/^no-such-branch is not a branch or commit in this repository\. Its default branch looks like /);
+        expect(error).not.toMatch(/fatal:|merge-base/);
     });
 });

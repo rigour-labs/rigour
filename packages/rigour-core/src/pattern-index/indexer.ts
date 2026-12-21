@@ -32,6 +32,7 @@ import {
 } from './indexer-lang.js';
 import { nodeToPattern } from './indexer-ts.js';
 import { directoriesAsGlobs, withDirectoryForms } from '../utils/glob-paths.js';
+import { localStatePath } from '../utils/local-state.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -371,5 +372,5 @@ export async function loadPatternIndex(indexPath: string): Promise<PatternIndex 
 }
 
 export function getDefaultIndexPath(rootDir: string): string {
-    return path.join(rootDir, '.rigour', 'patterns.json');
+    return localStatePath(rootDir, 'patterns.json');
 }

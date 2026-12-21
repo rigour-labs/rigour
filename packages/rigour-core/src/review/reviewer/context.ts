@@ -24,6 +24,7 @@ import { defaultExec, GH_TIMEOUT_MS, type Exec } from './exec.js';
 import { VerdictStore } from './store.js';
 import type { OpenItem, ServedRule } from './verdict.js';
 import { coveredSection, MAX_SETTLED, settledChecks, settledLine, settledSection, withoutCovered, type CoveredLesson } from '../settled-checks.js';
+import { sharedStateDir } from '../../utils/local-state.js';
 
 export const REVIEW_DISMISSALS = path.join('.rigour', 'dismissed-review-items.json');
 const MAX_DOCS = 10;
@@ -52,7 +53,7 @@ function dismissReviewItem(cwd: string, item: OpenItem, reason: string, by: stri
     const entries = readReviewDismissals(cwd);
     if (entries.some(e => e.id === item.id)) return true;
     entries.push({ id: item.id, ...(item.file ? { file: item.file } : {}), ...(item.line ? { line: item.line } : {}), class: item.class, issue: item.issue, reason, at, ...(by ? { by } : {}) });
-    fs.mkdirSync(path.join(cwd, '.rigour'), { recursive: true });
+    sharedStateDir(cwd);
     fs.writeFileSync(path.join(cwd, REVIEW_DISMISSALS), JSON.stringify({ entries }, null, 2));
     return true;
 }

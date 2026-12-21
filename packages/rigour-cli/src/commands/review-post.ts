@@ -31,6 +31,8 @@ export interface ReportFinding {
     suggestion?: string;
     /** Rigour's stable finding key (rigour dismiss <key>). */
     key?: string;
+    /** Its key before keys left out lines and counts, when it differs: a comment posted with it is this finding's. */
+    legacy_key?: string;
 }
 
 export interface ReviewReport {
@@ -102,7 +104,8 @@ export async function postReview(report: ReviewReport, target: PostTarget, maxCo
     const ours = (c: any) => c?.user?.login === (target.botLogin || DEFAULT_BOT_LOGIN);
     const posted = new Set((await api.list(`/pulls/${target.pr}/comments`)).filter(ours).flatMap(c => markerKeys(c.body)));
     const ranked = rankFindings(report.failures.filter(f => f.file && (f.anchor_line ?? f.line)));
-    const fresh = ranked.filter(f => !posted.has(findingKey(f)));
+    // A finding commented on before its key left out the line carries that key too: it is not commented on twice.
+    const fresh = ranked.filter(f => !posted.has(findingKey(f)) && !(f.legacy_key && posted.has(f.legacy_key)));
     const inline = fresh.slice(0, Math.max(0, maxComments));
     let inlinePosted = 0;
     if (inline.length) {

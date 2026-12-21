@@ -9,6 +9,7 @@ import { buildReviewTask } from './review-task.js';
 import { exportReviewed, readLedger, REVIEWED_FILE } from './ledger.js';
 import { reviewAckMessage } from '../hooks/stop-review.js';
 import { seedLessons } from '../review-learning/seed-lessons.test-support.js';
+import { localStateDir } from '../utils/local-state.js';
 
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
@@ -89,7 +90,7 @@ describe('review task and acknowledgements', () => {
         const exported = JSON.parse(fs.readFileSync(path.join(repo, REVIEWED_FILE), 'utf8'));
         expect(Object.keys(exported.entries[0]).sort()).toEqual(['file', 'function', 'hash', 'reviewer', 'verdict']);
 
-        fs.rmSync(path.join(repo, '.rigour', 'review-ledger.jsonl'));
+        fs.rmSync(path.join(localStateDir(repo), 'review-ledger.jsonl'));
         expect(buildReviewTask(repo, diffFromGit(repo)).items).toEqual([]);
     });
 

@@ -4,7 +4,8 @@
  * (recordAgentWrites); at the stop and the push, a recorded file that now reads differently was
  * changed by someone else (captureHumanEdits), and that change becomes a candidate lesson with
  * correction evidence. A change that came from git (a checkout, a pull) or only moved whitespace
- * is not a correction. Each edit is taken once. Everything stays in the repository's .rigour/.
+ * is not a correction. Each edit is taken once. Everything stays in this machine's local state
+ * (utils/local-state.ts).
  */
 import crypto from 'crypto';
 import { execFileSync } from 'child_process';
@@ -13,15 +14,16 @@ import path from 'path';
 import { compactDiff } from '../review/stories.js';
 import { mergeLessons, updateLessons, type ReviewLesson } from './lessons.js';
 import { assertOwnRepository } from '../utils/profile.js';
+import { localStatePath } from '../utils/local-state.js';
 
-const DIR = path.join('.rigour', 'agent-writes');
+const DIR = 'agent-writes';
 const MAX_FILE_BYTES = 200_000;
 /** Lines of the change kept as the lesson's words. */
 const MAX_DIFF_LINES = 12;
 
 interface AgentWrite { file: string; content: string; head?: string; at: string }
 
-const recordPath = (cwd: string, file: string) => path.join(cwd, DIR, `${crypto.createHash('sha256').update(file).digest('hex').slice(0, 16)}.json`);
+const recordPath = (cwd: string, file: string) => path.join(localStatePath(cwd, DIR), `${crypto.createHash('sha256').update(file).digest('hex').slice(0, 16)}.json`);
 const squash = (text: string) => text.replace(/\s+/g, '');
 
 function headOf(cwd: string): string | undefined {
@@ -48,7 +50,7 @@ export function recordAgentWrites(cwd: string, files: string[]): void {
         try {
             const content = fs.readFileSync(path.join(cwd, file), 'utf8');
             if (content.length > MAX_FILE_BYTES) continue;
-            fs.mkdirSync(path.join(cwd, DIR), { recursive: true });
+            fs.mkdirSync(localStatePath(cwd, DIR), { recursive: true });
             fs.writeFileSync(recordPath(cwd, file), JSON.stringify({ file, content, ...(head ? { head } : {}), at: new Date().toISOString() } satisfies AgentWrite));
         } catch {
             // a file the agent deleted or cannot be read: nothing to compare later
@@ -63,7 +65,7 @@ export function recordAgentWrites(cwd: string, files: string[]): void {
 export function captureHumanEdits(cwd: string, by = 'a person'): number {
     let entries: string[] = [];
     try {
-        entries = fs.readdirSync(path.join(cwd, DIR));
+        entries = fs.readdirSync(localStatePath(cwd, DIR));
     } catch {
         return 0;
     }
@@ -71,7 +73,7 @@ export function captureHumanEdits(cwd: string, by = 'a person'): number {
     const lessons: ReviewLesson[] = [];
     const head = headOf(cwd);
     for (const entry of entries) {
-        const record = path.join(cwd, DIR, entry);
+        const record = path.join(localStatePath(cwd, DIR), entry);
         let write: AgentWrite;
         let now: string;
         try {

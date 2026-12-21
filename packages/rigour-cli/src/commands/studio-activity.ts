@@ -4,7 +4,7 @@
  * raw tool traffic are left out.
  */
 import path from 'path';
-import { readLedger, type AgentEvent, type LedgerEntry, type Story } from '@rigour-labs/core';
+import { briefToldText, readLedger, type AgentEvent, type LedgerEntry, type Story } from '@rigour-labs/core';
 import { checkoutRoots, eventsAcross, storiesAcross } from './studio-checkouts.js';
 
 const LIMIT = 200;
@@ -114,9 +114,8 @@ function fromEvent(event: AgentEvent): ActivityItem[] {
         case 'lessons_served': {
             const items = event.lessons?.length ?? 0;
             if (event.via !== 'brief') return [{ at, kind: 'taught', text: `Told the agent ${count(items, 'lesson')} before it wrote`, detail: event.lessons?.join(' · ') }];
-            // A briefing: the repository's rules and the team's lessons, for the files the task touches.
-            const rules = event.rules ?? 0;
-            const told = [rules ? count(rules, 'rule') : '', items - rules ? count(items - rules, 'lesson') : ''].filter(Boolean).join(' and ');
+            // A briefing: the repository's rules, the team's lessons, git history and commands, each by its kind.
+            const told = briefToldText(items, event.rules ?? 0, event.kinds);
             return [{ at, kind: 'taught', text: `Briefed the agent before it wrote: ${told}${event.files?.length ? ` for ${event.files.join(', ')}` : ''}`, detail: event.lessons?.join(' · ') }];
         }
         case 'pr_catches':

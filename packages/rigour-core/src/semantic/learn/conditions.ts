@@ -66,16 +66,36 @@ export function mentionsName(root: ts.Node, name: string, except?: ts.Node): boo
     return found;
 }
 
+export type OptionState = 'set' | 'unset' | 'unknown';
+
 /**
- * Whether `arg` provably sets `property`: an object literal with the property
- * (directly or through a resolved spread), or a variable whose every origin is one.
+ * Whether `arg` sets `property`, with a third answer for what cannot be read. Unset is only claimed when every
+ * origin is an object literal (or the argument is missing) and none of them sets it through a key or a resolved
+ * spread. A parameter, a call result or an unresolved spread is unknown: the engine reports nothing it cannot see.
+ * Where the argument's declared type requires the property, it is set.
  */
-export function setsProperty(checker: ts.TypeChecker, arg: ts.Expression | undefined, property: string): boolean {
-    if (!arg) return false;
+export function optionState(checker: ts.TypeChecker, arg: ts.Expression | undefined, property: string): OptionState {
+    if (!arg) return 'unset';
     const expr = unwrap(arg);
-    if (ts.isObjectLiteralExpression(expr)) return propertyValues(checker, expr, property).values.length > 0;
-    const origins = originsOf(checker, expr);
-    return origins.length > 0 && origins.every(o => o.kind === 'object' && propertyValues(checker, o.node, property).values.length > 0);
+    if (typeRequires(checker, expr, property)) return 'set';
+    const literals = ts.isObjectLiteralExpression(expr) ? [expr] : originsOf(checker, expr).map(o => (o.kind === 'object' ? o.node : undefined));
+    if (literals.length === 0 || literals.some(node => !node || !ts.isObjectLiteralExpression(node))) return 'unknown';
+    let unresolved = false;
+    for (const node of literals as ts.ObjectLiteralExpression[]) {
+        const found = propertyValues(checker, node, property);
+        if (found.values.length === 0 && found.unresolvedSpreads.length > 0) unresolved = true;
+        else if (found.values.length === 0) return 'unset';
+    }
+    return unresolved ? 'unknown' : 'set';
+}
+
+/** Whether the expression's own type has `property` as a required (non-optional) member. */
+function typeRequires(checker: ts.TypeChecker, expr: ts.Expression, property: string): boolean {
+    if (ts.isObjectLiteralExpression(expr)) return false;
+    const type = checker.getTypeAtLocation(expr);
+    if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false;
+    const symbol = checker.getPropertyOfType(checker.getApparentType(type), property);
+    return !!symbol && !(symbol.flags & ts.SymbolFlags.Optional);
 }
 
 /** Property names an object literal argument sets directly. */

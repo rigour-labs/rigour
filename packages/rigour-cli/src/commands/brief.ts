@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
-import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, threadsDir, type Briefing } from '@rigour-labs/core';
+import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, isGitRepository, threadsDir, type Briefing } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { loadHookConfig } from './hooks-stop.js';
 
@@ -39,9 +39,17 @@ export async function briefCommand(start: string, goal: string | undefined, opti
     }
     const files = options.files?.split(',').map(f => f.trim()).filter(Boolean);
     const briefing = briefTask(cwd, { goal: goal?.trim() || pullRequestGoal(cwd), ...(files?.length ? { files } : {}), limit: max, agent: 'cli', ...(lessons ? { lessons } : {}) });
-    if (options.json) console.log(JSON.stringify(briefing, null, 2));
-    else console.log(briefingText(briefing) || chalk.dim(`Nothing to brief: no rule or verified lesson of this repository applies to ${briefing.files.length ? briefing.files.join(', ') : 'this task'} yet.`));
+    // One briefing, rendered once: the JSON carries the same items and the very text the plain output prints.
+    const text = briefingText(briefing);
+    if (options.json) console.log(JSON.stringify({ ...briefing, text }, null, 2));
+    else console.log(text || chalk.dim(nothingToBrief(cwd, briefing.files)));
     return 0;
+}
+
+/** Why a briefing is empty: outside git there is no repository to read; inside, nothing applies yet. */
+function nothingToBrief(cwd: string, files: string[]): string {
+    if (!isGitRepository(cwd)) return 'Nothing to brief: this folder is not a git repository. rigour brief reads a repository\'s rules, review lessons and git history: run it inside one.';
+    return `Nothing to brief: no rule, lesson, build script or history of this repository applies to ${files.length ? files.join(', ') : 'this task'} yet.`;
 }
 
 /**
@@ -70,9 +78,15 @@ export async function hooksBriefCommand(stdin: string, fallbackCwd: string): Pro
 
 /**
  * Claude Code's PreToolUse hook on Edit, Write and MultiEdit: the first time a session edits a file, the team's word on
- * that file (at most three items) is added to the agent's context. Once per file per session; the check for that comes
- * first, so every later edit of the file costs one small file read. Prints nothing when off or when there is nothing.
+ * that file and, where that leaves room, its git history (at most three items) is added to the agent's context. Once
+ * per file per session; the check for that comes first, so every later edit of the file costs one small file read.
+ * Prints nothing when off or when there is nothing.
  */
+/** `rigour hooks brief-file <file>` at a terminal: the hook reads its file from the payload, so say where one file's brief is. */
+export function briefFileArgumentRefusal(file: string): string {
+    return `rigour hooks brief-file reads an agent's hook payload on stdin, not a file name. For the brief on ${file}: rigour brief --files ${file}`;
+}
+
 export async function hooksBriefFileCommand(stdin: string, fallbackCwd: string): Promise<string> {
     let payload: FileHookPayload = {};
     try {

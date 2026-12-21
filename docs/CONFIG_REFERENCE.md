@@ -65,7 +65,7 @@ File-wide settings: the template labels rigour init applied, and the paths every
 | --- | --- | --- | --- |
 | `preset` | string | none | Names the role template rigour init applied; it is shown in scan output and audit exports and does not change any check at run time. |
 | `paradigm` | string | none | Names the coding-paradigm template rigour init applied; it is shown in scan output and fix packets and does not change any check at run time. |
-| `brief.enabled` | boolean | `true` | The kill switch for briefings: false stops the prompt hook, rigour brief and rigour_brief alike. The prompt hook itself is installed only with rigour hooks init --brief; RIGOUR_BRIEF=0 stops briefings for one person. |
+| `brief.enabled` | boolean | `true` | The kill switch for briefings: false stops the prompt hook, rigour brief and rigour_brief alike. rigour setup installs the prompt hook unless given --no-brief (rigour hooks init only with --brief); RIGOUR_BRIEF=0 stops briefings for one person. |
 | `brief.max_items` | number | `10` | The most items a briefing gives, between 1 and 10. |
 | `learning.outcomes.mode` | "off" \| "on" \| "required" | `"off"` | Reads what happened after each pull request merged (CI on its merge commit, later commits and fixes on its files, a revert) with rigour outcomes: off, on, or required, which stops a person, RIGOUR_OUTCOMES or --no-outcomes turning it off (team; a person sets outcomes in settings.json). |
 | `learning.outcomes.window_days` | number | `30` | How many days after a merge later commits on its files count, from 7 to 90; a record is settled once its window has closed and CI has an answer. |
@@ -101,20 +101,7 @@ Repository-wide checks for file length, placeholder comments and required docume
 | `file_size.block` | boolean | `false` | A change that takes a file over `max_file_lines` (a new long file included) blocks the edit, the agent's stop and the push. Growing a file that was already over never blocks. Off by default: a file's length is a team's preference, so it is a note. |
 | `forbid_todos` | boolean | `true` | When on, comments that start with TODO are reported, outside test files and examples. |
 | `forbid_fixme` | boolean | `true` | When on, comments that start with FIXME are reported, outside test files and examples. |
-| `required_files` | list of string | see below | Files, relative to the repository root, that must exist; each one missing is reported, and an empty list turns the check off. |
-
-<details><summary>Default of <code>gates.required_files</code></summary>
-
-```json
-[
-  "docs/SPEC.md",
-  "docs/ARCH.md",
-  "docs/DECISIONS.md",
-  "docs/TASKS.md"
-]
-```
-
-</details>
+| `required_files` | list of string | `[]` | Files, relative to the repository root, that must exist; each one missing is reported. None by default, which turns the check off. |
 
 ## Structure and complexity
 
@@ -734,7 +721,7 @@ Runs the checks a person compiled from verified review lessons (rigour learn-rev
 
 `gates.verification_integrity`
 
-Compares Jest and Vitest definitions across a change and shows newly skipped, focused and removed tests.
+Compares Jest, Vitest and node:test definitions across a change and shows newly skipped, focused and removed tests.
 
 **Blocks:** Never
 
@@ -880,7 +867,7 @@ Settings for the hooks Rigour installs into coding agents. Installation itself i
 | Setting | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `require_review_ack` | boolean | `false` | When true, the agent stop hook holds the agent until each risky changed function has been acknowledged with rigour_review_ack. |
-| `report_only` | boolean | none | A team's first week: the edit check, the stop review and the push gate (git's pre-push hook too) say what they would have blocked and block nothing. A real credential is still refused before a tool call. `rigour setup --team --report-only` sets it; `rigour setup --team --block` sets it to `false`. Unset, a person can choose it for their clone with `rigour setup --report-only` (a marker in .git, nothing committed); an explicit `false` is the team's floor, which no person's switch lowers. |
+| `report_only` | boolean | none | A team's first week: the edit check, the stop review and the push gate (git's pre-push hook too) say what they would have blocked and block nothing. A real credential is still refused: before a tool call, and by the push gate when the push would add one. `rigour setup --team --report-only` sets it; `rigour setup --team --block` sets it to `false`. Unset, a person can choose it for their clone with `rigour setup --report-only` (a marker in .git, nothing committed); an explicit `false` is the team's floor, which no person's switch lowers. |
 
 ## Output
 

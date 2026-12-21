@@ -197,6 +197,63 @@ describe('rigour setup, personal', () => {
     });
 });
 
+describe('rigour uninstall takes out everything a personal setup put in', () => {
+    it('--machine: every other switched-on repository too, and what Rigour\'s home holds for the install; the dry run lists it all first', async () => {
+        fakeClaude();
+        const other = fs.mkdtempSync(path.join(os.tmpdir(), 'personal-other-'));
+        try {
+            execFileSync('git', ['-C', other, 'init', '-q', '-b', 'main']);
+            execFileSync('git', ['-C', other, 'config', 'core.hooksPath', '.git/hooks']);
+            await setupCommand(repo, { semantic: false });
+            await setupCommand(other, { semantic: false });
+            fs.writeFileSync(atHome('.rigour/rigour.db'), 'what Rigour learned'); // the person's data: kept unless --all
+            const top = execFileSync('git', ['-C', other, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+
+            const dry = uninstall(repo, { machine: true, dryRun: true });
+            expect(dry.changes).toEqual(expect.arrayContaining([
+                expect.stringMatching(/^switch Rigour off for this repository/),
+                `${top}: delete the git pre-push hook (${path.join('.git', 'hooks', 'pre-push')})`,
+                `${top}: switch Rigour off (personal install)`,
+                expect.stringMatching(/delete .*\.rigour\/installed\.json$/),
+                expect.stringMatching(/delete .*\.rigour\/bin\/rigour\.mjs$/),
+                expect.stringMatching(/delete .*\.rigour\/repositories\.json$/),
+            ]));
+            expect(dry.kept).toEqual(expect.arrayContaining([expect.stringMatching(/\.rigour\/: .*rigour\.db.*--machine --all removes it/)]));
+            expect(enabledHere(other)).toBe(true); // a dry run changes nothing
+
+            uninstall(repo, { machine: true });
+            expect(enabledHere(other)).toBe(false);
+            expect(fs.existsSync(path.join(other, '.git/hooks/pre-push'))).toBe(false);
+            for (const rel of ['installed.json', 'repositories.json', 'bin/rigour.mjs']) expect(fs.existsSync(atHome(`.rigour/${rel}`)), rel).toBe(false);
+            expect(fs.readFileSync(atHome('.rigour/rigour.db'), 'utf8')).toBe('what Rigour learned');
+
+            uninstall(repo, { machine: true, all: true });
+            expect(fs.existsSync(atHome('.rigour'))).toBe(false);
+        } finally {
+            fs.rmSync(other, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    });
+
+    it("--all: the exclude line and Rigour's state in the git directory too; without it, each is named as kept", async () => {
+        fakeClaude();
+        await setupCommand(repo, { semantic: false });
+        fs.mkdirSync(path.join(repo, '.git/rigour/threads'), { recursive: true });
+        fs.mkdirSync(path.join(repo, '.git/rigour-reviewer'), { recursive: true });
+        fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n\n# Rigour Artifacts\n.rigour/*\n!.rigour/bin/\n');
+        const plain = uninstall(repo, { dryRun: true });
+        expect(plain.kept).toEqual(expect.arrayContaining([
+            ".gitignore: Rigour's lines (--all removes them)",
+            '.git/rigour/, .git/rigour-reviewer/: review verdicts, threads and logs in the git directory (--all removes them)',
+        ]));
+        const all = uninstall(repo, { all: true, dryRun: true });
+        expect(all.changes).toEqual(expect.arrayContaining(['remove .rigour/ from .git/info/exclude', "remove Rigour's lines from .gitignore", 'delete .git/rigour/', 'delete .git/rigour-reviewer/']));
+        uninstall(repo, { all: true });
+        for (const rel of ['.git/rigour', '.git/rigour-reviewer', '.git/rigour-enabled']) expect(fs.existsSync(path.join(repo, rel)), rel).toBe(false);
+        expect(fs.readFileSync(path.join(repo, '.git/info/exclude'), 'utf8')).not.toContain('.rigour/');
+        expect(fs.readFileSync(path.join(repo, '.gitignore'), 'utf8')).toBe('node_modules\n');
+    });
+});
+
 describe('rigour setup --team', () => {
     it('commits the configuration, without instruction files or empty documents unless asked', async () => {
         await setupCommand(repo, { semantic: false, team: true });

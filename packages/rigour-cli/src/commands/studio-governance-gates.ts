@@ -6,6 +6,7 @@
 import path from 'path';
 import type { Config, ScoreEntry, ThreadEvent } from '@rigour-labs/core';
 import { jsonLines } from './studio-files.js';
+import { localStatePath } from '@rigour-labs/core';
 
 const SCORE_POINTS = 30;
 const WINDOW_MS = 28 * 24 * 60 * 60 * 1000;
@@ -73,6 +74,6 @@ function gateRules(config: Config): GateRule[] {
 }
 
 export function readScores(roots: string[]): ScoreEntry[] {
-    return roots.flatMap(root => jsonLines<ScoreEntry>(path.join(root, '.rigour', 'score-history.jsonl')))
+    return roots.flatMap(root => jsonLines<ScoreEntry>(localStatePath(root, 'score-history.jsonl')))
         .filter(s => typeof s?.timestamp === 'string' && typeof s.score === 'number');
 }

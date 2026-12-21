@@ -17,6 +17,11 @@ describe("the repository a hook's profile comes from", () => {
         expect((await hookTarget(['hooks', 'brief'], '/work/acme/api', {}, stream('not json'))).dir).toBe('/work/acme/api');
     });
 
+    it("takes the payload Rigour's launcher already read from stdin (to answer --if-enabled), instead of reading it again", async () => {
+        const drained = stream('');
+        expect(await hookTarget(['hooks', 'push', '--if-enabled'], '/x', {}, drained, payload)).toEqual({ dir: '/work/globex/api', stdin: payload });
+    });
+
     it('reads no stdin for --help, which is printed at once while the agent or terminal keeps stdin open', async () => {
         const open = new Readable({ read() { /* never ends */ } });
         for (const args of [['hooks', 'stop', '--help'], ['hooks', 'brief', '-h']]) expect(await hookTarget(args, '/work/acme/api', {}, open)).toEqual({ dir: '/work/acme/api' });

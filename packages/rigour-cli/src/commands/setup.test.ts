@@ -170,3 +170,70 @@ describe('rigour setup writes JSON in the style of the repository', () => {
         expect(fs.readFileSync(path.join(repo, '.mcp.json'), 'utf8')).toMatch(/^\{\n  "mcpServers"/); // created by setup
     });
 });
+
+describe('rigour setup --team after a personal setup', () => {
+    it("takes .rigour/ back out of .git/info/exclude, so what the team shares there (rules, dismissals) can be committed", async () => {
+        await setupCommand(repo, { semantic: false });
+        const exclude = () => fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8').split('\n');
+        expect(exclude()).toContain('.rigour/');
+        await setupCommand(repo, { team: true, semantic: false });
+        expect(exclude()).not.toContain('.rigour/');
+        fs.mkdirSync(path.join(repo, '.rigour', 'rules'), { recursive: true });
+        fs.writeFileSync(path.join(repo, '.rigour', 'rules', 'r.json'), '{}\n');
+        fs.writeFileSync(path.join(repo, '.rigour', 'review-lessons.json'), '{}\n');
+        const status = execFileSync('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=all', '--', '.rigour'], { encoding: 'utf8' });
+        // The team's committed launcher and the rule are shared; review-lessons.json stays local.
+        expect(status.trim().split('\n')).toEqual(['?? .rigour/bin/rigour.mjs', '?? .rigour/rules/r.json']);
+    });
+});
+
+describe("a team install's committed hooks", () => {
+    it('run the committed launcher, which git does not ignore, even under a .gitignore from before it that ignores all of .rigour/', async () => {
+        fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n.rigour/\n');
+        fs.writeFileSync(path.join(repo, 'rigour.yml'), 'version: 1\n');
+        await setupCommand(repo, { team: true, semantic: false });
+        const commands = JSON.stringify(claudeHooks(path.join(repo, '.claude/settings.json')));
+        expect(commands).not.toContain('npx');
+        expect(commands).toContain(".rigour','bin','rigour.mjs'");
+        expect(fs.existsSync(path.join(repo, '.rigour/bin/rigour.mjs'))).toBe(true);
+        expect(execFileSync('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' })).toContain('.rigour/bin/rigour.mjs');
+        expect(fs.readFileSync(path.join(repo, '.gitignore'), 'utf8')).toMatch(/^\.rigour\/\*$[\s\S]*^!\.rigour\/bin\/$/m);
+    });
+});
+
+describe('rigour setup outside a git repository', () => {
+    it('says it needs one in one line, writes nothing and exits non-zero, personal or team', async () => {
+        const plain = path.join(root, 'plain');
+        fs.mkdirSync(plain);
+        for (const options of [{ semantic: false }, { semantic: false, team: true }]) {
+            const errors = vi.mocked(console.error);
+            errors.mockClear();
+            expect(await setupCommand(plain, options)).toBe(1);
+            expect(errors.mock.calls.map(call => String(call[0]))).toEqual([expect.stringContaining('rigour setup needs a git repository')]);
+        }
+        expect(fs.readdirSync(plain)).toEqual([]);
+        expect(fs.existsSync(path.join(home, '.claude', 'settings.json'))).toBe(false);
+    });
+
+    it('exits 0 inside one', async () => {
+        expect(await setupCommand(repo, { semantic: false })).toBe(0);
+    });
+});
+
+describe('rigour setup --team says what it wrote', () => {
+    const printed = () => vi.mocked(console.log).mock.calls.map(call => String(call[0])).join('\n');
+
+    it('names the files to commit, without the old init narrative, and nothing to commit the second time', async () => {
+        fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'x', dependencies: { express: '^4' } }));
+        await setupCommand(repo, { team: true, semantic: false });
+        const first = printed();
+        expect(first).toContain('Written for everyone who clones this repository. Commit these files:');
+        for (const file of ['rigour.yml', '.gitignore', '.claude/settings.json', '.rigour/bin/rigour.mjs', '.mcp.json']) expect(first).toContain(`    ${file}`);
+        expect(first).toContain('each teammate runs rigour setup once');
+        for (const old of ['Paradigm', 'Auto-Discovery', 'Rigour Hooks Setup', 'Created rigour.yml', 'Pattern index', 'DLP warnings', 'Rigour is ready']) expect(first).not.toContain(old);
+        vi.mocked(console.log).mockClear();
+        await setupCommand(repo, { team: true, semantic: false });
+        expect(printed()).toContain('The committed install is already current: nothing to commit.');
+        expect(printed()).not.toContain('Detected tools');
+    });
+});

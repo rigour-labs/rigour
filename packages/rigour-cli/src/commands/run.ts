@@ -15,7 +15,7 @@ export async function runLoop(cwd: string, agentArgs: string[], options: { itera
     const configPath = path.join(cwd, 'rigour.yml');
 
     if (!(await fs.pathExists(configPath))) {
-        console.error(chalk.red('Error: rigour.yml not found. Run `rigour init` first.'));
+        console.error(chalk.red('Error: rigour run needs a rigour.yml. Write one with `rigour setup --team` (or `rigour init`).'));
         process.exit(EXIT_CONFIG_ERROR);
     }
 

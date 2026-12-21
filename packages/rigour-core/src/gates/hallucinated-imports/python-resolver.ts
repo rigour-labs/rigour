@@ -12,6 +12,8 @@ import fs from 'fs-extra';
 import path from 'path';
 import { HallucinatedImport } from './index.js';
 import { isPythonStdlib } from '../hallucinated-imports-stdlib.js';
+import { hasManifestFor, pythonEnvironment } from './python-environment.js';
+import { IMPLICIT, IMPORT_STATEMENT, insideTry, isPythonTestFile, namedLocally, TEST_ONLY, tripleQuotedLines } from './python-source.js';
 
 /**
  * Check Python imports in a source file and add hallucinated findings.
@@ -26,17 +28,21 @@ export async function checkPyImports(
     const lines = content.split('\n');
     const pySourceRoots = await findPythonSourceRoots(cwd, projectFiles);
     const pyInstalledPkgs = await loadPythonInstalledPackages(cwd, projectFiles);
+    const inString = tripleQuotedLines(lines);
 
     for (let i = 0; i < lines.length; i++) {
+        if (inString.has(i)) continue;
         const line = lines[i].trim();
 
-        const fromMatch = line.match(/^from\s+([\w.]+)\s+import/);
-        const importMatch = line.match(/^import\s+([\w.]+)/);
+        const fromMatch = line.match(/^from\s+([\w.]+)\s+import\b/);
+        const importList = line.match(IMPORT_STATEMENT)?.[1];
+        const modulePaths = fromMatch ? [fromMatch[1]] : importList ? importList.split(',').map(part => part.trim().split(/\s+/)[0]) : [];
 
-        const modulePath = fromMatch?.[1] || importMatch?.[1];
-        if (!modulePath) continue;
+        for (const modulePath of modulePaths) await checkPyModule(modulePath, i);
+    }
 
-        if (isPythonStdlib(modulePath)) continue;
+    async function checkPyModule(modulePath: string, i: number): Promise<void> {
+        if (isPythonStdlib(modulePath)) return;
 
         if (modulePath.startsWith('.')) {
             const dotMatch = modulePath.match(/^(\.+)/);
@@ -50,7 +56,7 @@ export async function checkPyImports(
                 baseDir = parent;
             }
 
-            if (!moduleRest) continue;
+            if (!moduleRest) return;
 
             const moduleParts = moduleRest.replace(/\./g, '/');
             const candidateBase = path.join(baseDir, moduleParts).replace(/\\/g, '/');
@@ -74,7 +80,7 @@ export async function checkPyImports(
             const topLevel = modulePath.split('.')[0];
 
             if (pyInstalledPkgs.has(topLevel) || pyInstalledPkgs.has(topLevel.replace(/_/g, '-'))) {
-                continue;
+                return;
             }
 
             let foundLocal = false;
@@ -108,6 +114,34 @@ export async function checkPyImports(
                 }
                 break;
             }
+            if (!foundLocal) await checkPyPackage(topLevel, modulePath, i);
+        }
+    }
+
+    /**
+     * A top-level module that is not the standard library and not the repository's own: it must be declared in a
+     * manifest or lockfile, or installed in a virtualenv in the repository. An import inside a `try` (an optional
+     * dependency) is left alone; without any manifest for the file, the finding is a note.
+     */
+    async function checkPyPackage(topLevel: string, modulePath: string, i: number): Promise<void> {
+        if (topLevel.startsWith('_') || insideTry(lines, i) || namedLocally(topLevel, file, cwd, projectFiles, pySourceRoots)) return;
+        const name = topLevel.toLowerCase();
+        if (IMPLICIT.has(name) || (TEST_ONLY.has(name) && isPythonTestFile(file))) return;
+        const env = await pythonEnvironment(cwd, projectFiles);
+        if (env.declared.has(name) || env.installed.has(name)) return;
+        const declaredIn = env.manifests.length ? env.manifests.slice(0, 3).join(', ') + (env.manifests.length > 3 ? ', …' : '') : '';
+        if (hasManifestFor(env, file)) {
+            hallucinated.push({
+                file, line: i + 1, importPath: modulePath, type: 'python',
+                reason: `Module '${topLevel}' is not in the standard library, not a module of this repository, not declared in ${declaredIn} and not installed in a virtualenv here`,
+            });
+        } else {
+            hallucinated.push({
+                file, line: i + 1, importPath: modulePath, type: 'python',
+                reason: `Module '${topLevel}' is not in the standard library or this repository`,
+                uncertain: true,
+                uncertainWhy: 'no Python manifest (requirements.txt, pyproject.toml, setup.cfg, setup.py or Pipfile) was found for it',
+            });
         }
     }
 }

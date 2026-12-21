@@ -10,19 +10,21 @@
  * `--instructions`. Only `--team` ever writes into the working tree: in a repository that commits its
  * own Rigour hooks, a plain `rigour setup` leaves every file as committed (the team's install runs).
  *
- * Both install semantic search once per machine (semantic.ts) unless --no-semantic, end with the
+ * Both offer semantic search once per machine (semantic.ts): a person at a terminal is asked, `--semantic` installs it
+ * and `--no-semantic` skips it for good; nothing is downloaded otherwise. Both end with the
  * same checks as `rigour doctor`, and are taken back out by `rigour uninstall`.
  */
 import chalk from 'chalk';
+import { gitSourceProblem } from '@rigour-labs/core';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { printRepoSetup } from './doctor.js';
 import { describePushGate, installGitPushHook, pushHookTarget } from './hooks-git.js';
-import { hooksInitCommand, installMachineHooks, pinnedCliCommand, projectHookPaths } from './hooks.js';
+import { hooksInitCommand, installMachineHooks, localCliCommand, pinnedCliCommand, projectHookPaths } from './hooks.js';
 import { initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
 import { writeAgentInstructions } from './init-handshake.js';
-import { disableHere, enableHere, MCP_NAME_TAKEN, registerUserMcp } from './personal.js';
+import { disableHere, enableHere, MCP_NAME_TAKEN, recordRepository, registerUserMcp } from './personal.js';
 import { applyConfigMigrations, isOldEditHook } from './setup-migrations.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { setupSemantic } from './semantic.js';
@@ -43,7 +45,14 @@ export interface SetupOptions {
     block?: boolean;
 }
 
-export async function setupCommand(cwd = process.cwd(), options: SetupOptions = {}): Promise<void> {
+/** Sets Rigour up here and returns the exit code: 1, with one line and nothing written, outside a git repository. */
+export async function setupCommand(cwd = process.cwd(), options: SetupOptions = {}): Promise<number> {
+    // Rigour switches on per repository, and both setups write into one (its git directory, or its working tree).
+    const outside = gitSourceProblem(cwd, { command: 'rigour setup' });
+    if (outside) {
+        console.error(chalk.red(outside));
+        return 1;
+    }
     const team = !!options.team;
     const committed = team ? [] : committedRigourHooks(cwd);
     const mode = team ? 'team: committed to this repository' : committed.length ? "the team's install: nothing in your working tree" : 'personal: nothing in your working tree';
@@ -53,19 +62,24 @@ export async function setupCommand(cwd = process.cwd(), options: SetupOptions = 
         const hookScript = script?.managed && script.managed !== 'outside' ? [path.relative(cwd, script.file)] : [];
         const touched = trackedFiles(cwd, ['rigour.yml', ...rigourInstallPaths(), ...hookScript]);
         if (touched.length) console.log(chalk.yellow(`Writes into these committed files (commit the result so everyone gets it): ${touched.join(', ')}\n`));
+        const files = ['rigour.yml', '.gitignore', 'AGENTS.md', 'CLAUDE.md', ...rigourInstallPaths(), ...hookScript];
+        const before = readFiles(cwd, files);
         await teamSetup(cwd, options);
+        // rigour.yml is the team's file: only --team changes it (doctor's checks below name what is due).
+        for (const change of applyConfigMigrations(cwd)) console.log(chalk.green(`✔ Migrated ${change}`));
+        if (options.reportOnly || options.block) setGateMode(cwd, team, !!options.reportOnly);
+        console.log(teamSummary(before, readFiles(cwd, files), hookScript.length > 0));
     } else if (committed.length) await leaveTeamInstall(cwd, committed, !!options.instructions);
     else {
         if (trackedFiles(cwd, ['rigour.yml']).length) console.log(chalk.dim('This repository commits rigour.yml; `rigour setup --team` commits hooks for everyone. This setup is yours alone.\n'));
         await personalSetup(cwd, options.brief !== false);
     }
-    // rigour.yml is the team's file: only --team changes it (doctor's checks below name what is due).
-    if (team) for (const change of applyConfigMigrations(cwd)) console.log(chalk.green(`✔ Migrated ${change}`));
-    if (options.reportOnly || options.block) setGateMode(cwd, team, !!options.reportOnly);
-    if (options.semantic !== false) await setupSemantic(cwd);
+    if (!team && (options.reportOnly || options.block)) setGateMode(cwd, team, !!options.reportOnly);
+    await setupSemantic(cwd, options.semantic);
     await printRepoSetup(cwd);
     console.log(`See what Rigour does as your agents work: ${chalk.cyan('rigour studio')}`);
     console.log(chalk.dim(`Take it back out: rigour uninstall${team ? '' : ' (this repository) or rigour uninstall --machine (everywhere)'}\n`));
+    return 0;
 }
 
 async function personalSetup(cwd: string, brief: boolean): Promise<void> {
@@ -74,7 +88,7 @@ async function personalSetup(cwd: string, brief: boolean): Promise<void> {
         return;
     }
     const hooks = await installMachineHooks({ block: true, dlp: true, brief });
-    const push = installGitPushHook(cwd, pinnedCliCommand(), { workingTree: false });
+    const push = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() }, { workingTree: false });
     const mcp = registerUserMcp(resolveMCPServerConfig());
     console.log('');
     console.log(chalk.green('✔ Switched on for this repository (a marker and .rigour/ in .git/info/exclude; nothing to commit)'));
@@ -88,14 +102,40 @@ async function personalSetup(cwd: string, brief: boolean): Promise<void> {
 }
 
 async function teamSetup(cwd: string, options: SetupOptions): Promise<void> {
-    // A personal switch here would run the machine hooks beside the committed ones.
-    disableHere(cwd, false);
+    // A personal switch here would run the machine hooks beside the committed ones; and its .rigour/ line in
+    // .git/info/exclude would hide what the team commits there (dismissals, learned rules) from git add.
+    disableHere(cwd, true);
     if (fs.existsSync(path.join(cwd, 'rigour.yml'))) {
         // The same options the team's install was written with, so a teammate's setup changes no committed file.
-        await hooksInitCommand(cwd, { block: true, dlp: true, brief: options.brief !== false });
-        await registerProjectMcp(cwd);
+        await hooksInitCommand(cwd, { block: true, dlp: true, brief: options.brief !== false, quiet: true });
+        await registerProjectMcp(cwd, true);
         if (options.instructions) await writeAgentInstructions(cwd);
-    } else await initCommand(cwd, { instructions: options.instructions, brief: options.brief !== false });
+    } else await initCommand(cwd, { instructions: options.instructions, brief: options.brief !== false, quiet: true });
+}
+
+/** Each file's text, or undefined where there is none. */
+function readFiles(cwd: string, files: string[]): Map<string, string | undefined> {
+    const read = (file: string) => {
+        try {
+            return fs.readFileSync(path.join(cwd, file), 'utf8');
+        } catch {
+            return undefined;
+        }
+    };
+    return new Map([...new Set(files)].map(file => [file, read(file)]));
+}
+
+/** What the team setup wrote into the working tree, as the files to commit; or that nothing changed. `pushHookCommitted`: git's pre-push hook is a tracked script (Husky, core.hooksPath). */
+function teamSummary(before: Map<string, string | undefined>, after: Map<string, string | undefined>, pushHookCommitted: boolean): string {
+    const changed = [...after].filter(([file, text]) => text !== undefined && text !== before.get(file))
+        .map(([file]) => `${file}${before.get(file) === undefined ? '' : ' (updated)'}`);
+    if (!changed.length) return chalk.green('✔ The committed install is already current: nothing to commit.\n');
+    return [
+        chalk.green('✔ Written for everyone who clones this repository. Commit these files:'),
+        ...changed.map(file => `    ${file}`),
+        ...(pushHookCommitted ? [] : [chalk.dim('  Git keeps its pre-push hook in .git, so it is not committed: each teammate runs rigour setup once for it.')]),
+        '',
+    ].join('\n');
 }
 
 /**
@@ -125,7 +165,7 @@ function setGateMode(cwd: string, team: boolean, report: boolean): void {
  * them, so a person's setup changes none of them, and personal hooks beside them would run every check twice.
  */
 async function leaveTeamInstall(cwd: string, committed: string[], instructions: boolean): Promise<void> {
-    disableHere(cwd, false);
+    disableHere(cwd, true);
     const text = committed.map(file => fs.readFileSync(path.join(cwd, file), 'utf8')).join('\n');
     const pins = [...new Set([...text.matchAll(/@rigour-labs\/cli@([0-9A-Za-z.-]+)/g)].map(m => m[1]))];
     const installed = getCliVersion();
@@ -138,7 +178,8 @@ async function leaveTeamInstall(cwd: string, committed: string[], instructions: 
         console.log(chalk.yellow(`  These hooks pin Rigour ${pins.join(', ')}; they keep running that version${caveat} until someone runs \`rigour setup --team\` and commits the result. Installed here: ${installed}.`));
     } else console.log(chalk.dim('  To change it for everyone: rigour setup --team, then commit the result.'));
     // This clone's own: git's pre-push hook lives in the git directory, never in the working tree.
-    const push = installGitPushHook(cwd, pinnedCliCommand(), { workingTree: false });
+    recordRepository(cwd); // so `rigour uninstall --machine` finds the hook again
+    const push = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() }, { workingTree: false });
     const gate = describePushGate(push, pinnedCliCommand());
     if (gate) console.log(gate.ok ? chalk.green(`✔ ${gate.text}; the only thing installed here`) : chalk.yellow(gate.text));
     // Asked for by name: written only where the repository has none, so no committed file changes.

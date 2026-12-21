@@ -7,6 +7,8 @@ export interface DemoOptions {
     hooks?: boolean;
     speed?: 'fast' | 'normal' | 'slow';
     repo?: string;
+    /** Keep the sample project (or the clone) after the demo instead of removing it, and say where it is. */
+    keep?: boolean;
 }
 
 const SPEED_MULTIPLIERS: Record<string, number> = {

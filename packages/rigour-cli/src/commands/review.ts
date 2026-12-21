@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -75,6 +75,11 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
     if (!options.ci && !options.json && !options.githubSummary) Logger.setLevel(LogLevel.WARN);
     try {
         if (options.scope !== undefined) process.exit(await printScope(cwd, options));
+        // Outside git, or with a base that is not here, one line that says what to run instead, before git's own error.
+        if (!options.diff && !readsStdinDiff(options, stdinStat())) {
+            const problem = gitSourceProblem(cwd, { base: options.base, command: 'rigour review', otherwise: '--diff <file>' });
+            if (problem) throw new UsageError(problem);
+        }
         // An independent PR review trusts Rigour's settings as of the base, not as the PR left them.
         const trustedRef = options.independent && options.base ? mergeBaseOf(cwd, options.base) : undefined;
         const config = await loadConfig(cwd, options, trustedRef);
@@ -231,7 +236,7 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
     if (goal?.refused.length && !options.githubSummary) console.error(chalk.yellow(`Goal check: ${goal.refused.join('; ')}`));
     if (result.diffTestsRefused) console.error(chalk.yellow(result.diffTestsRefused));
     const testLines = testChangesBlock(result.testChanges, !!(options.githubSummary || options.ci));
-    if (testLines.length) console.log(testLines.join('\n'));
+    if (testLines.length && (options.githubSummary || options.ci)) console.log(testLines.join('\n'));
     if (options.githubSummary || options.ci) {
         // The machine-read outputs say why a review is not a pass on stderr; the human one says it in its verdict.
         if (result.deepError) console.error(chalk.red(`Deep analysis did not run: ${result.deepError}`));
@@ -240,9 +245,18 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
         printCi(result);
         return printReadiness(ready, false);
     }
-    printHuman(result, { ...context, receipt, all: options.all, notes: options.notes, showReceipt: options.receipt });
+    printHuman(result, { ...context, receipt, nothingHint: nothingToReviewHint(options), afterHeader: testLines, all: options.all, notes: options.notes, showReceipt: options.receipt, ...(reviewer?.outcome === 'unavailable' ? { reviewerUnavailable: reviewer.reason ?? 'no reviewer ran' } : {}) });
     if (reviewer) printReviewer(reviewer, { notes: options.notes });
-    if (result.report) printReadiness(ready);
+    // The table only with --all: by default the line and what it means (docs/CI.md).
+    if (result.report) printReadiness(ready, true, undefined, { table: !!options.all });
+}
+
+/** What to run instead when there is nothing to review: the other source, by what this run read. */
+function nothingToReviewHint(options: ReviewOptions): string | undefined {
+    if (options.diff || options.files) return undefined;
+    return options.base
+        ? `Nothing on this branch since ${options.base}. Run it on your feature branch, or review uncommitted work with: rigour review`
+        : 'No uncommitted changes. To review a branch against the one it will merge into: rigour review --base <branch>';
 }
 
 function scopeOf(options: ReviewOptions): string {

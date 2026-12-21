@@ -1,8 +1,10 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { detectInstallKind, doctorCommand, hasVersionShadowing, printRepoSetup } from './doctor.js';
+import { machineLauncherPath, writeLauncher } from './launcher.js';
 
 describe('doctor helpers', () => {
     it('classifies Homebrew paths', () => {
@@ -41,8 +43,9 @@ describe('rigour doctor and a RIGOUR_HOME ending in .rigour', () => {
             vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
             vi.stubEnv('RIGOUR_AGENT_HOME', home); // the user-level agent configs: never the real ones
             const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-            await doctorCommand({}, home);
+            expect(await doctorCommand({}, home)).toBe(0);
             const printed = out.mock.calls.flat().join('\n');
+            expect(printed).not.toContain('✘');
             expect(printed).toContain(`Rigour home: ${path.join(home, '.rigour', '.rigour')}`);
             expect(printed).toContain('written by an earlier version');
         } finally {
@@ -136,4 +139,101 @@ describe('rigour doctor and a committed block opt-in', () => {
         expect(printed).not.toContain('deprecated_apis: blocks');
         expect(printed).not.toContain('✘');
     });
+});
+
+describe('rigour doctor exit code', () => {
+    it('counts each failed check (a ✘ line) and says how many failed, so the command exits non-zero', async () => {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-fail-'));
+        try {
+            // rigour.yml from a blocking preset that predates gates.security.block: a ✘ migration line.
+            fs.writeFileSync(path.join(home, 'rigour.yml'), 'version: 1\npreset: fintech\n');
+            const bin = path.join(home, 'bin');
+            fs.mkdirSync(bin);
+            fs.writeFileSync(path.join(bin, process.platform === 'win32' ? 'rigour.cmd' : 'rigour'), process.platform === 'win32' ? '@echo 6.11.0\r\n' : '#!/bin/sh\necho 6.11.0\n', { mode: 0o755 });
+            vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+            vi.stubEnv('RIGOUR_AGENT_HOME', home);
+            const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            expect(await printRepoSetup(home)).toBe(1);
+            out.mockClear();
+            const failed = await doctorCommand({}, home);
+            const printed = out.mock.calls.flat().join('\n');
+            expect(failed).toBeGreaterThanOrEqual(1);
+            expect(printed).toContain('✘');
+            expect(printed).toContain(`${failed} check${failed === 1 ? '' : 's'} failed`);
+        } finally {
+            vi.restoreAllMocks();
+            vi.unstubAllEnvs();
+            fs.rmSync(home, { recursive: true, force: true });
+        }
+    }, 60_000);
+
+    it('names rigour setup, the command that installs it, when a repository has no git pre-push hook', async () => {
+        const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-push-'));
+        try {
+            execFileSync('git', ['init', '-q'], { cwd: repo });
+            const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            await doctorCommand({}, repo);
+            const printed = out.mock.calls.flat().join('\n');
+            expect(printed).toContain('No git pre-push hook: only agents with Rigour hooks are gated. Run: rigour setup');
+            expect(printed).not.toContain('hooks init');
+        } finally {
+            vi.restoreAllMocks();
+            fs.rmSync(repo, { recursive: true, force: true });
+        }
+    }, 60_000);
+});
+
+describe('rigour doctor without rigour on PATH', () => {
+    const exe = (name: string) => (process.platform === 'win32' ? `${name}.cmd` : name);
+    /** PATH without any npx or rigour on it (git and the rest stay), plus `extra` first. */
+    const pathWithout = (extra: string) => [extra, ...(process.env.PATH ?? '').split(path.delimiter)
+        .filter(dir => dir && !['npx', 'rigour'].some(name => fs.existsSync(path.join(dir, exe(name)))))].join(path.delimiter);
+
+    async function doctorIn(setup: (root: string, bin: string) => void): Promise<{ failed: number; printed: string }> {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-path-'));
+        try {
+            const repo = path.join(root, 'repo');
+            const bin = path.join(root, 'bin');
+            fs.mkdirSync(repo);
+            fs.mkdirSync(bin);
+            execFileSync('git', ['init', '-q'], { cwd: repo });
+            vi.stubEnv('RIGOUR_HOME', path.join(root, 'home'));
+            vi.stubEnv('RIGOUR_AGENT_HOME', root);
+            setup(root, bin);
+            vi.stubEnv('PATH', pathWithout(bin));
+            const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            const failed = await doctorCommand({}, repo);
+            return { failed, printed: out.mock.calls.flat().join('\n') };
+        } finally {
+            vi.restoreAllMocks();
+            vi.unstubAllEnvs();
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    }
+
+    it('fails the check only when nothing can run Rigour', async () => {
+        const { failed, printed } = await doctorIn(() => undefined);
+        expect(printed).toContain('✘ rigour not found in PATH, and nothing else here can run it');
+        expect(failed).toBe(1);
+    }, 60_000);
+
+    it('warns, and fails nothing, when npx can run it', async () => {
+        const { failed, printed } = await doctorIn((_root, bin) => {
+            fs.writeFileSync(path.join(bin, exe('npx')), process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n', { mode: 0o755 });
+        });
+        expect(printed).toContain('⚠ rigour is not on PATH; Rigour still runs through npx @rigour-labs/cli.');
+        expect(printed).not.toContain('✘');
+        expect(failed).toBe(0);
+    }, 60_000);
+
+    it("warns, and fails nothing, when the hooks' launcher names an install that is there", async () => {
+        const { failed, printed } = await doctorIn(root => {
+            const installed = path.join(root, 'cli', 'dist', 'bin.js');
+            fs.mkdirSync(path.dirname(installed), { recursive: true });
+            fs.writeFileSync(installed, '');
+            writeLauncher(machineLauncherPath(), { pin: '1.0.0', recorded: installed });
+        });
+        expect(printed).toContain("⚠ rigour is not on PATH; Rigour still runs through the hooks' launcher");
+        expect(failed).toBe(0);
+    }, 60_000);
 });

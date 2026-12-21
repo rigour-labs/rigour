@@ -1,15 +1,17 @@
 /**
  * The local embedding library, installed once per machine into Rigour's home (core
  * pattern-index/semantic-runtime.ts), so recall and "is there already a helper for this?" work by
- * meaning. `rigour setup` installs it unless asked not to, or the disk is too full; nothing else
- * ever does, so a hook or an MCP call never waits on a download.
+ * meaning. `rigour setup` installs it when a person at a terminal says yes, or when asked by name
+ * (`--semantic`); never without one of those, and never after the person said no (`--no-semantic`,
+ * or no at the question), which is kept in settings.json for every later setup. Nothing else ever
+ * installs it, so a hook or an MCP call never waits on a download.
  */
 import { confirm } from '@inquirer/prompts';
 import chalk from 'chalk';
 import { execa } from 'execa';
 import fs from 'fs';
 import path from 'path';
-import { locateTransformers, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, TRANSFORMERS_SPEC } from '@rigour-labs/core';
+import { loadSettings, locateTransformers, saveSettings, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, TRANSFORMERS_SPEC } from '@rigour-labs/core';
 
 /** What the library takes on disk, with room to spare for npm's own cache while it installs. */
 const NEEDED_BYTES = 1024 ** 3;
@@ -58,21 +60,50 @@ function interactive(): boolean {
     return !!process.stdin.isTTY && !!process.stdout.isTTY && !process.env.CI;
 }
 
-/** The setup step, as a person reads it. */
-export async function setupSemantic(cwd: string): Promise<void> {
+/** The person's answer, kept for every later setup on this machine: `false` once they said no. */
+function rememberChoice(choice: boolean): void {
+    const settings = loadSettings();
+    if (choice ? settings.semantic === undefined : settings.semantic === false) return;
+    if (choice) delete settings.semantic;
+    else settings.semantic = false;
+    saveSettings(settings);
+}
+
+/**
+ * The setup step, as a person reads it. `choice`: `--semantic` (true) installs without asking, `--no-semantic` (false)
+ * skips and is remembered; unset, an earlier no is kept, a person at a terminal is asked, and anything else (a script,
+ * an agent, CI) downloads nothing and says how to install it.
+ */
+export async function setupSemantic(cwd: string, choice?: boolean): Promise<void> {
+    if (choice === false) {
+        rememberChoice(false);
+        if (!locateTransformers()) console.log(chalk.dim('Semantic search is off, as you chose. `rigour setup --semantic` installs it.'));
+        return;
+    }
     if (locateTransformers()) {
         console.log(chalk.green('✔ Semantic search is on (local embeddings)'));
         return;
     }
-    // A person at a terminal says yes before a download this size; a script or CI installs as before (--no-semantic skips it).
-    if (interactive() && !await confirm({ message: `Install semantic search? ${SIZE}, once for every Rigour version on this machine. It lets recall and "is there already a helper for this?" work by meaning.`, default: true })) {
-        console.log(chalk.yellow('Semantic search is off. Recall and pattern matching use keywords until `rigour setup` installs it.'));
-        return;
+    if (choice === undefined) {
+        if (loadSettings().semantic === false) {
+            console.log(chalk.dim('Semantic search is off, as you chose earlier. `rigour setup --semantic` installs it.'));
+            return;
+        }
+        if (!interactive()) {
+            console.log(chalk.yellow(`Semantic search is not installed: there is no terminal to ask before a download of ${SIZE}. \`rigour setup --semantic\` installs it; recall and pattern matching use keywords until then.`));
+            return;
+        }
+        if (!await confirm({ message: `Install semantic search? ${SIZE}, once for every Rigour version on this machine. It lets recall and "is there already a helper for this?" work by meaning.`, default: true })) {
+            rememberChoice(false);
+            console.log(chalk.yellow('Semantic search is off. Recall and pattern matching use keywords until `rigour setup --semantic` installs it.'));
+            return;
+        }
     }
+    rememberChoice(true);
     console.log(chalk.dim(`Installing semantic search: ${SIZE}, once for every Rigour version on this machine (skip with --no-semantic)...`));
     const result = await ensureSemanticRuntime();
     if (result.state === 'installed' || result.state === 'present') console.log(chalk.green('✔ Semantic search is on (local embeddings)'));
-    else console.log(chalk.yellow(`Semantic search is off (${result.reason}). Recall and pattern matching use keywords until \`rigour setup\` runs again.`));
+    else console.log(chalk.yellow(`Semantic search is off (${result.reason}). Recall and pattern matching use keywords until \`rigour setup --semantic\` runs again.`));
 }
 
 /** The doctor line. */
@@ -81,6 +112,6 @@ export function semanticStatusLine(cwd: string): string {
     return where
         ? chalk.green(`  ✓ Semantic search: on (${where.includes(semanticRuntimeDir()) ? "Rigour's shared copy" : 'installed with Rigour'})`)
         : chalk.yellow(retiredSemanticRuntimeInstalled()
-            ? `  ⚠ Semantic search: off. It moved to ${TRANSFORMERS_SPEC}; existing indexes keep working. Run: rigour setup`
-            : '  ⚠ Semantic search: off. Recall and pattern matching use keywords, which find far less. Run: rigour setup');
+            ? `  ⚠ Semantic search: off. It moved to ${TRANSFORMERS_SPEC}; existing indexes keep working. Run: rigour setup --semantic`
+            : '  ⚠ Semantic search: off. Recall and pattern matching use keywords, which find far less. Run: rigour setup --semantic');
 }

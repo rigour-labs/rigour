@@ -1,12 +1,13 @@
 /**
- * `rigour review --independent` reviews someone else's checkout: it writes nothing into that checkout's `.rigour`
- * (its event log, its findings record). A review of one's own branch keeps them.
+ * `rigour review --independent` reviews someone else's checkout: it writes nothing into that checkout's local state
+ * (its event log, its findings record, in its git directory). A review of one's own branch keeps them.
  */
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localStateDir } from '@rigour-labs/core';
 
 // The event log is written only for the repository of this run's profile (own-repository.ts): what is asserted is
 // whether the review asks for it to be written.
@@ -42,13 +43,13 @@ afterEach(() => {
     fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-const reported = () => fs.existsSync(path.join(repo, '.rigour', 'reported-findings.json'));
+const reported = () => fs.existsSync(path.join(localStateDir(repo), 'reported-findings.json'));
 const run = (options: Record<string, unknown>) => reviewCommand(repo, { json: true, base: 'main', ...options }).catch((error: Error) => {
     if (!/^exit \d$/.test(error.message)) throw error;
 });
 
 describe('rigour review --independent', () => {
-    it("writes neither the event log nor the findings record into the checkout's .rigour; an own review writes both", async () => {
+    it("writes neither the event log nor the findings record into the checkout's local state; an own review writes both", async () => {
         await run({ independent: true });
         expect(recordPrCatches).not.toHaveBeenCalled();
         expect(reported()).toBe(false);

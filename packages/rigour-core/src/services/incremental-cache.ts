@@ -12,6 +12,7 @@
 import fs from 'fs-extra';
 import path from 'path';
 import type { Report } from '../types/index.js';
+import { localStatePath } from '../utils/local-state.js';
 
 interface FileEntry {
     mtimeMs: number;
@@ -56,7 +57,7 @@ export class IncrementalCache {
     private cachePath: string;
 
     constructor(private cwd: string) {
-        this.cachePath = path.join(cwd, '.rigour', 'scan-cache.json');
+        this.cachePath = localStatePath(cwd, 'scan-cache.json');
     }
 
     /**

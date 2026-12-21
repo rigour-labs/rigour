@@ -19,7 +19,7 @@ A third shape, `rigour review --json`, goes to standard output and covers only t
 | `rigour review` | Never | Never |
 | MCP `rigour_get_fix_packet` | Never | Never (it returns text pages; see [below](#the-mcp-tool-rigour_get_fix_packet)) |
 
-Both files go in the directory the command runs in. The report's name comes from `output.report_path` in `rigour.yml` (default `rigour-report.json`). The fix packet's name is fixed: `rigour-fix-packet.json`.
+Both files go in the directory the command runs in. The report's name comes from `output.report_path` in `rigour.yml` (default `rigour-report.json`). The fix packet's name is fixed: `rigour-fix-packet.json`. In a repository with no `rigour.yml` (a personal setup), `rigour check` uses the defaults and writes both to Rigour's own folder for the repository, `~/.rigour/repos/<id>/`, so nothing lands in the working tree; `rigour explain` reads the report there.
 
 Two things to know before a script reads these files:
 
@@ -32,7 +32,7 @@ Two things to know before a script reads these files:
 
 ### Exit codes
 
-`rigour check` exits `0` on `PASS` and `1` on `FAIL`. It exits `3` when model review was requested (`--deep`, `--pro`, `--max` or `-k`) but did not run, so CI cannot mistake that run for a clean or ordinary failing one. A missing or invalid `rigour.yml` exits `2`. With `--json`, a missing config prints `{"error": "CONFIG_ERROR", "message": "..."}`.
+`rigour check` exits `0` on `PASS` and `1` on `FAIL`. It fails on what `rigour review` would block (a credential, a made-up import, a proven bug, a critical finding), on a `commands:` entry that exits non-zero, on a gate that crashed and on the retry loop breaker; every other finding (a TODO, a long function) is advice, marked `"note": true` in the report and listed as a note, and never fails it. `--strict` fails on any finding. It exits `3` when model review was requested (`--deep`, `--pro`, `--max` or `-k`) but did not run, so CI cannot mistake that run for a clean or ordinary failing one. An invalid `rigour.yml`, or a file named with `-c` that does not exist, exits `2`; with no `rigour.yml` at all it runs with the defaults. With `--json`, a config error prints `{"error": "CONFIG_ERROR", "message": "..."}`.
 
 `rigour scan` exits `0` on `PASS` and `1` on `FAIL`.
 
@@ -170,8 +170,8 @@ The schema is `ReportSchema` in `packages/rigour-core/src/types/index.ts`, expor
 
 | Field | Type | Required | Meaning |
 |:---|:---|:---|:---|
-| `status` | `PASS` \| `FAIL` \| `SKIP` \| `ERROR` | Required | `FAIL` when there is at least one finding that is not a note, else `PASS`. The check writes only these two values here; never `NOTE`, which only a gate in `summary` can be. |
-| `summary` | object: gate id to status | Required | One entry per gate that ran. A gate is `PASS` or `FAIL`; `NOTE` when it found something as notes that do not block (the write contract until `write_contract.block` is on), which leaves the run's `status` alone; `SKIP` when it could not check (its reason is in `skips`, for example style-drift and logic-drift with no main branch to compare with); `ERROR` when it crashed (the crash is also listed as a finding, titled `Gate Error: ...`, so the run is `FAIL`). A reader that does not know a status should treat it as not `PASS`. Each key of `rigour.yml`'s `commands` section appears too: `SKIP` when the command is empty, else `PASS` or `FAIL`. Model review, when it ran, is under `deep-analysis`. |
+| `status` | `PASS` \| `FAIL` \| `SKIP` \| `ERROR` | Required | `FAIL` when there is at least one finding that is not a note (`note: true` on each finding marks the notes), else `PASS`. The check writes only these two values here; never `NOTE`, which only a gate in `summary` can be. |
+| `summary` | object: gate id to status | Required | One entry per gate that ran. A gate is `PASS` or `FAIL`; `NOTE` when everything it found is a note (advice `rigour review` would not block, or the write contract until `write_contract.block` is on), which leaves the run's `status` alone; `SKIP` when it could not check (its reason is in `skips`, for example style-drift and logic-drift with no main branch to compare with); `ERROR` when it crashed (the crash is also listed as a finding, titled `Gate Error: ...`, so the run is `FAIL`). A reader that does not know a status should treat it as not `PASS`. Each key of `rigour.yml`'s `commands` section appears too: `SKIP` when the command is empty, else `PASS` or `FAIL`. Model review, when it ran, is under `deep-analysis`. |
 | `skips` | object: gate id to reason | Optional | Why each `SKIP` gate could not check. Absent when none skipped. |
 | `failures` | object[] | Required | Every finding, with duplicates of the same rule on the same file and line removed. |
 | `stats` | object | Required | Timing, scores and counts. |
@@ -194,6 +194,7 @@ The schema is `ReportSchema` in `packages/rigour-core/src/types/index.ts`, expor
 | `source` | `ast` \| `llm` \| `hybrid` | Optional | Where the finding came from. |
 | `category` | string | Optional | A finer label from model review, for example `srp_violation` or `god_function`. |
 | `verified` | boolean | Optional | A model finding that a syntax-tree check confirmed. |
+| `note` | boolean | Optional | `true` for a finding that does not decide the run: advice `rigour review` would not block either, or a gate's note. Absent on the findings that decide it, and under `rigour check --strict`. |
 
 ### `stats`
 
@@ -265,7 +266,7 @@ rigour review --base origin/main --json > review.json
 | `muted` | number | Always | Advisory findings from checks this repository keeps dismissing: counted, not listed. |
 | `dismissed` | number | Always | Findings a person dismissed with `rigour dismiss <key>`. |
 | `preexisting` | number | Always | Findings the base already had: counted, not listed. |
-| `control_files_changed` | string[] | Always | `rigour.yml` or `.rigour/` files the change edits. They steer the review, so they are called out. |
+| `control_files_changed` | string[] | Always | `rigour.yml` or `.rigour/` files the change edits. They steer the review, so they are called out. Machine-local state an earlier version left in `.rigour/` (an event log, a cache) steers nothing and is never listed. |
 | `hints` | string[] | Always | Candidates for the reviewer to confirm, from the typed checks. |
 | `gate_errors` | string[] | Always | Gates that crashed instead of running. |
 | `typed_error` | string | When the typed checks could not run | Why. |
@@ -307,7 +308,8 @@ This shape is not the report's `failures[]` shape. It is built by `toReviewFindi
 | `file` | string | Always | The first file; empty when there is none. |
 | `line` | number or `null` | Always | The line, or `null`. |
 | `anchor_line` | number | When set | For a finding inside a changed function but off the changed lines: the changed line to post it on. |
-| `key` | string | Always | The same across runs for the same finding. `rigour dismiss <key>` silences it. |
+| `key` | string | Always | The same across runs for the same finding, and when lines are added above it or a count in its message changes. `rigour dismiss <key>` silences it. |
+| `legacy_key` | string | When it differs from `key` | The key an earlier version gave the finding, which held its line and counts. A dismissal recorded with it still applies. |
 | `certainty` | string | When set | How sure the rule that found it is: `proven` (it traced the defect, or states a fact) blocks on a changed line; `likely` is shown, never blocking; `possible` is a hint. When it is absent, the check's own rule decides ([CHECKS.md](CHECKS.md)). |
 | `suggestion` | string | When the finding has a hint | The report's `hint`. |
 
@@ -325,7 +327,7 @@ A summary sized for a CI log or a job summary, built from `failures`. `rigour re
 | `excluded_outside_changed_lines` | number | `total_failures` minus `findings_count`, `unlocated_omitted`, and the file findings (never below 0). Advisory findings are counted here. |
 | `unlocated_omitted` | number | Findings with no file plus `file_findings`. |
 | `severity` | `{critical, high, medium, low}` | Counts. An `info` finding is counted as `medium`. |
-| `findings` | object[] | The first five findings, by severity, then file, line and rule. Each has `rule`, `severity`, `file`, `line` (1 when unknown), `reason` and `next_step`. |
+| `findings` | object[] | The first five findings, by severity, then file, line and rule. Each has `rule`, `severity`, `file`, `line` (1 when unknown), `reason` and `next_step`. A `reason` is a fixed sentence for its rule; a `hallucinated-imports` one names the import, kept to the characters a module specifier is written with. |
 | `truncated` | number | Findings left out of `findings`. |
 
 ### Exit codes and errors

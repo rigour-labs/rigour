@@ -94,7 +94,7 @@ describe('loadDevelopment', () => {
             'Agent said done; sent back to fix 1 problem',
             'Fixed by the agent: Stripe key in code',
             'Blocked an edit to src/pay.ts: 1 problem',
-            'Briefed before writing: 1 rule and 2 lessons for src/pay.ts',
+            'Briefed before writing: 1 from the repository and 2 lessons for src/pay.ts',
         ]);
         expect(feed[3]).toMatchObject({ branch: 'feat/pay', agent: 'claude', detail: 'src/pay.ts: No test' });
         expect(feed[2].detail).toBe('src/pay.ts · 5 minutes after Rigour reported it');

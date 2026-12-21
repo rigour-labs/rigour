@@ -13,8 +13,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import yaml from 'yaml';
 import { ConfigSchema, Config } from '../types/index.js';
-import { codeOffsets } from '../utils/code-mask.js';
-import { resolveTsPathTarget } from '../gates/hallucinated-imports/ts-path-target.js';
+import { HallucinatedImportsGate } from '../gates/hallucinated-imports/index.js';
 import type { HookCheckerResult } from './types.js';
 import { scanInputForCredentials } from './input-validator.js';
 import { evaluateWriteScope, loadAgentScopesFromDisk, normalizeRelPath } from '../firewall/scope-enforcement.js';
@@ -22,9 +21,14 @@ import { lazyDatabases, type Databases, type WriteJudgement } from '../gates/wri
 import type { Sources } from '../gates/write-contract/sources.js';
 import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
 import { changedLines } from './changed-lines.js';
+import { inLocalState } from '../utils/local-state.js';
 
-/** What the write contract reads a file with; `judged` collects its judgement of the file, when it is wanted. */
-interface WriteContext { databases: Databases; sources: Sources; judged?: WriteJudgement[] }
+/**
+ * What the checks read a file with: the write contract's databases and sources (`judged` collects its judgement of
+ * the file, when it is wanted), and the file's imports that resolve to nothing, found before the write contract's
+ * time budget starts so that the import check never spends it.
+ */
+interface WriteContext { databases: Databases; sources: Sources; judged?: WriteJudgement[]; imports: FailureEntry[] }
 
 type FailureEntry = HookCheckerResult['failures'][number];
 
@@ -119,10 +123,8 @@ async function checkContent(content: string, relPath: string, cwd: string, confi
 
     const isJsTs = JS_TS_PATTERN.test(relPath);
 
-    // Gate 2: Hallucinated imports (JS/TS only)
-    if (isJsTs) {
-        await checkHallucinatedImports(content, relPath, cwd, failures);
-    }
+    // Gate 2: Hallucinated imports (JS/TS only), found before (importFailures)
+    if (isJsTs) failures.push(...writes.imports);
 
     // Gate 3: Promise safety (JS/TS only)
     if (isJsTs) {
@@ -161,6 +163,8 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
         const ignorePatterns = config.ignore ?? [];
         const databases = lazyDatabases(cwd, config.gates.write_contract?.migrations ?? [], ignorePatterns);
         const agentScopes = await loadAgentScopesFromDisk(cwd);
+        // Reads the checkout's manifests once for the run.
+        const importGate = new HallucinatedImportsGate(config.gates.hallucinated_imports);
 
         for (const filePath of files) {
             if (Date.now() > deadline) {
@@ -169,8 +173,8 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
             }
 
             const relPath = normalizeRelPath(cwd, filePath);
-            // Before scan exclusions: .rigour/ state remains protected by the hook.
-            if (isRigourState(relPath)) {
+            // Before scan exclusions: .rigour/ and the local state in the git directory remain protected by the hook.
+            if (isRigourState(relPath) || inLocalState(cwd, filePath)) {
                 failures.push(rigourStateFailure(relPath));
                 continue;
             }
@@ -198,10 +202,12 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 notes.push(...split.notes);
                 continue;
             }
+            const imports = await importFailures(resolved.content, resolved.relPath, cwd, importGate);
+            const beforeImports = before === undefined ? [] : await importFailures(before, resolved.relPath, cwd, importGate);
             // One sources for the edit: one time budget, and git read once, for the file as edited and as committed.
             const sources = editSources(cwd, resolved.relPath, write_budget_ms);
-            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources, judged });
-            const beforeFailures = before === undefined ? undefined : await checkContent(before, resolved.relPath, cwd, config, { databases, sources });
+            const fileFailures = await checkFile(resolved.content, resolved.relPath, cwd, config, { databases, sources, judged, imports });
+            const beforeFailures = before === undefined ? undefined : await checkContent(before, resolved.relPath, cwd, config, { databases, sources, imports: beforeImports });
             // Writes elsewhere this edit feeds: notes at the edit, whether or not the team blocks on the write contract.
             const fed = config.gates.write_contract?.enabled !== false ? await editDownstream(resolved.relPath, resolved.content, sources, databases) : undefined;
             if (fed) judged.push(fed);
@@ -212,7 +218,10 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 : splitIntroduced(fileFailures, beforeFailures, resolved.content, before, config);
             // A file's length is a team's preference, and a write contract finding a warning until the team opts in:
             // each blocks only with its gate's `block`, else it is a note.
-            const blocks = (f: FailureEntry) => (f.gate === 'file-size' ? !!config.gates.file_size?.block : f.gate === 'write-contract' ? !!config.gates.write_contract?.block : true);
+            // An import the check could not judge (low severity) is a note.
+            const blocks = (f: FailureEntry) => (f.gate === 'file-size' ? !!config.gates.file_size?.block
+                : f.gate === 'write-contract' ? !!config.gates.write_contract?.block
+                    : f.gate === 'hallucinated-imports' ? f.severity !== 'low' : true);
             failures.push(...split.blocks.filter(blocks));
             notes.push(...split.blocks.filter(f => !blocks(f)), ...split.notes);
         }
@@ -285,40 +294,26 @@ function splitIntroduced(after: FailureEntry[], before: FailureEntry[], afterCon
 }
 
 /**
- * Check for imports of non-existent relative files, resolved by the same rule as the review's hallucinated-imports gate
- * (ts-path-target.ts): an extensionless path with any source extension or as a folder's index, and a TypeScript ESM
- * specifier naming the emitted file (`./b.js` for `b.ts` or `b.tsx`, `.mjs` for `.mts`, `.cjs` for `.cts`).
+ * Imports that resolve to nothing, checked as the review's hallucinated-imports gate checks them (its JS/TS resolver):
+ * a relative file (with a bundler query or hash left off, a file of any kind, a new one included), a path alias, and a
+ * bare package, which must be a built-in, declared in the nearest package.json or the workspace root, a workspace
+ * package, or installed. A module with a scheme (`node:fs`, `cloudflare:sockets`, `virtual:x`) is the runtime's. An
+ * import the check could not judge (into build output not built here, an unread tsconfig) is low severity: a note.
+ * Nothing is fetched.
  */
-async function checkHallucinatedImports(
-    content: string,
-    relPath: string,
-    cwd: string,
-    failures: FailureEntry[]
-): Promise<void> {
-    const importRegex = /(?:import\s+.*\s+from\s+['"]([^'"]+)['"]|require\s*\(\s*['"]([^'"]+)['"]\s*\))/g;
-    // An import written inside a string (a template, a fixture) or a comment is text, not an import.
-    const isCode = codeOffsets(content, path.extname(relPath).slice(1));
-    let match: RegExpExecArray | null;
-
-    while ((match = importRegex.exec(content)) !== null) {
-        if (!isCode(match.index)) continue;
-        const specifier = match[1] || match[2];
-        if (!specifier || !specifier.startsWith('.')) {
-            continue;
-        }
-
-        const dir = path.dirname(path.join(cwd, relPath));
-        if (!await resolveTsPathTarget(dir, specifier, cwd, new Set())) {
-            const lineNum = content.substring(0, match.index).split('\n').length;
-            failures.push({
-                gate: 'hallucinated-imports',
-                file: relPath,
-                message: `Import '${specifier}' does not resolve to an existing file`,
-                severity: 'high',
-                line: lineNum,
-            });
-        }
-    }
+async function importFailures(content: string, relPath: string, cwd: string, gate: HallucinatedImportsGate): Promise<FailureEntry[]> {
+    if (!JS_TS_PATTERN.test(relPath)) return [];
+    return (await gate.checkEditedFile(cwd, relPath.split(path.sep).join('/'), content)).map(found => ({
+        gate: 'hallucinated-imports',
+        file: relPath,
+        message: found.uncertain
+            ? `Import '${found.importPath}' could not be checked: ${found.uncertainWhy ?? found.reason}`
+            : found.type === 'relative'
+                ? `Import '${found.importPath}' does not resolve to an existing file`
+                : `Import '${found.importPath}' does not resolve: ${found.reason}`,
+        severity: found.uncertain ? 'low' : 'high',
+        line: found.line,
+    }));
 }
 
 /**
@@ -453,7 +448,8 @@ function checkCommandInjection(
 
 /**
  * .rigour/ holds what decides a review: dismissals, check outcomes, learned rules, the review
- * ledger, operator scopes. Rigour writes it through its own commands and tools, never through
+ * ledger, operator scopes; the local state in the git directory (utils/local-state.ts) holds agent
+ * sessions and the event log. Rigour writes both through its own commands and tools, never through
  * the agent's edit tool, so an agent edit there is refused whatever rigour.yml says.
  */
 function isRigourState(relPath: string): boolean {
@@ -578,7 +574,7 @@ function checkGovernance(
         failures.push({
             gate: 'governance',
             file: relPath,
-            message: `BLOCKED: Agent writing to native memory path "${relPath}". Use rigour_remember instead — it DLP-scans and persists safely to .rigour/memory.json`,
+            message: `BLOCKED: Agent writing to native memory path "${relPath}". Use rigour_remember instead — it DLP-scans and persists safely to Rigour's memory (.git/rigour/memory.json)`,
             severity: 'critical',
         });
     }

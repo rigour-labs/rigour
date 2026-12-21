@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { SecurityPatternsGate, checkSecurityPatterns } from './security-patterns.js';
+import { SecurityPatternsGate, checkSecurityPatterns, findCredentials, isCredentialFinding } from './security-patterns.js';
 import { FIX_BY_TYPE, FIX_UNKNOWN, VULNERABILITY_PATTERNS } from './security-patterns-data.js';
 import { mustFix } from '../review/quiet.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { execFileSync } from 'child_process';
 
 describe('SecurityPatternsGate', () => {
     let testDir: string;
@@ -53,6 +54,15 @@ describe('SecurityPatternsGate', () => {
                 expect(f, file).toMatchObject({ certainty: 'proven' });
                 expect(mustFix(f!), file).toBe(true);
             }
+        });
+
+        it('names a real credential as one, and only that: what still blocks a push in report-only', async () => {
+            const found = await findings({
+                'aws.ts': `export const id = '${AWS}';\n`,
+                'db.ts': `export const password = 'Xk9mP2qLw7Rt';\nexport const html = (el: any, v: string) => { el.innerHTML = v; };\n`,
+            });
+            expect(found.filter(isCredentialFinding).map(f => f.files?.[0])).toEqual(['src/aws.ts']);
+            expect(found.filter(f => !isCredentialFinding(f)).length).toBeGreaterThan(0); // a plain assignment and the XSS are not
         });
 
         it('never fires on a provider\'s documented example or placeholder key', async () => {
@@ -351,18 +361,51 @@ describe('what a security finding tells the agent to do', () => {
         expect(FIX_UNKNOWN).not.toMatch(/parameter|escape|environment/i);
     });
 
-    it('tells a hard-coded key to move to the environment and rotate, and never repeats the key', async () => {
+    it('tells a hard-coded key to move to the environment, and to rotate it only once its line is in a commit', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'security-hint-'));
+        const hint = async () => (await new SecurityPatternsGate({}).run({ cwd: dir, ignore: [] } as any))[0].hint ?? '';
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
         try {
             const key = ['AKIA', 'Z9Y8X7W6V5U4T3Q2'].join('');
             fs.mkdirSync(path.join(dir, 'src'));
             fs.writeFileSync(path.join(dir, 'src', 'config.ts'), `export const awsKey = "${key}";\n`);
+            // Outside git: nothing is known about its history.
             const [finding] = await new SecurityPatternsGate({}).run({ cwd: dir, ignore: [] } as any);
-            expect(finding.hint).toMatch(/environment variable or a secrets manager.*Rotate/);
+            expect(finding.hint).toMatch(/environment variable or a secrets manager\. If the key was ever committed, pushed or shared, rotate it\.$/);
             expect(finding.hint).not.toMatch(/parameter/i);
             expect(JSON.stringify(finding)).not.toContain(key);
+            // Written, not committed: take it out before the commit; never "it is in the history now".
+            git('init', '-q');
+            git('config', 'user.email', 't@example.com');
+            git('config', 'user.name', 'T');
+            expect(await hint()).toMatch(/This line is not committed yet: take the key out before you commit\./);
+            expect(await hint()).not.toMatch(/repository history/);
+            // Committed: it is in the history, so rotate it.
+            git('add', '.');
+            git('commit', '-q', '-m', 'config');
+            expect(await hint()).toMatch(/Rotate the key: this line is in a commit, so the key is in the repository history\.$/);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('findCredentials (a commit\'s added lines, as the push gate reads them)', () => {
+    // Built at run time: no credential-shaped literal is kept in the repository.
+    const key = 'AKIA' + 'Z9X8C7V6B5N4M3L2';
+
+    it('finds a credential in a real secret\'s format, at the file\'s own line number', () => {
+        const found = findCredentials(`const a = 1;\nconst k = '${key}';`, 'src/k.ts', [10, 11]);
+        expect(found).toEqual([expect.objectContaining({ line: 11, match: key })]);
+        expect(findCredentials(`AWS=${key}\n`, '.env.local')).toHaveLength(1);
+    });
+
+    it('passes over what the review passes over: tests, fixtures, docs, lockfiles, documented example keys', () => {
+        expect(findCredentials(`const k = '${key}';`, 'src/k.test.ts')).toEqual([]);
+        expect(findCredentials(`const k = '${key}';`, 'test/fixtures/k.ts')).toEqual([]);
+        expect(findCredentials(`const k = '${key}';`, 'README.md')).toEqual([]);
+        expect(findCredentials(`"k": "${key}"`, 'package-lock.json')).toEqual([]);
+        expect(findCredentials(`AWS=${key}`, '.env.example')).toEqual([]);
+        expect(findCredentials(`const k = '${'AKIA' + 'IOSFODNN7EXAMPLE'}';`, 'src/k.ts')).toEqual([]);
     });
 });

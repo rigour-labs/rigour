@@ -139,7 +139,7 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "rigour_mcp_get_settings",
-        description: "Get Rigour MCP runtime settings for this repository (.rigour/mcp-settings.json).",
+        description: "Get Rigour MCP runtime settings for this repository (mcp-settings.json in Rigour's local state, .git/rigour/).",
         inputSchema: {
             type: "object",
             properties: cwdParam(),
@@ -201,7 +201,7 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "rigour_brief",
-        description: "Before writing: with goal, the team's rules, lessons and settled points for the task (max 10, cited); with only files, its word on each file you will edit. A [must] you break blocks at review.",
+        description: "Before writing: with goal, the team's rules, lessons and settled points for the task, the repo's build and test commands and its git history for the files (max 10, cited); with only files, the word on each file you will edit. A [must] you break blocks at review.",
         inputSchema: {
             type: "object",
             properties: {
@@ -455,7 +455,7 @@ export const TOOL_DEFINITIONS = [
         },
     },
 
-    // ─── Real-Time Hooks + DLP (v3.0 / v4.2) ───────────────
+    // ─── Real-Time Hooks + DLP ───────────────
     {
         name: "rigour_hooks_check",
         description: "Run the fast hook checker on specific files. Same checks that run inside IDE hooks (Claude, Cursor, Cline, Windsurf). Catches: hardcoded secrets, hallucinated imports, command injection, file size. Completes in <100ms. NEW: Pass 'text' param for DLP mode — scans user input for credentials (AWS keys, API tokens, database URLs, private keys, JWTs) before agent processing.",
@@ -689,7 +689,7 @@ export const TOOL_DEFINITIONS = [
     // ─── Pattern Index & Scoped Context ──────────────────
     {
         name: "rigour_index",
-        description: "Build or update the Rigour pattern index (.rigour/patterns.json). CALL THIS when the index is missing or stale — before rigour_context_scope or rigour_check_pattern. One AST pass extracts functions, classes, routes, and signatures for reuse, embedded locally so rigour_check_pattern can match by intent; semantic=false skips the embeddings.",
+        description: "Build or update the Rigour pattern index (.git/rigour/patterns.json). CALL THIS when the index is missing or stale — before rigour_context_scope or rigour_check_pattern. One AST pass extracts functions, classes, routes, and signatures for reuse, embedded locally so rigour_check_pattern can match by intent; semantic=false skips the embeddings.",
         inputSchema: {
             type: "object",
             properties: {

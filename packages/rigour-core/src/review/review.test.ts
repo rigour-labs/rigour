@@ -10,7 +10,8 @@ import { splitByChangedLines } from './changed-lines.js';
 import { anchorInChangedFunction, changedFunctionSpans } from './changed-function-spans.js';
 import { diffFromGit } from './git-diff.js';
 import { reviewChange, toReviewFinding } from './review.js';
-import { findingKey } from './quiet.js';
+import { findingKey, legacyFindingKey } from './quiet.js';
+import { reportedCheck } from './check-outcomes.js';
 
 /** These tests are about other checks; a new unreferenced fixture file is not their subject. */
 const NO_DEAD_CODE = { unused_exports: { enabled: false }, orphan_files: { enabled: false } };
@@ -101,7 +102,7 @@ describe('git-backed review', () => {
     });
     afterEach(() => { fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
-    it('reviews a violation the change added further down a file that already had one: a per-file finding is anchored on the changed line', async () => {
+    it('reviews a violation the change added further down a file that already had one: a per-file finding is reported on the changed line', async () => {
         write('src/buf.ts', 'export const a = new Buffer(1);\n\nexport const keep = 1;\n');
         git('add', '-A');
         git('commit', '-qm', 'init');
@@ -109,7 +110,9 @@ describe('git-backed review', () => {
         // The team opted in to blocking on security-deprecated APIs (a note by default).
         const result = await reviewChange({ cwd: repo, config: ConfigSchema.parse({ version: 1, gates: { ...NO_DEAD_CODE, deprecated_apis: { block_security_deprecated: true } } }) });
         const deprecated = result.findings.filter(f => f.id === 'deprecated-apis');
-        expect(deprecated).toEqual([expect.objectContaining({ line: 1, anchorLine: 4 })]);
+        // The per-file finding becomes the violation on the changed line, both of the check's notes on it in one finding.
+        expect(deprecated).toEqual([expect.objectContaining({ line: 4, lines: [4] })]);
+        expect(deprecated[0].details.match(/^\s*L\d+:/gm)).toEqual(['  L4:', '  L4:']);
         expect(result.status).toBe('FAIL');
     }, 30_000);
 
@@ -324,7 +327,8 @@ describe('git-backed review', () => {
         git('commit', '-qm', 'init');
         write('src/old.ts', branchy('legacy', '  if (x === 99) return 99;'));
         // Every finding stays in play (nothing dropped as the base's), so only the changed-line split leaves any out.
-        const result = await reviewChange({ cwd: repo, config: ConfigSchema.parse({ version: 1, review: { show_preexisting: true } }) });
+        // A team that requires a document: the gate names it, a file the change never touched.
+        const result = await reviewChange({ cwd: repo, config: ConfigSchema.parse({ version: 1, gates: { required_files: ['docs/SPEC.md'] }, review: { show_preexisting: true } }) });
         // structure-check names project docs the change never touched: left out, so the check passes for this change.
         expect(result.outsideChangeByCheck['structure-check']).toBe(1);
         expect(result.report?.summary['structure-check']).toBe('PASS');
@@ -353,6 +357,40 @@ describe('git-backed review', () => {
         const independent = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' }, trustedRef: 'main' });
         expect([independent.status, independent.dismissed]).toEqual(['FAIL', 0]);
     });
+
+    it('keeps a dismissal made before keys left out lines, carries it to the new key, and holds it after lines move', async () => {
+        write('src/old.ts', 'export const a = 1;\n');
+        git('add', '-A');
+        git('commit', '-qm', 'init');
+        write('src/notify.ts', LEAKY);
+        const config = ConfigSchema.parse({ version: 1, gates: { semantic_bugs: { enabled: true }, ...NO_DEAD_CODE } });
+        const [finding] = (await reviewChange({ cwd: repo, config })).findings;
+        // What an earlier version printed and recorded: its message, line and all.
+        const legacy = legacyFindingKey(finding);
+        expect(legacy).not.toBe(findingKey(finding));
+        write('.rigour/dismissed.json', JSON.stringify({ version: 1, entries: [{ key: legacy, reason: 'signature is public', at: 'then' }] }));
+
+        const upgraded = await reviewChange({ cwd: repo, config });
+        expect([upgraded.status, upgraded.dismissed]).toEqual(['PASS', 1]);
+        const entries = JSON.parse(fs.readFileSync(path.join(repo, '.rigour/dismissed.json'), 'utf8')).entries;
+        expect(entries.map((e: { key: string; reason: string }) => [e.key, e.reason])).toEqual([[legacy, 'signature is public'], [findingKey(finding), 'signature is public']]);
+
+        write('src/notify.ts', '// two lines\n// added above\n' + LEAKY);
+        const moved = await reviewChange({ cwd: repo, config });
+        expect([moved.status, moved.dismissed]).toEqual(['PASS', 1]);
+    }, 30_000);
+
+    it('remembers a reported finding under its legacy key too, so a key from an older comment can be dismissed', async () => {
+        write('src/old.ts', 'export const a = 1;\n');
+        git('add', '-A');
+        git('commit', '-qm', 'init');
+        write('src/notify.ts', LEAKY);
+        const config = ConfigSchema.parse({ version: 1, gates: { semantic_bugs: { enabled: true }, ...NO_DEAD_CODE } });
+        const [finding] = (await reviewChange({ cwd: repo, config })).findings;
+        expect(toReviewFinding(finding)).toMatchObject({ key: findingKey(finding), legacy_key: legacyFindingKey(finding) });
+        expect(reportedCheck(repo, findingKey(finding))).toBe(reportedCheck(repo, legacyFindingKey(finding)));
+        expect(reportedCheck(repo, legacyFindingKey(finding))).toMatch(/^semantic-bugs: /);
+    }, 30_000);
 
     it('runs every gate in a git worktree, where .git is a file', async () => {
         write('src/a.ts', 'export const a = 1;\n');

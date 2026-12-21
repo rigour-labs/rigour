@@ -103,7 +103,7 @@ describe('an independent review of a checkout with no node_modules', () => {
         write('src/use.ts', `${invented}import { db } from '~/db';\nexport const other = db;\n`);
         const result = await independent();
         expect(blocks(result)).toBe(true);
-        expect(result.findings.find(f => f.id === 'hallucinated-imports')?.details).toContain("'~/db'");
+        expect(result.findings.some(f => f.id === 'hallucinated-imports' && f.details.includes("'~/db'"))).toBe(true);
     }, 60_000);
 
     it('control: no extends, the invented package blocks', async () => {

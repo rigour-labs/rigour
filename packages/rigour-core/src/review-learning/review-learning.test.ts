@@ -223,8 +223,15 @@ describe('lessons', () => {
         expect(activeLessons(repo, 'verified').map(l => l.id)).toEqual(['bot-only']);
     });
 
-    it('says which account could not read the repository on a 401, 403 or 404, how to name another, and never the token', async () => {
-        for (const status of [401, 403, 404]) {
+    it('says plainly on a 401 that GitHub refused the credentials, and never the token', async () => {
+        const refused = (async () => ({ ok: false, status: 401, json: async () => ({}) })) as never;
+        const error = await learnFromReviews(repo, { token: 'secret-token-value', readAs: 'the token in GH_TOKEN', repo: 'acme/app', fetch: refused }).then(() => '', e => (e as Error).message);
+        expect(error).toBe('GitHub refused the credentials of the token in GH_TOKEN (HTTP 401: the token is wrong, expired or revoked), so acme/app could not be read: sign in again with `gh auth login`, or set a valid GH_TOKEN or GITHUB_TOKEN. Asked for /pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1.');
+        expect(error).not.toContain('secret-token-value');
+    });
+
+    it('says which account could not read the repository on a 403 or 404, how to name another, and never the token', async () => {
+        for (const status of [403, 404]) {
             const denied = (async () => ({ ok: false, status, json: async () => ({}) })) as never;
             const error = await learnFromReviews(repo, { token: 'secret-token-value', readAs: 'work-account', repo: 'acme/app', fetch: denied }).then(() => '', e => (e as Error).message);
             expect(error).toBe(`can't read acme/app as work-account (HTTP ${status}): the account may not have access; name another with review.github_account / RIGOUR_GITHUB_ACCOUNT, or check gh auth status. Asked for /pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1.`);

@@ -59,10 +59,8 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement by opening an
-issue at https://github.com/rigour-labs/rigour/issues. If the report should not
-be public, open an issue that asks a maintainer to contact you privately and
-leave the details out of it.
+reported to the community leaders responsible for enforcement at
+ashu.singh212@gmail.com. Only the maintainers read it.
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

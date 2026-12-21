@@ -11,7 +11,7 @@ import { SECRET_KEY_SOURCE } from './secret-values.js';
  * FIX_UNKNOWN, never another type's advice (a hard-coded key told to "parameterize" its query fixes nothing).
  */
 export const FIX_BY_TYPE: Record<string, string> = {
-    hardcoded_secrets: 'Remove the secret from the code and read it from an environment variable or a secrets manager. Rotate the key: it is in the repository history now.',
+    hardcoded_secrets: 'Remove the secret from the code and read it from an environment variable or a secrets manager.',
     secret_assignment: 'Do not commit the value: reference an environment variable or a secret store instead. If it is a real credential, treat it as exposed and replace it.',
     sql_injection: 'Pass the values as query parameters (placeholders or a query builder), never by joining strings into the SQL.',
     xss: 'Render the value as text (textContent, the framework\'s escaping) or sanitize it with an allow-list sanitizer before inserting HTML.',
@@ -23,6 +23,17 @@ export const FIX_BY_TYPE: Record<string, string> = {
     unsafe_output: 'Do not send internal details (stack traces, raw errors, secrets) to the client; log them on the server and return a generic message.',
     missing_input_validation: 'Validate the input against a schema (type, length, range) before using it.',
 };
+
+/**
+ * What to do about a hard-coded secret's key, by whether its line is in a commit (utils/committed-line.ts): rotate it,
+ * since it is in the repository's history; take it out before committing; or, when git cannot say, rotate it if it
+ * ever left this machine.
+ */
+export const ROTATE_BY_STATE = {
+    committed: 'Rotate the key: this line is in a commit, so the key is in the repository history.',
+    uncommitted: 'This line is not committed yet: take the key out before you commit. If it was ever pushed or shared, rotate it.',
+    unknown: 'If the key was ever committed, pushed or shared, rotate it.',
+} as const;
 
 export const FIX_UNKNOWN = 'Review this against the cited CWE and fix the root cause.';
 

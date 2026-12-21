@@ -7,6 +7,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import { openDatabase, isSQLiteAvailable, DB_PATH } from './db.js';
 import { getRepositoryId } from './lessons.js';
+import { localStatePath } from '../utils/local-state.js';
 
 /** The repository a telemetry row belongs to, or null when no working directory was given. */
 async function repositoryOf(cwd?: string): Promise<string | null> {
@@ -79,9 +80,9 @@ export interface CheckpointMetric {
     createdAt?: number;
 }
 
-// Fallback JSON persistence path if SQLite is unavailable
-function getFallbackDir(cwd?: string): string {
-    return path.join(cwd || process.cwd(), '.rigour');
+// Fallback JSON persistence if SQLite is unavailable: a file in this checkout's local state (utils/local-state.ts).
+function fallbackFile(cwd: string | undefined, name: string): string {
+    return localStatePath(cwd || process.cwd(), name);
 }
 
 /**
@@ -128,9 +129,8 @@ export async function recordContextEvent(event: ContextEvent, cwd?: string): Pro
         }
     }
 
-    const fallbackDir = getFallbackDir(cwd);
-    const fallbackPath = path.join(fallbackDir, 'context-events.jsonl');
-    await fs.ensureDir(fallbackDir);
+    const fallbackPath = fallbackFile(cwd, 'context-events.jsonl');
+    await fs.ensureDir(path.dirname(fallbackPath));
     const record = { ...event, id, createdAt: timestamp };
     await fs.appendFile(fallbackPath, JSON.stringify(record) + '\n');
     return id;
@@ -174,9 +174,8 @@ export async function recordModelUsage(usage: ModelUsage, cwd?: string): Promise
         }
     }
 
-    const fallbackDir = getFallbackDir(cwd);
-    const fallbackPath = path.join(fallbackDir, 'model-usage.jsonl');
-    await fs.ensureDir(fallbackDir);
+    const fallbackPath = fallbackFile(cwd, 'model-usage.jsonl');
+    await fs.ensureDir(path.dirname(fallbackPath));
     const record = { ...usage, id, createdAt: timestamp };
     await fs.appendFile(fallbackPath, JSON.stringify(record) + '\n');
     return id;
@@ -222,9 +221,8 @@ export async function setContextCacheRecord(record: ContextCacheRecord, cwd?: st
         }
     }
 
-    const fallbackDir = getFallbackDir(cwd);
-    const fallbackPath = path.join(fallbackDir, 'context-cache.json');
-    await fs.ensureDir(fallbackDir);
+    const fallbackPath = fallbackFile(cwd, 'context-cache.json');
+    await fs.ensureDir(path.dirname(fallbackPath));
     let cacheData: Record<string, ContextCacheRecord> = {};
     if (await fs.pathExists(fallbackPath)) {
         try {
@@ -284,7 +282,7 @@ export async function listContextCacheRecords(
         }
     }
 
-    const fallbackPath = path.join(getFallbackDir(cwd), 'context-cache.json');
+    const fallbackPath = fallbackFile(cwd, 'context-cache.json');
     if (!(await fs.pathExists(fallbackPath))) return [];
     try {
         const cacheData = await fs.readJson(fallbackPath);
@@ -336,7 +334,7 @@ export async function getContextCacheRecord(cacheKey: string, cwd?: string): Pro
         }
     }
 
-    const fallbackPath = path.join(getFallbackDir(cwd), 'context-cache.json');
+    const fallbackPath = fallbackFile(cwd, 'context-cache.json');
     if (await fs.pathExists(fallbackPath)) {
         try {
             const cacheData = await fs.readJson(fallbackPath);
@@ -387,9 +385,8 @@ export async function recordCheckpointMetric(metric: CheckpointMetric, cwd?: str
         }
     }
 
-    const fallbackDir = getFallbackDir(cwd);
-    const fallbackPath = path.join(fallbackDir, 'checkpoint-metrics.jsonl');
-    await fs.ensureDir(fallbackDir);
+    const fallbackPath = fallbackFile(cwd, 'checkpoint-metrics.jsonl');
+    await fs.ensureDir(path.dirname(fallbackPath));
     await fs.appendFile(fallbackPath, JSON.stringify({ ...metric, createdAt: timestamp }) + '\n');
 }
 
@@ -426,7 +423,7 @@ export async function getContextEvents(taskId?: string, cwd?: string): Promise<C
         }
     }
 
-    const fallbackPath = path.join(getFallbackDir(cwd), 'context-events.jsonl');
+    const fallbackPath = fallbackFile(cwd, 'context-events.jsonl');
     if (!await fs.pathExists(fallbackPath)) return [];
     const lines = (await fs.readFile(fallbackPath, 'utf8')).split('\n').filter(Boolean);
     const events: ContextEvent[] = lines.map(l => JSON.parse(l));
@@ -465,7 +462,7 @@ export async function getModelUsages(taskId?: string, cwd?: string): Promise<Mod
         }
     }
 
-    const fallbackPath = path.join(getFallbackDir(cwd), 'model-usage.jsonl');
+    const fallbackPath = fallbackFile(cwd, 'model-usage.jsonl');
     if (!await fs.pathExists(fallbackPath)) return [];
     const lines = (await fs.readFile(fallbackPath, 'utf8')).split('\n').filter(Boolean);
     const usages: ModelUsage[] = lines.map(l => JSON.parse(l));
@@ -499,7 +496,7 @@ export async function getCheckpointMetrics(taskId?: string, cwd?: string): Promi
         }
     }
 
-    const fallbackPath = path.join(getFallbackDir(cwd), 'checkpoint-metrics.jsonl');
+    const fallbackPath = fallbackFile(cwd, 'checkpoint-metrics.jsonl');
     if (!await fs.pathExists(fallbackPath)) return [];
     const lines = (await fs.readFile(fallbackPath, 'utf8')).split('\n').filter(Boolean);
     const metrics: CheckpointMetric[] = lines.map(l => JSON.parse(l));

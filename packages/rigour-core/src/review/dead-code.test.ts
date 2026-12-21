@@ -116,6 +116,41 @@ describe('unused exports', () => {
         expect(unusedExportFailures(repo, diffFromGit(repo), config())).toHaveLength(1);
     });
 
+    it('never reports a module loaded by a template or glob path, and counts tests as the users of a test helper', () => {
+        write('packages/adapter/platform.js', "export function load(name) {\n  return import(`${import.meta.resolve(`./src/virtual-cloudflare-${name}.js`)}?${crypto.randomUUID()}`);\n}\nload('sockets');\n");
+        write('packages/adapter/src/virtual-cloudflare-sockets.js', 'export function connect() { throw new Error(\'runtime only\'); }\n');
+        write('packages/adapter/src/other.js', 'export function stray() {}\n');
+        write('src/pages.ts', "export const pages = import.meta.glob('./routes/**/*.{ts,js}');\nexport const locale = (lang: string) => import(`./locales/${lang}`);\n");
+        write('src/routes/blog/post.ts', 'export const title = 1;\n');
+        write('src/locales/fr.ts', 'export const hello = 1;\n');
+        write('playground/test-utils.ts', 'export function factoryPattern() { return 1; }\nexport function orphanHelper() { return 2; }\n');
+        write('playground/a/__tests__/a.spec.ts', "import { factoryPattern } from '../../test-utils';\nfactoryPattern();\n");
+        const names = unusedExportFailures(repo, diffFromGit(repo), config()).map(f => `${f.files?.[0]}#${f.details.match(/`([^`]+)`/)![1]}`).sort();
+        expect(names).toEqual([
+            'packages/adapter/platform.js#load',
+            'packages/adapter/src/other.js#stray',
+            'playground/test-utils.ts#orphanHelper',
+            'src/pages.ts#locale',
+            'src/pages.ts#pages',
+        ]);
+    });
+
+    it('never reads an export inside a string or template the module generates as an export of its own', () => {
+        write('src/virtual-module.ts', [
+            'export default function plugin() {',
+            '    return { load() { return `',
+            'const base = 1;',
+            'export { base };',
+            'export const site = 2;',
+            '`; } };',
+            '}',
+            'export const realButUnused = 3;',
+        ].join('\n') + '\n');
+        write('src/vite.ts', "import plugin from './virtual-module';\nplugin();\n");
+        const names = unusedExportFailures(repo, diffFromGit(repo), config()).map(f => f.details.match(/`([^`]+)`/)![1]);
+        expect(names).toEqual(['realButUnused']);
+    });
+
     it('reports dead code as a note unless the team blocks on it', () => {
         write('src/app.ts', 'export function start() {}\nexport function lonely() { return 1; }\n');
         write('src/new-tool.ts', 'export const tool = 1;\n');
@@ -177,6 +212,18 @@ describe('orphaned files', () => {
         write('src/tested.test.ts', "import { t } from './tested';\n"); // a test runs it: reached
         const files = orphanFileFailures(repo, diffFromGit(repo), config()).map(f => f.files?.[0]).sort();
         expect(files).toEqual(['src/lonely.ts', 'src/pair/a.ts', 'src/pair/b.ts']);
+    });
+
+    it('never reports a config variant a runner loads, and counts a file named alone in quotes beside or above the naming file', () => {
+        write('playground/chunk-importmap/vite.config-partial.js', 'export default {};\n');
+        write('playground/chunk-importmap/vitest.config.e2e.ts', 'export default {};\n');
+        write('playground/chunk-importmap/fixture-entry.js', 'export const x = 1;\n');
+        write('playground/chunk-importmap/__tests__/partial.spec.ts', "const entry = resolve(rootDir, 'fixture-entry.js');\n");
+        write('playground/other/lonely-entry.js', 'export const y = 1;\n');
+        write('src/far.ts', "const n = 'lonely-entry.js';\n");
+        const files = orphanFileFailures(repo, diffFromGit(repo), config()).map(f => f.files?.[0]).sort();
+        // `lonely-entry.js` is named only from a folder that is neither its own nor below it.
+        expect(files).toEqual(['playground/other/lonely-entry.js', 'src/far.ts']);
     });
 
     it('lets a file through when a docs page is its only mention, and honours allow globs', () => {

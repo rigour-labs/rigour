@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for reporting it. Please leave out anything private: code, company names, tokens and database URLs.
-        A security vulnerability goes to a [private advisory](https://github.com/rigour-labs/rigour/security/advisories/new), not here.
+        A security vulnerability is reported privately, not here: see the [security policy](https://github.com/rigour-labs/rigour/security/policy).
   - type: textarea
     id: what
     attributes:

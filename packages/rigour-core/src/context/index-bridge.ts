@@ -1,13 +1,14 @@
 /**
- * Health of the pattern index (.rigour/patterns.json): present, readable, fresh.
+ * Health of the pattern index (patterns.json in the local state, utils/local-state.ts): present, readable, fresh.
  */
 
 import fs from 'fs-extra';
 import path from 'path';
 import type { PatternIndex } from '../pattern-index/types.js';
+import { localStatePath } from '../utils/local-state.js';
 
 function getIndexPath(cwd: string): string {
-    return path.join(cwd, '.rigour', 'patterns.json');
+    return localStatePath(cwd, 'patterns.json');
 }
 
 export interface IndexHealthReport {
