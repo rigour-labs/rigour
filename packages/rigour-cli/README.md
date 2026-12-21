@@ -1,47 +1,51 @@
-# @rigour-labs/cli
+<p align="center">
+  <img src="https://raw.githubusercontent.com/rigour-labs/rigour/main/docs/assets/banner.svg" alt="Rigour. Your team fixed it once. Rigour remembers, and warns the next change before it repeats it." width="100%">
+</p>
 
-[![npm version](https://img.shields.io/npm/v/@rigour-labs/cli?color=4f46e5&label=cli)](https://www.npmjs.com/package/@rigour-labs/cli)
+[![npm version](https://img.shields.io/npm/v/@rigour-labs/cli?label=npm&color=06b6d4)](https://www.npmjs.com/package/@rigour-labs/cli)
 [![CI](https://img.shields.io/github/actions/workflow/status/rigour-labs/rigour/pipeline.yml?branch=main&label=CI)](https://github.com/rigour-labs/rigour/actions/workflows/pipeline.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-facc15.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0f172a.svg)](https://opensource.org/licenses/MIT)
 
-**Rigour briefs your coding agent before it edits, using your team's own review history.**
+## Why Rigour
+
+Every team has fixed the same bug twice. The first fix happened months ago, and the reason for it is buried in a
+closed pull request. Nobody remembers it, and a coding agent never knew it in the first place.
+
+**Rigour briefs your coding agent before it edits, using your team's own review history.** It reads your fixes,
+your reviews and your team's written rules, and tells you or your agent what matters before the same mistake is
+made again.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/rigour-labs/rigour/main/docs/assets/before-after.svg" alt="A real case from Vite. Without Rigour, one call was fixed in June 2026 and two other calls with the same bug were fixed five months later. With Rigour, learning the June fix points at the two other calls, so all three can be fixed together." width="100%">
+</p>
+
+## Try it in 15 seconds
+
+Nothing to set up. You need Node.js 22.13 or later.
 
 ```bash
 npx @rigour-labs/cli demo
 ```
 
-The whole loop in about 15 seconds, on a sample project in a temporary folder: an agent briefed with the project's
-rules before it writes, a review that catches a made-up package and a signed header a redirect would leak,
-`rigour learn` turning the fix into a rule, and that rule flagging the same bug in the next change.
+It runs on a small sample project in a temporary folder: an agent briefed before it writes, a review that catches a
+mistake, the fix turned into a lesson, and that lesson catching the same mistake in the next change.
 
-- **Before an edit:** up to three items for the file the agent is about to change: your repository's written rules and lessons from past reviews, and on a repository with no review history yet its past fixes and the files that change with it, each with its source. [Briefing](https://github.com/rigour-labs/rigour/blob/main/docs/BRIEF.md)
-- **Before a push:** the change is reviewed against the branch it merges into, with your type check and related tests. Rigour's own checks block only on what they can show is wrong in the change itself. [What Rigour checks](https://github.com/rigour-labs/rigour/blob/main/docs/CHECKS.md)
-- **After the merge:** a later fix on the same lines, or a revert, is brought to a person as evidence. The person decides what becomes a lesson; nothing is promoted on its own. [Outcomes](https://github.com/rigour-labs/rigour/blob/main/docs/OUTCOMES.md)
-- **In your own database:** team lessons are shared through a PostgreSQL database you run. It holds lessons and decisions, not your code. [Team database](https://github.com/rigour-labs/rigour/blob/main/docs/TEAM_DATABASE.md)
+## Use it on your own code
 
-**New in 7.6:** a useful brief on a repository with no review history yet, learned rules that advise until you make them block, and report-only mode that still refuses a real credential at push. [Release notes](https://github.com/rigour-labs/rigour/blob/main/docs/releases/7.6.0.md)
-
-Claude Code is briefed automatically before each file's first edit. Cursor and Codex get the same brief from the MCP
-tool `rigour_brief` ([Codex needs a few lines of config](https://github.com/rigour-labs/rigour/blob/main/docs/AGENTS.md#codex)).
-Git's pre-push hook covers every agent and your terminal. MIT licensed.
-
-## Try it on your repository
-
-With Node 22.13 or later, in a git repository. First, the brief an agent would get before changing a file:
+Run these in any Git repository. None of them needs an AI model or an API key, and none edits your source files.
 
 ```bash
+# 1. What an agent should know before it edits these files
 npx @rigour-labs/cli brief "Add retries to the webhook sender" --files src/webhooks/send.ts
-```
 
-Then a branch you are working on, against the branch it will merge into:
-
-```bash
-git symbolic-ref --short refs/remotes/origin/HEAD    # your default branch, for example origin/main
+# 2. Check your branch before you push (use your own default branch)
 npx @rigour-labs/cli review --base origin/main
+
+# 3. Turn a past fix into a lesson, and see other code with the same mistake
+npx @rigour-labs/cli learn <fix-commit>
 ```
 
-Use what the first line prints in place of `origin/main`; with no remote, the local branch name (`--base main`).
-Neither command needs a model key or changes your code; they keep their state in Rigour's own folder.
+Lessons are advice by default: they never block until you say so. [Full getting-started guide](https://github.com/rigour-labs/rigour/blob/main/docs/QUICK_START.md)
 
 ## Set it up
 
