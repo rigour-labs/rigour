@@ -61,7 +61,7 @@
         "fs-extra": "^11.4.0",
         "globby": "^14.0.1",
         "ora": "^8.0.1",
-        "yaml": "^2.8.2"
+        "yaml": "^2.8.3"
     },
     "devDependencies": {
         "@rigour-labs/studio": "workspace:*",
