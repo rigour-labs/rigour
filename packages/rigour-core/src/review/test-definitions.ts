@@ -242,8 +242,9 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
                     partial = true;
                     return;
                 }
-                // The function is the last argument: `test(title, fn)`, or `test(title, options, fn)` (Node's runner, Vitest).
-                const callback = node.arguments.length > 1 ? node.arguments[node.arguments.length - 1] : undefined;
+                // The function: `test(title, fn)`, `test(title, options, fn)` (Node's runner, Vitest) or
+                // `test(title, fn, timeout)` (Jest, Vitest).
+                const callback = testCallback(node.arguments);
                 const { mode, modeFrom, condition } = modeOf({ node, table, modifiers, aliasMode, testBody: type === 'test' ? callback : undefined }, source);
                 const runnable = active && mode !== 'skip' && mode !== 'todo';
                 // Skipped only where its condition holds (`it.skipIf(process.platform === 'win32')`): a note, as for Python.
@@ -265,4 +266,16 @@ export function testDefinitions(file: string, text: string): { definitions: Defi
     }
     visit(source, [], true);
     return { definitions, partial };
+}
+
+/**
+ * The test's function among a test call's arguments after the title: the last function written in place, or else the
+ * last argument that is not a timeout (a number) or an options object, such as a function passed by name.
+ */
+function testCallback(args: ts.NodeArray<ts.Expression>): ts.Expression | undefined {
+    const rest = args.slice(1);
+    const written = rest.filter(a => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
+    if (written.length) return written[written.length - 1];
+    const named = rest.filter(a => !ts.isNumericLiteral(a) && !ts.isObjectLiteralExpression(a));
+    return named[named.length - 1];
 }

@@ -56,3 +56,20 @@ describe('testDefinitions on vitest\'s other forms', () => {
         expect(definitions.map(d => [d.kind, d.name, d.mode])).toEqual([['suite', 'lock', 'normal'], ['test', 'writes a record', 'normal'], ['test', 'reads it back', 'skip']]);
     });
 });
+
+describe('testDefinitions with a timeout after the test function', () => {
+    it('keeps the function as the body, never the timeout', () => {
+        const text = [
+            "import { it } from 'vitest';",
+            "it('reads the file', async () => { expect(read()).toBe('a'); }, 10_000);",
+            "it('writes the file', writesTheFile, 5000);",
+            "it('takes options first', { timeout: 5000 }, () => { expect(1).toBe(1); });",
+        ].join('\n');
+        const { definitions } = testDefinitions('io.test.ts', text);
+        expect(definitions.map(d => [d.name, d.body])).toEqual([
+            ['reads the file', "async () => { expect(read()).toBe('a'); }"],
+            ['writes the file', 'writesTheFile'],
+            ['takes options first', '() => { expect(1).toBe(1); }'],
+        ]);
+    });
+});

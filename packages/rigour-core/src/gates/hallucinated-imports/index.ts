@@ -138,7 +138,20 @@ export class HallucinatedImportsGate extends Gate {
             } catch (e) { }
         }
 
-        for (const h of hallucinated) failures.push(this.importFailure(h));
+        // 7.5 and earlier gave one finding per file (and one note per file), keyed on all of that file's imports. A
+        // dismissal recorded then still holds: each import of a group carries the group's message as its legacy key.
+        const groups = new Map<string, HallucinatedImport[]>();
+        for (const h of hallucinated) {
+            const group = `${h.uncertain ? 'note' : 'block'}\u0000${h.file}`;
+            groups.set(group, [...(groups.get(group) ?? []), h]);
+        }
+        for (const imports of groups.values()) {
+            const legacyKeyDetails = imports.length > 1 ? groupedDetails(imports) : undefined;
+            for (const h of imports) {
+                const failure = this.importFailure(h);
+                failures.push(legacyKeyDetails ? { ...failure, legacyKeyDetails } : failure);
+            }
+        }
         return failures;
     }
 
@@ -316,4 +329,13 @@ export class HallucinatedImportsGate extends Gate {
             /\.spec\.[^.]+$/i.test(normalized)
         );
     }
+}
+
+/** The message 7.5 and earlier gave one file's imports in a single finding (or note), which its dismissals were keyed on. */
+function groupedDetails(imports: HallucinatedImport[]): string {
+    const { file, uncertain, uncertainWhy } = imports[0];
+    const details = imports.map(i => `  L${i.line}: import '${i.importPath}' — ${i.reason}`).join('\n');
+    return uncertain
+        ? `Imports that could not be checked in ${file} (${uncertainWhy ?? 'no manifest found for it'}):\n${details}`
+        : `Hallucinated imports in ${file}:\n${details}`;
 }
