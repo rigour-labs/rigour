@@ -1,7 +1,7 @@
 /** Claude Code's hooks: `.claude/settings.json`. */
 import { DLP_TOOL_MATCHER } from '@rigour-labs/core';
 import { PUSH_HOOK_TIMEOUT_S } from './hook-timeouts.js';
-import { briefHookCommand, checkerToShellCommand, pushHookCommand, stopHookCommand } from './hooks-line.js';
+import { briefHookCommand, checkerToShellCommand, pushHookCommand, runHookCommand, stopHookCommand } from './hooks-line.js';
 import type { CheckerCommandSpec, GeneratedFile } from './hooks-types.js';
 import { jsonText } from './json-file.js';
 
@@ -49,10 +49,16 @@ export function generateClaudeHooks(checker: CheckerCommandSpec, block: boolean,
     }
     hooks.PreToolUse = preToolUse;
 
-    // Opt-in: the team's briefing for the task, once per session, from the session's first prompt (rigour hooks brief),
-    // and the team's word on each file the first time the session edits it (rigour hooks brief-file).
+    // Opt-in: the team's briefing for each task, at the prompt that starts it (rigour hooks brief), again after the context
+    // was shortened and in short for a subagent, and the team's word on each file the first time the session edits it.
     if (brief) {
         hooks.UserPromptSubmit = [{ hooks: [{ type: "command" as const, command: briefHookCommand(checker), timeout: BRIEF_HOOK_TIMEOUT_S }] }];
+        const run = (matcher?: string) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command" as const, command: runHookCommand(checker, 'claude'), timeout: BRIEF_HOOK_TIMEOUT_S }] });
+        hooks.SessionStart = [run('clear|compact|fork')]; // a new session is briefed at its first prompt
+        hooks.SubagentStart = [run()];
+        // What a person is asked and answers in Claude Code's own prompts, before and after.
+        hooks.PostToolUse.push(run('AskUserQuestion|ExitPlanMode'));
+        preToolUse.push(run('AskUserQuestion'));
         // The DLP hook already runs before every tool and briefs too; without it, an edit hook of its own.
         if (!dlp) preToolUse.push({ matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command" as const, command: briefHookCommand(checker, 'brief-file'), timeout: BRIEF_HOOK_TIMEOUT_S }] });
     }

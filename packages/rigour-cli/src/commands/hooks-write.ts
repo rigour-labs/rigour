@@ -5,7 +5,7 @@ import path from 'path';
 import chalk from 'chalk';
 import { hookCliVersion } from './hook-cli.js';
 import type { GeneratedFile } from './hooks-types.js';
-import { isRigourScript, mergeHooksInto, recordCreated } from './install-record.js';
+import { isRigourScript, mergeHooksInto, recordCreated, recordOriginal } from './install-record.js';
 import { jsonText } from './json-file.js';
 import { launcherScript, REPO_LAUNCHER } from './launcher.js';
 
@@ -48,77 +48,71 @@ export function printDryRun(files: GeneratedFile[]): void {
     console.log('');
 }
 
-/** `recordRoot`: where the install record lives (the repository, or Rigour's home for a machine install). */
-export async function writeHookFiles(
-    cwd: string, files: GeneratedFile[], force: boolean, recordRoot = cwd, quiet = false
-): Promise<{ written: number; skipped: number; failedPaths: Set<string> }> {
-    let written = 0;
-    let skipped = 0;
-    const failedPaths = new Set<string>();
+interface WriteOptions {
+    /** Where the install record lives: the repository, or Rigour's home for a machine install. */
+    recordRoot: string;
+    quiet?: boolean;
+}
 
-    for (const file of files) {
-        const fullPath = path.join(cwd, file.path);
-        const exists = await fs.pathExists(fullPath);
-        const isConfig = file.path.endsWith('.json');
+/** What became of one file: `current` when it was as it should be already. */
+type Outcome = 'written' | 'current' | 'skipped' | 'failed';
 
-        // A JSON config the person already has (their permissions, env, own hooks) is merged into,
-        // never replaced: Rigour's earlier entries are swapped for the new ones, the rest is kept.
-        if (exists && isConfig) {
-            try {
-                const current = await fs.readFile(fullPath, 'utf-8');
-                const next = jsonText(mergeHooksInto(JSON.parse(current), JSON.parse(file.content)), current);
-                if (next.trimEnd() === current.trimEnd()) continue; // already as it should be: a committed file stays untouched
-                await fs.writeFile(fullPath, next, 'utf-8');
-                if (!quiet) {
-                    console.log(chalk.green(`  MERGE ${file.path}`));
-                    console.log(chalk.dim(`         ${file.description} (your other settings kept)`));
-                }
-                written++;
-            } catch (error) {
-                console.error(chalk.yellow(`  SKIP ${file.path} (not valid JSON, so Rigour leaves it alone: ${error instanceof Error ? error.message : String(error)})`));
-                failedPaths.add(file.path);
-            }
-            continue;
-        }
-        // A script of the person's own is never overwritten, --force or not. Rigour's own (Cline's hooks) is refreshed, as
-        // a JSON config's Rigour entries are: setup moves its pinned version, and leaves it untouched when it is current.
-        if (exists) {
-            const current = await fs.readFile(fullPath, 'utf-8');
-            if (!isRigourScript(current)) {
-                console.log(chalk.yellow(`  SKIP ${file.path} (already exists and is not Rigour's, so Rigour leaves it alone)`));
-                skipped++;
-                continue;
-            }
-            if (current === file.content) continue;
-        }
-
-        try {
-            await fs.ensureDir(path.dirname(fullPath));
-            // JSON ends with a newline, as the merge above writes it, so a later setup changes nothing.
-            const content = isConfig && !file.content.endsWith('\n') ? `${file.content}\n` : file.content;
-            await fs.writeFile(fullPath, content, 'utf-8');
-            recordCreated(recordRoot, file.path, content);
-
-            if (file.executable) {
-                await fs.chmod(fullPath, 0o755);
-            }
-
-            if (!quiet) {
-                console.log(chalk.green(`  ${exists ? 'UPDATE' : 'CREATE'} ${file.path}`));
-                console.log(chalk.dim(`         ${file.description}`));
-            }
-            written++;
-        } catch (error) {
-            const code = error instanceof Error && 'code' in error
-                ? String((error as NodeJS.ErrnoException).code)
-                : 'UNKNOWN';
-            const reason = code === 'ENOTDIR'
-                ? 'a parent path is a file; keep the existing config and configure this tool manually'
-                : error instanceof Error ? error.message : String(error);
-            console.error(chalk.yellow(`  SKIP ${file.path} (${reason})`));
-            failedPaths.add(file.path);
-        }
+/**
+ * A JSON config the person already has (their permissions, env, own hooks) is merged into, never replaced: Rigour's
+ * earlier entries are swapped for the new ones, the rest is kept.
+ */
+function mergeConfig(file: GeneratedFile, target: string, { recordRoot, quiet }: WriteOptions): Outcome {
+    try {
+        const current = fs.readFileSync(target, 'utf-8');
+        const next = jsonText(mergeHooksInto(JSON.parse(current), JSON.parse(file.content)), current);
+        if (next.trimEnd() === current.trimEnd()) return 'current'; // a committed file stays untouched
+        recordOriginal(recordRoot, file.path, current, next);
+        fs.writeFileSync(target, next, 'utf-8');
+        if (!quiet) console.log(`${chalk.green(`  MERGE ${file.path}`)}\n${chalk.dim(`         ${file.description} (your other settings kept)`)}`);
+        return 'written';
+    } catch (error) {
+        console.error(chalk.yellow(`  SKIP ${file.path} (not valid JSON, so Rigour leaves it alone: ${error instanceof Error ? error.message : String(error)})`));
+        return 'failed';
     }
+}
 
-    return { written, skipped, failedPaths };
+/** A file that is Rigour's alone: a new config, the launcher, a hook script. */
+function writeOwn(file: GeneratedFile, target: string, { recordRoot, quiet }: WriteOptions): Outcome {
+    const exists = fs.existsSync(target);
+    // A script of the person's own is never overwritten, --force or not. Rigour's own (Cline's hooks) is refreshed, as
+    // a JSON config's Rigour entries are: setup moves its pinned version, and leaves it untouched when it is current.
+    if (exists) {
+        const current = fs.readFileSync(target, 'utf-8');
+        if (!isRigourScript(current)) {
+            console.log(chalk.yellow(`  SKIP ${file.path} (already exists and is not Rigour's, so Rigour leaves it alone)`));
+            return 'skipped';
+        }
+        if (current === file.content) return 'current';
+    }
+    try {
+        fs.ensureDirSync(path.dirname(target));
+        // JSON ends with a newline, as a merge writes it, so a later setup changes nothing.
+        const content = file.path.endsWith('.json') && !file.content.endsWith('\n') ? `${file.content}\n` : file.content;
+        fs.writeFileSync(target, content, 'utf-8');
+        recordCreated(recordRoot, file.path, content);
+        if (file.executable) fs.chmodSync(target, 0o755);
+        if (!quiet) console.log(`${chalk.green(`  ${exists ? 'UPDATE' : 'CREATE'} ${file.path}`)}\n${chalk.dim(`         ${file.description}`)}`);
+        return 'written';
+    } catch (error) {
+        const reason = (error as NodeJS.ErrnoException)?.code === 'ENOTDIR'
+            ? 'a parent path is a file; keep the existing config and configure this tool manually'
+            : error instanceof Error ? error.message : String(error);
+        console.error(chalk.yellow(`  SKIP ${file.path} (${reason})`));
+        return 'failed';
+    }
+}
+
+/** `place`: where a file goes by the path Rigour names it with (the repository, or each agent's own home). */
+export function writeHookFiles(files: GeneratedFile[], place: (rel: string) => string, options: WriteOptions): { written: number; skipped: number; failedPaths: Set<string> } {
+    const outcomes = files.map(file => {
+        const target = place(file.path);
+        return file.path.endsWith('.json') && fs.existsSync(target) ? mergeConfig(file, target, options) : writeOwn(file, target, options);
+    });
+    const count = (wanted: Outcome) => outcomes.filter(outcome => outcome === wanted).length;
+    return { written: count('written'), skipped: count('skipped'), failedPaths: new Set(files.filter((_, i) => outcomes[i] === 'failed').map(file => file.path)) };
 }

@@ -1,6 +1,6 @@
 /** What the hook installer and the hook commands share: the agents, the options, and a file to write. */
 
-export type HookTool = 'claude' | 'cursor' | 'cline' | 'windsurf';
+export type HookTool = 'claude' | 'codex' | 'cursor' | 'cline' | 'windsurf';
 
 export interface HooksOptions {
     tool?: string;
@@ -9,7 +9,7 @@ export interface HooksOptions {
     block?: boolean;
     /** Also generate DLP pre-input warning hooks */
     dlp?: boolean;
-    /** Also brief the agent from its first prompt (Claude Code's UserPromptSubmit). Off unless asked. */
+    /** Also brief the agent for each task and file (Claude Code, Codex, Cursor). Off unless asked. */
     brief?: boolean;
     /** Warnings and the push gate's line only: `rigour setup --team` says itself what it wrote. */
     quiet?: boolean;

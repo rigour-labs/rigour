@@ -1,6 +1,7 @@
 /** Which hook files each agent gets: one generator per agent, and the paths they write. */
 import { generateClaudeHooks } from './hooks-for-claude.js';
 import { generateClineHooks } from './hooks-for-cline.js';
+import { generateCodexHooks } from './hooks-for-codex.js';
 import { generateCursorHooks } from './hooks-for-cursor.js';
 import { generateWindsurfHooks } from './hooks-for-windsurf.js';
 import { resolveCheckerCommand } from './hooks-line.js';
@@ -11,6 +12,7 @@ import { DEVIN_HOOKS, WINDSURF_HOOKS, windsurfHooksPath } from './windsurf-hooks
 
 export const GENERATORS: Record<HookTool, (checker: CheckerCommandSpec, block: boolean, dlp?: boolean, brief?: boolean) => GeneratedFile[]> = {
     claude: generateClaudeHooks,
+    codex: generateCodexHooks,
     cursor: generateCursorHooks,
     cline: generateClineHooks,
     windsurf: generateWindsurfHooks,

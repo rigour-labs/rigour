@@ -47,3 +47,9 @@ export function pushHookCommand(checker: CheckerCommandSpec): string {
 export function checkerToShellCommand(spec: CheckerCommandSpec): string {
     return cliCommandLine(spec);
 }
+
+/** The one command that does everything at a moment (hooks-run.ts), for an agent whose every hook runs it. */
+export function runHookCommand(checker: CheckerCommandSpec, tool: 'claude' | 'codex' | 'cursor', opts: { block?: boolean; dlp?: boolean; brief?: boolean } = {}): string {
+    const flags = [...(opts.block ? ['--block'] : []), ...(opts.dlp === false ? ['--no-dlp'] : []), ...(opts.brief === false ? ['--no-brief'] : [])];
+    return checkerToShellCommand({ command: checker.command, args: [...checker.args.slice(0, -1), 'run', '--tool', tool, ...flags] });
+}

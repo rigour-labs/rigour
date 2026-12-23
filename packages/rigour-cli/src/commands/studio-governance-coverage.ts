@@ -6,6 +6,7 @@
  */
 import type { AgentEvent, ThreadEvent } from '@rigour-labs/core';
 import { isOldEditHook } from './setup-migrations.js';
+import { runsAt } from './repo-setup.js';
 import { recordedAgent } from './studio-agents.js';
 
 const STAGES = ['brief', 'edit', 'stop', 'push', 'pr'] as const;
@@ -29,7 +30,7 @@ export interface Coverage {
 export interface CoverageInputs {
     now: Date;
     agents: Array<{ name: string; config: string }>;
-    /** Codex is here (an AGENTS.md or a .codex folder): it has no hooks, so only the push gate and the reviewer reach it. */
+    /** Codex is likely here (an AGENTS.md or a .codex folder), with or without Rigour's hooks in it. */
     codex: boolean;
     pushGate: boolean;
     /** The pull-request reviewer as setup found it; `broken` when setup reports it broken. */
@@ -50,7 +51,7 @@ export function buildCoverage(input: CoverageInputs): Coverage {
     const repoWide = (on: boolean): Configured => (on ? 'on' : 'off');
     const rows: CoverageRow[] = input.agents.map(a => {
         const id = agentId(a.name);
-        const hook = (word: string): Configured => (a.config.includes(`hooks ${word}`) ? (word === 'check' && isOldEditHook(a.config) ? 'broken' : 'on') : 'off');
+        const hook = (word: 'check' | 'stop'): Configured => (runsAt(a.config, word) ? (word === 'check' && isOldEditHook(a.config) ? 'broken' : 'on') : 'off');
         return { agent: a.name, cells: {
             brief: { configured: 'not checked', seen: last('brief', id) },
             edit: { configured: hook('check'), seen: last('edit', id) },
@@ -59,7 +60,7 @@ export function buildCoverage(input: CoverageInputs): Coverage {
             pr: { configured: input.prReviewer, seen: null },
         } };
     });
-    if (input.codex || recent.some(s => s.agent === 'Codex')) rows.push(codexRow(input, last));
+    if (!rows.some(row => row.agent === 'Codex') && (input.codex || recent.some(s => s.agent === 'Codex'))) rows.push(codexRow(input, last));
     rows.push(...otherAgents(recent, rows, input, last));
     const checkable = rows.flatMap(r => STAGES.map(s => r.cells[s].configured)).filter(c => c !== null && c !== 'not checked');
     return {
@@ -75,7 +76,7 @@ function codexRow(input: CoverageInputs, last: (stage: Stage, agent?: string) =>
     const none = (stage: Stage): CoverageCell => ({ configured: 'no hooks', seen: last(stage, 'Codex') });
     return {
         agent: 'Codex',
-        note: 'No hooks: Rigour cannot check its edits or stop it. The push gate and the reviewer still reach it.',
+        note: 'No hooks here: Rigour cannot check its edits or stop it until rigour setup installs them. The push gate and the reviewer still reach it.',
         cells: { brief: none('brief'), edit: none('edit'), stop: none('stop'), push: { configured: input.pushGate ? 'on' : 'off', seen: null }, pr: { configured: input.prReviewer, seen: null } },
     };
 }

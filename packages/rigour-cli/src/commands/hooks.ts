@@ -2,8 +2,9 @@
  * `rigour hooks init`: each agent's hook configuration, for the agents the repository shows signs of
  * (or --tool), and git's pre-push hook.
  *
- *   - Claude Code: .claude/settings.json (after an edit, before "done", before a push, DLP)
- *   - Cursor: .cursor/hooks.json (after an edit, before "done", DLP)
+ *   - Claude Code: .claude/settings.json (every moment, and before a push)
+ *   - Codex: .codex/hooks.json (every moment, once the person trusts it)
+ *   - Cursor: .cursor/hooks.json (every moment)
  *   - Cline: .clinerules/hooks/ (after an edit, DLP)
  *   - Windsurf (Devin Desktop): .devin/hooks.json when it defines hooks, else .windsurf/hooks.json (after a write, DLP)
  */
@@ -13,15 +14,17 @@ import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
 import { rigourUserDir } from '@rigour-labs/core';
+import { installedAgents, userFile } from './agent-home.js';
 import { describePushGate, installGitPushHook } from './hooks-git.js';
 import { localCli } from './hook-cli.js';
+import { CODEX_TRUST } from './hooks-for-codex.js';
 import { GENERATORS, projectFilesFor } from './hooks-for.js';
 import { localCliCommand, repoCliCommand, resolveCheckerCommand } from './hooks-line.js';
 import { logStudioEvent } from './hooks-log.js';
 import type { GeneratedFile, HooksOptions, HookTool } from './hooks-types.js';
 import { launcherIgnored, printDryRun, repoLauncherFile, writeHookFiles } from './hooks-write.js';
 import { REPO_LAUNCHER } from './launcher.js';
-import { agentHome, asUserLevel, installedAgents } from './personal.js';
+import { asUserLevel } from './personal.js';
 import { DEVIN_HOOKS, WINDSURF_HOOKS, removeFromLegacy } from './windsurf-hooks.js';
 
 export { hooksCheckCommand } from './hooks-check.js';
@@ -33,6 +36,7 @@ export { parseStdinFiles } from './hooks-payload.js';
 
 const TOOL_MARKERS: Record<HookTool, string[]> = {
     claude: ['CLAUDE.md', '.claude'],
+    codex: ['.codex'],
     cursor: ['.cursor', '.cursorrules'],
     cline: ['.clinerules'],
     windsurf: ['.windsurfrules', '.windsurf', DEVIN_HOOKS],
@@ -53,7 +57,7 @@ function detectTools(cwd: string): HookTool[] {
 
 // ── Tool resolution (from --tool flag or auto-detect) ────────────────
 
-const ALL_TOOLS: HookTool[] = ['claude', 'cursor', 'cline', 'windsurf'];
+const ALL_TOOLS: HookTool[] = ['claude', 'codex', 'cursor', 'cline', 'windsurf'];
 
 function resolveTools(cwd: string, toolFlag?: string, quiet = false): HookTool[] {
     if (toolFlag === 'all') {
@@ -63,7 +67,7 @@ function resolveTools(cwd: string, toolFlag?: string, quiet = false): HookTool[]
         const requested = toolFlag.split(',').map(t => t.trim().toLowerCase()) as HookTool[];
         const valid = requested.filter(t => ALL_TOOLS.includes(t));
         if (valid.length === 0) {
-            console.error(chalk.red(`Unknown tool: ${toolFlag}. Valid: claude, cursor, cline, windsurf, all`));
+            console.error(chalk.red(`Unknown tool: ${toolFlag}. Valid: claude, codex, cursor, cline, windsurf, all`));
             process.exit(1);
         }
         return valid;
@@ -73,7 +77,7 @@ function resolveTools(cwd: string, toolFlag?: string, quiet = false): HookTool[]
     const detected = detectTools(cwd);
     if (detected.length === 0) {
         console.log(chalk.yellow('No AI coding tools detected. Defaulting to Claude Code.'));
-        console.log(chalk.dim('  Use --tool <name> to specify: claude, cursor, cline, windsurf, all\n'));
+        console.log(chalk.dim('  Use --tool <name> to specify: claude, codex, cursor, cline, windsurf, all\n'));
         return ['claude'];
     }
 
@@ -85,6 +89,7 @@ function resolveTools(cwd: string, toolFlag?: string, quiet = false): HookTool[]
 
 const NEXT_STEPS: Record<HookTool, string> = {
     claude: 'Claude Code: Hooks are active immediately. Rigour runs after every Write/Edit.',
+    codex: `Codex: ${CODEX_TRUST}.`,
     cursor: 'Cursor: Reload window (Cmd+Shift+P > Reload). Check Output > Hooks panel for logs.',
     cline: 'Cline: Hook is active. Quality feedback appears in agent context on violations.',
     windsurf: 'Windsurf: Reload editor. Check terminal for Rigour output after Cascade writes.',
@@ -114,7 +119,7 @@ export async function installMachineHooks(options: { block?: boolean; dlp?: bool
     const checker = resolveCheckerCommand(localCli());
     const agents = installedAgents();
     const files = agents.flatMap(tool => GENERATORS[tool](checker, options.block !== false, options.dlp !== false, !!options.brief)).map(file => asUserLevel(file));
-    const { written, failedPaths } = await writeHookFiles(agentHome(), files, true, path.dirname(rigourUserDir()));
+    const { written, failedPaths } = writeHookFiles(files, userFile, { recordRoot: path.dirname(rigourUserDir()) });
     return { agents, written, failed: [...failedPaths] };
 }
 
@@ -147,7 +152,7 @@ export async function hooksInitCommand(cwd: string, options: HooksOptions = {}):
         return;
     }
 
-    const { written, skipped, failedPaths } = await writeHookFiles(cwd, allFiles, !!options.force, cwd, quiet);
+    const { written, skipped, failedPaths } = writeHookFiles(allFiles, rel => path.join(cwd, rel), { recordRoot: cwd, quiet });
     if (tools.includes('windsurf') && allFiles.some(file => file.path === DEVIN_HOOKS) && !failedPaths.has(DEVIN_HOOKS)) {
         const moved = removeFromLegacy(cwd);
         if (moved) console.log(chalk.green(`  MOVE Windsurf hooks to ${DEVIN_HOOKS}`) + chalk.dim(`\n         Devin Desktop reads it and ignores ${WINDSURF_HOOKS}; ${moved}`));
