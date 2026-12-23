@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Exec } from './exec.js';
 import { GH_TIMEOUT_MS } from './exec.js';
+import type { JudgeEntry } from './judge-record.js';
 
 /** What the reviewer spent on one local day in this repository: agent runs, and the dollars the CLIs reported. */
 export interface DaySpend { runs: number; usd: number }
@@ -72,6 +73,7 @@ const CONTENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** What one judge cost per character here, frozen once, at the orchestrator's first review: `null` without enough single reviews. */
 export interface CostBaseline { at: string; usdPerChar: number | null; singles: number }
 const COSTS_KEPT = 200;
+const JUDGE_ENTRIES_KEPT = 1000;
 
 export class VerdictStore {
     private constructor(private readonly dir: string) {}
@@ -169,20 +171,35 @@ export class VerdictStore {
 
     /** The last `n` reviews' costs, oldest first; lines that do not parse are skipped. */
     costs(n = COSTS_KEPT): ReviewCost[] {
+        return this.readLines<ReviewCost>('costs.jsonl', entry => typeof entry.actualChars === 'number' && typeof entry.projectedSingleChars === 'number').slice(-n);
+    }
+
+    /** Adds what a review saw of its judges (judge-record.ts). */
+    recordJudges(entries: JudgeEntry[]): void {
+        if (entries.length) fs.appendFileSync(path.join(this.dir, 'judges.jsonl'), entries.map(entry => `${JSON.stringify(entry)}\n`).join(''));
+    }
+
+    /** What the last reviews saw of each judge, oldest first. */
+    judgeEntries(): JudgeEntry[] {
+        return this.readLines<JudgeEntry>('judges.jsonl', entry => typeof entry.judge === 'string').slice(-JUDGE_ENTRIES_KEPT);
+    }
+
+    /** An append-only log's entries, oldest first; a line that does not parse, or is not one, is skipped. */
+    private readLines<T>(file: string, valid: (entry: any) => boolean): T[] {
         let text = '';
         try {
-            text = fs.readFileSync(path.join(this.dir, 'costs.jsonl'), 'utf8');
+            text = fs.readFileSync(path.join(this.dir, file), 'utf8');
         } catch {
             return [];
         }
         return text.split('\n').flatMap(line => {
             try {
                 const entry = JSON.parse(line);
-                return entry && typeof entry.actualChars === 'number' && typeof entry.projectedSingleChars === 'number' ? [entry as ReviewCost] : [];
+                return entry && valid(entry) ? [entry as T] : [];
             } catch {
                 return [];
             }
-        }).slice(-n);
+        });
     }
 
     /** The frozen baseline; written by `freezeBaseline` once, and never again. */

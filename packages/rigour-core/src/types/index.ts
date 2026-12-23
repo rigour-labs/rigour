@@ -526,9 +526,14 @@ export const ConfigSchema = z.object({
             cross_models: z.record(ModelName).optional().default({}),
             /**
              * A second look at what would block when there is no panel (reviewer/second-look.ts): one more run, only when a
-             * finding would block, tries to disprove it. Off by default: what it gains is not measured yet.
+             * finding would block, by another vendor's judge when there is one, tries to disprove it. Off by default: what it gains is not measured yet.
              */
             second_look: z.enum(['off', 'on']).optional().default('off'),
+            /**
+             * Which of `reviewers` goes first (reviewer/judge-record.ts). `listed`: the order written. `record`: that order,
+             * with a judge moved back when its plan is out of room, or when other vendors' judges disproved more of its findings.
+             */
+            judge_order: z.enum(['listed', 'record']).optional().default('listed'),
             /**
              * Cheap-model-first (reviewer/tiering.ts), off unless set: a cheaper model per reviewer name for a change with no
              * risk signal. Experimental: not to be recommended until a backtest shows what the cheap model misses.
