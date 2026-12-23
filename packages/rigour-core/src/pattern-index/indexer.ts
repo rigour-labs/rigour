@@ -8,7 +8,7 @@ import * as fs from 'fs/promises';
 import { statSync } from 'fs';
 import * as path from 'path';
 import type { IndexedFile, PatternEntry, PatternIndex, PatternIndexConfig, PatternIndexStats } from './types.js';
-import { isGeneratedSource } from '../review/generated-files.js';
+import { isGeneratedSource, isMinified } from '../review/generated-files.js';
 import { CODE_EXTENSIONS, MIN_NAME_LENGTH, patternsOf, slashed } from './declarations.js';
 import { EMBEDDING_TEXT_VERSION, embedPattern, packVector, unpackVector } from './embeddings.js';
 import { filesToIndex, gitFiles, indexedBy, NOT_OURS } from './indexed-files.js';
@@ -121,14 +121,14 @@ export class PatternIndexer {
         });
     }
 
-    /** What a file declares; what was read before when its text is the same; nothing for one that is gone. A generated file is listed with no entries: nobody edits or copies it. */
+    /** What a file declares; what was read before when its text is the same; nothing for one that is gone. A generated or minified file is listed with no entries: nobody edits or copies it. */
     private async readFile(file: string, known: ReadFile | undefined): Promise<ReadFile | undefined> {
         const absolute = path.join(this.rootDir, file);
         try {
             const content = await fs.readFile(absolute, 'utf-8');
             const hash = hashContent(content);
             if (known?.info.hash === hash) return { patterns: known.patterns, info: { ...known.info, path: file } };
-            const patterns = isGeneratedSource(file, content) ? [] : patternsOf(absolute, content, this.rootDir, this.config.minNameLength);
+            const patterns = isGeneratedSource(file, content) || isMinified(content) ? [] : patternsOf(absolute, content, this.rootDir, this.config.minNameLength);
             return { patterns, info: { path: file, hash, patternCount: patterns.length, indexedAt: new Date().toISOString() } };
         } catch (error: any) {
             if (error?.code !== 'ENOENT') console.error(`Error indexing ${file}:`, error);

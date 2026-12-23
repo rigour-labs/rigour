@@ -49,7 +49,7 @@ export class SourceText {
     }
 
     lineStart(line: number): number {
-        return this.starts[line - 1] ?? this.text.length;
+        return this.starts[line - 1] ?? this.text.length + 1; // as if the last line ended like the others
     }
 
     /** The tokens that start in [from, to). */

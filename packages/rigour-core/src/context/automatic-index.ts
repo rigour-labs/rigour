@@ -180,12 +180,20 @@ export async function refreshAutomaticIndex(cwd: string): Promise<number> {
     const existing = await loadPatternIndex(indexPath);
     if (!existing?.files || !existing.patterns) return 0;
     if (!isCurrentIndex(existing)) return (await upgraded(cwd, existing)).files.length;
-    const listed = gitFiles(cwd);
-    if (!listed) return 0;
     const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
-    const indexedAt = new Map(existing.files.map(f => [f.path.split(path.sep).join('/'), Date.parse(f.indexedAt) || 0]));
+    const changed = changedSinceIndexed(cwd, existing, indexer);
+    if (!changed.length || changed.length > REFRESH_FILES) return 0;
+    await savePatternIndex(await indexer.updateFiles(existing, changed), indexPath);
+    return changed.length;
+}
+
+/** The files written, added or deleted since the index read them, by file time; none outside a git repository. */
+function changedSinceIndexed(cwd: string, { files }: PatternIndex, indexer: PatternIndexer): string[] {
+    const listed = gitFiles(cwd);
+    if (!listed) return [];
+    const indexedAt = new Map(files.map(f => [f.path.split(path.sep).join('/'), Date.parse(f.indexedAt) || 0]));
     const present = new Set(listed);
-    const changed = [...present].filter(file => {
+    const changed = listed.filter(file => {
         try {
             const at = indexedAt.get(file);
             if (at === undefined) return indexer.covers(file) && isSource(path.join(cwd, file));
@@ -194,10 +202,15 @@ export async function refreshAutomaticIndex(cwd: string): Promise<number> {
             return indexedAt.has(file); // deleted, not yet staged
         }
     });
-    changed.push(...[...indexedAt.keys()].filter(file => !present.has(file)));
-    if (!changed.length || changed.length > REFRESH_FILES) return 0;
-    await savePatternIndex(await indexer.updateFiles(existing, changed), indexPath);
-    return changed.length;
+    return [...changed, ...[...indexedAt.keys()].filter(file => !present.has(file))];
+}
+
+/** The index as the files stand now, for one reader: the kept one brought up to date, or built where there is none. Nothing is written. */
+export async function indexInMemory(cwd: string): Promise<PatternIndex> {
+    const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
+    const kept = await loadPatternIndex(getDefaultIndexPath(cwd));
+    if (!kept?.files || !kept.patterns || !isCurrentIndex(kept)) return indexer.buildIndex();
+    return indexer.updateFiles(kept, changedSinceIndexed(cwd, kept, indexer));
 }
 
 export async function updateAutomaticIndexForFiles(cwd: string, changedFiles: string[]): Promise<{ index: PatternIndex; affectedFiles: string[] }> {
