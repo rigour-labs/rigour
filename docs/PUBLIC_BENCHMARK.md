@@ -12,6 +12,19 @@ benchmark, and it says nothing about your code. To measure Rigour on your own pu
 
 No result of Rigour's is published here yet. This page says how to get one and how to read it.
 
+## First: does every setting work with a real model?
+
+```bash
+pnpm install && pnpm build
+node scripts/real-judge-check.mjs --out result.json
+```
+
+It reviews small repositories it makes itself, with the `claude` and `codex` signed in on your machine: a planted bug, a
+harmless change, find-everything, the short prompt, the second look, the orchestrator, a context file, a related
+repository, an MCP tool, `run_code` and a panel. It says pass or fail for each and posts nothing. That is a dozen small
+reviews for each judge, on your plan. `--judge claude` runs one of them, `--only mcp,run-code` some of the checks. On Linux,
+`run_code` needs [bubblewrap](./REVIEWER.md#on-linux) first.
+
 ## Run it
 
 ```bash
