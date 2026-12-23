@@ -1,4 +1,3 @@
-import { execFileSync } from 'child_process';
 /**
  * `rigour hooks stop --tool claude|cursor`: the stop hook.
  *
@@ -24,7 +23,7 @@ import yaml from 'yaml';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 import {
     alreadyReviewed, appendAgentEvent, appendTaskEvent, clearStopAttempts, ConfigSchema, countUsage, nextStopAttempt, recordFixLessons, recordReviewed, recordReviewOutcome, workFingerprint,
-    sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, Logger, type Config,
+    sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, wordingRequest, Logger, type Config,
 } from '@rigour-labs/core';
 import { gitCommonDir } from '../enabled-marker.js';
 
@@ -69,7 +68,8 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
         const review = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
         if (logged.length) writeHookLog(cwd, STOP_LOG, [`## log\n${logged.join('\n')}`]);
         // A team's first week: what would have held the agent is said, and the agent finishes (report-only.ts).
-        const reporting = review.block && reportOnly(cwd, loaded);
+        const reportingOnly = reportOnly(cwd, loaded);
+        const reporting = review.block && reportingOnly;
         if (reporting) process.stderr.write(`${REPORT_ONLY_PREFIX} the agent would have been held to fix:\n${review.message}\n`);
         const decision = reporting ? { ...review, block: false } : review;
         const nothing = decision.reviewedFiles.length === 0;
@@ -82,8 +82,10 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
         if (!decision.block || !decision.rulesOpen) recordReviewed(cwd, session, fingerprint);
         const capture = recordReviewOutcome(cwd, decision.findings, decision.reviewedFiles, 'stop');
         await recordFixLessons(cwd, capture.fixes).catch(() => undefined); // learning never blocks the agent
+        let corrections = '';
         try {
-            captureHumanEdits(cwd, gitEmail(cwd)); // a person's change to what the agent wrote is a lesson
+            captureHumanEdits(cwd); // a person's change to what the agent wrote: the agent words it, the person is asked
+            corrections = wordingRequest(cwd, session, !reportingOnly);
         } catch {
             // learning never blocks the agent
         }
@@ -91,11 +93,12 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
         const fresh = untaught(cwd, session, decision.guidance.map(g => g.key));
         const guidance = decision.guidance.filter(g => fresh.includes(g.key));
         recordTaught(cwd, session, fresh);
+        const asides = [guidance.length ? teamMessage(guidance) : '', corrections].filter(Boolean);
         if (!decision.block) {
             clearStopAttempts(cwd, session);
-            return guidance.length && !reportOnly(cwd, loaded) ? blockWith(tool, teamMessage(guidance)) : '';
+            return asides.length && !reportingOnly ? blockWith(tool, asides.join('\n\n')) : '';
         }
-        return blockWith(tool, guidance.length ? `${decision.message}\n\n${teamMessage(guidance)}` : decision.message);
+        return blockWith(tool, [decision.message, ...asides].join('\n\n'));
     } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(`Rigour stop review failed: ${reason}\n`);
@@ -148,13 +151,4 @@ export function writeHookLog(repo: string, name: string, sections: string[]): st
 export async function loadHookConfig(cwd: string): Promise<Config> {
     const file = path.join(cwd, 'rigour.yml');
     return ConfigSchema.parse(await fs.pathExists(file) ? yaml.parse(await fs.readFile(file, 'utf8')) : {});
-}
-
-/** Who is at the keyboard, by their git email, for the record of a correction. */
-function gitEmail(cwd: string): string {
-    try {
-        return execFileSync('git', ['config', 'user.email'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'a person';
-    } catch {
-        return 'a person';
-    }
 }

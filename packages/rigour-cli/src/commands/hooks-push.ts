@@ -50,6 +50,7 @@ export async function hooksPushCommand(stdin: string, fallbackCwd: string): Prom
     const call = toolCallId(payload);
     if (started && call) recordToolStart(started, call); // for another profile's repository, kept by the call's id alone
     const command = String(payload.tool_input?.command ?? '');
+    if (started && isCommit(command)) takeCorrections(started); // what a person changed so far, before the agent's commit takes it in
     if (!isPush(command)) return { exitCode: 0, message: '' };
     const from = payload.cwd ?? fallbackCwd;
     const target = pushTarget(command); // `cd ../x` and `git -C ../x` are where the agent's shell was
@@ -98,6 +99,15 @@ export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Pr
     };
 }
 
+/** A person's edits to an agent's work, kept to ask about: never in the way of the command or the push. */
+function takeCorrections(repo: string): void {
+    try {
+        if (!hookProfileConflict(repo)) captureHumanEdits(repo);
+    } catch {
+        // learning never blocks
+    }
+}
+
 /** Every gate the push runs: the pushed commits' credentials, then (with a main branch to measure against) the branch's. */
 async function gateRun(repo: string, pushed: PushedRange, config: Config): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
     const out: GateFailures = { lines: [], credentials: [], credentialFound: false, couldNotRun: [], log: [], help: [] };
@@ -105,11 +115,7 @@ async function gateRun(repo: string, pushed: PushedRange, config: Config): Promi
     const branch = branchBase(repo);
     if (!branch) return { failures: out }; // no main branch to measure against: only the credential check applies
     const base = mergeBaseOf(repo, branch.mainRef);
-    try {
-        captureHumanEdits(repo); // a person's change to what an agent wrote, before it leaves the machine
-    } catch {
-        // learning never blocks a push
-    }
+    takeCorrections(repo); // a person's change to what an agent wrote, before it leaves the machine
     await gates(repo, base, branch.mainRef, config, out, historyFiles);
     return { failures: out, branch };
 }
@@ -305,6 +311,11 @@ function reviewerLines(result: ReviewerResult): string[] {
  */
 export function isPush(command: string): boolean {
     return /(?:^|[;&|\n]\s*)git(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+push(?:\s|$)/.test(command.trim()) && !/--dry-run\b/.test(command);
+}
+
+/** A command that makes a commit: `git commit`, or `git -C dir commit`, where a command starts. */
+export function isCommit(command: string): boolean {
+    return /(?:^|[;&|\n(]\s*)git(?:\s+-[cC]\s+(?:"[^"]*"|'[^']*'|\S+))*\s+commit(?:[\s)]|$)/.test(command.trim());
 }
 
 /** The directory the push runs in: `cd <dir> && git push` or `git -C <dir> push`. */

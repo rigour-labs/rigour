@@ -106,7 +106,7 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
         ...rules.filter(r => r.requirement).map(ruleItem),
         ...lessons.map(l => {
             const view = lessonView(l);
-            return { kind: 'lesson' as const, text: describeLesson({ ...view, prs: [] }), cite: lessonCite(l), id: `lesson:${l.id}` };
+            return { kind: 'lesson' as const, text: describeLesson({ ...view, prs: [], correction: undefined }), cite: lessonCite(l), id: `lesson:${l.id}` };
         }),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
         ...(code ? [code] : []),
@@ -127,11 +127,11 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
  * team decision settled it (the display name the team database holds, never a login or an email).
  */
 function lessonCite(l: ReviewLesson): string {
-    const prs = lessonView(l).prs;
+    const { prs, correction } = lessonView(l);
     const decision = lastDecision(l);
     const verb = decision?.kind === 'accepted' ? 'approved' : decision?.kind === 'rejected' ? 'rejected' : undefined;
     const team = decision?.team && verb ? `${verb} by ${decision.team.name} (team)` : '';
-    return [prs.length ? `learned in PR ${prs.map(p => `#${p}`).join(', ')}` : '', team].filter(Boolean).join(', ') || 'the team\'s decision';
+    return [prs.length ? `learned in PR ${prs.map(p => `#${p}`).join(', ')}` : '', correction ?? '', team].filter(Boolean).join(', ') || 'the team\'s decision';
 }
 
 /** A point the team decided against, or a finding of Rigour's it judged no problem here (nothing to fix). */
@@ -196,7 +196,7 @@ export function buildFileBriefing(cwd: string, file: string, input: { lessons?: 
     const items: BriefingItem[] = [
         ...rules.filter(r => r.requirement).map(ruleItem),
         // This file's own lessons read as they are; a widened one says where it reaches (a folder, the team).
-        ...lessons.map(l => ({ kind: 'lesson' as const, text: l.file === file && !l.scope ? lessonView(l).text : describeLesson({ ...lessonView(l), prs: [] }), cite: lessonCite(l), id: `lesson:${l.id}` })),
+        ...lessons.map(l => ({ kind: 'lesson' as const, text: l.file === file && !l.scope ? lessonView(l).text : describeLesson({ ...lessonView(l), prs: [], correction: undefined }), cite: lessonCite(l), id: `lesson:${l.id}` })),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
         ...noteItems(cwd, { files: [file], ...(input.written ? { written: input.written } : {}) }, FILE_NOTES),
     ];

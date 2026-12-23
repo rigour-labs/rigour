@@ -66,6 +66,10 @@ function gitPlace(cwd: string): GitPlace | undefined {
     }
 }
 
+/** The top of the checkout holding `cwd`, and its own git directory (a linked worktree has its own), read from the filesystem; undefined outside a repository. */
+export const checkoutTop = (cwd: string): string | undefined => gitPlace(cwd)?.top;
+export const checkoutGitDir = (cwd: string): string | undefined => gitPlace(cwd)?.gitDir;
+
 /**
  * The folder for this checkout's machine-local state: `<git dir>/rigour/`, or `<git dir>/rigour/in/<path>/` when `cwd`
  * is a folder inside the working tree (earlier versions kept a separate `.rigour/` there, so nothing is mixed up).

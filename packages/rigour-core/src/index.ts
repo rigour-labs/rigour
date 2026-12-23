@@ -74,9 +74,10 @@ export { type CoverageRow, type CoverageState } from './review/readiness-coverag
 export { readinessJson, readinessLine, readinessMarkdown, coverageText } from './review/readiness-render.js';
 export { storedReviewerResult } from './review/reviewer/stored.js';
 export { readLessons, writeLessons, decideLesson, acceptSuggestedText, scopeLesson, lessonState, lastDecision, takeBackable, pendingDecision, quietBotCandidate, matchLessons, lessonText, lessonsPath, trustLessonsAt, type ReviewLesson, type LessonEvidence } from './review-learning/lessons.js';
-export { lessonsForDiff, lessonsSection, type LessonMode } from './review-learning/team-lessons.js';
+export { correctionOf, lessonPrs, lessonsForDiff, lessonsSection, type LessonMode } from './review-learning/team-lessons.js';
 export { exportLessons, type LessonExport } from './review-learning/lesson-export.js';
-export { recordAgentWrites, captureHumanEdits } from './review-learning/human-edits.js';
+export { recordAgentWrites, recordAfterAgentCommit, captureEditOf, captureHumanEdits } from './review-learning/human-edits.js';
+export { wordCorrection, wordingRequest } from './review-learning/corrections.js';
 export { readAllRepoRules, readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
 export { ruleWhere, TEAM_RULE, type RuleState, type RuleStatus } from './rules/rule-check.js';
 export { howChecked } from './rules/rule-words.js';

@@ -29,6 +29,8 @@ import {
     recordHookPayload,
     recordSessionBaseline,
     recordAgentWrites,
+    recordAfterAgentCommit,
+    captureEditOf,
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
 import { localStatePath, rigourUserDir } from '@rigour-labs/core';
@@ -46,7 +48,7 @@ import { jsonText } from './json-file.js';
 import { loadHookConfig } from './hooks-stop.js';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 import { filesWrittenSince, toolCallId } from './shell-writes.js';
-import { repositoryOf } from './hooks-push.js';
+import { isCommit, repositoryOf } from './hooks-push.js';
 import { DEVIN_HOOKS, WINDSURF_HOOKS, removeFromLegacy, windsurfHooksPath } from './windsurf-hooks.js';
 
 type HookTool = 'claude' | 'cursor' | 'cline' | 'windsurf';
@@ -829,6 +831,17 @@ function extractCursorPromptText(payload: any): string {
     return '';
 }
 
+/** The file an agent is about to write again: what a person changed in it since is taken now, before the edit covers it. */
+function takeCorrectionBeforeEdit(payload: any, fallbackCwd: string): void {
+    const file = payload?.tool_input?.file_path ?? payload?.tool_input?.notebook_path;
+    if (payload?.hook_event_name !== 'PreToolUse' || payload.tool_name === 'Read' || typeof file !== 'string') return;
+    try {
+        captureEditOf(path.resolve(payload.cwd || fallbackCwd, file));
+    } catch {
+        // learning never blocks an edit
+    }
+}
+
 export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions = {}): Promise<void> {
     // ── Learn from last DLP false positive (hook feedback loop) ──
     if (options.dlpAllowLast) {
@@ -858,6 +871,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
             // Claude Code's PreToolUse hook sees every agent tool call: record it so
             // Studio's context savings are observed, not assumed.
             recordHookPayload(payload, cwd);
+            takeCorrectionBeforeEdit(payload, cwd);
             if (isCursorHookPayload(payload)) {
                 cursorMode = true;
                 textToScan = extractCursorPromptText(payload);
@@ -970,6 +984,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
                 const repo = repositoryOf(typeof payload.cwd === 'string' ? payload.cwd : cwd);
                 const call = toolCallId(payload);
                 const foreign = repo ? hookProfileConflict(repo) : null; // what the call wrote is recorded in that profile's home
+                if (repo && !foreign && isCommit(String(payload.tool_input?.command ?? ''))) recordAfterAgentCommit(repo);
                 shellWrites = repo && foreign ? foreignShellWrites(repo, call) : repo && call ? filesWrittenSince(repo, call) ?? [] : [];
             }
         } catch (parseErr: any) {

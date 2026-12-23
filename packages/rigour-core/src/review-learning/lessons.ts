@@ -58,7 +58,7 @@ const NOT_SYMBOLS = new Set(['this', 'that', 'with', 'from', 'return', 'const', 
  *   point     a review point making it (the candidate's own source; weak, but it can recur);
  *   outcome   a later commit fixed the lines the point named, or the pull request was reverted;
  *   counter   the lines shipped unchanged and nothing needed fixing within the window;
- *   correction  a person changed what an agent wrote (human-edits.ts): heavily weighted, it makes a lesson;
+ *   correction  a person changed what an agent wrote and said yes to the rule behind it (corrections.ts): it makes a lesson;
  *   accepted / rejected   a person decided (`rigour learn-reviews --promote / --reject`): rejected tells the judges the
  *             team decided against it;
  *   not-a-rule a person judged it a one-off for that pull request, not a practice either way (`--not-a-rule`): the
@@ -89,6 +89,8 @@ export interface LessonEvidence {
     comment: string;
     /** Who wrote the point, or who decided. */
     author: string;
+    /** `correction`: the name the person who made it goes by (their git user.name). */
+    name?: string;
     /** A review bot's login (a GitHub App), or a person's (whose text may itself be an AI's): metadata, never a gate. */
     source?: 'person' | 'bot';
     /**

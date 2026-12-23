@@ -518,6 +518,8 @@ program
     .option('--scope <id>', 'Set how far a lesson reaches, with --to: its file, its folder, or every change (a team standard); recorded as your decision')
     .option('--to <reach>', 'With --scope: file, folder or repo')
     .option('--use-wording <id>', 'Take the corrected wording a newer version suggests for a lesson you decided (the old wording is kept as evidence)')
+    .option('--word <key>', 'For the agent: word a person\'s correction of its work as the rule behind it, with --as; the person is asked before it is a lesson')
+    .option('--as <rule>', 'With --word: the rule, one sentence')
     .option('--compile', 'Propose a deterministic check for each verified lesson a template fits, and list the compiled checks')
     .option('--approve-check <id>', 'Approve a compiled check: it runs on every review (a note unless gates.compiled_lessons.block)')
     .option('--withdraw-check <id>', 'Take a compiled check back: it stops running')

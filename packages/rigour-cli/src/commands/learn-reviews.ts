@@ -11,7 +11,7 @@ import { execFileSync } from 'child_process';
 import chalk from 'chalk';
 import path from 'path';
 import { decider } from './git-identity.js';
-import { acceptSuggestedText, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
+import { acceptSuggestedText, correctionOf, lessonPrs, wordCorrection, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 import { DEFAULT_BOT_LOGIN } from './review-post.js';
 
@@ -41,6 +41,9 @@ export interface LearnReviewsOptions {
     withdrawCheck?: string;
     /** A person takes the corrected wording a newer version suggested for a lesson they decided. */
     useWording?: string;
+    /** An agent's wording (`as`) of a person's correction to its work, put to the person as a question. */
+    word?: string;
+    as?: string;
     /** A person sets how far a lesson reaches (`to`: file, folder or repo). */
     scope?: string;
     to?: string;
@@ -51,6 +54,7 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
     if (options.reject) return decide(cwd, options.reject, 'rejected', options.why);
     if (options.notARule) return decide(cwd, options.notARule, 'not-a-rule', options.why);
     if (options.takeBack) return decide(cwd, options.takeBack, 'took-back', options.why);
+    if (options.word) return word(cwd, options.word, options.as);
     if (options.list) return list(cwd, options.json, options.includeBots);
     if (options.export) return exportTo(cwd, options.export, options.own);
     if (options.useWording) return useWording(cwd, options.useWording);
@@ -111,6 +115,16 @@ function skippedWhy(skipped: Record<string, number | undefined>): string {
     return parts.length ? ` (${parts.join(', ')})` : '';
 }
 
+/** The agent's part in a correction: its wording. Only the person's yes makes it a lesson. */
+function word(cwd: string, key: string, wording = ''): void {
+    try {
+        console.log(wordCorrection(cwd, key, wording) ? 'The person will be asked whether this is the rule they meant.' : 'The person has answered this one already: nothing changes.');
+    } catch (error) {
+        console.error(chalk.red(error instanceof Error ? error.message : String(error)));
+        process.exitCode = 1;
+    }
+}
+
 function exportTo(cwd: string, file: string, own?: boolean): void {
     const done = exportLessons(cwd, file, { own });
     console.log(chalk.green(`✔ Wrote ${done.lessons} review lesson(s), ${done.verified} verified, to ${file}${done.own ? ' (without the team database)' : ''}.`));
@@ -128,9 +142,9 @@ function list(cwd: string, json?: boolean, includeBots?: boolean): void {
 
 function printLesson(l: ReviewLesson): void {
     const label = { verified: chalk.green('lesson   '), candidate: chalk.yellow('candidate'), rejected: chalk.red('rejected '), dropped: chalk.dim('not a rule') };
-    const prs = [...new Set(l.evidence.map(e => `#${e.pr}`))].join(', ');
+    const from = lessonPrs(l).map(pr => `#${pr}`).join(', ') || correctionOf(l) || 'no pull request';
     const by = chalk.dim(`${l.promotedBy ? ` [${l.promotedBy}]` : ''}${l.scope ? ` [${l.scope === 'repo' ? 'every change' : 'its folder'}]` : ''}`);
-    console.log(`${label[l.state]} ${chalk.dim(l.id)} ${l.file || '(no file)'}: ${l.text}${by} ${chalk.dim(`(${prs})`)}`);
+    console.log(`${label[l.state]} ${chalk.dim(l.id)} ${l.file || '(no file)'}: ${l.text}${by} ${chalk.dim(`(${from})`)}`);
     const pending = pendingDecision(l);
     if (pending) console.log(chalk.yellow(`          ${pendingReason(pending, l)}`));
     if (l.suggestedText) console.log(chalk.cyan(`          corrected wording (${l.suggestedWhy ?? 'reworded'}): ${l.suggestedText}`) + chalk.dim(`  take it: rigour learn-reviews --use-wording ${l.id}`));
