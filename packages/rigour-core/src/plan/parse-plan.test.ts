@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { parsePlan, placeOf } from './parse-plan.js';
-import { knownFiles } from './plan-paths.js';
+import { repoFiles } from './plan-paths.js';
+import { repoWith } from './test-helpers.test-support.js';
 
-const repo = knownFiles('/work/app', [
+const FILES = [
     'package.json', 'README.md', 'src/index.ts', 'src/sync/job.ts', 'src/sync/job.test.ts', 'src/sync/label.ts', 'src/util/dates.ts',
     'src/api/routes.ts', 'src/scheduler/queue.ts', 'docs/SYNC.md', 'locales/en.json', 'packages/ui/src/index.ts', 'packages/ui/src/Badge.tsx',
-]);
+];
+const repo = { ...repoFiles(repoWith(Object.fromEntries(FILES.map(file => [file, '']))).dir), top: '/work/app' };
 const parse = (text: string) => parsePlan(text, repo);
 
 describe('a plan from plan mode', () => {

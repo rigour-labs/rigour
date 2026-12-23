@@ -18,7 +18,7 @@ const lineOf = (tree: Tree, at: number): number => tree.source.getLineAndCharact
 
 function add(tree: Tree, node: ts.Node, kind: SignalKind, text: string, within?: string): void {
     const line = lineOf(tree, node.getStart(tree.source));
-    if (tree.change.added.has(line) && !tree.change.took(text) && !tree.change.renamed(line)) tree.found.push({ line, last: lineOf(tree, node.getEnd()), kind, text, ...(within ? { within } : {}) });
+    if (tree.change.added.has(line) && !tree.change.took(text) && !tree.change.renamed(line)) tree.found.push({ line, last: lineOf(tree, node.getEnd()), kind, ...(within ? { within } : {}) });
 }
 
 type Named = ts.FunctionLikeDeclaration | ts.ClassDeclaration;
@@ -61,22 +61,29 @@ function newFunction(tree: Tree, node: Named, at: { name: string; holder: ts.Nod
     const last = lineOf(tree, at.holder.getEnd());
     const inside: Tree = { ...tree, found: [] };
     ts.forEachChild(node, child => visit(inside, child, undefined));
-    if (isPublic(at.holder, node)) tree.found.push({ line, last, kind: 'public function', text: at.name });
-    else if (inside.found.some(f => f.kind !== 'default')) tree.found.push({ line, last, kind: inside.found[0].kind, text: at.name });
+    if (isPublic(at.holder, node)) tree.found.push({ line, last, kind: 'public function' });
+    else if (inside.found.some(f => f.kind !== 'default')) tree.found.push({ line, last, kind: inside.found[0].kind });
 }
 
 function signalAt(tree: Tree, node: ts.Node, within: string | undefined): void {
-    if (ts.isIfStatement(node) && onlySays(node.thenStatement)) return;
-    if (ts.isIfStatement(node) && namesOld(tree, node.expression)) return;
-    if (ts.isIfStatement(node) && partsOf(node.expression).every(part => tree.change.tested(part.getText()))) return; // an old condition with a part taken out
-    if (ts.isConditionalExpression(node) && within && isEmpty(node.whenTrue) && !isEmpty(node.whenFalse) && !ts.isSpreadElement(node.parent.parent)) return add(tree, node, 'condition', node.getText(), within);
-    if (ts.isIfStatement(node)) return add(tree, node, leaves(node.thenStatement) ? 'early return' : 'condition', `if (${node.expression.getText()})`, within);
+    if (ts.isIfStatement(node)) return ifAt(tree, node, within);
+    if (ts.isConditionalExpression(node)) return choiceAt(tree, node, within);
     if (ts.isCaseClause(node)) return add(tree, node, 'condition', `case ${node.expression.getText()}`, within);
-    if (ts.isParameter(node) && node.initializer && saysSomething(node.initializer)) return add(tree, node, 'default', node.getText(), within);
     if (ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node)) return limitAt(tree, node, within);
-    if (ts.isBinaryExpression(node)) return defaultAt(tree, node, within);
+    if (ts.isParameter(node) || ts.isBinaryExpression(node)) return defaultAt(tree, node, within);
     if (ts.isPropertyAccessExpression(node) && node.expression.getText() === 'process.env') return add(tree, node, 'flag', node.getText(), within);
     if (ts.isCallExpression(node)) callAt(tree, node, within);
+}
+
+function ifAt(tree: Tree, node: ts.IfStatement, within: string | undefined): void {
+    const partsTakenOut = () => partsOf(node.expression).every(part => tree.change.tested(part.getText()));
+    if (onlySays(node.thenStatement) || namesOld(tree, node.expression) || partsTakenOut()) return;
+    add(tree, node, leaves(node.thenStatement) ? 'early return' : 'condition', `if (${node.expression.getText()})`, within);
+}
+
+/** `busy ? [] : next()`: nothing when it holds, so it is a skip. `job ? job.id : undefined` only keeps the types straight. */
+function choiceAt(tree: Tree, node: ts.ConditionalExpression, within: string | undefined): void {
+    if (within && isEmpty(node.whenTrue) && !isEmpty(node.whenFalse) && !ts.isSpreadElement(node.parent.parent)) add(tree, node, 'condition', node.getText(), within);
 }
 
 /** A branch that only writes a log line changes what is printed for the developer, not what the code does. */
@@ -105,7 +112,6 @@ function partsOf(node: ts.Expression): ts.Expression[] {
     return all.length > 1 ? all : [node.parent as ts.Expression];
 }
 
-/** `busy ? [] : next()`: nothing when it holds, so the condition is a skip. `job ? job.id : undefined` only keeps the types straight. */
 const isEmpty = (node: ts.Expression): boolean => /^(?:\[\]|\{\}|null|undefined|false|0)$/.test(node.getText());
 
 /** A default with a value in it. An empty one (`''`, `[]`, `{}`, `0`, `false`) only keeps the types straight. */
@@ -128,9 +134,10 @@ function limitAt(tree: Tree, node: ts.VariableDeclaration | ts.PropertyAssignmen
     if (node.initializer && isNumber(node.initializer) && (LIMIT_NAME.test(name) || (CONSTANT.test(name) && ts.isVariableDeclaration(node)))) add(tree, node, 'limit', node.getText(), within);
 }
 
-/** `x ?? 'main'`. */
-function defaultAt(tree: Tree, node: ts.BinaryExpression, within: string | undefined): void {
-    if (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && saysSomething(node.right)) add(tree, node, 'default', node.getText(), within);
+/** A parameter's default, or `x ?? 'main'`. */
+function defaultAt(tree: Tree, node: ts.ParameterDeclaration | ts.BinaryExpression, within: string | undefined): void {
+    const given = ts.isParameter(node) ? node.initializer : node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? node.right : undefined;
+    if (given && saysSomething(given)) add(tree, node, 'default', node.getText(), within);
 }
 
 function callAt(tree: Tree, node: ts.CallExpression, within: string | undefined): void {

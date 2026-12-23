@@ -4,7 +4,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { planDiff } from './plan-diff.js';
 import { prove } from './plan-proof.js';
-import { approved, listed, repoWith, type Repo } from './plan.test-support.js';
+import { approved, listed, repoWith, type Repo } from './test-helpers.test-support.js';
 import type { Behaviour } from './plan-store.js';
 
 const LONG = 60_000;

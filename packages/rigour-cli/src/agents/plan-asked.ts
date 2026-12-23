@@ -11,7 +11,7 @@ import type { AgentEvent } from './event.js';
 import type { Part } from './moments.js';
 import type { Say } from './say.js';
 
-export const HOW_TO_LIST = 'As you add or change behaviour, list it with its test: rigour plan behaviours --help. The finish checks the list against the code, and runs each test with and without your change.';
+const HOW_TO_LIST = 'As you add or change behaviour, list it with its test: rigour plan behaviours --help. The finish checks the list against the code, and runs each test with and without your change.';
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
 

@@ -16,10 +16,7 @@ export interface RepoFiles { top: string; files: Set<string>; folders: Set<strin
 
 export function repoFiles(top: string): RepoFiles {
     const listed = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: top, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 });
-    return knownFiles(top, listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : []);
-}
-
-export function knownFiles(top: string, files: string[]): RepoFiles {
+    const files = listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : [];
     const folders = new Set<string>();
     for (const file of files) for (let dir = path.posix.dirname(file); dir !== '.' && !folders.has(dir); dir = path.posix.dirname(dir)) folders.add(dir);
     return { top, files: new Set(files), folders };
@@ -77,11 +74,16 @@ function byPath(named: string, repo: RepoFiles): string[] {
     if (repo.files.has(plain) || repo.folders.has(plain)) return [plain];
     const looksWritten = /\/$/.test(named) || isFile(path.posix.basename(plain));
     if (repo.folders.has(first)) return looksWritten || !path.posix.basename(plain).includes('.') ? [plain] : [];
+    return inside(plain, repo, looksWritten);
+}
+
+/** The end of a longer path: the places it fits, or a new file beside them; a new top folder when nothing fits. */
+function inside(plain: string, repo: RepoFiles, looksWritten: boolean): string[] {
     const ends = [...repo.files, ...repo.folders].filter(at => at.endsWith(`/${plain}`));
     if (ends.length) return ends.length > MAX_MEANT ? [] : ends;
     const folder = path.posix.dirname(plain);
-    const inside = [...repo.folders].filter(at => at.endsWith(`/${folder}`));
-    if (looksWritten && inside.length && inside.length <= MAX_MEANT) return inside.map(at => `${at}/${path.posix.basename(plain)}`);
+    const folders = [...repo.folders].filter(at => at.endsWith(`/${folder}`));
+    if (looksWritten && folders.length && folders.length <= MAX_MEANT) return folders.map(at => `${at}/${path.posix.basename(plain)}`);
     return looksWritten ? [plain] : []; // a branch name, a media type and "and/or" have a slash too
 }
 

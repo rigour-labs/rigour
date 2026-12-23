@@ -52,11 +52,11 @@ export function pythonSignals(change: FileChange): Found[] {
         const at = kindOf(change, line, raw.trim());
         if (!at || change.took(at.text) || change.renamed(line) || /^if __name__\b/.test(at.text)) continue;
         const within = defs.filter(d => d.line <= line && line <= d.last).at(-1);
-        found.push({ line, last: at.kind === 'limit' || at.kind === 'flag' ? line : blockEnd(change.lines, line), ...at, ...(within && !within.isNew ? { within: within.name } : {}) });
+        found.push({ line, last: at.kind === 'limit' || at.kind === 'flag' ? line : blockEnd(change.lines, line), kind: at.kind, ...(within && !within.isNew ? { within: within.name } : {}) });
     }
     const made = defs.filter(d => d.isNew && !defs.some(outer => outer.isNew && outer.line < d.line && d.last <= outer.last));
     const inNew = (at: Found) => made.find(d => d.line <= at.line && at.line <= d.last);
-    const asOne = made.filter(d => d.isPublic || found.some(at => inNew(at) === d)).map((d): Found => ({ line: d.line, last: d.last, kind: d.isPublic ? 'public function' : 'condition', text: d.name }));
+    const asOne = made.filter(d => d.isPublic || found.some(at => inNew(at) === d)).map((d): Found => ({ line: d.line, last: d.last, kind: d.isPublic ? 'public function' : 'condition' }));
     return [...found.filter(at => !inNew(at)), ...asOne, ...newDefaults(change, defs)];
 }
 
@@ -64,6 +64,6 @@ export function pythonSignals(change: FileChange): Found[] {
 function newDefaults(change: FileChange, defs: Def[]): Found[] {
     return defs.filter(d => !d.isNew && change.added.has(d.line)).flatMap(d => {
         const given = [...change.lines[d.line - 1].matchAll(/(\w+)\s*(?::[^,=)]+)?=\s*([^,)]+)/g)].filter(m => !/^(?:None|False|""|'')$/.test(m[2].trim()) && !change.took(m[0]));
-        return given.length ? [{ line: d.line, last: d.line, kind: 'default' as const, text: given[0][0], within: d.name }] : [];
+        return given.length ? [{ line: d.line, last: d.line, kind: 'default' as const, within: d.name }] : [];
     });
 }

@@ -5,11 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { answerQuestion } from '../person/answer.js';
 import { decisionOn } from '../person/decisions.js';
 import { openQuestions } from '../person/questions.js';
-import { allowFiles, approvePlan, askForFiles, endIfMerged, endPlan, proposePlan, splitAdvice } from './approve-plan.js';
+import { allowFiles, approvePlan, askForFiles, endIfMerged, endPlan, proposePlan } from './approve-plan.js';
 import { outsidePlan } from './plan-guard.js';
 import { planRecord } from './plan-record.js';
 import { planInForce } from './plan-store.js';
-import { approved, repoWith } from './plan.test-support.js';
+import { approved, repoWith } from './test-helpers.test-support.js';
 
 const FILES = { 'src/sync/job.ts': 'export const job = 1;\n', 'src/sync/label.ts': 'export const label = 1;\n', 'src/api/routes.ts': 'export {};\n', 'package.json': '{}' };
 const PLAN = '# Retry a failed sync\n1. Retry in `src/sync/job.ts`\n2. Say so in `src/sync/label.ts`\n## Out of scope\n- `src/api/`\n';
@@ -45,9 +45,9 @@ describe('a plan comes into force by a person\'s yes only', () => {
     it('tells the person once what holds, and where a big plan could be cut', () => {
         const { dir } = repoWith(FILES);
         expect(approvePlan(dir, PLAN, pat)!.tell).toEqual([expect.stringContaining('2 step(s), src/sync/job.ts, src/sync/label.ts')]);
-        const steps = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1, text: `s${i}`, files: [`f${i}`] }));
-        expect(splitAdvice({ goal: '', steps: steps(4), files: [], notIncluded: [], adds: false, text: '' })).toBeUndefined();
-        expect(splitAdvice({ goal: '', steps: steps(6), files: [], notIncluded: [], adds: false, text: '' })).toContain('steps 1-4, then steps 5-6');
+        const steps = (n: number) => Array.from({ length: n }, (_, i) => `${i + 1}. Change \`src/f${i}.ts\``).join('\n');
+        expect(approvePlan(dir, steps(4), pat)!.tell.join(' ')).not.toContain('too big');
+        expect(approvePlan(dir, steps(6), pat)!.tell.join(' ')).toContain('steps 1-4, then steps 5-6');
     });
 
     it('a plan that names no file says so and stops no edit', () => {

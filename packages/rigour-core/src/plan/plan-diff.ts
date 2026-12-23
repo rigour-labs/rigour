@@ -78,30 +78,25 @@ function changedFiles(diff: string): string[] {
 
 export interface RoundSize { from: string; lines: number; files: number }
 
-/** How big the round is: changed lines and files since the plan was approved or the last push, whichever is later. */
-export function roundSize(here: PlanHere): RoundSize | undefined {
-    const base = planBase(here);
-    if (!base) return undefined;
+/** Where the round starts: the last push, when that came after the plan was approved; else the approval. */
+function roundStart(here: PlanHere): string | undefined {
+    const { head } = here.plan;
     const pushed = git(here.top, ['merge-base', 'HEAD', `refs/remotes/origin/${here.branch}`]);
-    const later = pushed && pushed !== here.plan.head && here.plan.head && git(here.top, ['merge-base', '--is-ancestor', here.plan.head, pushed]) !== undefined;
-    const from = later ? pushed : base;
+    const later = pushed && head && pushed !== head && git(here.top, ['merge-base', '--is-ancestor', head, pushed]) !== undefined;
+    return later ? pushed : planBase(here);
+}
+
+/** How big the round is: changed lines and files since it started, tests and generated files not counted. */
+export function roundSize(here: PlanHere): RoundSize | undefined {
+    const from = roundStart(here);
+    if (!from) return undefined;
     const upstream = upstreamSince(here);
     const own = upstream ? new Set((git(here.top, ['diff', '--name-only', upstream]) ?? '').split('\n')) : undefined;
-    const counted = (file: string) => !followsCode(here.top, file) && (!own || own.has(file));
-    let lines = 0;
-    let files = 0;
-    for (const row of (git(here.top, ['diff', '--numstat', '--no-renames', from]) ?? '').split('\n')) {
-        const [added, removed, file] = row.split('\t');
-        if (!file || !counted(file)) continue;
-        files++;
-        lines += (Number(added) || 0) + (Number(removed) || 0);
-    }
-    for (const file of untrackedFiles(here.top)) {
-        if (isLocalStateFile(file) || wasThere(here, file) || followsCode(here.top, file)) continue;
-        files++;
-        lines += linesIn(path.join(here.top, file));
-    }
-    return { from, lines, files };
+    const tracked = (git(here.top, ['diff', '--numstat', '--no-renames', from]) ?? '').split('\n').filter(Boolean).map(row => row.split('\t'))
+        .filter(([, , file]) => !own || own.has(file)).map(([added, removed, file]) => ({ file, lines: (Number(added) || 0) + (Number(removed) || 0) }));
+    const fresh = untrackedFiles(here.top).filter(file => !isLocalStateFile(file) && !wasThere(here, file)).map(file => ({ file, lines: linesIn(path.join(here.top, file)) }));
+    const counted = [...tracked, ...fresh].filter(({ file }) => !followsCode(here.top, file));
+    return { from, files: counted.length, lines: counted.reduce((sum, { lines }) => sum + lines, 0) };
 }
 
 function linesIn(file: string): number {

@@ -70,6 +70,15 @@ export function stepsNotDone(here: PlanHere, files: string[]): string[] {
         .map(step => `${step.id}. ${step.text}`);
 }
 
+/** The kept list with this finish's proofs. What came in while the tests ran stays: a new entry, a person's answer. An entry whose lines are gone goes. */
+function merged(stored: Behaviour[], judged: Behaviour[], known: Set<string>): Behaviour[] {
+    return stored.flatMap(b => {
+        const done = judged.find(d => d.behaviour === b.behaviour);
+        if (!done) return known.has(b.behaviour) ? [] : [b];
+        return [{ ...done, ...(b.yes ? { yes: b.yes } : {}), ...(b.no ? { no: b.no } : {}) }];
+    });
+}
+
 /** Judges the round and keeps the result with the plan. Undefined when the plan's work changed nothing yet. */
 export async function finishPlan(at: string, options: { session?: string; proofMs: number; again?: boolean }): Promise<PlanFinish | undefined> {
     let here = planInForce(at, options.session);
@@ -93,12 +102,7 @@ export async function finishPlan(at: string, options: { session?: string; proofM
     const plan = changePlan(here.top, here.branch, stored => {
         stored.finish = finish;
         if (size && big) stored.sizeSaid = { from: size.from, level: big.level };
-        // What came in while the tests ran stays: a new entry, a person's answer. An entry whose lines are gone goes.
-        stored.behaviours = stored.behaviours.flatMap(b => {
-            const done = behaviours.find(d => d.behaviour === b.behaviour);
-            if (!done) return known.has(b.behaviour) ? [] : [b];
-            return [{ ...done, ...(b.yes ? { yes: b.yes } : {}), ...(b.no ? { no: b.no } : {}) }];
-        });
+        stored.behaviours = merged(stored.behaviours, behaviours, known);
     });
     return { here: { ...here, plan: plan ?? here.plan }, hold: here.plan.settings.guard === 'warn' ? [] : hold, waiting, finish, ...(big ? { size: big.text } : {}) };
 }

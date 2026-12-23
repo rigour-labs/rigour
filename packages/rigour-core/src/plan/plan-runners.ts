@@ -85,15 +85,15 @@ function readJson(text: string, root: string): Map<string, FileResult> {
     }]));
 }
 
-const unescape = (text: string): string => text.replace(/&#(x?)([0-9a-f]+);/gi, (_, hex: string, code: string) => String.fromCodePoint(parseInt(code, hex ? 16 : 10)))
+const asText = (text: string): string => text.replace(/&#(x?)([0-9a-f]+);/gi, (_, hex: string, code: string) => String.fromCodePoint(parseInt(code, hex ? 16 : 10)))
     .replace(/&(lt|gt|quot|apos);/g, (_, name: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'" })[name]!).replace(/&amp;/g, '&');
 
 /** A JUnit report (pytest, Node). Neither names the file of a test the same way, so each file gets every result. */
 function readJunit(text: string, files: string[]): Map<string, FileResult> {
     const tests = [...text.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map(([, attributes, body = '']): TestResult => {
-        const name = unescape(/\bname="([^"]*)"/.exec(attributes)?.[1] ?? '');
+        const name = asText(/\bname="([^"]*)"/.exec(attributes)?.[1] ?? '');
         const failed = /<(?:failure|error)\b/.test(body);
-        return { name, state: failed ? 'fail' : /<skipped\b/.test(body) ? 'skip' : 'pass', message: failed ? unescape(body.replace(/<[^>]+>/g, ' ')) + unescape(/\bmessage="([^"]*)"/.exec(body)?.[1] ?? '') : '' };
+        return { name, state: failed ? 'fail' : /<skipped\b/.test(body) ? 'skip' : 'pass', message: failed ? asText(body.replace(/<[^>]+>/g, ' ')) + asText(/\bmessage="([^"]*)"/.exec(body)?.[1] ?? '') : '' };
     });
     // A file that does not load is a failed test that carries the file's name.
     const broken = tests.filter(t => t.state === 'fail' && files.some(file => t.name.endsWith(path.posix.basename(file)) || t.name.endsWith(file.replace(/\.py$/, '').replace(/\//g, '.')) || t.name.endsWith(path.posix.basename(file, '.py'))));

@@ -27,7 +27,7 @@ export interface Signal {
 }
 
 /** One found place before it is folded, with the last line of the block it opens. */
-export interface Found { line: number; last: number; kind: SignalKind; text: string; within?: string }
+export interface Found { line: number; last: number; kind: SignalKind; within?: string }
 
 export interface FileChange {
     lines: string[];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planDiff, roundSize, sizeNotice } from './plan-diff.js';
-import { approved, repoWith } from './plan.test-support.js';
+import { approved, repoWith } from './test-helpers.test-support.js';
 
 /** Whole repositories, merged and rebased: a slow runner passes the default. */
 const LONG = 30_000;

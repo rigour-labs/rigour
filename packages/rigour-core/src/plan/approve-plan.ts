@@ -106,15 +106,15 @@ function approvedLines(branch: string, plan: ApprovedPlan, earlier: ApprovedPlan
 }
 
 /** Where to cut a plan that is likely too much for one review; undefined when it is not. */
-export function splitAdvice(content: PlanContent): string | undefined {
+function splitAdvice(content: PlanContent): string | undefined {
     if (content.steps.length <= BIG_STEPS && content.files.length <= BIG_FILES) return undefined;
     const rounds: number[][] = [];
     let files = new Set<string>();
     for (const step of content.steps) {
         const round = rounds.at(-1);
-        const with_ = new Set([...files, ...step.files]);
-        if (!round || round.length >= BIG_STEPS || with_.size > BIG_FILES) { rounds.push([step.id]); files = new Set(step.files); }
-        else { round.push(step.id); files = with_; }
+        const both = new Set([...files, ...step.files]);
+        if (!round || round.length >= BIG_STEPS || both.size > BIG_FILES) { rounds.push([step.id]); files = new Set(step.files); }
+        else { round.push(step.id); files = both; }
     }
     const named = rounds.map(ids => (ids.length > 1 ? `steps ${ids[0]}-${ids.at(-1)}` : `step ${ids[0]}`));
     const where = named.length > 1 ? ` It could go in ${named.length} rounds: ${named.join(', then ')}.` : '';

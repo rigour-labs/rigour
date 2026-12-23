@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { answerQuestion, listBehaviours, openQuestions, planInForce, planRecord, proposePlan } from '@rigour-labs/core';
 import { hooksStopCommand } from '../commands/hooks-stop.js';
 import { planAtStop } from './plan-finish.js';
-import { Session } from './plan.test-support.js';
+import { Session } from './test-helpers.test-support.js';
 import type { AgentTool } from './event.js';
 
 const LONG = 120_000;

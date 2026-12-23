@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { answerQuestion, openQuestions, planInForce, planRecord } from '@rigour-labs/core';
-import { Session } from './plan.test-support.js';
+import { Session } from './test-helpers.test-support.js';
 
 const LONG = 60_000;
 const FILES = { 'package.json': '{}', 'src/sync/job.ts': 'export const job = 1;\n', 'src/sync/label.ts': 'export const label = 1;\n', 'src/api/routes.ts': 'export {};\n', 'src/admin.ts': 'export {};\n' };
