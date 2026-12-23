@@ -21,11 +21,14 @@ const MANIFEST = /\/(?:package\.json|go\.mod|pyproject\.toml|setup\.py|composer\
 /** The folders with a manifest of their own, without the ones a test or an example is made of. */
 const packageFolders = (all: string[]): string[] => all.filter(file => MANIFEST.test(file)).map(folderOf).filter(folder => partOfTheProduct(`${folder}/`));
 
-/** Every habit found in the code, always in the same order; none for a folder that is not a git repository. */
-export function codeHabits(cwd: string): Habit[] {
+/**
+ * Every habit found in the code, always in the same order; none for a folder that is not a git repository. One a person
+ * `confirmed`, by its key, is found while most files still follow it.
+ */
+export function codeHabits(cwd: string, confirmed?: (key: string) => boolean): Habit[] {
     const { all, code, tests } = repoFiles(cwd);
     if (!code.length) return [];
-    const repository: Repository = { packages: packageFolders(all), decided: decidedIn(cwd, all) };
+    const repository: Repository = { packages: packageFolders(all), decided: decidedIn(cwd, all), ...(confirmed ? { confirmed } : {}) };
     // Each file's text is let go as soon as its facts are taken: only those are kept for the whole repository.
     const js: JsFacts[] = [];
     const others: LanguageFacts[] = [];

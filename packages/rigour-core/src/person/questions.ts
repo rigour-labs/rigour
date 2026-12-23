@@ -35,13 +35,13 @@ export interface Question {
 
 export type NewQuestion = Omit<Question, 'id' | 'code' | 'at'>;
 
-interface Store { version: 1; questions: Question[]; sessions: string[] }
+interface Store { questions: Question[]; sessions: string[] }
 
 function readStore(cwd: string): Store {
     return readPersonFile<Store>(cwd, FILE, read => {
         const store = read as Partial<Store> | null;
-        return Array.isArray(store?.questions) ? { version: 1, questions: store.questions, sessions: Array.isArray(store.sessions) ? store.sessions : [] } : undefined;
-    }, { version: 1, questions: [], sessions: [] });
+        return Array.isArray(store?.questions) ? { questions: store.questions, sessions: Array.isArray(store.sessions) ? store.sessions : [] } : undefined;
+    }, { questions: [], sessions: [] });
 }
 
 const change = <R>(cwd: string, work: (store: Store) => R): R => changePersonFile(cwd, FILE, () => readStore(cwd), work);

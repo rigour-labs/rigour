@@ -10,10 +10,10 @@ const MAX_HABITS = 5;
  * The habits that apply to these files, the most specific place first. Of two about one thing, a file is told only the
  * one for the narrower place: its package's file names, not the repository's.
  */
-export function habitsFor(habits: Habit[], files: string[], limit = MAX_HABITS): Habit[] {
+export function habitsFor<H extends Pick<Habit, 'key' | 'about' | 'scope'>>(habits: H[], files: string[], limit = MAX_HABITS): H[] {
     const paths = files.map(file => file.replace(/\\/g, '/').replace(/^\.\//, ''));
     const ordered = [...habits].sort((a, b) => depthOf(b.scope) - depthOf(a.scope) || b.scope.length - a.scope.length || compare(a.key, b.key));
-    const told = new Set<Habit>();
+    const told = new Set<H>();
     for (const file of paths) {
         const about = new Set<string>();
         for (const habit of ordered) {

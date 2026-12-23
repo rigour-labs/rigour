@@ -100,7 +100,8 @@ export async function stopReview(cwd: string, config: Config, attempt: number, s
     const reviewed = {
         findings: result.findings, reviewedFiles: Object.keys(result.changedLines), against,
         // A rule checked or asked about below is not put to the agent a second time as guidance.
-        guidance: teamGuidance({ lessons: task.lessons, rules: task.rules.filter(r => !settled.has(r.text)) }),
+        // A habit was told before the code was written; it holds nobody up at the end.
+        guidance: teamGuidance({ lessons: task.lessons.filter(l => !l.habit), rules: task.rules.filter(r => !settled.has(r.text)) }),
         rulesOpen: unanswered.length > 0 || (result.rules ?? []).some(r => r.stops && r.state === 'broken'),
     };
     if (blocking.length === 0 && unreviewed.length === 0 && unanswered.length === 0) return { block: false, message: '', blocking: 0, held: [], ...reviewed };

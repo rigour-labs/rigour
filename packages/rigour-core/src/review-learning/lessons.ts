@@ -143,6 +143,11 @@ export interface ReviewLesson {
     evidence: LessonEvidence[];
     /** The key of the Rigour finding people overruled in a pull request thread (review-replies.ts): this lesson is that finding, and no review point joins it. */
     finding?: string;
+    /**
+     * A habit of the team a person confirmed (habits/habit-lessons.ts): what it is about, the glob of the files it is for,
+     * and whether it was counted in the code. Told to agents before they write, never checked, and no review point joins it.
+     */
+    habit?: { about: string; files: string; code?: true };
     /** Its wording came from the team database, taken into this store for a decision made here (storedOrAdopted): never this repository's own to publish. */
     fromTeam?: true;
     /**
@@ -424,7 +429,7 @@ function refreshText(stored: ReviewLesson, lesson: ReviewLesson): void {
 function isSameLesson(stored: ReviewLesson, lesson: ReviewLesson): boolean {
     if (stored.id === lesson.id) return true;
     // An overruled finding of Rigour's is only itself: a review point that shares its names is not about it.
-    if (stored.finding) return false;
+    if (stored.finding || stored.habit) return false;
     if (stored.evidence.some(e => e.kind === 'point' && hasPoint(lesson, e))) return true;
     const otherPr = !stored.evidence.some(e => lesson.evidence.some(x => x.pr === e.pr));
     if (stored.file === lesson.file && shared(stored.symbols, lesson.symbols) >= 2 && otherPr) return true;

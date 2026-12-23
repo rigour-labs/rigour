@@ -21,6 +21,7 @@ import { briefKinds } from './brief-kinds.js';
 import { commandsItem, guidanceItems, historyItems } from './cold-start.js';
 import { existingCodeForEdit, existingCodeForGoal } from './existing-code.js';
 import { fileActivity, recentHistory, subjectMatches, type HistoryCommit } from './repo-history.js';
+import { habitItems } from './team-habits.js';
 import { approvedItems, keptNotes, noteItems, noteTitlesItem } from './saved-notes.js';
 
 /** The most items a briefing gives: past about ten, a briefing is a wall nobody reads. */
@@ -46,6 +47,9 @@ const FILE_NOTES = 1;
 /** The most notes the team approved a task's briefing gives, and one file's. */
 const TASK_APPROVED = 3;
 const FILE_APPROVED = 2;
+/** The most of the team's confirmed habits a task's briefing gives; and a file's, beside its three items. */
+const TASK_HABITS = 5;
+const FILE_HABITS = 3;
 /** Branch names that say nothing about a task: their words never pick files. */
 const DEFAULT_BRANCHES = new Set(['main', 'master', 'trunk', 'develop', 'development', 'next', 'dev']);
 
@@ -53,10 +57,10 @@ export interface BriefingItem {
     /**
      * rule: the repository's rules files (whole when it names the task's paths, else summarized); lesson and settled: the
      * team's review record; approved: a note a person approved for the team; note: what an agent saved, which no person confirmed;
-     * code: what the codebase already has; likely: what it may have, by its words or its meaning, for the agent to judge;
+     * habit: a way this team works that a person confirmed; code: what the codebase already has; likely: what it may have, by its words or its meaning, for the agent to judge;
      * commands: how the repository builds and tests; fix and co-change: the task's files in git history.
      */
-    kind: 'rule' | 'lesson' | 'settled' | 'approved' | 'note' | 'code' | 'likely' | 'commands' | 'fix' | 'co-change';
+    kind: 'rule' | 'lesson' | 'settled' | 'approved' | 'note' | 'habit' | 'code' | 'likely' | 'commands' | 'fix' | 'co-change';
     /** What to do, in the team's words (a rule's text, a lesson's rule), or what the repository's files and history say. */
     text: string;
     /** Where it came from: the rules file (and line), the pull requests a lesson was learned and proven on, the manifests, the git log. */
@@ -90,7 +94,7 @@ export interface BriefingInput {
 
 /**
  * The briefing for a task in this checkout: requirement rules first (a break of one blocks later), then the team's
- * verified lessons, the points the team settled against and the notes it approved; then the code that exists already for it and the notes
+ * verified lessons, the points the team settled against, the notes it approved and the habits it confirmed; then the code that exists already for it and the notes
  * agents saved about it; then what the repository itself says (how it builds and tests), the code that may exist already
  * under other words, past fixes on the task's files and the files that change with them; then guidance rules for the task's files, the titles of the other saved notes,
  * then the repository's own rules for any task, summarized; `limit` items at most.
@@ -128,6 +132,7 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
         }),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
         ...approved,
+        ...(input.lessons === 'off' ? [] : habitItems(cwd, files, TASK_HABITS, input.given)),
         ...code,
         ...notes,
         ...(commands ? [commands] : []),
@@ -254,10 +259,13 @@ export function fileBriefingText(briefing: Briefing): string {
 
 /**
  * Builds a file's briefing and records it on the task's thread, with the file. `written` is what the agent is about to
- * put in it; with `later` (the file was briefed already this session) only that is looked at.
+ * put in it; with `later` (the file was briefed already this session) only that is looked at. `given`: ids of items the
+ * session holds already, so a habit is told with the first file it is for and not with each one after it.
  */
-export function briefFile(cwd: string, file: string, input: { lessons?: LessonMode; limit?: number; session?: string; agent?: string; written?: string; later?: boolean } = {}): Briefing {
-    const standing: Briefing = input.later ? { goal: '', files: [file], items: [] } : buildFileBriefing(cwd, file, input);
+export function briefFile(cwd: string, file: string, input: { lessons?: LessonMode; limit?: number; session?: string; agent?: string; written?: string; later?: boolean; given?: ReadonlySet<string> } = {}): Briefing {
+    const built: Briefing = input.later ? { goal: '', files: [file], items: [] } : buildFileBriefing(cwd, file, input);
+    const habits = input.later || input.lessons === 'off' ? [] : habitItems(cwd, [file], FILE_HABITS, input.given);
+    const standing = { ...built, items: [...built.items, ...habits] };
     const again = input.written ? reinvented(cwd, file, input.written) : [];
     const briefing = { ...standing, items: [...standing.items, ...again] };
     if (input.later && !briefing.items.length) return briefing; // nothing said on a later edit: nothing to record

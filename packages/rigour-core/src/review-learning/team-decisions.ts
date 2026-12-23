@@ -37,6 +37,8 @@ export interface ReceivedDecision {
     scope?: 'file' | 'folder' | 'repo';
     /** The lesson's file in this checkout, found from its hash; absent when no tracked file matches. */
     file?: string;
+    /** What a confirmed habit is about and the files it is for (its folder found from its hash). */
+    habit?: ReviewLesson['habit'];
     points: Array<{ pr: number; comment: string; source: 'person' | 'bot' }>;
 }
 
@@ -106,7 +108,7 @@ function addReceived(lessons: Map<string, ReviewLesson>, d: ReceivedDecision): b
         // A lesson this clone never learned: only an approved wording makes it something to serve.
         if (d.text === undefined) return false;
         lesson = {
-            id: d.lessonId, text: d.text, file: d.file ?? '', symbols: [], state: 'candidate', createdAt: d.decidedAt, updatedAt: d.receivedAt,
+            id: d.lessonId, text: d.text, file: d.file ?? '', symbols: [], state: 'candidate', createdAt: d.decidedAt, updatedAt: d.receivedAt, ...(d.habit ? { habit: d.habit } : {}),
             evidence: d.points.map(p => ({ kind: 'point' as const, pr: p.pr, comment: p.comment, author: '', source: p.source })),
         };
         lessons.set(d.lessonId, lesson);
