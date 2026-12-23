@@ -38,7 +38,8 @@ rigour learn-reviews --promote <id> --why "a retry once re-ran a week of jobs"
 ```
 
 `--list` shows the candidates and lessons so far, each with the id the other commands take. `--promote` makes a
-candidate a lesson, recorded as your decision. The other decisions:
+candidate a lesson, recorded as your decision: it asks at your terminal, and refuses an agent
+([What only a person decides](./PERSON_DECISIONS.md)). The other decisions:
 
 | Command | Use it when |
 | --- | --- |
@@ -59,8 +60,8 @@ Use a file the lesson was written on. The lesson appears with its source, for ex
 `rigour setup`, Claude Code is told it before its first edit of that file; Cursor and Codex get it when they call the
 `rigour_brief` tool ([Coding agents and MCP](./AGENTS.md)).
 
-Candidates and lessons are kept in this checkout, so a fresh clone or a new worktree starts with none: run
-`rigour learn-reviews` there too. Where they are kept and how they are shared: [The reviewer](./REVIEWER.md#how-it-learns).
+Candidates and lessons are kept on this machine for every worktree of the repository, so a fresh clone starts with none:
+run `rigour learn-reviews` there too. Where they are kept and how they are shared: [The reviewer](./REVIEWER.md#how-it-learns).
 
 ## From a reply to Rigour's own comment
 

@@ -45,7 +45,7 @@ describe('exact operator grants', () => {
         expect((await register(approved)).isError).toBeUndefined();
         expect((await check(approved)).status).toBe('pass');
         expect((await runHookChecker({ cwd, files: approved, agentId: agent })).status).toBe('pass');
-        expect((await handleCheckPattern(cwd, 'build workflow', undefined, undefined, approved[0])).content[0].text).not.toContain('BLOCKED');
+        expect((await handleCheckPattern(cwd, { name: 'build workflow', file: approved[0] })).content[0].text).not.toContain('BLOCKED');
         for (const claim of [otherWorkflow, ordinaryFile, '.github/workflows/*', '**/*', './' + approved[0], approved[0] + '.bak']) {
             expect((await register([claim])).isError).toBe(true);
         }
@@ -57,7 +57,7 @@ describe('exact operator grants', () => {
         vi.stubEnv('RIGOUR_SCOPE_SESSION_KEY', undefined);
         expect((await check(approved)).status).toBe('fail');
         expect((await assertWritesInScope(cwd, approved, agent)).decision).toBe('scope-violation');
-        expect((await handleCheckPattern(cwd, 'build workflow', undefined, undefined, approved[0])).content[0].text).toContain('BLOCKED');
+        expect((await handleCheckPattern(cwd, { name: 'build workflow', file: approved[0] })).content[0].text).toContain('BLOCKED');
     });
 
     it('rechecks expiry, revocation, and a new session after registration', async () => {

@@ -13,7 +13,8 @@ import path from 'path';
 import { FIX, revertsPr } from '../review-learning/outcomes.js';
 import { GH_TIMEOUT_MS, type Exec } from '../review/reviewer/exec.js';
 import { appendBranchEvent } from '../task/thread.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { writeJsonAtomic } from '../utils/file-lock.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** An unsettled record read this recently is kept as it is: its window is open, and reading it again every run starves the older ones. */
@@ -163,7 +164,7 @@ interface OutcomeStore { version: 1; outcomes: Record<string, PrOutcome> }
 
 export function readPrOutcomes(cwd: string): OutcomeStore {
     try {
-        const parsed = JSON.parse(fs.readFileSync(path.join(cwd, OUTCOMES_FILE), 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(sharedFile(cwd, OUTCOMES_FILE), 'utf8'));
         return parsed?.version === 1 && parsed.outcomes && typeof parsed.outcomes === 'object' ? parsed : { version: 1, outcomes: {} };
     } catch {
         return { version: 1, outcomes: {} };
@@ -205,8 +206,7 @@ export async function updatePrOutcomes(cwd: string, prs: MergedRef[], options: O
     }
     // In the order asked for: every record known for these pull requests, read now or kept.
     for (const pr of prs) if (pr.mergeSha && store.outcomes[pr.mergeSha]) result.push(store.outcomes[pr.mergeSha]);
-    sharedStateDir(cwd);
-    fs.writeFileSync(path.join(cwd, OUTCOMES_FILE), JSON.stringify(store, null, 2) + '\n');
+    writeJsonAtomic(sharedFileToWrite(cwd, OUTCOMES_FILE), store);
     return { outcomes: result, read, ...(stopped ? { stopped } : {}) };
 }
 

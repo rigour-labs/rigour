@@ -17,16 +17,21 @@ export function joinSays(says: Say[]): Say {
     const ask = says.find(say => say.ask)?.ask;
     const context = says.flatMap(say => say.context ?? []);
     const toPerson = lines(say => say.toPerson);
-    return { ...(deny ? { deny } : {}), ...(ask && !deny ? { ask } : {}), ...(context.length ? { context } : {}), ...(toPerson ? { toPerson } : {}) };
+    const notice = lines(say => say.notice);
+    return { ...(deny ? { deny } : {}), ...(ask && !deny ? { ask } : {}), ...(context.length ? { context } : {}), ...(toPerson ? { toPerson } : {}), ...(notice ? { notice } : {}) };
 }
 
-/** Runs a moment's parts. One that fails says so on stderr and never stops the agent or the other parts. */
+/**
+ * Runs a moment's parts. One that fails says so on stderr and never stops the agent or the other parts. A call one of
+ * them refuses does not happen, so those after it are not asked: what they would say once is kept for the next call.
+ */
 export async function atMoment(event: AgentEvent, parts: Parts): Promise<Say> {
     const says: Say[] = [];
     for (const part of parts[event.moment] ?? []) {
         try {
             const say = await part(event);
             if (say) says.push(say);
+            if (say?.deny && (event.moment === 'edit' || event.moment === 'command')) break;
         } catch (error) {
             process.stderr.write(`Rigour (${event.name}): ${error instanceof Error ? error.message : String(error)}\n`);
         }

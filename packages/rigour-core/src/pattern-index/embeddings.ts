@@ -91,6 +91,18 @@ export async function embedPattern(pattern: { name: string; type: string; descri
     return (await generateEmbedding(patternEmbeddingText(pattern))).map(x => Math.round(x * 1e4) / 1e4);
 }
 
+/** A vector as its file keeps it (vectors.ts): its 4 decimals as 16-bit numbers in base64, a third of what they take as text. */
+export function packVector(vector: number[]): string {
+    return Buffer.from(Int16Array.from(vector, x => Math.round(x * 1e4)).buffer).toString('base64');
+}
+
+export function unpackVector(packed: string): number[] {
+    const bytes = Buffer.from(packed, 'base64');
+    const vector = new Array<number>(bytes.length >> 1);
+    for (let i = 0; i < vector.length; i++) vector[i] = bytes.readInt16LE(i * 2) / 1e4;
+    return vector;
+}
+
 /**
  * Calculate cosine similarity between two vectors.
  */

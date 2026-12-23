@@ -12,7 +12,7 @@ import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { lessonsPath, readStoredLessons, type LessonEvidence, type ReviewLesson } from '../review-learning/lessons.js';
+import { lessonsPath, ownLessons, type LessonEvidence, type ReviewLesson } from '../review-learning/lessons.js';
 import { holdReplyApprovals } from '../review-learning/review-replies.js';
 import { mineKey, teamDecisionCachePath, type ReceivedDecision, type TeamDecisionCache } from '../review-learning/team-decisions.js';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
@@ -203,7 +203,7 @@ export async function previewReviewDecisions(cache: DecisionCache, input: SyncIn
     if (!assertOwnRepository(cwd)) return { yours: 0, yoursByKind: {}, notYours: {}, held: NOT_THIS_PROFILES };
     if (!origin) return { yours: 0, yoursByKind: {}, notYours: {}, held: 'repository has no origin remote' };
     if (!repositoryAllowed(origin, scope)) return { yours: 0, yoursByKind: {}, notYours: {}, held: notTheTeamsRepository(origin, scope) };
-    const lessons = readStoredLessons(cwd);
+    const lessons = ownLessons(cwd).lessons;
     const notYours = decisionsByOthers(lessons, person);
     if (!person || person === 'unknown') return { yours: 0, yoursByKind: {}, notYours, held: 'no git user.email here, so no decision can be told apart as yours' };
     const sent = new Set((await cache.all('SELECT client_key FROM review_decisions_sent WHERE repository_id = ?', repositoryId)).map(r => r.client_key));
@@ -240,7 +240,7 @@ async function push(pool: DecisionPool, cache: DecisionCache, input: SyncInput, 
     const stamp = `${store.size}:${store.mtimeMs}`;
     if ((await cache.get('SELECT value FROM meta WHERE key = ?', mark))?.value === stamp) return { sent: 0, refused: 0 };
 
-    const rows = decisionRows(readStoredLessons(cwd), { repositoryId, person, salt });
+    const rows = decisionRows(ownLessons(cwd).lessons, { repositoryId, person, salt });
     const known = new Set((await cache.all('SELECT client_key FROM review_decisions_sent WHERE repository_id = ?', repositoryId)).map(r => r.client_key));
     const unsent = rows.filter(r => !known.has(r.clientKey));
     // A database without the newer kinds would refuse them for good: they wait, unsent, until init-schema adds them.
@@ -302,7 +302,7 @@ async function receive(pool: DecisionPool, cache: DecisionCache, input: SyncInpu
     // This person's own rows coming back: matched to their local decision, which now orders by when the team got it.
     const sentKeys = new Set((await cache.all('SELECT client_key FROM review_decisions_sent WHERE repository_id = ?', repositoryId)).map(r => r.client_key));
     const ownRows = result.rows.filter(r => sentKeys.has(r.client_key));
-    const own = ownRows.length ? new Map(decisionRows(readStoredLessons(cwd), { repositoryId, person, salt }).map(r => [r.clientKey, mineKey(r.lessonId, r.kind, r.comment)])) : new Map<string, string>();
+    const own = ownRows.length ? new Map(decisionRows(ownLessons(cwd).lessons, { repositoryId, person, salt }).map(r => [r.clientKey, mineKey(r.lessonId, r.kind, r.comment)])) : new Map<string, string>();
     const theirs = result.rows.filter(r => !sentKeys.has(r.client_key));
     const files = theirs.some(r => r.payload?.file) ? trackedByHash(cwd, repositoryId) : new Map<string, string>();
     const decisions: ReceivedDecision[] = theirs.map(r => ({

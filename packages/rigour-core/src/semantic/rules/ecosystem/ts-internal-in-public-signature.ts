@@ -9,6 +9,7 @@
  */
 import ts from 'typescript';
 import type { RuleContext, SemanticFinding, SemanticRule } from '../../types.js';
+import { isExported } from '../../../utils/export-modifier.js';
 import { finding } from './shared.js';
 
 export const tsInternalInPublicSignature: SemanticRule = {
@@ -54,9 +55,6 @@ function exportedFunctions(sourceFile: ts.SourceFile): ExportedFunction[] {
     return found;
 }
 
-function isExported(statement: ts.Statement): boolean {
-    return ts.canHaveModifiers(statement) && !!ts.getModifiers(statement)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
-}
 
 function isInternal(property: ts.Symbol): boolean {
     return (property.declarations ?? []).some(decl => ts.getJSDocTags(decl).some(tag => tag.tagName.text === 'internal'));

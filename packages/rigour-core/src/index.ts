@@ -28,6 +28,7 @@ export { testChangeText, type TestComparison, type TestChange } from './review/v
 export { reviewChange, toReviewFinding, type ReviewInput, type ReviewResult, type ReviewFinding } from './review/review.js';
 export { typedChecksReason } from './review/typed/redundancy.js';
 export { splitByChangedLines, type ChangedLineSplit } from './review/changed-lines.js';
+export { sharedFile } from './utils/shared-files.js';
 export { isControlFile, mergeBaseOf, readStateFile } from './review/trusted-state.js';
 export { dismissFinding, dismissedKeys, findingKey, isProven, mustFix, quietSplit, shownSeverity, DISMISSED_FILE } from './review/quiet.js';
 export { loadLedger, ledgerProblems, runBacktest, backtestPassed, formatBacktest, unadjudicatedTotal, LEDGER_PATH, type Ledger, type RoundResult } from './review/backtest.js';
@@ -74,9 +75,10 @@ export { type CoverageRow, type CoverageState } from './review/readiness-coverag
 export { readinessJson, readinessLine, readinessMarkdown, coverageText } from './review/readiness-render.js';
 export { storedReviewerResult } from './review/reviewer/stored.js';
 export { readLessons, writeLessons, decideLesson, acceptSuggestedText, scopeLesson, lessonState, lastDecision, takeBackable, pendingDecision, quietBotCandidate, matchLessons, lessonText, lessonsPath, trustLessonsAt, type ReviewLesson, type LessonEvidence } from './review-learning/lessons.js';
-export { lessonsForDiff, lessonsSection, type LessonMode } from './review-learning/team-lessons.js';
+export { correctionOf, lessonPrs, lessonsForDiff, lessonsSection, type LessonMode } from './review-learning/team-lessons.js';
 export { exportLessons, type LessonExport } from './review-learning/lesson-export.js';
-export { recordAgentWrites, captureHumanEdits } from './review-learning/human-edits.js';
+export { recordAgentWrites, recordAfterAgentCommit, captureEditOf, captureHumanEdits } from './review-learning/human-edits.js';
+export { wordCorrection, wordingRequest } from './review-learning/corrections.js';
 export { readAllRepoRules, readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
 export { ruleWhere, TEAM_RULE, type RuleState, type RuleStatus } from './rules/rule-check.js';
 export { howChecked } from './rules/rule-words.js';
@@ -85,6 +87,9 @@ export { countedOverrides, overrideRule, reportedBreak, RULE_OVERRIDES, type Rul
 export { rememberMode, RULE_MODES, type RuleMode } from './rules/rule-settings.js';
 export { agentRunning } from './rules/person-state.js';
 export { recordDecision, decisionOn, decidedKeys, type Decision, type DecisionKind } from './person/decisions.js';
+export { allowSettings, loadCountedConfig, looserLine, type CountedConfig, type LooserSetting } from './person/counted-config.js';
+export { looserNotes, takeStock, uncountedNotes } from './person/uncounted.js';
+export { countedKeys } from './person/counted.js';
 export { askPerson, openQuestions, questionForSession, typedAnswer, withdrawQuestion, type Question } from './person/questions.js';
 export { answerQuestion } from './person/answer.js';
 export { allowFiles, approvePlan, askForFiles, endIfMerged, endPlan, inEarlierPlan, planLines, previewPlan, proposePlan, someOf } from './plan/approve-plan.js';
@@ -103,6 +108,7 @@ export { checkPrecisions, checkId, precisionOf, isMuted, readOutcomes, reportedC
 export { recordReviewOutcome, recheckOpenFindings, listResolvedFixes, removeResolvedFix, openFindingCount, listOpenFindings, type ResolvedFix, type FixCapture } from './review/agent-fixes.js';
 export { appendStory, readStories, compactDiff, STORIES_FILE, type Story, type CatchStage } from './review/stories.js';
 export { recordLessonsServed, recordPrCatches, recordReuseSuggested, type LessonChannel } from './review/learning-events.js';
+export { keptNotes } from './brief/saved-notes.js';
 export { briefKinds, briefToldText, type BriefKinds } from './brief/brief-kinds.js';
 export { computeEffectiveness, readAgentEvents, appendAgentEvent, findingKeys, type AgentEvent, type ReviewEffectiveness } from './review/effectiveness.js';
 export { parseDiff, changedLinesByFile } from './utils/diff.js';
@@ -148,7 +154,9 @@ export type { ProjectStats } from './storage/index.js';
 export { recordFixLessons, fixLessonSubject, fixLessonPrefix, FILES_TO_VALIDATE } from './storage/index.js';
 export { recordInteractionEvidence, countInteractionEvidence, listLessons, listKnowledgeLessons, getApplicableLessons, isTrustedLesson, transitionLesson, getRepositoryId, shareMemoryLesson, queueLocalLessonsForTeam } from './storage/index.js';
 export { rankMemories, rankByMeaning, memoryText, SEMANTIC_FLOOR, RECALL_LIMIT, type MemoryEntry, type MemoryScope, type RankedMemory, type Ranked } from './memory/recall.js';
-export { memoryFile, readMemoryStore, savedNotes, userMemoryEnabled, type MemoryStore } from './memory/store.js';
+export { changeNotes, memoryFile, olderNotes, readMemoryStore, savedNotes, userMemoryEnabled, type MemoryStore } from './memory/store.js';
+export { approvedNotes } from './storage/approved-notes.js';
+export { beginTeamFetch, fetchTeamKnowledge, lastTeamFetch, type TeamFetch } from './storage/team-fetch.js';
 export type { ApplicableLessons, InteractionEvidence, LessonRecord, LessonState, LessonVisibility, LocalLessonImportOptions, LocalLessonImportResult } from './storage/index.js';
 export {
   loadTeamConfiguration,
@@ -234,9 +242,15 @@ export type { SemanticFinding } from './semantic/types.js';
 export type { ModelUsage } from './storage/index.js';
 export type { CheckpointMetric } from './storage/index.js';
 export type { CursorUsageSyncOptions } from './services/cursor-usage-client.js';
-export { appendTaskEvent, lastBranchEvent, readThread, taskOf, threadText, threadsDir, THREADS_DIR, type TaskEvent, type TaskEventKind, type ThreadEvent } from './task/thread.js';
-export { mayDeclare } from './brief/existing-code.js';
-export { briefFile, briefingText, briefTask, buildBriefing, buildFileBriefing, fileBriefingText, BRIEFING_MAX_ITEMS, FILE_BRIEFING_MAX_ITEMS, type Briefing, type BriefingInput, type BriefingItem } from './brief/briefing.js';
+export { appendTaskEvent, eventsOfKind, lastBranchEvent, readThread, taskOf, threadText, threadsDir, THREADS_DIR, type TaskEvent, type TaskEventKind, type ThreadEvent } from './task/thread.js';
+export { goalMeaning, mayDeclare } from './brief/existing-code.js';
+export { stems } from './brief/words.js';
+export { redactDeep } from './review/reviewer/redact.js';
+export { briefFile, briefingText, briefTask, buildBriefing, buildFileBriefing, fileBriefingText, shortBriefingText, BRIEFING_MAX_ITEMS, FILE_BRIEFING_MAX_ITEMS, type Briefing, type BriefingInput, type BriefingItem } from './brief/briefing.js';
+export { codeHabits } from './habits/code-habits.js';
+export { asksOf, repeatedAsks, type Ask } from './habits/repeated-asks.js';
+export { habitsFor } from './habits/habits-for.js';
+export type { AskEvidence, CodeEvidence, Habit } from './habits/types.js';
 export { personOf } from './utils/person.js';
 export { decisionRows } from './storage/team-review-decisions.js';
 export { readTeamDecisionCache, type TeamDecisionCache } from './review-learning/team-decisions.js';

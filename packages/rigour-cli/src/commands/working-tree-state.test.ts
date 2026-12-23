@@ -13,6 +13,9 @@ import { briefCommand } from './brief.js';
 import { dismissCommand } from './dismiss.js';
 import { reviewCommand } from './review.js';
 
+// A person at their terminal types what it asks for; that an agent cannot is only-a-person.test.ts's to show.
+vi.mock('./rules-person.js', async original => ({ ...await original<typeof import('./rules-person.js')>(), decidedByAPerson: async () => undefined }));
+
 let repo: string;
 let printed: string[];
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();

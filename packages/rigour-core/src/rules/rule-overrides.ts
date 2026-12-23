@@ -9,7 +9,7 @@ import type { Failure } from '../types/index.js';
 import { findingKey } from '../review/quiet.js';
 import { readStateFile } from '../review/trusted-state.js';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { sharedFileToWrite } from '../utils/shared-files.js';
 import { assertOwnRepository } from '../utils/profile.js';
 import { atBase, readPersonState, ruleStateDir, updatePersonState } from './person-state.js';
 
@@ -75,7 +75,7 @@ export function overrideRule(cwd: string, key: string, reason: string, by: strin
     if (reason.trim().length < MIN_REASON) throw new Error('Say in a few words why this is right here: the reason is kept with the override.');
     const { line: _line, ...kept } = broken;
     const entry: RuleOverride = { ...kept, reason: reason.trim(), by, at: new Date().toISOString() };
-    const file = path.join(sharedStateDir(cwd), path.basename(RULE_OVERRIDES));
+    const file = sharedFileToWrite(cwd, RULE_OVERRIDES);
     const others = entriesIn(readStateFile(cwd, RULE_OVERRIDES)).filter(e => e.key !== key);
     writeJsonAtomic(file, { version: 1, entries: [...others, entry] });
     updatePersonState(cwd, state => { state.overrides = [...new Set([...state.overrides, key])]; });

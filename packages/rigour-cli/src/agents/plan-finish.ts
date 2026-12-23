@@ -54,10 +54,11 @@ export interface Stop { tool: string; cwd: string; session: string }
 
 /** The review's reply with the plan's part in it, in the tool's own shape. */
 function joined(stop: Stop, reply: string, hold: string, person: string): string {
-    const said = reply ? JSON.parse(reply) as { reason?: string; followup_message?: string } : {};
+    const said = reply ? JSON.parse(reply) as { reason?: string; followup_message?: string; systemMessage?: string } : {};
     const reasons = [said.reason ?? said.followup_message, hold].filter(Boolean).join('\n\n');
+    const told = [said.systemMessage, person].filter(Boolean).join('\n\n');
     if (stop.tool === 'cursor') return reasons ? JSON.stringify({ followup_message: reasons }) : '';
-    const out = { ...(reasons ? { decision: 'block', reason: reasons } : {}), ...(person ? { systemMessage: person } : {}) };
+    const out = { ...(reasons ? { decision: 'block', reason: reasons } : {}), ...(told ? { systemMessage: told } : {}) };
     return Object.keys(out).length ? JSON.stringify(out) : '';
 }
 
@@ -71,7 +72,8 @@ export async function planAtStop(stop: Stop, review: () => Promise<string>): Pro
         if (!done) return reply;
         // Counted with the review's own blocks: the two together never hold an agent longer than one of them would.
         const counter = holdsCounter(stop.session, done.here);
-        const attempt = reply || done.hold.length ? nextStopAttempt(done.here.top, counter) : 0;
+        const held = /"(?:decision|followup_message)":/.test(reply); // a reply may only tell the person something
+        const attempt = held || done.hold.length ? nextStopAttempt(done.here.top, counter) : 0;
         if (!attempt) clearStopAttempts(done.here.top, counter);
         if (done.hold.length && attempt <= STOP_MAX_ATTEMPTS) return joined(stop, reply, toAgent(done, attempt), '');
         return joined(stop, reply, '', onceToPerson(stop, done));

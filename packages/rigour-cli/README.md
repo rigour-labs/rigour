@@ -78,6 +78,7 @@ covers Codex and every other tool. The checks run on your machine without a mode
 | `rigour learn <commit>` | Turns a fix into a rule that flags the same bug next time (it advises; `--block` to block) |
 | `rigour learn-reviews` | Reads your merged pull requests' review comments as candidate lessons ([solo path](https://github.com/rigour-labs/rigour/blob/main/docs/LESSONS.md)) |
 | `rigour dismiss <key> --reason "…"` | Records that a finding is not a bug, so it stops blocking here |
+| `rigour allow <setting>` | Lets this checkout go by a looser `rigour.yml` setting: [only a person can](https://github.com/rigour-labs/rigour/blob/main/docs/PERSON_DECISIONS.md) |
 | `rigour studio` | A local page: what Rigour stopped, what your agents learned, the reviewer's verdict |
 | `rigour doctor` | What is working, what is not, and how to fix it |
 | `rigour uninstall` | Takes out exactly what Rigour put in |

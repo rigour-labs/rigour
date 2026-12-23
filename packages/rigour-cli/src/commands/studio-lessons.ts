@@ -3,6 +3,7 @@
  * shared team memory back. Sharing and taking back are an sme's or owner's, as the last team sync read the role; the
  * team database refuses them from anyone else, and refusing here first keeps the local store from changing ahead of it.
  */
+import { mustBeAPersons } from './studio-rules.js';
 import { loadTeamConfiguration, readTeamAccess, sameRepositoryIds, takeBackTeamMemory, transitionLesson } from '@rigour-labs/core';
 
 const STATES = new Set(['validated', 'promoted', 'rejected', 'superseded']);
@@ -21,6 +22,7 @@ export async function decideLessonFromStudio(cwd: string, body: unknown): Promis
     if (typeof id !== 'string' || (takeBack !== true && !STATES.has(String(state)))) {
         return { status: 400, body: { error: 'A lesson id and valid target state are required.' } };
     }
+    mustBeAPersons();
     const sharing = takeBack === true || state === 'promoted';
     const refused = sharing ? await whyNotDecider() : undefined;
     if (refused) return { status: 403, body: { error: refused } };

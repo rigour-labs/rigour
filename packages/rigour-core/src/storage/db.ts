@@ -368,6 +368,24 @@ export async function openDatabase(dbPath?: string): Promise<RigourDB | null> {
 }
 
 /**
+ * Rows read at once, for a hook that must answer in a few milliseconds: read-only, so nothing is created or upgraded.
+ * None where there is no store yet, or it cannot be read now.
+ */
+export function readRows(sql: string, ...params: SQLInputValue[]): Array<Record<string, unknown>> {
+    const sqlite = loadSqlite();
+    if (!sqlite || !fs.existsSync(DB_PATH)) return [];
+    let db: DatabaseSync | undefined;
+    try {
+        db = new sqlite.DatabaseSync(DB_PATH, { readOnly: true });
+        return db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+    } catch {
+        return [];
+    } finally {
+        db?.close();
+    }
+}
+
+/**
  * Create or upgrade the tables. A new or older store is set up in one transaction that takes the write lock first:
  * committed one statement at a time, several processes opening it together on a slow disk each waited behind dozens of
  * the others' commits, past busy_timeout, and failed. A store already up to date is only read here.

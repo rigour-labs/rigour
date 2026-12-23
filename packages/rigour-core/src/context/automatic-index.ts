@@ -1,24 +1,18 @@
-import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
-import { PatternIndexer, getDefaultIndexPath, loadPatternIndex, savePatternIndex } from '../pattern-index/indexer.js';
+import { addChanges, applyChanges } from '../pattern-index/index-changes.js';
+import { foldIsDue, getDefaultIndexPath, holdsFile, indexHead, isCurrentIndex, readIndex, savePatternIndex } from '../pattern-index/index-store.js';
+import { gitFiles, isSource } from '../pattern-index/indexed-files.js';
+import { PatternIndexer } from '../pattern-index/indexer.js';
 import type { PatternIndex } from '../pattern-index/types.js';
-import { EMBEDDING_TEXT_VERSION } from '../pattern-index/embeddings.js';
-import { affectedDependents, buildDependencyGraph, updateDependencyGraph, type DependencyGraph } from './dependency-graph.js';
+import { meaningIsKept, withVectors } from '../pattern-index/vectors.js';
 import { assertOwnRepository } from '../utils/profile.js';
-import { localStatePath } from '../utils/local-state.js';
+import { affectedDependents, currentDependencyGraph, updateDependencyGraph } from './dependency-graph.js';
+import { embedInBackground } from './embed-job.js';
+import { getAutomaticIndexStatus, writeStatus } from './index-status.js';
+import { seedIndex } from './seed-index.js';
 
-export type SemanticIndexStatus = 'disabled' | 'warming' | 'ready' | 'degraded';
-
-export interface AutomaticIndexStatus {
-    structural: 'missing' | 'ready' | 'degraded';
-    graph: 'missing' | 'ready' | 'degraded';
-    semantic: SemanticIndexStatus;
-    message?: string;
-    updatedAt: string;
-}
-
-const enrichmentJobs = new Map<string, Promise<void>>();
+export { getAutomaticIndexStatus, recordIndexChoice, type AutomaticIndexStatus, type SemanticIndexStatus } from './index-status.js';
 
 function projectRelativeFiles(cwd: string, files: string[]): string[] {
     const root = path.resolve(cwd);
@@ -29,129 +23,58 @@ function projectRelativeFiles(cwd: string, files: string[]): string[] {
     });
 }
 
-export function mergeSemanticEmbeddings(latest: PatternIndex, enriched: PatternIndex): PatternIndex {
-    const embeddings = new Map(
-        enriched.patterns
-            .filter(pattern => pattern.embedding?.length)
-            .map(pattern => [pattern.id, pattern.embedding] as const),
-    );
-    return {
-        ...latest,
-        lastUpdated: new Date().toISOString(),
-        patterns: latest.patterns.map(pattern => ({
-            ...pattern,
-            embedding: embeddings.get(pattern.id) ?? pattern.embedding,
-        })),
-    };
-}
-
-function statusPath(cwd: string): string {
-    return localStatePath(cwd, 'index-status.json');
-}
-
-async function writeStatus(cwd: string, status: AutomaticIndexStatus): Promise<void> {
-    if (!assertOwnRepository(cwd)) return;
-    await fs.ensureDir(path.dirname(statusPath(cwd)));
-    await fs.writeJson(statusPath(cwd), status, { spaces: 2 });
-}
-
-/** Embedded, and from the current embedding text (an older one is re-embedded on enrichment). */
-function hasCurrentEmbeddings(index: PatternIndex): boolean {
-    return index.embeddingTextVersion === EMBEDDING_TEXT_VERSION
-        && index.patterns.some(pattern => (pattern.embedding?.length ?? 0) > 0);
-}
-
-/**
- * What an explicit `rigour index` (CLI or MCP) chose, so automatic indexing and Studio's health
- * agree with it: 'disabled' for --no-semantic, else ready or degraded by what was embedded.
- */
-export async function recordIndexChoice(cwd: string, index: PatternIndex, semantic: boolean): Promise<void> {
-    const embedded = index.patterns.filter(pattern => (pattern.embedding?.length ?? 0) > 0).length;
-    await writeStatus(cwd, {
-        structural: 'ready',
-        graph: 'ready',
-        semantic: !semantic ? 'disabled' : embedded > 0 ? 'ready' : 'degraded',
-        ...(semantic && embedded === 0 ? { message: 'Local embedding model unavailable; text matching remains active.' } : {}),
-        updatedAt: new Date().toISOString(),
-    });
-}
-
-export async function getAutomaticIndexStatus(cwd: string): Promise<AutomaticIndexStatus> {
-    try {
-        return await fs.readJson(statusPath(cwd)) as AutomaticIndexStatus;
-    } catch {
-        // No status yet is not an opt-out: only `rigour index --no-semantic` records 'disabled'.
-        return {
-            structural: 'missing',
-            graph: 'missing',
-            semantic: 'warming',
-            updatedAt: new Date().toISOString(),
-        };
-    }
-}
-
-async function enrichSemantic(cwd: string, index: PatternIndex): Promise<void> {
-    const indexPath = getDefaultIndexPath(cwd);
-    try {
-        await writeStatus(cwd, {
-            structural: 'ready', graph: 'ready', semantic: 'warming', updatedAt: new Date().toISOString(),
-        });
-        const enriched = await new PatternIndexer(cwd, { useEmbeddings: true }).enrichIndex(index);
-        const latest = await loadPatternIndex(indexPath) ?? index;
-        const merged = mergeSemanticEmbeddings(latest, enriched);
-        const embedded = merged.patterns.filter((pattern) => (pattern.embedding?.length ?? 0) > 0).length;
-        await savePatternIndex(merged, indexPath);
-        await writeStatus(cwd, {
-            structural: 'ready',
-            graph: 'ready',
-            semantic: embedded > 0 ? 'ready' : 'degraded',
-            message: embedded > 0 ? `${embedded} patterns enriched` : 'Local embedding model unavailable; text matching remains active.',
-            updatedAt: new Date().toISOString(),
-        });
-    } catch (error) {
-        await writeStatus(cwd, {
-            structural: 'ready',
-            graph: 'ready',
-            semantic: 'degraded',
-            message: error instanceof Error ? error.message : String(error),
-            updatedAt: new Date().toISOString(),
-        });
-    } finally {
-        enrichmentJobs.delete(path.resolve(cwd));
-    }
-}
-
-function startEnrichment(cwd: string, index: PatternIndex): void {
-    const key = path.resolve(cwd);
-    if (enrichmentJobs.has(key)) return;
-    const job = enrichSemantic(cwd, index);
-    enrichmentJobs.set(key, job);
+/** The index as this version reads the code: one an earlier version wrote holds fewer files and no methods, and is read again whole, once. */
+async function upgraded(cwd: string, existing: PatternIndex): Promise<PatternIndex> {
+    if (isCurrentIndex(existing)) return existing;
+    const index = await new PatternIndexer(cwd, { useEmbeddings: false }).updateIndex(existing);
+    if (!assertOwnRepository(cwd)) return index;
+    await savePatternIndex(index, getDefaultIndexPath(cwd));
+    await currentDependencyGraph(cwd, index);
+    return index;
 }
 
 export async function ensureAutomaticIndex(
     cwd: string,
     options: { backgroundSemantic?: boolean } = {},
 ): Promise<PatternIndex> {
+    await seedIndex(cwd).catch(() => false); // a new worktree starts from another one's; failing that, from nothing
     const indexPath = getDefaultIndexPath(cwd);
-    const existing = await loadPatternIndex(indexPath);
-    const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
-    const index = existing ?? await indexer.buildIndex();
+    const existing = readIndex(indexPath);
+    const index = existing ? await upgraded(cwd, existing) : await new PatternIndexer(cwd, { useEmbeddings: false }).buildIndex();
     if (!assertOwnRepository(cwd)) return index; // another profile's repository: indexed for this call, never kept
 
     if (!existing) await savePatternIndex(index, indexPath);
-    if (!(await fs.pathExists(localStatePath(cwd, 'dependency-graph.json')))) {
-        await buildDependencyGraph(cwd, index);
-    }
+    await currentDependencyGraph(cwd, index);
+    const embeds = options.backgroundSemantic !== false && (await getAutomaticIndexStatus(cwd)).semantic !== 'disabled';
+    await writeStatus(cwd, !embeds ? 'disabled' : meaningIsKept(indexPath) ? 'ready' : 'warming');
+    if (embeds) await embedInBackground(cwd);
+    return withVectors(index, indexPath);
+}
 
-    const hasEmbeddings = hasCurrentEmbeddings(index);
-    await writeStatus(cwd, {
-        structural: 'ready',
-        graph: 'ready',
-        semantic: hasEmbeddings ? 'ready' : options.backgroundSemantic === false ? 'disabled' : 'warming',
-        updatedAt: new Date().toISOString(),
-    });
-    if (!hasEmbeddings && options.backgroundSemantic !== false) startEnrichment(cwd, index);
-    return index;
+/** Writes the index whole when enough was read again since it last was, with what depends on what; not when another process just did. */
+async function foldWhenDue(cwd: string): Promise<void> {
+    const indexPath = getDefaultIndexPath(cwd);
+    if (!foldIsDue(indexPath)) return;
+    const index = readIndex(indexPath);
+    if (!index?.files || indexHead(indexPath)?.id !== index.id) return;
+    await savePatternIndex(index, indexPath);
+    await currentDependencyGraph(cwd, index);
+}
+
+/**
+ * Takes an agent's edit into the index: the edited files are read again and added beside it (index-changes.ts), so the
+ * hook that waits for this pays for those files alone. The first edit where there is no index of this version builds one.
+ */
+export async function indexEditedFiles(cwd: string, editedFiles: string[]): Promise<void> {
+    if (!assertOwnRepository(cwd)) return;
+    const indexPath = getDefaultIndexPath(cwd);
+    const head = indexHead(indexPath);
+    if (!head || !isCurrentIndex(head)) {
+        await updateAutomaticIndexForFiles(cwd, editedFiles);
+        return;
+    }
+    addChanges(indexPath, await new PatternIndexer(cwd).readChanges(editedFiles, file => holdsFile(indexPath, file)));
+    await foldWhenDue(cwd);
 }
 
 /** The most files a refresh reads again: a pull, not a branch switch across half the repository. */
@@ -161,53 +84,89 @@ const REFRESH_FILES = 200;
  * Brings the index up to date with files that changed outside an agent's edits (a pull, a teammate's branch, a person's
  * editor), before a session's briefing reads it: those written since each was indexed, by file time, without reading the
  * rest. Returns how many were read again; 0 when there is no index (an explicit setup or the first edit builds it) or
- * too many changed (`rigour index` rebuilds it). No embedding is computed here: that is left to the next edit.
+ * too many changed (`rigour index` rebuilds it). An index an earlier version wrote is read again whole, once. The
+ * vectors its new entries lack are made in the background, for the next briefing.
  */
 export async function refreshAutomaticIndex(cwd: string): Promise<number> {
+    await seedIndex(cwd).catch(() => false);
     const indexPath = getDefaultIndexPath(cwd);
-    if (!(await fs.pathExists(indexPath)) || !assertOwnRepository(cwd)) return 0;
-    const existing = await loadPatternIndex(indexPath);
+    if (!indexHead(indexPath) || !assertOwnRepository(cwd)) return 0;
+    const existing = readIndex(indexPath);
     if (!existing?.files || !existing.patterns) return 0;
-    const listed = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd, encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 * 1024 });
-    if (listed.status !== 0) return 0;
-    const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
-    const indexedAt = new Map(existing.files.map(f => [f.path.split(path.sep).join('/'), Date.parse(f.indexedAt) || 0]));
-    const present = new Set<string>(listed.stdout.split('\0').filter(Boolean));
-    const changed = [...present].filter(file => {
-        try {
-            const at = indexedAt.get(file);
-            return fs.statSync(path.join(cwd, file)).mtimeMs > (at ?? 0) && (at !== undefined || indexer.covers(file));
-        } catch {
-            return indexedAt.has(file); // deleted, not yet staged
+    let count = 0;
+    if (!isCurrentIndex(existing)) count = (await upgraded(cwd, existing)).files.length;
+    else {
+        const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
+        const changed = changedSinceIndexed(cwd, existing, indexer);
+        if (changed.length <= REFRESH_FILES) {
+            addChanges(indexPath, await indexer.readChanges(changed, holderOf(existing)));
+            count = changed.length;
         }
-    });
-    changed.push(...[...indexedAt.keys()].filter(file => !present.has(file)));
-    if (!changed.length || changed.length > REFRESH_FILES) return 0;
-    await savePatternIndex(await indexer.updateFiles(existing, changed), indexPath);
-    return changed.length;
+        await foldWhenDue(cwd);
+    }
+    await embedInBackground(cwd);
+    return count;
 }
 
-export async function updateAutomaticIndexForFiles(cwd: string, changedFiles: string[]): Promise<{ index: PatternIndex; affectedFiles: string[] }> {
-    const normalizedChangedFiles = projectRelativeFiles(cwd, changedFiles);
-    const existing = await loadPatternIndex(getDefaultIndexPath(cwd));
-    if (!existing || !assertOwnRepository(cwd)) return { index: await ensureAutomaticIndex(cwd), affectedFiles: normalizedChangedFiles };
-    const previousStatus = await getAutomaticIndexStatus(cwd);
-    let graph: DependencyGraph | null = null;
-    try { graph = await fs.readJson(localStatePath(cwd, 'dependency-graph.json')); } catch { /* baseline below */ }
-    const affectedFiles = graph ? affectedDependents(graph, normalizedChangedFiles) : normalizedChangedFiles;
-    const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
-    const index = await indexer.updateFiles(existing, affectedFiles);
-    await savePatternIndex(index, getDefaultIndexPath(cwd));
-    if (graph) await updateDependencyGraph(cwd, index, graph, affectedFiles);
-    else await buildDependencyGraph(cwd, index);
-    await writeStatus(cwd, {
-        structural: 'ready', graph: 'ready',
-        semantic: hasCurrentEmbeddings(index)
-            ? 'ready'
-            : previousStatus.semantic === 'disabled' ? 'disabled' : 'warming',
-        message: `${normalizedChangedFiles.length} changed file(s); ${affectedFiles.length} affected file(s) refreshed without a full scan.`,
-        updatedAt: new Date().toISOString(),
+function holderOf(index: PatternIndex): (file: string) => boolean {
+    const files = new Set(index.files.map(f => f.path));
+    return file => files.has(file);
+}
+
+/** The files written, added or deleted since the index read them, by file time; none outside a git repository. */
+function changedSinceIndexed(cwd: string, { files }: PatternIndex, indexer: PatternIndexer): string[] {
+    const listed = gitFiles(cwd);
+    if (!listed) return [];
+    const indexedAt = new Map(files.map(f => [f.path, f.indexedAt]));
+    const present = new Set(listed);
+    const changed = listed.filter(file => {
+        const at = indexedAt.get(file);
+        return at === undefined ? indexer.covers(file) && isSource(path.join(cwd, file)) : writtenSince(path.join(cwd, file), at);
     });
-    if (previousStatus.semantic !== 'disabled') startEnrichment(cwd, index);
+    return [...changed, ...[...indexedAt.keys()].filter(file => !present.has(file))];
+}
+
+/** Whether a file was written since, or is gone (deleted, not yet staged). */
+function writtenSince(file: string, indexedAt: string): boolean {
+    try {
+        return fs.statSync(file).mtimeMs > (Date.parse(indexedAt) || 0);
+    } catch {
+        return true;
+    }
+}
+
+/** The index as the files stand now, for one reader: the kept one brought up to date, or built where there is none. Nothing is written. */
+export async function indexInMemory(cwd: string): Promise<PatternIndex> {
+    const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
+    const kept = readIndex(getDefaultIndexPath(cwd));
+    if (!kept?.files || !kept.patterns || !isCurrentIndex(kept)) return indexer.buildIndex();
+    return indexer.updateFiles(kept, changedSinceIndexed(cwd, kept, indexer));
+}
+
+/**
+ * Takes changed files into the index and returns it, without its vectors, with the files that depend on them: for a
+ * caller that says what changed. An edit's hook needs neither and calls indexEditedFiles. A dependent is only marked as
+ * seen, since what it declares has not changed, unless it was written since it was read.
+ */
+export async function updateAutomaticIndexForFiles(cwd: string, changedFiles: string[]): Promise<{ index: PatternIndex; affectedFiles: string[] }> {
+    const files = projectRelativeFiles(cwd, changedFiles);
+    const indexPath = getDefaultIndexPath(cwd);
+    const kept = readIndex(indexPath);
+    if (!kept?.files || !assertOwnRepository(cwd)) return { index: await ensureAutomaticIndex(cwd), affectedFiles: files };
+    const existing = await upgraded(cwd, kept);
+    const graph = await currentDependencyGraph(cwd, existing);
+    const affectedFiles = affectedDependents(graph, files);
+    const affected = new Set(affectedFiles);
+    const written = existing.files.filter(f => affected.has(f.path) && writtenSince(path.join(cwd, f.path), f.indexedAt)).map(f => f.path);
+    const changes = await new PatternIndexer(cwd, { useEmbeddings: false }).readChanges([...files, ...written], holderOf(existing));
+    addChanges(indexPath, changes);
+    const now = new Date().toISOString();
+    const updated = applyChanges(existing, changes);
+    const index = { ...updated, lastUpdated: now, files: updated.files.map(f => (affected.has(f.path) ? { ...f, indexedAt: now } : f)) };
+    await updateDependencyGraph(cwd, index, graph, files);
+    await foldWhenDue(cwd);
+    const { semantic } = await getAutomaticIndexStatus(cwd);
+    await writeStatus(cwd, semantic === 'disabled' ? 'disabled' : meaningIsKept(indexPath) ? 'ready' : 'warming', { message: `${files.length} changed file(s); ${affectedFiles.length} affected file(s) refreshed without a full scan.` });
+    await embedInBackground(cwd);
     return { index, affectedFiles };
 }

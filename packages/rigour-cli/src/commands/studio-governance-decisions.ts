@@ -5,8 +5,7 @@
  * decisions teammates shared. Who decided is shown only where the record names them; a "not a bug" dismissal and a
  * Studio approval record nobody.
  */
-import path from 'path';
-import { lessonsPath, type AgentEvent, type CompiledCheck, type LessonEvidence, type LessonRecord, type ReviewLesson, type TeamDecisionCache } from '@rigour-labs/core';
+import { lessonsPath, REVIEW_DISMISSALS, sharedFile, type AgentEvent, type CompiledCheck, type LessonEvidence, type LessonRecord, type ReviewLesson, type TeamDecisionCache } from '@rigour-labs/core';
 import type { Dismissal } from './studio-week.js';
 import { readJsonFile } from './studio-files.js';
 
@@ -129,6 +128,6 @@ export function readStoredReviewLessons(cwd: string): ReviewLesson[] {
 }
 
 export function readReviewDismissals(cwd: string): ReviewDismissal[] {
-    const parsed = readJsonFile<{ entries?: ReviewDismissal[] }>(path.join(cwd, '.rigour', 'dismissed-review-items.json'));
+    const parsed = readJsonFile<{ entries?: ReviewDismissal[] }>(sharedFile(cwd, REVIEW_DISMISSALS));
     return Array.isArray(parsed?.entries) ? parsed.entries.filter(e => typeof e?.at === 'string') : [];
 }

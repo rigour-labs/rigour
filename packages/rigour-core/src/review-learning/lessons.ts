@@ -20,13 +20,13 @@ import type { Git, ReviewBody, ReviewComment } from './acted-on.js';
 import { readBody, withoutEmphasis } from './review-points.js';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
+import { countedLessons, LESSONS_FILE, nameOf, recordLessonDecision, type Decider } from './counted-lessons.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
 import { isCi } from '../utils/ci.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 import { readStateFile } from '../review/trusted-state.js';
 
-const STORE = path.join('.rigour', 'review-lessons.json');
 const MAX_TEXT = 220;
 const MAX_SYMBOLS = 8;
 /**
@@ -58,7 +58,7 @@ const NOT_SYMBOLS = new Set(['this', 'that', 'with', 'from', 'return', 'const', 
  *   point     a review point making it (the candidate's own source; weak, but it can recur);
  *   outcome   a later commit fixed the lines the point named, or the pull request was reverted;
  *   counter   the lines shipped unchanged and nothing needed fixing within the window;
- *   correction  a person changed what an agent wrote (human-edits.ts): heavily weighted, it makes a lesson;
+ *   correction  a person changed what an agent wrote and said yes to the rule behind it (corrections.ts): it makes a lesson;
  *   accepted / rejected   a person decided (`rigour learn-reviews --promote / --reject`): rejected tells the judges the
  *             team decided against it;
  *   not-a-rule a person judged it a one-off for that pull request, not a practice either way (`--not-a-rule`): the
@@ -89,6 +89,8 @@ export interface LessonEvidence {
     comment: string;
     /** Who wrote the point, or who decided. */
     author: string;
+    /** `correction`: the name the person who made it goes by (their git user.name). */
+    name?: string;
     /** A review bot's login (a GitHub App), or a person's (whose text may itself be an AI's): metadata, never a gate. */
     source?: 'person' | 'bot';
     /**
@@ -496,7 +498,7 @@ function prCount(lesson: ReviewLesson): number {
  * A person sets how far a lesson reaches: `repo` (every change), `folder` (every change in its folder) or `file` (its
  * own file, as learned). Recorded as evidence with who and why; it says nothing about whether the lesson is right.
  */
-export function scopeLesson(cwd: string, id: string, scope: 'file' | 'folder' | 'repo', by: string, why = ''): ReviewLesson | undefined {
+export function scopeLesson(cwd: string, id: string, scope: 'file' | 'folder' | 'repo', by: Decider, why = ''): ReviewLesson | undefined {
     return updateLessons(cwd, lessons => {
         const lesson = storedOrAdopted(cwd, lessons, id);
         if (!lesson) return undefined;
@@ -504,7 +506,7 @@ export function scopeLesson(cwd: string, id: string, scope: 'file' | 'folder' | 
         const at = new Date().toISOString();
         if (scope === 'file') delete lesson.scope;
         else lesson.scope = scope;
-        lesson.evidence.push({ kind: 'scoped', pr: lesson.evidence[0]?.pr ?? 0, comment: `scoped-${at}`, author: by, detail: why ? `${scope}: ${why}` : scope, at });
+        decided(cwd, lesson, { kind: 'scoped', pr: lesson.evidence[0]?.pr ?? 0, comment: `scoped-${at}`, author: nameOf(by), detail: why ? `${scope}: ${why}` : scope, at }, by);
         lesson.updatedAt = at;
         return lesson;
     });
@@ -527,8 +529,8 @@ export function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string)
 
 /** RIGOUR_REVIEW_LESSONS points at a lessons file outside the clone (CI, or a team's shared copy); never in a backtest's worktree (lesson-cutoff.ts). */
 export function lessonsPath(cwd: string): string {
-    if (hasLessonCutoff(cwd)) return path.join(cwd, STORE);
-    return process.env.RIGOUR_REVIEW_LESSONS?.trim() || path.join(cwd, STORE);
+    if (hasLessonCutoff(cwd)) return path.join(cwd, LESSONS_FILE);
+    return process.env.RIGOUR_REVIEW_LESSONS?.trim() || sharedFile(cwd, LESSONS_FILE);
 }
 
 /**
@@ -537,12 +539,15 @@ export function lessonsPath(cwd: string): string {
  * In a backtest's worktree, it is all as it was at the reviewed moment (lesson-cutoff.ts).
  */
 export function readLessons(cwd: string): ReviewLesson[] {
-    const stored = readStoredLessons(cwd);
+    const stored = ownLessons(cwd).lessons;
     const team = readTeamDecisionCache(cwd);
     const past = lessonsAtCutoff(cwd, stored, team, lessonState);
     if (past) return past;
     return team?.decisions.length ? foldTeamDecisions(stored, team, lessonState) : stored;
 }
+
+/** Whether a store is this repository's own: the checkout's, or the one its worktrees share. */
+const isOfThisRepository = (cwd: string, store: string): boolean => store === path.join(cwd, LESSONS_FILE) || store === sharedFile(cwd, LESSONS_FILE);
 
 /** Stores this process reads as a trusted commit has them (trustLessonsAt), by path; `null` where that commit has none. */
 const trustedStores = new Map<string, string | null>();
@@ -554,13 +559,24 @@ const trustedStores = new Map<string, string | null>();
  */
 export function trustLessonsAt(cwd: string, ref: string): void {
     const store = lessonsPath(cwd);
-    if (store !== path.join(cwd, STORE)) return;
-    const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', STORE], { cwd, stdio: 'ignore' }).status === 0;
-    const atBase = readStateFile(cwd, STORE, ref);
+    if (!isOfThisRepository(cwd, store)) return;
+    const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', LESSONS_FILE], { cwd, stdio: 'ignore' }).status === 0;
+    const atBase = readStateFile(cwd, LESSONS_FILE, ref);
     if (tracked || atBase !== null) trustedStores.set(path.resolve(store), atBase);
 }
 
-/** What this clone learned and decided: the store alone. */
+/**
+ * This clone's lessons with the decisions that count (counted-lessons.ts), and what does not. A store outside the
+ * clone, one read at a trusted commit and a backtest's are taken as they are.
+ */
+export function ownLessons(cwd: string): ReturnType<typeof countedLessons> {
+    const stored = readStoredLessons(cwd);
+    const store = lessonsPath(cwd);
+    if (!isOfThisRepository(cwd, store) || trustedStores.has(path.resolve(store)) || hasLessonCutoff(cwd)) return { lessons: stored, left: [] };
+    return countedLessons(cwd, stored, lessonState);
+}
+
+/** What the store file says, every decision in it whether it counts or not: for whoever writes it back. */
 export function readStoredLessons(cwd: string): ReviewLesson[] {
     try {
         const store = lessonsPath(cwd);
@@ -635,8 +651,9 @@ function withStoreLock<T>(cwd: string, work: () => T): T {
 
 /** Writes the whole store at once: a reader sees the old file or the new one, never half of one. */
 function writeStore(cwd: string, lessons: ReviewLesson[]): void {
-    if (lessonsPath(cwd) === path.join(cwd, STORE)) sharedStateDir(cwd);
-    writeJsonAtomic(lessonsPath(cwd), { version: 1, lessons });
+    const file = lessonsPath(cwd);
+    if (file === sharedFile(cwd, LESSONS_FILE)) sharedFileToWrite(cwd, LESSONS_FILE);
+    writeJsonAtomic(file, { version: 1, lessons });
 }
 
 /**
@@ -693,18 +710,24 @@ function changedHere(current: LessonEvidence, mine: LessonEvidence[], base: Less
     return ours && was && JSON.stringify(ours) !== JSON.stringify(was) ? ours : undefined;
 }
 
+/** Puts a person's decision on the lesson's trail, and in their record of what they decided (counted-lessons.ts). The caller has made sure a person is deciding. */
+function decided(cwd: string, lesson: ReviewLesson, evidence: LessonEvidence, by: Decider): void {
+    lesson.evidence.push(evidence);
+    recordLessonDecision(cwd, lesson, evidence, by);
+}
+
 /**
  * A person's decision on a lesson, kept as evidence: accepted makes it a lesson, rejected an anti-lesson the judges are
  * told about, not-a-rule drops it (a one-off, not a practice either way), dismissed sets evidence aside, and took-back
  * returns a decided lesson to a candidate. Undefined for an unknown id; took-back throws when nothing was decided.
  */
-export function decideLesson(cwd: string, id: string, decision: 'accepted' | 'rejected' | 'dismissed' | 'not-a-rule' | 'took-back', by: string, why = ''): ReviewLesson | undefined {
+export function decideLesson(cwd: string, id: string, decision: 'accepted' | 'rejected' | 'dismissed' | 'not-a-rule' | 'took-back', by: Decider, why = ''): ReviewLesson | undefined {
     return updateLessons(cwd, lessons => {
         const lesson = storedOrAdopted(cwd, lessons, id);
         if (!lesson) return undefined;
         if (decision === 'took-back' && !takeBackable(lesson)) throw new Error(`lesson ${id} has no decision to take back`);
         const at = new Date().toISOString();
-        lesson.evidence.push({ kind: decision, pr: lesson.evidence[0]?.pr ?? 0, comment: `${decision}-${at}`, author: by, detail: why, at });
+        decided(cwd, lesson, { kind: decision, pr: lesson.evidence[0]?.pr ?? 0, comment: `${decision}-${at}`, author: nameOf(by), detail: why, at }, by);
         Object.assign(lesson, lessonState(lesson), { updatedAt: at });
         return lesson;
     });
@@ -717,12 +740,12 @@ export function takeBackable(lesson: ReviewLesson): boolean {
 }
 
 /** A person takes a decided lesson's suggested wording; who and the wording it replaced are kept as evidence. */
-export function acceptSuggestedText(cwd: string, id: string, by: string): ReviewLesson | undefined {
+export function acceptSuggestedText(cwd: string, id: string, by: Decider): ReviewLesson | undefined {
     return updateLessons(cwd, lessons => {
         const lesson = storedOrAdopted(cwd, lessons, id);
         if (!lesson?.suggestedText) return undefined;
         const at = new Date().toISOString();
-        lesson.evidence.push({ kind: 'reworded', pr: lesson.evidence[0]?.pr ?? 0, comment: `reworded-${at}`, author: by, detail: `${lesson.suggestedWhy ?? 'reworded'}; was: ${lesson.text}`, at });
+        decided(cwd, lesson, { kind: 'reworded', pr: lesson.evidence[0]?.pr ?? 0, comment: `reworded-${at}`, author: nameOf(by), detail: `${lesson.suggestedWhy ?? 'reworded'}; was: ${lesson.text}`, at }, by);
         lesson.text = lesson.suggestedText;
         delete lesson.suggestedText;
         delete lesson.suggestedWhy;

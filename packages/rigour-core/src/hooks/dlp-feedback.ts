@@ -1,11 +1,12 @@
 /**
  * DLP feedback learning — reduces false positives over time from hook-driven user corrections.
- * Fingerprints are stored per-project in .rigour/dlp-feedback.json.
+ * Fingerprints are kept once for the repository, whichever worktree learned them (utils/repository-state.ts).
  */
 import { createHash } from 'crypto';
 import fs from 'fs-extra';
 import path from 'path';
 import { localStatePath } from '../utils/local-state.js';
+import { repositoryStatePath } from '../utils/repository-state.js';
 
 export interface DLPFeedbackEntry {
     fingerprint: string;
@@ -84,7 +85,7 @@ function extractValueShape(match: string): string {
 }
 
 function feedbackPath(cwd: string): string {
-    return localStatePath(cwd, 'dlp-feedback.json');
+    return repositoryStatePath(cwd, 'dlp-feedback.json');
 }
 
 export function lastBlockPath(cwd: string): string {

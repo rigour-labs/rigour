@@ -16,8 +16,8 @@ export interface StudioRules {
     teamFile: boolean;
 }
 
-/** The page's key proves someone read the link the terminal printed. An agent that started Studio read it too, so that Studio decides nothing about rules. */
-function mustBeAPersons(env: NodeJS.ProcessEnv = process.env): void {
+/** Throws where a decision is not a person's to make here. The page's key proves someone read the link the terminal printed. An agent that started Studio read it too, so that Studio decides nothing for a person. */
+export function mustBeAPersons(env: NodeJS.ProcessEnv = process.env): void {
     const agent = agentRunning(env);
     if (agent) throw new Error(`This Studio was started by ${agent}, and this is a person's decision. Start it yourself: rigour studio, in your own terminal.`);
 }

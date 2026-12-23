@@ -124,7 +124,7 @@ function reviewerLines(input: EgressInput, env: Env, offline: boolean): EgressLi
 
 function linesFor(input: EgressInput, env: Env, offline: boolean): EgressLine[] {
     const team = input.teamDatabaseUrl
-        ? line('team', 'Team PostgreSQL', databaseHost(input.teamDatabaseUrl), { state: 'on' }, 'sync, team commands, Studio', '', 'the team configuration (RIGOUR_TEAM_DATABASE_URL, its command, or team.json)')
+        ? line('team', 'Team PostgreSQL', databaseHost(input.teamDatabaseUrl), { state: 'on' }, 'the start of an agent session, sync, team commands, Studio', '', 'the team configuration (RIGOUR_TEAM_DATABASE_URL, its command, or team.json)')
         : line('team', 'Team PostgreSQL', '(not configured)', { state: 'off', note: 'team mode is not configured' }, '', '', 'none');
     return [...rigourLines(input, env, offline), ...reviewerLines(input, env, offline), team, ...toolLines(offline)];
 }

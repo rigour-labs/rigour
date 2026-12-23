@@ -31,6 +31,7 @@ import { unusedExportFailures } from './unused-exports.js';
 import { queryPatternFailures } from './query-patterns.js';
 import { optionalParamFailures } from './optional-params.js';
 import { duplicateFunctionFailures } from './duplicate-functions.js';
+import { repositoryCopyFailures } from './repository-copies.js';
 import { TYPED_CHECKS, type Redundancy } from './typed/redundancy.js';
 import { boundedTypedChecks } from './typed/bounded.js';
 import { loopCopyFailures } from './loop-copies.js';
@@ -218,7 +219,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const optIn = (failures: Failure[], block: boolean | undefined): Failure[] => failures.map(f => ({ ...f, certainty: block ? 'proven' : 'likely' }));
     reviewCheck('query-patterns', 'query_patterns', optIn(queryPatternFailures(input.cwd, changedLines, input.config), input.config.gates.query_patterns?.block));
     reviewCheck('optional-params', 'optional_params', optionalParamFailures(input.cwd, changedLines, input.config));
-    reviewCheck('duplicate-functions', 'duplicate_functions', optIn(duplicateFunctionFailures(input.cwd, changedLines, input.config), input.config.gates.duplicate_functions?.block));
+    const copies = duplicateFunctionFailures(input.cwd, changedLines, input.config);
+    copies.push(...await repositoryCopyFailures(input.cwd, { changedLines, diff: whole }, input.config, copies));
+    reviewCheck('duplicate-functions', 'duplicate_functions', optIn(copies, input.config.gates.duplicate_functions?.block));
     reviewCheck('change-sweep', 'change_sweep', optIn([
         ...loopCopyFailures(input.cwd, changedLines, input.config),
         ...partialFixFailures(input.cwd, changedLines, input.config),

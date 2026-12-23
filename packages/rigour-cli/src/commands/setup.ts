@@ -15,23 +15,28 @@
  * same checks as `rigour doctor`, and are taken back out by `rigour uninstall`.
  */
 import chalk from 'chalk';
-import { gitSourceProblem } from '@rigour-labs/core';
+import { gitSourceProblem, personOf } from '@rigour-labs/core';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { printRepoSetup } from './doctor.js';
 import { describePushGate, installGitPushHook, pushHookTarget } from './hooks-git.js';
+import { CODEX_INLINE } from './codex-config.js';
+import { CODEX_HOOKS, CODEX_TRUST } from './hooks-for-codex.js';
 import { hooksInitCommand, installMachineHooks, localCliCommand, pinnedCliCommand, projectHookPaths } from './hooks.js';
 import { buildPatternIndex, initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
 import { writeAgentInstructions } from './init-handshake.js';
-import { disableHere, enableHere, MCP_NAME_TAKEN, recordRepository, registerUserMcp } from './personal.js';
+import { disableHere, enabledHere, enableHere, MCP_NAME_TAKEN, recordRepository, registerUserMcp } from './personal.js';
 import { applyConfigMigrations, isOldEditHook } from './setup-migrations.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { setupSemantic } from './semantic.js';
-import { setReportOnlyHere, TEAM_REQUIRES_BLOCKING } from './report-only.js';
+import { reportOnly, setReportOnlyHere, TEAM_REQUIRES_BLOCKING } from './report-only.js';
+import { notAPerson, typed } from './rules-person.js';
+import { loadHookConfig } from './hooks-stop.js';
+import { writtenByRigour } from './settings-person.js';
 import yaml from 'yaml';
 
-const AGENT_NAME = { claude: 'Claude Code', cursor: 'Cursor', cline: 'Cline', windsurf: 'Windsurf' } as const;
+const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', cline: 'Cline', windsurf: 'Windsurf' } as const;
 
 export interface SetupOptions {
     semantic?: boolean;
@@ -54,6 +59,13 @@ export async function setupCommand(cwd = process.cwd(), options: SetupOptions = 
         return 1;
     }
     const team = !!options.team;
+    if (options.reportOnly) {
+        const refused = await reportOnlyRefusal(cwd, team);
+        if (refused) {
+            console.error(chalk.red(refused));
+            return 1;
+        }
+    }
     const committed = team ? [] : committedRigourHooks(cwd);
     const mode = team ? 'team: committed to this repository' : committed.length ? "the team's install: nothing in your working tree" : 'personal: nothing in your working tree';
     console.log(chalk.bold.cyan(`\nRigour setup (${mode})\n`));
@@ -66,15 +78,16 @@ export async function setupCommand(cwd = process.cwd(), options: SetupOptions = 
         const before = readFiles(cwd, files);
         await teamSetup(cwd, options);
         // rigour.yml is the team's file: only --team changes it (doctor's checks below name what is due).
-        for (const change of applyConfigMigrations(cwd)) console.log(chalk.green(`✔ Migrated ${change}`));
-        if (options.reportOnly || options.block) setGateMode(cwd, team, !!options.reportOnly);
+        for (const change of await writtenByRigour(cwd, () => applyConfigMigrations(cwd))) console.log(chalk.green(`✔ Migrated ${change}`));
+        if (options.reportOnly || options.block) await setGateMode(cwd, team, !!options.reportOnly);
         console.log(teamSummary(before, readFiles(cwd, files), hookScript.length > 0));
     } else if (committed.length) await leaveTeamInstall(cwd, committed, !!options.instructions);
     else {
         if (trackedFiles(cwd, ['rigour.yml']).length) console.log(chalk.dim('This repository commits rigour.yml; `rigour setup --team` commits hooks for everyone. This setup is yours alone.\n'));
         await personalSetup(cwd, options.brief !== false);
     }
-    if (!team && (options.reportOnly || options.block)) setGateMode(cwd, team, !!options.reportOnly);
+    if (!team && (options.reportOnly || options.block)) await setGateMode(cwd, team, !!options.reportOnly);
+    await loadHookConfig(cwd).catch(() => undefined); // what is here now is the person's, told from what an agent writes later
     await setupSemantic(cwd, options.semantic);
     await printRepoSetup(cwd);
     console.log(`See what Rigour does as your agents work: ${chalk.cyan('rigour studio')}`);
@@ -95,12 +108,14 @@ async function personalSetup(cwd: string, brief: boolean): Promise<void> {
     console.log('');
     console.log(chalk.green('✔ Switched on for this repository (a marker and .rigour/ in .git/info/exclude; nothing to commit)'));
     console.log(chalk.green(`✔ Agent hooks for ${hooks.agents.map(agent => AGENT_NAME[agent]).join(', ')}, the agents installed here, once per machine (${hooks.written} config(s) merged or written; they stay silent in repositories you have not switched on)`));
+    if (hooks.agents.includes('codex') && !hooks.failed.includes(CODEX_HOOKS)) console.log(chalk.yellow(`  ${CODEX_TRUST}. rigour doctor says whether they have run.`));
     for (const failed of hooks.failed) console.log(chalk.yellow(`  Left alone: ~/${failed} is not valid JSON`));
     const gate = describePushGate(push, pinnedCliCommand());
     if (gate) console.log(gate.ok ? chalk.green(`✔ ${gate.text}`) : chalk.yellow(gate.text));
     if (mcp.claude === 'no CLI') console.log(chalk.yellow(`Claude Code MCP: add it with ${chalk.cyan(`claude mcp add --scope user rigour -- ${[resolveMCPServerConfig().command, ...resolveMCPServerConfig().args].join(' ')}`)}`));
-    else console.log(chalk.green(`✔ Rigour tools for agents (MCP): Claude Code ${mcp.claude}, Cursor ${mcp.cursor}`));
-    for (const [agent, state] of [['Claude Code', mcp.claude], ['Cursor', mcp.cursor]] as const) if (state === 'taken') console.log(chalk.yellow(`${agent}: ${MCP_NAME_TAKEN}.`));
+    else console.log(chalk.green(`✔ Rigour tools for agents (MCP): Claude Code ${mcp.claude}, Codex ${mcp.codex}, Cursor ${mcp.cursor}`));
+    for (const [agent, state] of [['Claude Code', mcp.claude], ['Codex', mcp.codex], ['Cursor', mcp.cursor]] as const) if (state === 'taken') console.log(chalk.yellow(`${agent}: ${MCP_NAME_TAKEN}.`));
+    if (mcp.codex === 'inline') console.log(chalk.yellow(`Codex's config.toml: ${CODEX_INLINE}`));
 }
 
 async function teamSetup(cwd: string, options: SetupOptions): Promise<void> {
@@ -113,7 +128,7 @@ async function teamSetup(cwd: string, options: SetupOptions): Promise<void> {
         await registerProjectMcp(cwd, true);
         await buildPatternIndex(cwd, false, true); // a teammate joining: the index is each clone's own
         if (options.instructions) await writeAgentInstructions(cwd);
-    } else await initCommand(cwd, { instructions: options.instructions, brief: options.brief !== false, quiet: true });
+    } else await writtenByRigour(cwd, () => initCommand(cwd, { instructions: options.instructions, brief: options.brief !== false, quiet: true }));
 }
 
 /** Each file's text, or undefined where there is none. */
@@ -136,27 +151,55 @@ function teamSummary(before: Map<string, string | undefined>, after: Map<string,
     return [
         chalk.green('✔ Written for everyone who clones this repository. Commit these files:'),
         ...changed.map(file => `    ${file}`),
+        ...(changed.some(file => file.startsWith(CODEX_HOOKS)) ? [chalk.dim(`  ${CODEX_TRUST}, in each teammate's Codex, once they trust this project.`)] : []),
         ...(pushHookCommitted ? [] : [chalk.dim('  Git keeps its pre-push hook in .git, so it is not committed: each teammate runs rigour setup once for it.')]),
         '',
     ].join('\n');
+}
+
+/** Whether the team's rigour.yml requires blocking (`hooks.report_only: false`), which no person's switch lowers. */
+function floorHere(cwd: string): boolean {
+    const file = path.join(cwd, 'rigour.yml');
+    return fs.existsSync(file) && yaml.parse(fs.readFileSync(file, 'utf8'))?.hooks?.report_only === false;
+}
+
+/** Whether a config file names Rigour: an agent's hooks that run it. */
+function runsRigour(file: string): boolean {
+    try {
+        return /rigour/i.test(fs.readFileSync(file, 'utf8'));
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Why report-only is not set here; undefined when it may be. The first setup may choose it, whoever runs it: nothing
+ * blocked before. Where Rigour blocks already, letting everything through is a person's decision.
+ */
+async function reportOnlyRefusal(cwd: string, team: boolean): Promise<string | undefined> {
+    const installed = enabledHere(cwd) || projectHookPaths().some(file => runsRigour(path.join(cwd, file)));
+    if (!installed || reportOnly(cwd) || (!team && floorHere(cwd))) return undefined;
+    const refused = notAPerson('Letting everything through (report only)');
+    if (refused) return refused;
+    return await typed('Rigour blocks here. Make it only report?', 'yes') ? undefined : 'Not changed: Rigour still blocks here.';
 }
 
 /**
  * Report-only or blocking, for this repository: the person's switch in the git directory, and with --team the team's
  * in rigour.yml (`hooks.report_only`: true, or false with --block), so everyone who clones starts the same way.
  */
-function setGateMode(cwd: string, team: boolean, report: boolean): void {
-    setReportOnlyHere(cwd, report);
-    const file = path.join(cwd, 'rigour.yml');
-    if (!team && report && fs.existsSync(file) && yaml.parse(fs.readFileSync(file, 'utf8'))?.hooks?.report_only === false) {
+async function setGateMode(cwd: string, team: boolean, report: boolean): Promise<void> {
+    if (!team && report && floorHere(cwd)) {
         console.log(chalk.yellow(TEAM_REQUIRES_BLOCKING));
         return;
     }
+    setReportOnlyHere(cwd, report, personOf(cwd));
+    const file = path.join(cwd, 'rigour.yml');
     if (team && fs.existsSync(file)) {
         const doc = yaml.parseDocument(fs.readFileSync(file, 'utf8'));
         // A team that turns blocking on means block: an explicit false, the floor no person's switch lowers.
         doc.setIn(['hooks', 'report_only'], report);
-        fs.writeFileSync(file, doc.toString());
+        await writtenByRigour(cwd, () => fs.writeFileSync(file, doc.toString()));
     }
     console.log(report
         ? chalk.green(`✔ Report only: the edit check, the stop review and the push gate say what they would block and block nothing${team ? ' (hooks.report_only in rigour.yml)' : ''}. A real credential is still refused. Make them block: rigour setup${team ? ' --team' : ''} --block`)
@@ -191,7 +234,7 @@ async function leaveTeamInstall(cwd: string, committed: string[], instructions: 
 
 /** Where a team's Rigour install lives in the repository: the project hook and MCP configs. */
 function rigourInstallPaths(): string[] {
-    return [...projectHookPaths(), '.mcp.json', '.cursor/mcp.json'];
+    return [...projectHookPaths(), '.mcp.json', '.cursor/mcp.json', '.codex/config.toml'];
 }
 
 /** Which of these paths git tracks here. */
@@ -204,7 +247,7 @@ function trackedFiles(cwd: string, paths: string[]): string[] {
 function committedRigourHooks(cwd: string): string[] {
     return trackedFiles(cwd, rigourInstallPaths()).filter(file => {
         try {
-            return /rigour/i.test(fs.readFileSync(path.join(cwd, file), 'utf8'));
+            return runsRigour(path.join(cwd, file));
         } catch {
             return false;
         }

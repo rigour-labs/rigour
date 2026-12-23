@@ -17,6 +17,7 @@ import { Logger } from '../utils/logger.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { localStatePath } from '../utils/local-state.js';
+import { isLiveClaim } from '../firewall/scope-claims.js';
 
 export interface AgentRegistration {
     agentId: string;
@@ -154,7 +155,9 @@ export class AgentTeamGate extends Gate {
         }
 
         const failures: Failure[] = [];
-        const session = getSession(context.cwd);
+        const stored = getSession(context.cwd);
+        // An agent that has not been seen for a working day is gone: it neither counts nor conflicts.
+        const session = stored && { ...stored, agents: stored.agents.filter(agent => isLiveClaim(agent)) };
 
         if (!session || session.agents.length === 0) {
             // No multi-agent session active, skip

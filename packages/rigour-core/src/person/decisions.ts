@@ -15,8 +15,11 @@ export interface Decision {
     key: string;
     answer: 'yes' | 'no';
     by: string;
-    /** Where the person answered: their terminal, Studio, or the agent's own chat (person/questions.ts). */
-    via: 'terminal' | 'studio' | 'chat';
+    /**
+     * Where the person answered: their terminal, Studio, the agent's own chat (person/questions.ts) or a pull request
+     * thread on GitHub; `upgrade` for what was there before Rigour kept this record (counted.ts).
+     */
+    via: 'terminal' | 'studio' | 'chat' | 'github' | 'upgrade';
     at: string;
     note?: string;
 }
@@ -26,11 +29,18 @@ function readDecisions(cwd: string): Decision[] {
 }
 
 /** Records a person's decision. The caller has made sure a person is deciding. */
-export function recordDecision(cwd: string, decision: Omit<Decision, 'at'>): Decision {
-    const made: Decision = { ...decision, at: new Date().toISOString() };
-    changePersonFile(cwd, FILE, () => ({ version: 1, decisions: readDecisions(cwd) }), store => { store.decisions.push(made); });
+export const recordDecision = (cwd: string, decision: Omit<Decision, 'at'>): Decision => recordDecisions(cwd, [decision])[0];
+
+/** Several at once, in one write. */
+export function recordDecisions(cwd: string, decisions: Array<Omit<Decision, 'at'>>): Decision[] {
+    const at = new Date().toISOString();
+    const made = decisions.map(decision => ({ ...decision, at }));
+    if (made.length) changePersonFile(cwd, FILE, () => ({ version: 1, decisions: readDecisions(cwd) }), store => { store.decisions.push(...made); });
     return made;
 }
+
+/** Every decision of a kind, oldest first. */
+export const decisionsOf = (cwd: string, kind: DecisionKind): Decision[] => readDecisions(cwd).filter(d => d.kind === kind);
 
 /** The last thing a person decided about it here; undefined when nobody has. */
 export function decisionOn(cwd: string, kind: DecisionKind, key: string): Decision | undefined {

@@ -1,6 +1,7 @@
 /**
- * Where Rigour keeps what belongs to this machine alone: the event log, caches, the findings it last reported, agent
- * sessions, receipts. Inside the checkout's git directory (`.git/rigour/`, or `.git/worktrees/<name>/rigour/` for a
+ * Where Rigour keeps what belongs to one checkout on this machine: the event log, caches, the index of its files, the
+ * findings it last reported, agent sessions, receipts. What belongs to the repository whichever worktree asks (the notes
+ * agents saved, the credential scan's corrections) is in utils/repository-state.ts instead. Inside the checkout's git directory (`.git/rigour/`, or `.git/worktrees/<name>/rigour/` for a
  * linked worktree), which git never shows as a change and never commits, so a review or a brief leaves `git status`
  * as it found it. Outside a git repository there is no working tree to keep clean, and it stays in `<cwd>/.rigour/`.
  *
@@ -26,7 +27,8 @@ export const LOCAL_STATE_ENTRIES = [
     'context-scopes.jsonl', 'context-session.json', 'deep-runs.jsonl', 'dependency-graph.json',
     'deprecated-dependencies.json', 'dlp-feedback.json', 'dlp-last-block.json', 'events.jsonl',
     'execution-receipts.jsonl', 'firewall-decisions.jsonl', 'handoffs.jsonl', 'import-graph.json', 'index-status.json',
-    'last-scan.json', 'mcp-settings.json', 'memory.json', 'model-usage.jsonl', 'patterns.json',
+    'last-scan.json', 'mcp-settings.json', 'memory.json', 'model-usage.jsonl', 'patterns.changes.jsonl', 'patterns.json',
+    'patterns.lookup.json', 'patterns.vectors.json',
     'reported-findings.json', 'review-ledger.jsonl', 'rigour.db', 'scan-cache.json', 'score-history.jsonl',
     'security-cache.json', 'state.json', 'stories.jsonl', 'transaction-current.json', 'transactions', 'worktrees',
 ] as const;
@@ -36,7 +38,7 @@ const LOCAL = new Set<string>(LOCAL_STATE_ENTRIES);
 /** The working tree's Rigour folder: what a team may share. */
 const SHARED_STATE_DIR = '.rigour';
 
-interface GitPlace {
+export interface GitPlace {
     /** The checkout's own git directory (a linked worktree has its own, under the shared one). */
     gitDir: string;
     /** The top of the working tree. */
@@ -47,7 +49,7 @@ interface GitPlace {
  * The git directory of the checkout holding `cwd`, read from the filesystem: a `.git` folder, or a `.git` file naming
  * one (a linked worktree, a submodule). No git process, so a hook that asks on every tool call pays nothing for it.
  */
-function gitPlace(cwd: string): GitPlace | undefined {
+export function gitPlace(cwd: string): GitPlace | undefined {
     let dir = path.resolve(cwd);
     for (;;) {
         const dotGit = path.join(dir, '.git');
@@ -57,7 +59,7 @@ function gitPlace(cwd: string): GitPlace | undefined {
         if (stat?.isFile()) {
             try {
                 const named = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'));
-                if (named) return { gitDir: path.resolve(dir, named[1]), top: dir };
+                if (named) return { gitDir: pathNamed(dir, named[1]), top: dir };
             } catch { /* unreadable: keep looking up */ }
         }
         const parent = path.dirname(dir);
@@ -65,6 +67,10 @@ function gitPlace(cwd: string): GitPlace | undefined {
         dir = parent;
     }
 }
+
+/** The top of the checkout holding `cwd`, and its own git directory (a linked worktree has its own), read from the filesystem; undefined outside a repository. */
+export const checkoutTop = (cwd: string): string | undefined => gitPlace(cwd)?.top;
+export const checkoutGitDir = (cwd: string): string | undefined => gitPlace(cwd)?.gitDir;
 
 /**
  * The folder for this checkout's machine-local state: `<git dir>/rigour/`, or `<git dir>/rigour/in/<path>/` when `cwd`
@@ -111,14 +117,17 @@ export function isLocalStateFile(rel: string): boolean {
 
 /** Whether `file` (absolute, or relative to `cwd`) is inside this checkout's machine-local state folder. */
 export function inLocalState(cwd: string, file: string): boolean {
-    const dir = localStateDir(cwd);
-    const target = path.resolve(cwd, file);
-    // The git directory's path comes from git, the file's from the caller: on Windows one can be a short (8.3) name of
-    // the other (C:\Users\RUNNER~1 for C:\Users\runneradmin), so compare real paths when the plain ones differ.
-    return inside(dir, target) || inside(realPath(dir), path.join(realPath(path.dirname(target)), path.basename(target)));
+    return holdsFile(localStateDir(cwd), path.resolve(cwd, file));
 }
 
-function inside(dir: string, target: string): boolean {
+/** Whether `target` is inside `dir`, however either path is spelled. */
+export function holdsFile(dir: string, target: string): boolean {
+    // The git directory's path comes from git, the file's from the caller: on Windows one can be a short (8.3) name of
+    // the other (C:\Users\RUNNER~1 for C:\Users\runneradmin), so compare real paths when the plain ones differ.
+    return isInside(dir, target) || isInside(realPath(dir), path.join(realPath(path.dirname(target)), path.basename(target)));
+}
+
+export function isInside(dir: string, target: string): boolean {
     const rel = path.relative(dir, target);
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
@@ -167,11 +176,23 @@ export function checkoutOf(at: string): { top: string; branch?: string; gitDir: 
 /** The git directory every worktree of the repository shares (`commondir` names it from a linked worktree's own). */
 export function commonGitDir(cwd: string): string | undefined {
     const place = gitPlace(cwd);
-    if (!place) return undefined;
+    return place && commonDirOf(place.gitDir);
+}
+
+/**
+ * A path as git writes one in its own files: absolute, or relative to `base`, with forward slashes on every system,
+ * and a line end after it.
+ */
+export function pathNamed(base: string, written: string, system: Pick<typeof path, 'resolve'> = path): string {
+    return system.resolve(base, written.trim().replace(/^"(.*)"$/, '$1'));
+}
+
+/** The shared git directory behind a checkout's own: the same one for a main checkout, a submodule and a bare repository. */
+export function commonDirOf(gitDir: string): string {
     try {
-        return path.resolve(place.gitDir, fs.readFileSync(path.join(place.gitDir, 'commondir'), 'utf8').trim());
+        return pathNamed(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8'));
     } catch {
-        return place.gitDir;
+        return gitDir;
     }
 }
 
@@ -194,10 +215,16 @@ export function sharedStateDir(cwd: string): string {
 export function isTeamSetup(cwd: string): boolean {
     const place = gitPlace(cwd);
     if (!place) return true; // no repository: nothing to keep out of one
+    return gitignoreNamesRigour(place.top) || committed(place, 'rigour.yml');
+}
+
+/** Whether .gitignore at the top of a working tree says what of `.rigour` is committed: a team decided it. */
+export function gitignoreNamesRigour(top: string): boolean {
     try {
-        if (/^\s*!?\/?\.rigour\b/m.test(fs.readFileSync(path.join(place.top, '.gitignore'), 'utf8'))) return true;
-    } catch { /* no .gitignore */ }
-    return committed(place, 'rigour.yml');
+        return /^\s*!?\/?\.rigour\b/m.test(fs.readFileSync(path.join(top, '.gitignore'), 'utf8'));
+    } catch {
+        return false; // no .gitignore
+    }
 }
 
 /** Whether HEAD's tree holds `rel`. */

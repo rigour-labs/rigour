@@ -58,7 +58,7 @@ const FILE_NAME = /`(\.?[\w-][\w.-]*\.(?:jsonc?|ya?ml|toml|lock|mdx?|[cm]?[jt]sx
 const MAX_RULE_SOURCES = 50;
 
 /** Folders of someone else's code a repository carries: a rules file in one is that project's, not this team's. */
-const VENDORED = /(^|\/)(vendor|vendors|third_party|third-party|node_modules|bower_components|external|externals)\//;
+export const VENDORED = /(^|\/)(vendor|vendors|third_party|third-party|node_modules|bower_components|external|externals)\//;
 
 /**
  * Every rule file of the repository: the root ones (REVIEW.md, the file many teams keep review rules in, among them), the

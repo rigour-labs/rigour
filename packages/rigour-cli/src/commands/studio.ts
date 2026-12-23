@@ -10,6 +10,7 @@ import { randomUUID } from 'crypto';
 import { followStudioEvents } from './studio-events.js';
 import { resolveStudioVersion } from './studio-contracts.js';
 import { loadStudioLearnedRules } from './studio-learned-rules.js';
+import { studioMemory } from './studio-memory.js';
 import { loadPrePrReview } from './studio-pre-pr.js';
 import { createStudioGuard, refuseStudioRequest, STUDIO_KEY_HEADER, studioLaunchUrl, type StudioGuard } from './studio-guard.js';
 import { enabledHere } from './personal.js';
@@ -24,43 +25,6 @@ type StudioContext = {
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
-}
-
-async function readJsonIfExists(filePath: string): Promise<any | null> {
-    if (!(await fs.pathExists(filePath))) return null;
-    try {
-        return await fs.readJson(filePath);
-    } catch {
-        return null;
-    }
-}
-
-async function mergeMemoryStores(cwd: string): Promise<{ memories: Record<string, any>; sources: string[] }> {
-    const sources: string[] = [];
-    const memories: Record<string, any> = {};
-
-    const projectPath = localStatePath(cwd, 'memory.json');
-    // Same home the MCP server writes user-scope memory to (RIGOUR_HOME when set).
-    const globalPath = path.join(rigourUserDir(), 'memory.json');
-
-    for (const [label, filePath] of [
-        ['project', projectPath],
-        ['global', globalPath],
-    ] as const) {
-        const data = await readJsonIfExists(filePath);
-        if (!data) continue;
-        sources.push(label);
-        const entries = data.memories && typeof data.memories === 'object' ? data.memories : data;
-        for (const [key, value] of Object.entries(entries || {})) {
-            const namespaced = memories[key] ? `${label}:${key}` : key;
-            memories[namespaced] = {
-                ...(typeof value === 'object' && value !== null ? value : { value }),
-                source: label,
-            };
-        }
-    }
-
-    return { memories, sources };
 }
 
 async function handleApiRequest(
@@ -179,7 +143,7 @@ async function handleApiRequest(
 
     if (url.pathname === '/api/memory') {
         try {
-            sendJson(res, 200, await mergeMemoryStores(cwd));
+            sendJson(res, 200, studioMemory(cwd));
         } catch (e: any) {
             sendJson(res, 500, { error: e.message });
         }
@@ -215,8 +179,10 @@ async function handleApiRequest(
         try {
             const indexPath = localStatePath(cwd, 'patterns.json');
             if (await fs.pathExists(indexPath)) {
-                // Embeddings are 384 numbers per pattern and the view never draws them.
-                const index = await fs.readJson(indexPath);
+                const { readIndex } = await import('@rigour-labs/core/pattern-index');
+                const index = readIndex(indexPath);
+                if (!index) throw new Error(`${indexPath} cannot be read; rigour index builds it again`);
+                // An index of an earlier version holds its vectors, 384 numbers per pattern, and the view never draws them.
                 sendJson(res, 200, { ...index, patterns: (index.patterns ?? []).map(withoutEmbedding) });
             } else {
                 sendJson(res, 200, { patterns: [], stats: { totalPatterns: 0, totalFiles: 0, byType: {} } });
@@ -262,13 +228,14 @@ async function handleApiRequest(
                     return;
                 }
                 const { dismissFinding, reportedBreak } = await import('@rigour-labs/core');
+                (await import('./studio-rules.js')).mustBeAPersons();
                 // A broken rule is accepted, not dismissed: its own record, and never from a Studio an agent started.
                 if (reportedBreak(cwd, payload.key)) {
                     const { overrideFromStudio } = await import('./studio-rules.js');
                     sendJson(res, 200, overrideFromStudio(cwd, payload.key, reason));
                     return;
                 }
-                const ok = dismissFinding(cwd, payload.key, reason);
+                const ok = dismissFinding(cwd, payload.key, reason, 'studio');
                 sendJson(res, ok ? 200 : 400, ok ? { success: true } : { error: 'Not a finding key.' });
             } catch (e: any) {
                 sendJson(res, 400, { error: e.message });

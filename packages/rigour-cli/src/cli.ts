@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import fs from 'fs';
+import path from 'path';
 import { Command, Option } from 'commander';
 import { initCommand } from './commands/init.js';
+import { allowCommand, writtenByRigour } from './commands/settings-person.js';
 import { checkCommand } from './commands/check.js';
 import { scanCommand } from './commands/scan.js';
 import { explainCommand } from './commands/explain.js';
@@ -14,7 +17,9 @@ import { studioCommand } from './commands/studio.js';
 import { exportAuditCommand } from './commands/export-audit.js';
 import { demoCommand } from './commands/demo.js';
 import { hooksInitCommand, hooksCheckCommand } from './commands/hooks.js';
+import { hooksRunCommand } from './commands/hooks-run.js';
 import { hooksStopCommand } from './commands/hooks-stop.js';
+import { answerCommand } from './commands/answer.js';
 import { backtestCommand, backtestInitCommand } from './commands/backtest.js';
 import { threadCommand } from './commands/thread.js';
 import { outcomesCommand } from './commands/outcomes.js';
@@ -51,7 +56,7 @@ import { teamCommand } from './commands/team.js';
 import { createSkillsCommand } from './commands/skills.js';
 import { checkForUpdates } from './utils/version.js';
 import { getCliVersion } from './utils/cli-version.js';
-import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
+import { hookStdin, leaveToCursorsOwn, runOnlyIfEnabled } from './commands/hook-input.js';
 import { ownFileListOrExit, ownPathsOrExit } from './commands/own-paths.js';
 import { configureHelp, isBareInvocation, TAGLINE, welcomeText } from './cli-help.js';
 import { reportUncaught } from './cli-error.js';
@@ -106,7 +111,9 @@ Examples:
   $ rigour init --ide claude,cursor        # Hooks and MCP for these agents only
     `)
     .action(async (options: any) => {
-        await initCommand(process.cwd(), options);
+        const run = () => initCommand(process.cwd(), options);
+        // A new rigour.yml is Rigour's own template; one written over the team's is judged like any other change to it.
+        await (fs.existsSync(path.join(process.cwd(), 'rigour.yml')) ? run() : writtenByRigour(process.cwd(), run));
     });
 
 program
@@ -263,7 +270,7 @@ program
     .option('--instructions', 'With --team: also write AGENTS.md, and a one-line CLAUDE.md that imports it, where the project has none')
     .option('--semantic', 'Install semantic search (about 250 MB, once per machine) without asking: a script or an agent installs it only with this flag')
     .option('--no-semantic', 'Do not install semantic search, now or in a later setup on this machine (recall and pattern matching then use keywords)')
-    .option('--no-brief', 'Do not brief the agent with the team\'s rules and lessons (on by default: from each session\'s first prompt, and on the first edit of each file)')
+    .option('--no-brief', 'Do not brief the agent with the team\'s rules and lessons (on by default: at the prompt that starts each task, and on the first edit of each file)')
     .option('--report-only', 'A team\'s first week: the edit check, the stop review and the push gate (git\'s pre-push hook too) say what they would block and block nothing. A real credential is still refused. With --team, for everyone (rigour.yml)')
     .option('--block', 'Make the gates block again after --report-only')
     .option('--github', "Write Rigour's GitHub workflows instead: review on each pull request, learn on merge, a nightly outcomes sweep (docs/CI.md)")
@@ -415,6 +422,13 @@ program
         await dismissCommand(process.cwd(), key, options);
     });
 
+program
+    .command('allow [settings...]')
+    .description('For a person: let this checkout go by a rigour.yml setting that lets more through than your team\'s copy does. Without one, lists what waits')
+    .action(async (settings: string[]) => {
+        await allowCommand(process.cwd(), settings);
+    });
+
 const rules = program
     .command('rules')
     .description('The rules your team wrote (AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules): what breaking each does, and how it gets checked')
@@ -489,6 +503,7 @@ program
     .requiredOption('-n, --name <name>', 'Name of the function, class, or component to create')
     .option('-t, --type <type>', 'Pattern type (function, component, hook, class)')
     .option('-i, --intent <intent>', 'What the code is for (e.g., "format dates", "import lodash")')
+    .option('-f, --file <path>', 'The file it is or will be in; code written there already is looked for under any name')
     .option('--json', 'Output report in JSON format')
     .addHelpText('after', `
 Examples:
@@ -520,6 +535,8 @@ program
     .option('--scope <id>', 'Set how far a lesson reaches, with --to: its file, its folder, or every change (a team standard); recorded as your decision')
     .option('--to <reach>', 'With --scope: file, folder or repo')
     .option('--use-wording <id>', 'Take the corrected wording a newer version suggests for a lesson you decided (the old wording is kept as evidence)')
+    .option('--word <key>', 'For the agent: word a person\'s correction of its work as the rule behind it, with --as; the person is asked before it is a lesson')
+    .option('--as <rule>', 'With --word: the rule, one sentence')
     .option('--compile', 'Propose a deterministic check for each verified lesson a template fits, and list the compiled checks')
     .option('--approve-check <id>', 'Approve a compiled check: it runs on every review (a note unless gates.compiled_lessons.block)')
     .option('--withdraw-check <id>', 'Take a compiled check back: it stops running')
@@ -599,16 +616,17 @@ Examples:
     // A personal install's machine hooks carry --if-enabled: the guard runs here, not in a shell only POSIX has.
     .hook('preAction', async (_hooks, action) => {
         if (action.opts().ifEnabled) await runOnlyIfEnabled();
+        if (!action.opts().git && !(action.name() === 'check' && !action.opts().stdin)) await leaveToCursorsOwn(action.name(), action.opts().tool);
     });
 
 hooksCmd
     .command('init')
-    .description('Generate hook configs for AI coding tools (Claude, Cursor, Cline, Windsurf)')
-    .option('-t, --tool <name>', 'Target tool(s): claude, cursor, cline, windsurf, all. Auto-detects if not specified.')
+    .description('Generate hook configs for AI coding tools (Claude, Codex, Cursor, Cline, Windsurf)')
+    .option('-t, --tool <name>', 'Target tool(s): claude, codex, cursor, cline, windsurf, all. Auto-detects if not specified.')
     .option('--dry-run', 'Show what files would be created without writing them')
     .option('-f, --force', 'Overwrite existing hook files')
     .option('--block', 'Configure hooks to block on failure (exit code 2)')
-    .option('--brief', 'Also brief Claude Code with the team\'s rules and lessons: from each session\'s first prompt, and on the first edit of each file (off unless asked)')
+    .option('--brief', 'Also brief Claude Code, Codex and Cursor with the team\'s rules and lessons: at the prompt that starts each task, and on the first edit of each file (off unless asked)')
     .addHelpText('after', `
 Examples:
   $ rigour hooks init                    # Auto-detect tools, generate hooks
@@ -623,7 +641,7 @@ Examples:
 
 hooksCmd
     .command('brief')
-    .description('Prompt hook: brief the agent once per session from its first prompt (installed by rigour setup); reads the hook payload on stdin')
+    .description('Claude Code\'s prompt hook: brief the agent when a task starts, and take a person\'s answer to a question of Rigour\'s (installed by rigour setup); reads the hook payload on stdin')
     .option('--if-enabled', IF_ENABLED)
     .action(async () => {
         const stdin = await hookStdin();
@@ -649,13 +667,34 @@ hooksCmd
 hooksCmd
     .command('stop')
     .description('Stop hook: review the branch against main (on main, what the session changed) before the agent finishes; reads the hook payload on stdin')
-    .option('--tool <name>', 'Hook format to reply in: claude or cursor', 'claude')
+    .option('--tool <name>', 'Hook format to reply in: claude, codex or cursor', 'claude')
     .option('--if-enabled', IF_ENABLED)
     .action(async (options: any) => {
         const stdin = await hookStdin();
-        const tool = options.tool === 'cursor' ? 'cursor' : 'claude';
+        const tool = options.tool === 'cursor' || options.tool === 'codex' ? options.tool : 'claude';
         const reply = await hooksStopCommand(tool, stdin, process.cwd());
         if (reply) process.stdout.write(reply + '\n');
+    });
+
+hooksCmd
+    .command('run')
+    .description('Everything Rigour does at one moment of an agent\'s work (a start, a prompt, before and after an edit or a command, a subagent, the finish), read from the hook payload on stdin: what rigour setup installs for Codex and Cursor')
+    .requiredOption('--tool <name>', 'The agent whose hook this is: claude, codex or cursor')
+    .option('--block', 'What the check after an edit finds must be fixed before the agent goes on')
+    .option('--no-brief', 'Without briefings')
+    .option('--no-dlp', 'Without the credential check')
+    .option('--if-enabled', IF_ENABLED)
+    .action(async (options: any) => {
+        const reply = await hooksRunCommand(await hookStdin(), process.cwd(), options);
+        if (reply) process.stdout.write(reply + '\n');
+    });
+
+program
+    .command('answer [id] [answer]')
+    .description('What waits for your yes or no here (a lesson, a habit, a plan), and your answer: rigour answer <id> yes|no. A person\'s, in their own terminal: an agent\'s shell is refused')
+    .option('--note <note>', 'Why, in your words')
+    .action((id: string | undefined, answer: string | undefined, options: { note?: string }) => {
+        process.exitCode = answerCommand(process.cwd(), id, answer, options);
     });
 
 program

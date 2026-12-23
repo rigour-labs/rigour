@@ -85,4 +85,25 @@ describe('assessPattern', () => {
         const result = await assessPattern(cwd, index([pattern('mountApp', { file: 'src/mount.ts' })]), { name: 'exportPdfReport' });
         expect(result).toEqual({ action: 'ALLOW', suggestion: '', deprecations: [] });
     });
+
+    const SUM = 'export function sumActive(lines: Line[]) {\n  let total = 0;\n  for (const line of lines) if (line.active) total += line.price * line.quantity;\n  return Math.round(total);\n}\n';
+
+    it('finds the same code under another name, given as text or written in its file already, and never the function itself', async () => {
+        fs.writeFileSync(path.join(cwd, 'src/sum.ts'), SUM);
+        const built = await new PatternIndexer(cwd).buildIndex();
+        const copy = SUM.replace('sumActive', 'grandTotal');
+        const found = await assessPattern(cwd, built, { name: 'grandTotal', code: copy, file: 'src/order.ts' });
+        expect([found.action, found.match?.matchType, found.match?.pattern.name]).toEqual(['BLOCK', 'code', 'sumActive']);
+        expect((await assessPattern(cwd, built, { name: 'grandTotal', code: copy.replaceAll('total', 'sum'), file: 'src/order.ts' })).suggestion).toContain('with other variable names');
+        fs.writeFileSync(path.join(cwd, 'src/order.ts'), copy);
+        expect((await assessPattern(cwd, built, { name: 'grandTotal', file: 'src/order.ts' })).match?.pattern.file).toBe('src/sum.ts');
+        expect((await assessPattern(cwd, built, { name: 'sumActive', code: SUM, file: 'src/sum.ts' })).match?.matchType).toBe('exact');
+    });
+
+    it('with no match lists what may do it already by its words, to look at', async () => {
+        fs.writeFileSync(path.join(cwd, 'src/money.ts'), 'export function formatMoney(cents: number) { return String(cents); }\n');
+        const built = await new PatternIndexer(cwd).buildIndex();
+        const result = await assessPattern(cwd, built, { name: 'displayPrice', intent: 'show an amount in dollars' });
+        expect([result.action, result.candidates?.map(c => c.name)]).toEqual(['ALLOW', ['formatMoney']]);
+    });
 });

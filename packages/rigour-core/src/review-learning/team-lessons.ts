@@ -5,6 +5,7 @@
  */
 import path from 'path';
 import { parseDiff } from '../utils/diff.js';
+import { dayOf } from './corrections.js';
 import { matchLessons, raisedOnlyByBots, readLessons, type ReviewLesson } from './lessons.js';
 
 export type LessonMode = 'verified' | 'all' | 'off';
@@ -40,11 +41,20 @@ function changeShape(diff: string): { files: string[]; symbols: Set<string> } {
 }
 
 /** A lesson as a judge or agent sees it, in one place. */
-export interface LessonView { file: string; text: string; prs: number[]; said?: string; scope?: ReviewLesson['scope'] }
+export interface LessonView { file: string; text: string; prs: number[]; /** Whose correction of an agent's work it is, and when: `Pat's correction, Dec 23`. */ correction?: string; said?: string; scope?: ReviewLesson['scope'] }
+
+/** The pull requests a lesson comes from. A correction made in a checkout has none (its evidence says 0). */
+export const lessonPrs = (l: ReviewLesson): number[] => [...new Set(l.evidence.map(e => e.pr))].filter(pr => pr > 0);
+
+/** Whose correction made it a lesson, and when; one kept before Rigour asked about them names no one. */
+export function correctionOf(l: ReviewLesson): string | undefined {
+    const made = l.evidence.findLast(e => e.kind === 'correction');
+    return made && `${made.name ? `${made.name}'s` : 'a'} correction${made.at ? `, ${dayOf(made.at)}` : ''}`;
+}
 
 export function lessonView(l: ReviewLesson): LessonView {
     const said = l.evidence.find(e => e.said && e.said !== l.text)?.said;
-    return { file: l.file, text: l.text, prs: [...new Set(l.evidence.map(e => e.pr))], ...(said ? { said } : {}), ...(l.scope ? { scope: l.scope } : {}) };
+    return { file: l.file, text: l.text, prs: lessonPrs(l), ...(correctionOf(l) ? { correction: correctionOf(l) } : {}), ...(said ? { said } : {}), ...(l.scope ? { scope: l.scope } : {}) };
 }
 
 /**
@@ -57,7 +67,7 @@ export function describeLesson(l: LessonView): string {
         : l.scope === 'folder' ? `${path.posix.dirname(l.file)}/ (every file): `
         : l.file ? `${l.file}: ` : '(no file): ';
     const said = l.said ? ` (in their words: "${l.said}")` : '';
-    const prs = l.prs.length ? ` (acted on in PR ${l.prs.map(p => `#${p}`).join(', ')})` : '';
+    const prs = l.prs.length ? ` (acted on in PR ${l.prs.map(p => `#${p}`).join(', ')})` : l.correction ? ` (${l.correction})` : '';
     return `${where}${l.text}${said}${prs}`;
 }
 

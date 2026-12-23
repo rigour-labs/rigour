@@ -5,6 +5,7 @@
 import { type Decision, type DecisionKind } from './decisions.js';
 import { extraAnswered, planAnswered } from '../plan/approve-plan.js';
 import { openQuestions, settleQuestion, type Question } from './questions.js';
+import { lessonFromCorrection } from '../review-learning/corrections.js';
 
 export type Given = Pick<Decision, 'answer' | 'by' | 'via' | 'note'>;
 
@@ -14,6 +15,7 @@ type Effect = (cwd: string, question: Question, given: Given) => string | undefi
 const EFFECTS: Partial<Record<DecisionKind, Effect>> = {
     plan: planAnswered,
     'plan-extra': extraAnswered,
+    lesson: (cwd, question, given) => (given.answer === 'yes' ? lessonFromCorrection(cwd, question, given.by) : undefined),
 };
 
 /** Carries out and records a person's answer; the caller has made sure a person gave it. */

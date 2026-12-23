@@ -10,7 +10,7 @@ import { patchedFiles } from './apply-patch.js';
 export type AgentTool = 'claude' | 'codex' | 'cursor';
 
 /**
- * `start` a session began or its context was shortened; `helper` a subagent began; `prompt` a message was sent; `edit`
+ * `start` a session began or its context was shortened (Cursor: is about to be); `helper` a subagent began; `prompt` a message was sent; `edit`
  * and `edited`, `command` and `ran`, before and after a file is written or a command runs; `asked` a question tool or a
  * plan came back from the person; `stop` the agent is about to finish; `other` anything else.
  */
@@ -43,7 +43,7 @@ export interface AgentEvent {
 }
 
 const MOMENTS: Record<string, Moment> = {
-    SessionStart: 'start', sessionStart: 'start', SubagentStart: 'helper', UserPromptSubmit: 'prompt', beforeSubmitPrompt: 'prompt',
+    SessionStart: 'start', sessionStart: 'start', preCompact: 'start', SubagentStart: 'helper', UserPromptSubmit: 'prompt', beforeSubmitPrompt: 'prompt',
     beforeShellExecution: 'command', afterShellExecution: 'ran', afterFileEdit: 'edited', Stop: 'stop', stop: 'stop',
 };
 const EDITS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'Delete']);
@@ -92,11 +92,12 @@ export function readAgentEvent(stdin: string, fallbackCwd: string, told?: AgentT
     const input = name === 'afterFileEdit' ? payload : record(payload.tool_input);
     const patch = toolName === 'apply_patch' ? patchedFiles(text(input.command) || text(input.input)) : undefined;
     const named = patch?.files ?? [text(input.file_path) || text(input.notebook_path) || text(input.path)].filter(Boolean);
+    const source = name === 'preCompact' ? 'compact' : text(payload.source);
     const edits = moment === 'edit' || moment === 'edited';
     return {
         tool: toolOf(payload, told), moment, name, cwd, toolName, input,
         session: text(payload.session_id) || text(payload.conversation_id),
-        ...(text(payload.source) ? { source: text(payload.source) } : {}),
+        ...(source ? { source } : {}),
         ...(typeof payload.prompt === 'string' ? { prompt: payload.prompt } : {}),
         files: edits ? named.map(file => path.resolve(cwd, file)) : [],
         written: edits ? patch?.written ?? writtenBy(input) : '',

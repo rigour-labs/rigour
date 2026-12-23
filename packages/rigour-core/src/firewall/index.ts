@@ -2,6 +2,7 @@ export * from './types.js';
 export * from './policy-hash.js';
 export * from './typed-command.js';
 export * from './scope-enforcement.js';
+export { isLiveClaim, operatorLocks, type ScopeClaim } from './scope-claims.js';
 export { issueExactScopeGrant, readExactScopeGrant, revokeExactScopeGrant } from './exact-scope-grant.js';
 export * from './capability-broker.js';
 export * from './transaction.js';
