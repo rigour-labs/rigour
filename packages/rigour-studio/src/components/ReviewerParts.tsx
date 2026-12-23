@@ -6,12 +6,12 @@ import { ago, plural } from './storyData';
 import './story.css';
 
 interface Item { id: string; kind: string; class: string; file?: string; line?: number; issue: string; consequence?: string; evidence?: string; reviewer?: string }
-interface ModeRecord { asked: string; ran: string; source: string; degraded?: string; escalation?: string; refused?: string[] }
+interface ModeRecord { asked: string; ran: string; source: string; degraded?: string; refused?: string[] }
 type Source = 'flag' | 'env' | 'user' | 'team';
 export interface ReviewerData {
     branch: string;
     status: { today?: { runs: number; usd: number }; running?: { head: string }; attempt?: { head: string; outcome: 'unavailable' | 'skipped'; reason: string; at: string }; last?: { head: string; at: string; mode: string; open: Item[]; ran?: ModeRecord } } | null;
-    effective: { enabled: boolean; mode: string; judges: number; escalate: string; dismissals: boolean; max_runs_per_day?: number; max_usd_per_day?: number; reviewers: string[]; source: { mode: Source }; required: { mode: boolean }; refused: string[] };
+    effective: { enabled: boolean; mode: string; judges: number; dismissals: boolean; max_runs_per_day?: number; max_usd_per_day?: number; reviewers: string[]; source: { mode: Source }; required: { mode: boolean }; refused: string[] };
     team: Record<string, unknown>;
     teamFile: boolean;
     user: Record<string, unknown>;
@@ -41,8 +41,8 @@ export const Verdict: React.FC<{ data: ReviewerData; canWrite: boolean; onChange
                             <span className="st-sub">{last.ran ? `${RAN[last.ran.ran] ?? last.ran.ran}, ` : ''}{last.mode === 'delta' ? 'new commits' : 'the whole branch'} at {last.head.slice(0, 9)}, {ago(last.at)}</span>
                         </span>
                     </div>
-                    {last.ran && (last.ran.degraded || last.ran.escalation || last.ran.asked !== last.ran.ran) && (
-                        <div className="st-sub">Asked for {RAN[last.ran.asked] ?? last.ran.asked} ({last.ran.source}); ran {RAN[last.ran.ran] ?? last.ran.ran}. {[last.ran.degraded, last.ran.escalation].filter(Boolean).join('; ')}</div>
+                    {last.ran && (last.ran.degraded || last.ran.asked !== last.ran.ran) && (
+                        <div className="st-sub">Asked for {RAN[last.ran.asked] ?? last.ran.asked} ({last.ran.source}); ran {RAN[last.ran.ran] ?? last.ran.ran}. {last.ran.degraded}</div>
                     )}
                     {last.open.map(item => <Finding key={item.id} item={item} canWrite={canWrite && data.effective.dismissals} onChange={onChange} />)}
                 </div>
@@ -109,7 +109,6 @@ const SOURCE: Record<Source, string> = { flag: 'this run', env: 'environment', u
 /** Where the running value comes from: the resolver says for the mode; otherwise yours when you chose. */
 function sourceOf(r: Row, e: ReviewerData['effective']): Source {
     if (r.key === 'mode') return e.source.mode;
-    if (r.key === 'escalate' && e.required.mode) return 'team'; // the team's floor runs every judge
     return r.user && r.user.value !== undefined ? 'user' : 'team';
 }
 
@@ -127,7 +126,6 @@ export const Settings: React.FC<{ data: ReviewerData; canWrite: boolean; saving:
         { key: 'mode_required', label: 'Required for everyone', help: 'No person or run may review with fewer judges than the team\'s, in CI or anywhere.', effective: e.required.mode ? 'yes' : 'no', team: { value: t.mode_required ?? false, options: [{ value: true, label: 'yes' }, { value: false, label: 'no' }] } },
         { key: 'dismissals', label: 'Dismissals', help: 'Whether people may mark a reviewer finding "not a bug". Off: a wrong finding is fixed by improving the reviewer, a right one by fixing the code.', effective: e.dismissals ? 'allowed' : 'off', team: { value: t.dismissals ?? false, options: [{ value: true, label: 'allowed' }, { value: false, label: 'off' }] } },
         { key: 'judges', label: 'Judges', help: 'How many judges a full review uses, each from a different vendor.', effective: String(e.judges), user: { value: data.user.judges, options: [{ value: 2, label: '2' }, { value: 3, label: '3' }] }, team: { value: t.judges ?? 2, options: [{ value: 2, label: '2' }, { value: 3, label: '3' }] } },
-        { key: 'escalate', label: 'When to add judges', help: 'Always, or only for a risky change or one a person has reviewed. The backtest shows whether that loses anything.', effective: e.escalate, user: { value: data.user.escalate, options: [{ value: 'always', label: 'always' }, { value: 'risk', label: 'when risky' }] }, team: { value: t.escalate ?? 'always', options: [{ value: 'always', label: 'always' }, { value: 'risk', label: 'when risky' }] }, locked: floor ? 'your team requires every review to be full' : undefined },
     ];
     const teamEditable = canWrite && (data.teamFile || creating);
     return (

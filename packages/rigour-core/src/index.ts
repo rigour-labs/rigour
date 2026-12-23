@@ -52,7 +52,6 @@ export { goalFailures, hasCheckableGoal, parseGoal, type DoneItem, type Goal } f
 export { resolveSwitch, saveUserSwitch, SWITCHES, type ResolvedSwitch, type SwitchName, type TeamSwitch } from './switches.js';
 export { hookGoalDescription, recordGoal } from './goal/hook.js';
 export { resolveReviewer, saveUserReviewer, type ResolvedReviewer, type RunChoice, type UserReviewerPatch } from './review/reviewer/settings.js';
-export { routeLine } from './review/reviewer/routing.js';
 export { reviewerAvailability } from './review/reviewer/adapters.js';
 export { judgeIsolation, judgesUnderProfile } from './review/reviewer/judge-isolation.js';
 export { ranCodeLabel } from './review/reviewer/run-code.js';
@@ -69,7 +68,7 @@ export { decideCompiledCheck, proposeCompiledChecks, readCompiledChecks, suspens
 export { ruleWriterFor } from './review/reviewer/rule-writer.js';
 export { backtestLast, formatLast, scoreLast, LAST_LEDGER_PATH, type LastReport } from './review/backtest-last.js';
 export { textSimilarity } from './review/reviewer/consensus.js';
-export { buildRecord, coverageLine, recordLines, recordIntact, type ReviewRecord } from './review/reviewer/record.js';
+export { buildRecord, recordLines, recordIntact, type ReviewRecord } from './review/reviewer/record.js';
 export { readiness, type Readiness, type ReadinessInput, type ReadinessVerdict, type ReadyState } from './review/readiness.js';
 export { type CoverageRow, type CoverageState } from './review/readiness-coverage.js';
 export { readinessJson, readinessLine, readinessMarkdown, coverageText } from './review/readiness-render.js';

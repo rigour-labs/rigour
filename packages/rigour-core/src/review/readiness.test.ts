@@ -18,10 +18,10 @@ const review = (over: Partial<ReviewResult> = {}, summary: Record<string, string
 
 const receipt: QualityReceipt = { functions: 3, reviewed: 1, changedSinceReview: 0, lowRisk: 1, notCovered: [{ file: 'src/a.ts', function: 'pay', start: 4, score: 4 }], reviewers: {}, otherFiles: 0, setAside: 0 } as QualityReceipt;
 
-const record = (over: Partial<ReviewRecord['verified']> = {}, coverage?: ReviewRecord['coverage']): ReviewRecord => ({
+const record = (over: Partial<ReviewRecord['verified']> = {}): ReviewRecord => ({
     version: 1, head: 'h', base: 'b', scope: 'full', at: '2026-10-19T10:00:00Z', judges: [],
     verified: { blocking: [], should_fix: [], rules: { served: 3, followed: 2, broken: 0, not_applicable: 1 }, lessons: { served: 2, applied: 0 }, prior_points: { open: 0, resolved: 1, answer_in_reply: 1 }, unverified: 0, notes: 0, disputed: 0, ...over },
-    reported: { human_reviews: 1 }, people: { dismissed: 0 }, integrity: 'x', ...(coverage ? { coverage } : {}),
+    reported: { human_reviews: 1 }, people: { dismissed: 0 }, integrity: 'x',
 });
 
 const reviewer = (over: Partial<ReviewerResult> = {}): ReviewerResult => ({
@@ -108,15 +108,6 @@ describe('readiness: technically ready', () => {
         expect(run({ storedNotTrusted: 'in CI' }).technical.caveats).toContain('model review not verified (stored verdict not trusted in CI)');
         // A review this run asked for is its own verdict, not a stored one.
         expect(asked({ reviewer: reviewer(), storedNotTrusted: 'in enforcing run' }).technical.caveats).not.toContain(NOT_TRUSTED);
-    });
-
-    it('is unknown when this run asked for the reviewer and it left changed units unreviewed; a caveat otherwise', () => {
-        const partial = reviewer({ record: record({}, { units: 4, accounted: 3, not_reviewed: ['src/a.ts :: close'], not_offered: 0 }) });
-        expect(asked({ reviewer: partial }).technical).toMatchObject({ state: 'unknown', reasons: ['model review asked for, 1 changed unit not reviewed'] });
-        const stored = run({ reviewer: partial });
-        expect(stored.technical.state).toBe('ready');
-        expect(stored.technical.caveats).toContain('1 changed unit not reviewed by the model');
-        expect(stored.coverage).toContainEqual({ category: 'changed units', item: 'src/a.ts :: close', state: 'not verified', detail: 'not reviewed by the model' });
     });
 
     it('notes what never blocks: guidance broken, lessons repeated, notes-only checks; a broken requirement fails', () => {

@@ -23,7 +23,7 @@ afterEach(() => {
     for (const dir of [repo, ...outside.splice(0)]) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const config = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], instructions: RUBRIC, ...extra } } });
+const config = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'], instructions: RUBRIC, ...extra } } });
 const review = (extra: Record<string, unknown> = {}, options: Record<string, unknown> = {}): Promise<ReviewerResult> =>
     runReviewer(repo, 'main', config(extra), defaultExec, () => undefined, { blind: true, force: true, ...options });
 const prompts = () => judges.runs().map(run => run.prompt);

@@ -36,19 +36,9 @@ describe('the reviewer as the CLI prints it', () => {
     });
 
     it('says when no judge was asked, and why, instead of a mode that never ran', () => {
-        printReviewer({ ...base, outcome: 'passed', items: [], mode: { asked: 'full', ran: 'none', source: 'team', nothing: 'only lockfiles changed', route: { judges: 1, why: { judges: 'x' }, line: 'one judge' } } });
+        printReviewer({ ...base, outcome: 'passed', items: [], mode: { asked: 'full', ran: 'none', source: 'team', nothing: 'only lockfiles changed' } });
         expect(out.join('\n')).toContain('no judge asked: only lockfiles changed');
-        expect(out.join('\n')).not.toMatch(/none ran|route:/);
-    });
-
-    it('says the route the change took and why in one line, once, and nothing of it for a skipped review', () => {
-        const mode = { asked: 'full' as const, ran: 'single' as const, source: 'team' as const, escalation: 'the escalation', route: { judges: 1, why: { judges: 'nothing risky' }, line: 'one judge: nothing risky', after: ['no verdict from codex'] } };
-        printReviewer({ ...base, mode });
-        expect(out.join('\n')).toContain('route: one judge: nothing risky; then no verdict from codex');
-        expect(out.join('\n')).not.toContain('the escalation'); // the route already says why there was one judge
-        out = [];
-        printReviewer({ ...base, outcome: 'skipped', reason: 'the daily run cap is reached', mode });
-        expect(out.join('\n')).not.toContain('route:');
+        expect(out.join('\n')).not.toMatch(/none ran/);
     });
 
     it('shows at most five verified should-fixes, folds the rest, and lists everything with --notes', () => {
