@@ -106,7 +106,7 @@ describe("the team's review instructions", () => {
         const head = gitIn(repo, 'rev-parse', 'HEAD');
         expect((await review({}, { trustedRef: head })).mode?.caveats?.[0]).toMatch(/^review instructions docs\/review-rubric\.md resolve outside the repository and were refused; reviewed with the general prompt \(read from the base /);
         for (const prompt of prompts()) expect(prompt).not.toContain('OUTSIDE THE REPOSITORY');
-    });
+    }, 30_000); // three reviews, each in a real git repository: about 4 s on a Mac runner
 });
 
 describe("the team's review instructions with the orchestrator", () => {
