@@ -5,6 +5,7 @@ import { PatternIndexer, getDefaultIndexPath, loadPatternIndex, savePatternIndex
 import type { PatternIndex } from '../pattern-index/types.js';
 import { EMBEDDING_TEXT_VERSION } from '../pattern-index/embeddings.js';
 import { affectedDependents, buildDependencyGraph, updateDependencyGraph, type DependencyGraph } from './dependency-graph.js';
+import { seedIndex } from './seed-index.js';
 import { assertOwnRepository } from '../utils/profile.js';
 import { localStatePath } from '../utils/local-state.js';
 
@@ -132,6 +133,7 @@ export async function ensureAutomaticIndex(
     cwd: string,
     options: { backgroundSemantic?: boolean } = {},
 ): Promise<PatternIndex> {
+    await seedIndex(cwd).catch(() => false); // a new worktree starts from another one's; failing that, from nothing
     const indexPath = getDefaultIndexPath(cwd);
     const existing = await loadPatternIndex(indexPath);
     const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
@@ -164,6 +166,7 @@ const REFRESH_FILES = 200;
  * too many changed (`rigour index` rebuilds it). No embedding is computed here: that is left to the next edit.
  */
 export async function refreshAutomaticIndex(cwd: string): Promise<number> {
+    await seedIndex(cwd).catch(() => false);
     const indexPath = getDefaultIndexPath(cwd);
     if (!(await fs.pathExists(indexPath)) || !assertOwnRepository(cwd)) return 0;
     const existing = await loadPatternIndex(indexPath);
