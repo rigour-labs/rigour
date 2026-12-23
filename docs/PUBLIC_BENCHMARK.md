@@ -67,7 +67,7 @@ other profiles.
 
 ## What it costs
 
-- **Reviews.** At least one agent run per pull request, with a retry or a follow-up on some. Rigour's [spending
+- **Reviews.** At least one agent run per pull request, with a retry on some. Rigour's [spending
   caps](./REVIEWER.md) hold: by default $2 a review, and $10 and 40 runs a day, so all 50 take more than one day
   unless you raise them (`--max-usd-per-day`, `--max-runs-per-day`, `--max-usd-per-review`). The caps count per run
   name. The cap per review can cut a review short, so it is one of the settings: changing it takes a new `--name`. What

@@ -6,7 +6,7 @@ const team = (reviewer: Record<string, unknown> = {}) => ConfigSchema.parse({ ve
 
 describe('the reviewer settings a run uses', () => {
     it('is one judge, until someone asks', () => {
-        expect(resolveReviewer(team(), {}, undefined, {})).toMatchObject({ enabled: false, mode: 'single', judges: 2, escalate: 'always', source: { mode: 'team' }, refused: [] });
+        expect(resolveReviewer(team(), {}, undefined, {})).toMatchObject({ enabled: false, mode: 'single', judges: 2, source: { mode: 'team' }, refused: [] });
     });
 
     it('takes the nearest layer: a flag, then the environment, then the person, then the team', () => {
@@ -18,11 +18,10 @@ describe('the reviewer settings a run uses', () => {
 
     it('keeps the team floor, and says what it refused', () => {
         const floor = team({ mode: 'full', mode_required: true });
-        const resolved = resolveReviewer(floor, { mode: 'single' }, { escalate: 'risk' }, {});
-        expect(resolved).toMatchObject({ mode: 'full', escalate: 'always', required: { mode: true } });
+        const resolved = resolveReviewer(floor, { mode: 'single' }, {}, {});
+        expect(resolved).toMatchObject({ mode: 'full', required: { mode: true } });
         expect(resolved.refused).toEqual([
             'mode single (flag) refused: rigour.yml sets review.reviewer.mode_required with mode full',
-            'escalate risk (user) refused: rigour.yml requires every review to be full',
         ]);
     });
 

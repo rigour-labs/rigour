@@ -34,29 +34,6 @@ export interface BranchState {
 }
 
 /**
- * A finished review's cost: what tiering's own rule reads (tiering.ts). Sizes are characters of what the judge is given:
- * `shared` (the input files, the diff left out) plus the reviewable diff (lockfiles and generated files left out).
- */
-export interface ReviewCost {
-    at: string;
-    /** `single`: one judge. `orchestrator`: a row an earlier version wrote; nothing writes one now. */
-    mode: 'single' | 'orchestrator';
-    /** Changed lines in the reviewable diff. */
-    lines: number;
-    /** What one judge would be given for this change: shared inputs + the reviewable diff. */
-    projectedSingleChars: number;
-    /** What every run was given, a failed run and a retry included. */
-    actualChars: number;
-    /** What every run reported costing; a judge that reports no dollars adds none. */
-    actualUsd: number;
-    runs: number;
-    /** A verdict reused instead of run: for the same content on another commit (`content`). Runs and actual cost are 0. */
-    cache?: 'content';
-    /** The tier the review ran at, when cheap-model-first tiering is on (reviewer/tiering.ts). */
-    tier?: 'cheap' | 'strong';
-}
-
-/**
  * A verdict, findable by the content it reviewed rather than its commit: a rebase, an amend, a cherry-pick or the same
  * change on another branch reads it instead of paying again. `cited` is the merge-base blob of every file its items cite:
  * a later base under one of them makes the entry stale.
@@ -67,9 +44,6 @@ const CONTENT_KEPT = 500;
 /** A content entry older than this is not reused. */
 const CONTENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** What one judge cost per character here, kept once by an earlier version: `null` without enough single reviews. */
-export interface CostBaseline { at: string; usdPerChar: number | null; singles: number }
-const COSTS_KEPT = 200;
 const JUDGE_ENTRIES_KEPT = 1000;
 
 export class VerdictStore {
@@ -160,17 +134,6 @@ export class VerdictStore {
         fs.appendFileSync(this.spendFile(day), `${JSON.stringify({ runs, ...(usd ? { usd } : {}), at: new Date().toISOString() })}\n`);
     }
 
-    /** One line per finished review: how it ran, what one judge would have been given and what every run was (the savings ledger reads it). */
-    recordCost(entry: ReviewCost): void {
-        fs.mkdirSync(this.dir, { recursive: true });
-        fs.appendFileSync(path.join(this.dir, 'costs.jsonl'), `${JSON.stringify(entry)}\n`);
-    }
-
-    /** The last `n` reviews' costs, oldest first; lines that do not parse are skipped. */
-    costs(n = COSTS_KEPT): ReviewCost[] {
-        return this.readLines<ReviewCost>('costs.jsonl', entry => typeof entry.actualChars === 'number' && typeof entry.projectedSingleChars === 'number').slice(-n);
-    }
-
     /** Adds what a review saw of its judges (judge-record.ts). */
     recordJudges(entries: JudgeEntry[]): void {
         if (entries.length) fs.appendFileSync(path.join(this.dir, 'judges.jsonl'), entries.map(entry => `${JSON.stringify(entry)}\n`).join(''));
@@ -197,11 +160,6 @@ export class VerdictStore {
                 return [];
             }
         });
-    }
-
-    /** What one judge cost per character here, where an earlier version kept it; without it, sizes are compared. */
-    baseline(): CostBaseline | undefined {
-        return this.readJson<CostBaseline>(path.join(this.dir, 'cost-baseline.json'));
     }
 
     private spendFile(day: string): string {

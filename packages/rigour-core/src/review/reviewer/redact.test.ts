@@ -221,7 +221,7 @@ describe('every judge\'s answer passes the secret scanner before it is stored or
     });
 
     it('a read-only judge too: the value never reaches the result, the verdict or the record, which say how many were redacted; the keys are unchanged', async () => {
-        const config = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } });
+        const config = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } });
         await runReviewer(repo, 'main', config, defaultExec, () => undefined, { blind: true, force: true });
         const clean = (await VerdictStore.open(repo, defaultExec))!.branchState('feature')!;
         const finding = { class: 'correctness', severity: 'should', file: 'src/job.ts', line: 2, issue: `the home config holds ${TOKEN}`, why: 'x', input: '', consequence: '', quote: 'return 1;' };
@@ -244,7 +244,7 @@ describe('every judge\'s answer passes the secret scanner before it is stored or
         fs.writeFileSync(path.join(repo, 'src/config.ts'), `export const token = "${TOKEN}";\n`);
         gitIn(repo, 'add', '-A');
         gitIn(repo, 'commit', '-qm', 'config');
-        const config = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } });
+        const config = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } });
         const finding = { class: 'security', severity: 'blocking', file: 'src/config.ts', line: 1, issue: 'a GitHub token is committed', why: 'it is in the history', input: 'anyone who clones', consequence: 'the token is public', quote: `export const token = "${TOKEN}";` };
         judges.behave({ answer: JSON.stringify({ ...EMPTY_VERDICT, findings: [finding] }) });
         const redactedQuote = 'export const token = "[redacted: github_token]";';

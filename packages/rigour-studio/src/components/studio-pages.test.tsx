@@ -90,7 +90,7 @@ describe('Studio pages', () => {
 
     it('marks the team\'s choice when a person has not chosen', () => {
         const out = html(<Settings data={reviewerData({})} canWrite saving={null} onSave={() => undefined} onSaveTeam={() => undefined} />);
-        expect(out.match(/aria-checked="true" class="on"[^>]*>Team</g)).toHaveLength(4); // every setting a person can choose
+        expect(out.match(/aria-checked="true" class="on"[^>]*>Team</g)).toHaveLength(3); // every setting a person can choose
         expect(out).toContain('aria-label="Team Dismissals"'); // a team decision only
         expect(out).toContain('Set team defaults'); // no rigour.yml: creating one is an explicit step
     });
@@ -257,8 +257,8 @@ describe('the goal check on the Setup page', () => {
 
 function reviewerData(over: Record<string, unknown>): any {
     return {
-        branch: 'feature', status: null, teamFile: false, user: {}, team: { enabled: false, mode: 'single', judges: 2, escalate: 'always' }, available: [],
-        effective: { enabled: false, mode: 'single', judges: 2, escalate: 'always', dismissals: false, reviewers: ['claude'], source: { mode: 'team' }, required: { mode: false }, refused: [] },
+        branch: 'feature', status: null, teamFile: false, user: {}, team: { enabled: false, mode: 'single', judges: 2 }, available: [],
+        effective: { enabled: false, mode: 'single', judges: 2, dismissals: false, reviewers: ['claude'], source: { mode: 'team' }, required: { mode: false }, refused: [] },
         ...over,
     };
 }

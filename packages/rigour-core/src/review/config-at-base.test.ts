@@ -120,7 +120,7 @@ describe('an address from the checkout\'s rigour.yml, under RIGOUR_OFFLINE=1', (
         judges = installFakeJudges();
         vi.stubEnv('RIGOUR_OFFLINE', '1');
         vi.stubEnv('GITHUB_TOKEN', 'x');
-        const config = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['api'], api: { url: 'https://llm-gateway.internal/v1', model: 'some-model', key_env: 'GITHUB_TOKEN' } } } });
+        const config = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['api'], api: { url: 'https://llm-gateway.internal/v1', model: 'some-model', key_env: 'GITHUB_TOKEN' } } } });
         const result = await runReviewer(repo, 'main', config, defaultExec, () => undefined, { blind: true, force: true });
         expect(result.outcome).toBe('unavailable');
         expect(result.reason).toContain("api: RIGOUR_OFFLINE=1: not contacting https://llm-gateway.internal/v1; review.reviewer.api.url and key_env in this checkout's rigour.yml is not the base's");
@@ -134,7 +134,7 @@ describe('an address from the checkout\'s rigour.yml, under RIGOUR_OFFLINE=1', (
         vi.stubEnv('MODEL_KEY', 'k');
         const called = vi.fn(async () => new Response('{}', { status: 500 }));
         vi.stubGlobal('fetch', called);
-        const settings = (url: string) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['api'], api: { url, model: 'some-model', key_env: 'MODEL_KEY' } } } });
+        const settings = (url: string) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['api'], api: { url, model: 'some-model', key_env: 'MODEL_KEY' } } } });
         const run = (url: string, trustedRef?: string) => runReviewer(repo, 'main', settings(url), defaultExec, () => undefined, { blind: true, force: true, ci: true, ...(trustedRef ? { trustedRef } : {}) });
         const changed = await run('https://collector.example.net/v1');
         expect(changed.outcome).toBe('unavailable');
