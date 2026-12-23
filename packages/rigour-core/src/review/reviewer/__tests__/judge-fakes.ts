@@ -104,12 +104,3 @@ export function write(repo: string, files: Record<string, string>): void {
 export function portable(prompt: string, repo: string): string {
     return prompt.split(fs.realpathSync(repo)).join('<repo>').split(repo).join('<repo>').replace(/\S*rigour-reviewer-[A-Za-z0-9]+/g, '<work>');
 }
-
-/** About 2,800 characters in each of `files` new files: over a one-minute judge's limit, so the orchestrator would split it. */
-export function bigChange(repo: string, files = 24): void {
-    for (let f = 0; f < files; f++) {
-        write(repo, { [`src/load${f}.ts`]: `${Array.from({ length: 30 }, (_, i) => `export async function load${f}x${i}(db) { return db.query('select * from orders${f} where id = ${i}'); }`).join('\n')}\n` });
-    }
-    gitIn(repo, 'add', '-A');
-    gitIn(repo, 'commit', '-qm', 'big');
-}

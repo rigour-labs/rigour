@@ -20,24 +20,29 @@ afterEach(() => {
 });
 
 const LOCK = { id: 'abcdef0123', kind: 'finding' as const, class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', consequence: 'two runs send the same email', reviewer: 'claude+codex' };
-const base: ReviewerResult = { outcome: 'findings', items: [LOCK], unverified: [], resolved: [], answerInReply: [], notes: [{ ...LOCK, id: 'n1', issue: 'could be shorter', consequence: undefined }], advisory: [], disputed: [{ ...LOCK, id: 'd1', issue: 'maybe slow' }], dropped: [{ ...LOCK, id: 'x1' }], dismissed: [], reviewers: ['claude', 'codex'], scope: 'full', cached: false, dismissable: true, costUsd: 0.42, tokens: { input: 26565, output: 24 } };
+const base: ReviewerResult = { outcome: 'findings', items: [LOCK], unverified: [], resolved: [], answerInReply: [], notes: [{ ...LOCK, id: 'n1', issue: 'could be shorter', consequence: undefined }], advisory: [], dismissed: [], reviewers: ['claude', 'codex'], scope: 'full', cached: false, dismissable: true, costUsd: 0.42, tokens: { input: 26565, output: 24 } };
 
 describe('the reviewer as the CLI prints it', () => {
-    it('shows what ran against what was asked, why, what was refused, and only confirmed findings as open', () => {
-        printReviewer({ ...base, mode: { asked: 'panel', ran: 'single', source: 'user', degraded: '3 judges asked, claude could run (not installed: codex)', refused: ['mode single (flag) refused: rigour.yml sets review.reviewer.panel: required'] } });
+    it('shows what ran against what was asked, why, what was refused, and only what blocks as open', () => {
+        printReviewer({ ...base, mode: { asked: 'full', ran: 'single', source: 'user', degraded: '3 judges asked, claude could run (not installed: codex)', refused: ['mode single (flag) refused: rigour.yml sets review.reviewer.mode_required with mode full'] } });
         const text = out.join('\n');
-        expect(text).toContain('panel asked (user), single ran: 3 judges asked, claude could run (not installed: codex)');
+        expect(text).toContain('full asked (user), single ran: 3 judges asked, claude could run (not installed: codex)');
         expect(text).toContain('mode single (flag) refused');
         expect(text).toContain('OPEN');
         expect(text).toContain('consequence: two runs send the same email');
         expect(text).toContain('not a bug? rigour dismiss abcdef0123');
-        expect(text).not.toContain('disputed, never blocks'); // folded: what is shown gets the discipline of what blocks
-        expect(text).toMatch(/Also seen, never blocking: .*1 working note.*1 disputed.*1 refuted by the other judges.*--notes lists them/);
+        expect(text).toMatch(/Also seen, never blocking: 1 working note .*--notes lists them/);
         expect(text).toContain('1 open item(s), $0.42, 26,589 tokens'); // a Codex judge reports tokens, not dollars
     });
 
+    it('says when no judge was asked, and why, instead of a mode that never ran', () => {
+        printReviewer({ ...base, outcome: 'passed', items: [], mode: { asked: 'full', ran: 'none', source: 'team', nothing: 'only lockfiles changed', route: { judges: 1, why: { judges: 'x' }, line: 'one judge' } } });
+        expect(out.join('\n')).toContain('no judge asked: only lockfiles changed');
+        expect(out.join('\n')).not.toMatch(/none ran|route:/);
+    });
+
     it('says the route the change took and why in one line, once, and nothing of it for a skipped review', () => {
-        const mode = { asked: 'full' as const, ran: 'single' as const, source: 'team' as const, escalation: 'the escalation', route: { judges: 1, passes: 1, why: { judges: 'nothing risky' }, line: 'one judge: nothing risky', after: ['no verdict from codex'] } };
+        const mode = { asked: 'full' as const, ran: 'single' as const, source: 'team' as const, escalation: 'the escalation', route: { judges: 1, why: { judges: 'nothing risky' }, line: 'one judge: nothing risky', after: ['no verdict from codex'] } };
         printReviewer({ ...base, mode });
         expect(out.join('\n')).toContain('route: one judge: nothing risky; then no verdict from codex');
         expect(out.join('\n')).not.toContain('the escalation'); // the route already says why there was one judge
@@ -56,7 +61,6 @@ describe('the reviewer as the CLI prints it', () => {
         printReviewer({ ...base, advisory }, { notes: true });
         const all = out.join('\n');
         expect(all.match(/should fix \(verified, never blocks\)/g)).toHaveLength(6);
-        expect(all).toContain('disputed, never blocks (no majority)');
         expect(all).toContain('note, never blocks');
         expect(all).not.toContain('Also seen, never blocking');
     });
@@ -64,7 +68,8 @@ describe('the reviewer as the CLI prints it', () => {
     it('returns every decision in JSON', () => {
         expect(reviewerJson({ ...base, spentUsd: 2.2 })).toMatchObject({ cost_usd: 0.42, spent_usd: 2.2 }); // every run, a failed one included
         expect(reviewerJson({ ...base, cached: true })).toMatchObject({ spent_usd: 0 }); // a cached verdict ran nothing
-        expect(reviewerJson({ ...base, mode: { asked: 'panel', ran: 'panel', source: 'team' } })).toMatchObject({ blocks: true, mode: { ran: 'panel' }, disputed: [{ id: 'd1' }], notes: [{ id: 'n1' }], shown: { blocking: 1, should_fix: 0 }, dropped: [{ id: 'x1' }] });
+        expect(reviewerJson({ ...base, mode: { asked: 'full', ran: 'full', source: 'team' } })).toMatchObject({ blocks: true, mode: { ran: 'full' }, notes: [{ id: 'n1' }], shown: { blocking: 1, should_fix: 0, folded: 1 } });
+        expect(reviewerJson(base)).toMatchObject({ disputed: [], dropped: [], panel: null }); // for a script that still reads them
     });
 
     it('offers "not a bug" only where the team allows dismissals', () => {
@@ -98,17 +103,17 @@ describe('the reviewer without pull request context', () => {
     it('is asked for with --blind or RIGOUR_REVIEWER_BLIND=1, and never otherwise', async () => {
         const review = {} as any;
         asked.options = [];
-        await reviewerFor('/repo', 'main', {} as any, false, {}, review, { goal: undefined, orchestrator: undefined, blind: true, trustedRef: undefined, ci: false, independent: false });
-        await reviewerFor('/repo', 'main', {} as any, false, {}, review, { goal: undefined, orchestrator: undefined, blind: false, trustedRef: undefined, ci: false, independent: false });
+        await reviewerFor('/repo', 'main', {} as any, false, {}, review, { goal: undefined, blind: true, trustedRef: undefined, ci: false, independent: false });
+        await reviewerFor('/repo', 'main', {} as any, false, {}, review, { goal: undefined, blind: false, trustedRef: undefined, ci: false, independent: false });
         vi.stubEnv('RIGOUR_REVIEWER_BLIND', '1');
-        await reviewerFor('/repo', 'main', {} as any, false, {}, review, { goal: undefined, orchestrator: undefined, blind: false, trustedRef: undefined, ci: false, independent: false });
+        await reviewerFor('/repo', 'main', {} as any, false, {}, review, { goal: undefined, blind: false, trustedRef: undefined, ci: false, independent: false });
         vi.unstubAllEnvs();
         expect(asked.options.map(o => (o as { blind?: boolean }).blind)).toEqual([true, undefined, true]);
     });
 
     it('passes an independent review\'s base and CI on to the reviewer, for the team\'s instructions and run_code', async () => {
         asked.options = [];
-        await reviewerFor('/repo', 'main', {} as any, false, {}, {} as any, { goal: undefined, orchestrator: undefined, blind: false, trustedRef: 'abc123', ci: true, independent: true });
+        await reviewerFor('/repo', 'main', {} as any, false, {}, {} as any, { goal: undefined, blind: false, trustedRef: 'abc123', ci: true, independent: true });
         expect(asked.options[0]).toMatchObject({ trustedRef: 'abc123', ci: true, independent: true });
     });
 

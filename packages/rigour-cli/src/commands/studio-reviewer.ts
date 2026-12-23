@@ -1,6 +1,6 @@
 /**
  * Studio's "Reviewer": the model reviewer as a person controls it. What it last decided on this
- * branch (which mode ran against what was asked, the findings to fix, the disputed ones and the
+ * branch (which mode ran against what was asked, the findings to fix and the
  * cost), every setting with where its value comes from (this run's defaults, the person, the
  * team), and which agent CLIs this machine has, since those bound the judges. A person can change
  * their own settings and dismiss a finding here. A team setting is written to rigour.yml in the
@@ -17,7 +17,7 @@ import {
 import { loadConfig } from './review-config.js';
 import { writeTeamSettings } from './studio-team-settings.js';
 
-const TEAM_KEYS = ['enabled', 'mode', 'panel', 'mode_required', 'judges', 'escalate', 'reviewers', 'on_push', 'panel_max_items', 'dismissals'] as const;
+const TEAM_KEYS = ['enabled', 'mode', 'mode_required', 'judges', 'escalate', 'reviewers', 'on_push', 'dismissals'] as const;
 
 export interface StudioReviewer {
     branch: string;

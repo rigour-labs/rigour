@@ -32,7 +32,7 @@ after(() => {
 const work = name => path.join(bench.root, name);
 function rigour(command, workName, ...args) {
     const env = { ...process.env, ...bench.env, RIGOUR_HOME: home, HOME: home, CODEX_HOME: path.join(home, '.codex') };
-    for (const name of ['RIGOUR_REVIEWER_MODE', 'RIGOUR_REVIEWER_PANEL', 'RIGOUR_REVIEWER_ORCHESTRATOR', 'RIGOUR_OFFLINE']) delete env[name];
+    for (const name of ['RIGOUR_REVIEWER_MODE', 'RIGOUR_OFFLINE']) delete env[name];
     const run = spawnSync(process.execPath, [RUN, command, '--benchmark', bench.clone, '--work', work(workName), ...args], { encoding: 'utf8', env: { ...env, ...(rigour.env ?? {}) } });
     return { status: run.status, out: run.stdout, err: run.stderr };
 }
@@ -94,7 +94,7 @@ test('a run reviews blind, asks the benchmark its own questions, and never asks 
     assert.equal(judges.runs().length, before);
     assert.deepEqual(report('full').judges, report('full').judges);
     // Other settings under the same name would mix two reviewers in one number.
-    fs.writeFileSync(path.join(bench.root, 'second.yml'), 'version: 1\nreview:\n  reviewer:\n    second_look: on\n');
+    fs.writeFileSync(path.join(bench.root, 'second.yml'), 'version: 1\nreview:\n  reviewer:\n    judge_order: record\n');
     const mixed = rigour('run', 'full', '--config', path.join(bench.root, 'second.yml'));
     assert.equal(mixed.status, 2);
     assert.match(mixed.err, /was started with other settings/);
@@ -178,8 +178,8 @@ test('a run stops at the caps and when the CLI stops answering, says so, and car
 });
 
 test('two settings are compared only against how much a repeated run differs', options, () => {
-    const config = path.join(bench.root, 'orchestrated.yml');
-    fs.writeFileSync(config, 'version: 1\nreview:\n  reviewer:\n    orchestrator: on\n');
+    const config = path.join(bench.root, 'short.yml');
+    fs.writeFileSync(config, 'version: 1\nreview:\n  reviewer:\n    prompt: short\n');
     const named = (name, match, ...args) => {
         judges.behave({ answer: says([finding('never locks')], match) });
         const run = rigour('run', 'compare', '--name', name, '--repo', 'shop', '--judge-model', 'judge-one', ...args);

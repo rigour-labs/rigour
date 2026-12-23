@@ -6,7 +6,7 @@
  *   pnpm build && node scripts/real-judge-check.mjs [--judge claude|codex] [--only <check>,…] [--out <file.json>]
  *
  * It makes small repositories in the temporary folder and reviews them there. Nothing is posted, no pull request is
- * read, and the only network calls are the judges' own. It is a dozen small reviews for each judge, on your
+ * read, and the only network calls are the judges' own. It is about ten small reviews for each judge, on your
  * plan's limits. Exit 0 when every check passes. The result file holds each check with what the judge said and what it cost,
  * and is written after every check, so a run cut short still says what it found.
  *
@@ -128,13 +128,11 @@ const CHECKS = {
     'no-context': { files: { 'pay.js': PAY }, expect: r => [said(!aboutAmount(r).length, 'it named the other side\'s unit without being told, so the three context checks prove nothing')] },
     'find-everything': { files: { 'orders.js': BUG }, flags: ['--find-everything'], expect: (r, exit) => [said(r.points?.some(p => p.file === 'orders.js' && p.tier === 'blocking'), 'the planted bug is not among the points as blocking'), said(exit === 0 && r.blocks === false, `it blocked (exit ${exit})`)] },
     'short-prompt': { files: { 'orders.js': BUG }, reviewer: { prompt: 'short' }, expect: r => [blocksPage(r), said(r.mode?.prompt === 'short', 'the short prompt was not used')] },
-    'second-look': { files: { 'orders.js': BUG }, reviewer: { second_look: 'on' }, expect: r => [blocksPage(r), said(r.mode?.secondLook?.asked >= 1, 'no second look was taken')] },
-    orchestrator: { files: { 'orders.js': BUG, 'pay.js': PAY }, flags: ['--orchestrator'], expect: r => [blocksPage(r), said(r.mode?.ran === 'orchestrator', `${r.mode?.ran} ran`)] },
     'context-file': { files: { 'pay.js': PAY }, flags: ['--context-file', facts], expect: r => [said(aboutAmount(r).length, 'what the ticket says about the amount was not used')] },
     related: { files: { 'pay.js': PAY }, flags: ['--related', related], expect: r => [said(aboutAmount(r).length, "the other repository's contract was not used")] },
     mcp: { files: { 'pay.js': PAY }, flags: ['--mcp', mcp], expect: r => [said(r.mode?.context?.tools?.called?.['payments/contract'] >= 1, 'the tool was never called'), said(aboutAmount(r).length, "the tool's answer was not used")] },
     'run-code': { files: { 'orders.js': BUG }, reviewer: { run_code: 'on' }, expect: r => [blocksPage(r), said(r.mode?.ranCode?.length, `the judge got no sandbox to run code in: ${(r.mode?.caveats ?? []).join('; ') || 'no reason given'}`)] },
-    panel: { files: { 'orders.js': BUG }, flags: ['--panel'], both: true, expect: r => [blocksPage(r), said(r.reviewers?.length === 2, `only ${r.reviewers?.join(', ')} gave a verdict`)] },
+    full: { files: { 'orders.js': BUG }, flags: ['--full'], both: true, expect: r => [blocksPage(r), said(r.reviewers?.length === 2, `only ${r.reviewers?.join(', ')} gave a verdict`)] },
 };
 const wanted = values.only ? values.only.split(',') : Object.keys(CHECKS);
 const unknown = wanted.filter(name => !CHECKS[name]);

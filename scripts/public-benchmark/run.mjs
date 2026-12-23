@@ -76,7 +76,7 @@ function rigourBuild() {
 
 /** The settings a run reviews with, and a key for them that leaves the daily caps out: they decide when, not how. */
 async function settingsOf(options) {
-    const { ConfigSchema, resolveReviewer, resolveSwitch, yaml } = await import('./core.mjs');
+    const { ConfigSchema, resolveReviewer, yaml } = await import('./core.mjs');
     if (options.config && !fs.existsSync(options.config)) throw new UsageError(`no settings file at ${options.config}`);
     const parsed = ConfigSchema.safeParse(options.config ? yaml.parse(fs.readFileSync(options.config, 'utf8')) ?? {} : {});
     if (!parsed.success) throw new UsageError(`${options.config} is not a rigour.yml: ${parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
@@ -89,7 +89,7 @@ async function settingsOf(options) {
     // A person's own reviewer settings and RIGOUR_REVIEWER_* win over rigour.yml, so a number would be theirs alone. Their lower caps still hold.
     const chosen = r => JSON.stringify({ ...r, max_runs_per_day: 0, max_usd_per_day: 0, max_usd_per_review: 0, usd_per_day_from: 0, enabled: 0, source: 0, refused: 0 });
     const own = resolveReviewer(config);
-    if (chosen(own) !== chosen(resolveReviewer(config, {}, {}, {})) || resolveSwitch('orchestrator', config).source !== 'team') {
+    if (chosen(own) !== chosen(resolveReviewer(config, {}, {}, {}))) {
         throw new UsageError('your own reviewer settings (~/.rigour/settings.json or a RIGOUR_REVIEWER_* variable) would change this review, and nobody else could reproduce it: put them in the file you give --config, and run with RIGOUR_HOME set to an empty folder and those variables unset');
     }
     const { max_runs_per_day: _runs, max_usd_per_day: _usd, ...kept } = reviewer;

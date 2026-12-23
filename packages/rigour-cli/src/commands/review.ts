@@ -57,8 +57,8 @@ export interface ReviewOptions {
     reviewer?: boolean;  // run the reviewer (every human review, diff, repo rules) after the rules
     full?: boolean;      // with --reviewer: two vendors, verdicts merged (the step before asking a person to look)
     single?: boolean;    // with --reviewer: one judge for this run
-    panel?: boolean;     // with --reviewer: --panel / --no-panel for this run
-    orchestrator?: boolean; // with --reviewer: --orchestrator / --no-orchestrator for this run
+    panel?: boolean;     // removed with the panel; accepted so a script that passes it still runs
+    orchestrator?: boolean; // removed with the orchestrator; accepted for the same reason
     contextFile?: string; // with --reviewer: a file of facts for the judges (CI results, a ticket, production numbers)
     related?: string[];  // with --reviewer: checkouts of related repositories the judges may read
     mcp?: string;        // with --reviewer: a file naming MCP servers and the read-only tools the judges may call
@@ -90,6 +90,8 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         if (trustedRef) trustLessonsAt(cwd, trustedRef);
         if (options.findEverything && !options.reviewer) throw new UsageError('--find-everything is for the model reviewer: add --reviewer.');
         if ((options.contextFile || options.related || options.mcp) && !options.reviewer) throw new UsageError('--context-file, --related and --mcp are for the model reviewer: add --reviewer.');
+        if (options.panel) console.error(chalk.yellow('--panel does nothing: the panel was removed. --full asks two judges.'));
+        if (options.orchestrator) console.error(chalk.yellow('--orchestrator does nothing: the orchestrator was removed. One judge reads the whole change.'));
         const config = await loadConfig(cwd, options, trustedRef);
         const diff = await readDiff(cwd, options);
         const isDeep = !!options.deep || !!options.pro || !!options.max || !!options.apiKey;
@@ -116,7 +118,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         // The checkout's event log is its own agents' history: an independent review of it writes nothing there.
         if (options.base && !options.independent) recordPrCatches(cwd, result.findings);
         const receipt = receiptFor(cwd, await inScope(cwd, diff ?? changeDiff(cwd, source), options.files), config, !!options.independent);
-        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options), contextFile: options.contextFile, related: options.related, mcp: options.mcp, findEverything: options.findEverything }) : undefined;
+        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, options.single ? { mode: 'single' } : {}, result, { goal: options.goal, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options), contextFile: options.contextFile, related: options.related, mcp: options.mcp, findEverything: options.findEverything }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };

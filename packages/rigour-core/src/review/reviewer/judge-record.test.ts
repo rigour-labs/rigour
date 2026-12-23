@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ADAPTERS, type ReviewerName } from './adapters.js';
-import { checksOf, limitedJudges, rankJudges, usageLimit, type JudgeEntry } from './judge-record.js';
-import type { PanelItem } from './panel.js';
+import type { ReviewerName } from './adapters.js';
+import { limitedJudges, rankJudges, settledFindings, usageLimit, type JudgeEntry } from './judge-record.js';
+import type { OpenItem } from './verdict.js';
 
 const NOW = Date.parse('2026-12-01T10:00:00Z');
 const HOUR = 60 * 60_000;
 const ago = (days: number) => new Date(NOW - days * 24 * HOUR).toISOString();
-const checked = (judge: ReviewerName, held: number, disproved: number, extra: Partial<JudgeEntry> = {}): JudgeEntry => ({ at: ago(1), judge, held, disproved, ...extra }) as JudgeEntry;
+const checked = (judge: ReviewerName, held: number, disproved: number, extra: Partial<JudgeEntry> = {}): JudgeEntry => ({ at: ago(1), judge, held, disproved, ids: [], ...extra }) as JudgeEntry;
 const noModel = () => undefined;
 
 describe('the order the judges review in', () => {
@@ -18,23 +18,27 @@ describe('the order the judges review in', () => {
         expect(order([checked('claude', 9, 1), checked('codex', 10, 0)])).toEqual(['claude', 'codex']); // close enough
     });
 
-    it('moves a judge back when fewer of its findings held up, and says how many', () => {
+    it('moves a judge back when people dismissed more of its findings, and says how many', () => {
         const entries = [checked('claude', 2, 3), checked('claude', 2, 3), checked('codex', 8, 1)];
         expect(order(entries)).toEqual(['codex', 'claude']);
-        expect(rankJudges(['claude', 'codex'], entries, noModel, NOW).moved.get('claude')).toBe("4 of 10 of claude's findings held up when another vendor's judge checked them");
+        expect(rankJudges(['claude', 'codex'], entries, noModel, NOW).moved.get('claude')).toBe("people fixed 4 of claude's last 10 settled findings and dismissed the rest as not a bug");
     });
 
-    it('gives a judge nobody has checked its turn when the first is mostly wrong, never when the first is mostly right', () => {
+    it('gives a judge with nothing settled its turn when the first is mostly wrong, never when the first is mostly right', () => {
         expect(order([checked('claude', 2, 6)])).toEqual(['codex', 'claude']);
         expect(order([checked('claude', 6, 2)])).toEqual(['claude', 'codex']);
     });
 
     it('forgets what is old, and what another model of the judge did', () => {
-        const wrong = { held: 0, disproved: 20 };
+        const wrong = { held: 0, disproved: 20, ids: [] };
         expect(order([{ at: ago(61), judge: 'claude', ...wrong }])).toEqual(['claude', 'codex']);
         const entries: JudgeEntry[] = [{ at: ago(1), judge: 'claude', model: 'haiku', ...wrong }];
         expect(order(entries, undefined, () => 'opus')).toEqual(['claude', 'codex']);
         expect(order(entries, undefined, () => 'haiku')).toEqual(['codex', 'claude']);
+    });
+
+    it('takes no account of what an earlier version kept: other judges\' opinions of a finding', () => {
+        expect(order([{ at: ago(1), judge: 'claude', held: 0, disproved: 20 } as unknown as JudgeEntry])).toEqual(['claude', 'codex']);
     });
 
     it('puts a judge whose plan has no room last until it has again, and removes none', () => {
@@ -88,25 +92,20 @@ describe("a judge's usage limit, from its own run", () => {
     });
 });
 
-describe('what a review said of its judges', () => {
-    const item = (judges: string[], cross: PanelItem['cross'] = [], extra: Partial<PanelItem> = {}) => ({ item: { id: 'x' }, judges, calls: {}, cross, status: 'confirmed', ...extra }) as unknown as PanelItem;
-    const vendorOf = (judge: ReviewerName) => ADAPTERS[judge].vendor;
-    const checks = (...items: PanelItem[]) => checksOf(items, vendorOf, noModel, 'now');
+describe("what people did with a judge's findings", () => {
+    const item = (id: string, reviewer?: string, kind: OpenItem['kind'] = 'finding'): OpenItem => ({ id, kind, class: 'correctness', issue: id, ...(reviewer ? { reviewer } : {}) });
+    const settled = (fixed: OpenItem[], dismissed: OpenItem[], entries: JudgeEntry[] = []) => settledFindings(fixed, dismissed, entries, judge => (judge === 'claude' ? 'opus' : undefined), 'now');
 
-    it('counts what judges of other vendors confirmed or refuted, and what they raised too', () => {
-        expect(checks(
-            item(['claude'], [{ by: 'codex', call: 'refute' }]),
-            item(['claude'], [{ by: 'codex second look', call: 'confirm' }]),
-            item(['claude+codex']), // one finding both wrote, merged without a panel
-        )).toEqual([{ at: 'now', judge: 'claude', held: 2, disproved: 1 }, { at: 'now', judge: 'codex', held: 1, disproved: 0 }]);
+    it('counts a fixed finding for the judge that raised it, a dismissed one against it, and one both raised for both', () => {
+        expect(settled([item('a', 'claude'), item('b', 'claude+codex')], [item('c', 'claude')])).toEqual([
+            { at: 'now', judge: 'claude', model: 'opus', held: 2, disproved: 1, ids: ['a', 'b', 'c'] },
+            { at: 'now', judge: 'codex', held: 1, disproved: 0, ids: ['b'] },
+        ]);
     });
 
-    it('says nothing from unsure, a tie, an old dispute, or a judge about itself', () => {
-        expect(checks(
-            item(['claude'], [{ by: 'codex', call: 'unsure' }]),
-            item(['claude'], [{ by: 'codex', call: 'refute' }, { by: 'cursor', call: 'confirm' }]),
-            item(['claude'], [{ by: 'claude second look', call: 'refute' }]),
-            item(['claude'], [], { note: 'disputed before; its file is unchanged since' }),
-        )).toEqual([]);
+    it("counts a finding once, however many reviews still show it, and never a human's point or an item nobody is named on", () => {
+        const [first] = settled([], [item('a', 'claude')]);
+        expect(settled([], [item('a', 'claude')], [first])).toEqual([]);
+        expect(settled([item('p', 'claude', 'prior'), item('x')], [])).toEqual([]);
     });
 });

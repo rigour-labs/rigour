@@ -12,7 +12,6 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { RunTrace, Spend, Tokens } from './adapters.js';
-import type { PanelItem } from './panel.js';
 import { agreement, textSimilarity } from './consensus.js';
 import type { Coverage, UnitCheck } from './coverage.js';
 
@@ -155,8 +154,6 @@ export interface Verdict {
     /** Where the run's tokens went and what it read (measurement only). */
     trace?: RunTrace;
     reviewers?: Array<{ reviewer: string; cost_usd?: number; tokens?: Tokens; trace?: RunTrace }>;
-    /** With a panel: every judge's own item ids, and the panel's decision on each finding (reviewer/panel.ts). */
-    panel?: { judgeItemIds: string[]; items: PanelItem[] };
 }
 
 export interface OpenItem {
@@ -176,8 +173,7 @@ export interface OpenItem {
     /** In delta mode, how the item reached this verdict. */
     status?: 'carried' | 'not accounted for';
     /** The same point made elsewhere: one item per root cause, every place it was found. */
-    /** `issue` and `id`: another finding the judges showed to share this one's cause (same-cause.ts), in its own words. */
-    locations?: Array<{ file: string; line?: number; issue?: string; id?: string }>;
+    locations?: Array<{ file: string; line?: number }>;
     /** A review point: what to change, and how sure the judge is (0 to 1). */
     suggestion?: string;
     confidence?: number;
@@ -368,7 +364,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
     const notes: OpenItem[] = [];
     const advisory: OpenItem[] = [];
     const seen = new Set<string>();
-    // Every item kept, by id: the same item from a second judge or specialist names it too instead of vanishing.
+    // Every item kept, by id: the same item from a second judge names it too instead of vanishing.
     const kept = new Map<string, OpenItem>();
     const again = (item: OpenItem) => {
         const first = kept.get(item.id);
@@ -399,7 +395,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
         if (!placed) return void keep(unverified, item);
         // A block is about this change. A finding or rule break in a touched file but on lines the change did not touch is
         // what the code already had: shown as a note, never a block on this change. A human's point is about the change by
-        // definition. Without the diff (a judge's own items for a panel, a test) nothing is known and nothing is moved.
+        // definition. Without the diff (a test) nothing is known and nothing is moved.
         if (item.kind !== 'prior' && prior.changed && (item.line === undefined || !nearChanged(prior.changed, item.file!, item.line))) {
             return void keep(notes, { ...item, evidence: `${item.evidence ? `${item.evidence}; ` : ''}${item.line === undefined ? 'names no line' : 'on a line this change did not touch'}: what the code already had, never a block on this change` });
         }
@@ -538,11 +534,6 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
             } else if (!seen.has(item.id)) {
                 seen.add(item.id);
                 open.push({ ...item, status: verdict.carried.includes(item.id) ? 'carried' : 'not accounted for' });
-            } else {
-                // Raised again in the same words: the findings the judges grouped under it stay on it, never lost on the way.
-                const again = open.find(o => o.id === item.id);
-                const grouped = (item.locations ?? []).filter(l => l.issue);
-                if (again && grouped.length) again.locations = [...(again.locations ?? []), ...grouped];
             }
         }
     }
@@ -559,7 +550,7 @@ const SAME_LINES = 3;
  * The same point found in several places is one item carrying every location, so a person reads one
  * line, not one per file. Blocking is unchanged: the item blocks until every location is fixed.
  * Two judges' findings in one file are one only where they plainly wrote the same (consensus.ts agreement): like words
- * alone would hide a bug only one of them saw behind another, and without a panel no judge is asked.
+ * alone would hide a bug only one of them saw behind another.
  */
 function onePerRootCause(items: OpenItem[]): OpenItem[] {
     const kept: OpenItem[] = [];
@@ -583,14 +574,14 @@ function onePerRootCause(items: OpenItem[]): OpenItem[] {
     return kept;
 }
 
-/** Findings of two judges, none of whom raised both; the passes of one judge (`claude:correctness`) are that judge. */
+/** Findings of two judges, none of whom raised both. */
 function twoJudges(a: OpenItem, b: OpenItem): boolean {
     if (a.kind !== 'finding' || b.kind !== 'finding' || !a.reviewer || !b.reviewer) return false;
-    const [x, y] = [a, b].map(i => i.reviewer!.split('+').map(name => name.split(':')[0]));
+    const [x, y] = [a, b].map(i => i.reviewer!.split('+'));
     return !x.some(judge => y.includes(judge));
 }
 
-/** Who found an item, each once: `claude:correctness+claude:cleanup`, as the panel tags `claude+codex`. */
+/** Who found an item, each once: `claude+codex`. */
 function bothReviewers(a: string | undefined, b: string | undefined): string | undefined {
     const names = [...new Set([...(a ?? '').split('+'), ...(b ?? '').split('+')].filter(Boolean))];
     return names.length ? names.join('+') : undefined;
@@ -600,9 +591,7 @@ export function itemLine(item: OpenItem): string {
     const where = item.file ? ` ${item.file}${item.line ? `:${item.line}` : ''}` : '';
     const by = item.reviewer ? ` (${item.reviewer})` : '';
     const status = item.status ? `, ${item.status}` : '';
-    const place = (l: { file: string; line?: number }) => `${l.file}${l.line ? `:${l.line}` : ''}`;
-    const places = (item.locations ?? []).filter(l => !l.issue);
-    const also = `${places.length ? `\n      also at ${places.map(place).join(', ')}` : ''}${(item.locations ?? []).filter(l => l.issue).map(l => `\n      same cause: ${place(l)} ${l.issue}`).join('')}`;
+    const also = item.locations?.length ? `\n      also at ${item.locations.map(l => `${l.file}${l.line ? `:${l.line}` : ''}`).join(', ')}` : '';
     return `[${item.class}${status}]${by}${where} ${item.issue}${also}${item.input ? `\n      input: ${item.input}` : ''}${item.consequence ? `\n      consequence: ${item.consequence}` : ''}${item.quote ? `\n      code: ${item.quote.trim().split('\n')[0].slice(0, 160)}` : ''}${item.evidence ? `\n      ${item.evidence}` : ''}`;
 }
 

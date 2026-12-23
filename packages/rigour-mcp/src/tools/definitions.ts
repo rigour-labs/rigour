@@ -571,7 +571,7 @@ export const TOOL_DEFINITIONS = [
 
     {
         name: "rigour_reviewer_verdict",
-        description: "What the model reviewer last decided for this branch: the confirmed items to fix (with id, file:line, consequence and evidence), the disputed ones that are not work, which mode ran, and whether the verdict is for the current commit. Read-only: never runs a model, never dismisses.",
+        description: "What the model reviewer last decided for this branch: the items to fix (with id, file:line, consequence and evidence), which mode ran, and whether the verdict is for the current commit. Read-only: never runs a model, never dismisses.",
         inputSchema: {
             type: "object",
             properties: { ...cwdParam() },

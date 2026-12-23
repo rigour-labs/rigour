@@ -125,7 +125,7 @@ Either way, `.rigour/` (your dismissals, backtest ledger and learned rules), any
 ## When you want more
 
 - **Pull requests.** The same review on every pull request, posted as comments, optionally a required check: [Pull requests and CI](./CI.md).
-- **The reviewer.** A read-only review by your coding agents' own CLIs that checks every point of every human review against the code, from one judge up to a panel of three that blocks only on what most of them agree. Off by default; your team sets it in `rigour.yml`, you set your own in Studio's Setup page. See [The reviewer](./REVIEWER.md).
+- **The reviewer.** A read-only review by your coding agents' own CLIs that checks every point of every human review against the code, from one judge up to three from different vendors. Off by default; your team sets it in `rigour.yml`, you set your own in Studio's Setup page. See [The reviewer](./REVIEWER.md).
 - **Keep a fix round to what the review asked.** `rigour review --scope` lists the files the branch changed since the latest human review on its pull request that no point of that review cited, by an inline comment or by naming the file. Merges from main are not counted, and a test beside a cited file is in scope. It exits 1 when there are such files. `--scope-review <id>` measures from an earlier review.
 - **Measure it on your history.** `rigour backtest` replays the review on commits your team reviewed and scores it against what they found. See [Backtest](./BACKTEST.md).
 - **Watch it work.** `rigour studio`.

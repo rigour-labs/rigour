@@ -277,17 +277,12 @@ async function collectItems(worktree: string, round: LedgerRound, config: Config
     if (!reviewer) return { items };
     const judgeHome = path.join(path.dirname(worktree), 'judge-home');
     const judges = backtestJudgeHomes(judgeHome);
-    const result = await runReviewer(worktree, round.base, config, exec, progress, { pr: round.pr, reviewsBefore: reviewsHiddenFrom(round), blind: round.pr === undefined, trigger: 'backtest', force: true, judgeHomes: judges.homes, ...(prompt ? { choice: { prompt }, findEverything: true, orchestrator: false } : {}), ...reviewerInputs(review) });
+    const result = await runReviewer(worktree, round.base, config, exec, progress, { pr: round.pr, reviewsBefore: reviewsHiddenFrom(round), blind: round.pr === undefined, trigger: 'backtest', force: true, judgeHomes: judges.homes, ...(prompt ? { choice: { prompt }, findEverything: true } : {}), ...reviewerInputs(review) });
     if (result.outcome === 'unavailable' || result.outcome === 'skipped') return { items, reviewerError: result.reason ?? result.outcome };
-    // The orchestrator, where the team requires it, gives its judges the steps whatever is asked: not the prompt this round is for.
-    if (prompt === 'short' && result.mode?.prompt !== 'short') return { items, reviewerError: 'the team requires the orchestrator, which always uses the numbered steps' };
     const judgesNotIsolated = notIsolated(result.record, judgeHome, judges.notIsolated);
     // The reviewer behind each catch is part of the score, so the gate is `reviewer:<name>`.
-    const asReviewerItem = (item: OpenItem, blocking: boolean, shown = blocking): BacktestItem => {
-        const also = (item.locations ?? []).filter(l => l.issue).map(l => ({ file: l.file, line: l.line, text: l.issue! }));
-        return { gate: `reviewer:${item.reviewer ?? result.reviewers[0]}`, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' '), blocking, ...(also.length ? { also } : {}), ...(shown ? { shown } : {}) };
-    };
-    items.push(...result.items.map(i => asReviewerItem(i, true)), ...[...result.advisory, ...(result.reviewPoints ?? [])].map(i => asReviewerItem(i, false, true)), ...[...result.unverified, ...result.notes, ...result.disputed].map(i => asReviewerItem(i, false)));
+    const asReviewerItem = (item: OpenItem, blocking: boolean, shown = blocking): BacktestItem => ({ gate: `reviewer:${item.reviewer ?? result.reviewers[0]}`, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' '), blocking, ...(shown ? { shown } : {}) });
+    items.push(...result.items.map(i => asReviewerItem(i, true)), ...[...result.advisory, ...(result.reviewPoints ?? [])].map(i => asReviewerItem(i, false, true)), ...[...result.unverified, ...result.notes].map(i => asReviewerItem(i, false)));
     const judged = judgedFrom(result);
     return { items, judgesNotIsolated, ...(judged ? { judged } : {}), ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}) };
 }

@@ -482,12 +482,6 @@ export const ConfigSchema = z.object({
             /** A model per reviewer name, e.g. { cursor: "auto" }. */
             models: z.record(ModelName).optional().default({}),
             timeout_ms: z.number().optional().default(15 * 60_000),
-            /**
-             * With two vendors: match their findings, cross-examine only what one raised, and block only on what is
-             * confirmed (review/reviewer/panel.ts). `on` implies mode full. `required`: no user or run may turn it off,
-             * and a run without two vendors is unavailable instead of falling back to one.
-             */
-            panel: z.enum(['off', 'on', 'required']).optional().default('off'),
             /** No user or run may review with fewer than the team's mode (a protected branch, CI). */
             mode_required: z.boolean().optional().default(false),
             /**
@@ -496,44 +490,29 @@ export const ConfigSchema = z.object({
              */
             dismissals: z.boolean().optional().default(false),
             /**
-             * Review only the parts a change needs, picked without a model, usually in one pass (reviewer/orchestrator.ts,
-             * triage.ts): off, on, or required (no person, environment variable or flag may turn it off). Experimental.
-             */
-            orchestrator: z.enum(['off', 'on', 'required']).optional().default('off'),
-            /** Findings cross-examined per review at most; the rest are shown as disputed. */
-            panel_max_items: z.number().int().positive().optional().default(20),
-            /**
              * Spending caps per repository and local day (40 runs, $10 by default; a team raises them here). Runs are
-             * checked before any judge starts (a cross-examination counts too, and the deep review's cloud model);
+             * checked before any judge starts (the deep review's cloud model counts too);
              * dollars are the ones the CLIs and APIs reported, so a cap stops new runs once reached. Past a cap a review
              * is skipped, or unavailable when the team requires the reviewer.
              */
             max_runs_per_day: z.number().int().positive().optional().default(40),
             max_usd_per_day: z.number().positive().optional().default(10),
             /**
-             * Dollars one review may spend ($2 by default), checked before each judge, retry, cross-examination and
-             * follow-up it starts: past it, the review stops there, says why, and records what it had.
+             * Dollars one review may spend ($2 by default), checked before each judge, retry and follow-up it
+             * starts: past it, the review stops there, says why, and records what it had.
              */
             max_usd_per_review: z.number().positive().optional().default(2),
-            /** Judges in a full or panel review, each from a different vendor; capped by the vendors installed. */
+            /** Judges in a full review, each from a different vendor; capped by the vendors installed. */
             judges: z.union([z.literal(2), z.literal(3)]).optional().default(2),
             /**
-             * When a full or panel review adds judges. `always`: every review. `risk`: only when the change has a
+             * When a full review adds judges. `always`: every review. `risk`: only when the change has a
              * risky function (the router's score), a human review exists, or the run is the --full hard stop; any
-             * other change gets one judge. Measured against `always` by the backtest before you rely on it. With the
-             * orchestrator on, they make one route (reviewer/routing.ts).
+             * other change gets one judge. Measured against `always` by the backtest before you rely on it.
              */
             escalate: z.enum(['always', 'risk']).optional().default('always'),
-            /** A model per reviewer name for cross-examination (a narrow verification task), e.g. { claude: "haiku" }. */
-            cross_models: z.record(ModelName).optional().default({}),
-            /**
-             * A second look at what would block when there is no panel (reviewer/second-look.ts): one more run, only when a
-             * finding would block, by another vendor's judge when there is one, tries to disprove it. Off by default: what it gains is not measured yet.
-             */
-            second_look: z.enum(['off', 'on']).optional().default('off'),
             /**
              * Which of `reviewers` goes first (reviewer/judge-record.ts). `listed`: the order written. `record`: that order,
-             * with a judge moved back when its plan is out of room, or when other vendors' judges disproved more of its findings.
+             * with a judge moved back when its plan is out of room, or when people dismissed more of its findings as not a bug.
              */
             judge_order: z.enum(['listed', 'record']).optional().default('listed'),
             /**

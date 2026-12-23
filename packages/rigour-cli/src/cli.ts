@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { initCommand } from './commands/init.js';
 import { checkCommand } from './commands/check.js';
 import { scanCommand } from './commands/scan.js';
@@ -321,10 +321,10 @@ program
     .option('--reviewer', 'Then run the reviewer (your coding agent CLI, read-only, no key): every point of every human review checked against the code, what a fix left behind, every read traced, then new findings')
     .option('--full', 'With --reviewer: two vendors, verdicts merged. Run it before asking a person to review')
     .option('--single', 'With --reviewer: one judge for this run, whatever your settings say (a team floor still applies)')
-    .option('--panel', 'With --reviewer: a panel of judges for this run; only what a majority confirms blocks')
-    .option('--no-panel', 'With --reviewer: no panel for this run (a team that requires one refuses this)')
-    .option('--orchestrator', 'With --reviewer: only the parts of the review this change needs, picked without a model, usually in one pass (experimental)')
-    .option('--no-orchestrator', 'With --reviewer: one judge for the whole review, for this run (a team that requires the orchestrator refuses this)')
+    .addOption(new Option('--panel').hideHelp())
+    .addOption(new Option('--no-panel').hideHelp())
+    .addOption(new Option('--orchestrator').hideHelp())
+    .addOption(new Option('--no-orchestrator').hideHelp())
     .option('--blind', 'With --reviewer: review the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed; also RIGOUR_REVIEWER_BLIND=1)')
     .option('--context-file <path>', 'With --reviewer: a file of facts for every judge (CI results, a ticket, production numbers): background, never evidence')
     .option('--related <dir>', 'With --reviewer: a checkout of a related repository every judge may read, never write (repeat it for more)', (dir: string, dirs: string[] = []) => [...dirs, dir])

@@ -5,9 +5,8 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultExec } from './exec.js';
-import { bigChange, EMPTY_VERDICT, gitIn } from './__tests__/judge-fakes.js';
+import { EMPTY_VERDICT, gitIn } from './__tests__/judge-fakes.js';
 import { cleanedUp, ended, gone, harnessEnv, inCopy, RUNS_CODE_ONLY, RUNS_CODE, reviewIn, runCodeHarness } from './__tests__/run-code-harness.js';
-import { VerdictStore } from './store.js';
 import { sweepStaleCopies } from './throwaway-copy.js';
 
 // Whole reviews, some several: under a full suite's load, past 5 s.
@@ -65,18 +64,6 @@ describe.runIf(RUNS_CODE)(`run_code cleans up after itself ${RUNS_CODE_ONLY}`, (
         h.judges.behave({ answer: JSON.stringify(EMPTY_VERDICT), codexTrust: true });
         expect((await reviewIn(h.repo)).outcome).toBe('passed');
         expect(fs.readFileSync(path.join(h.homes, 'codex', 'config.toml'), 'utf8')).toBe(config);
-    });
-
-    it('runs orchestrated passes in at most two copies, all removed', async () => {
-        bigChange(h.repo, 20);
-        (await VerdictStore.open(h.repo, defaultExec))!.recordCost({ at: new Date().toISOString(), mode: 'orchestrator', lines: 1, projectedSingleChars: 10_000_000, actualChars: 0, actualUsd: 0, runs: 0 });
-        const result = await reviewIn(h.repo, { timeout_ms: 60_000 }, { orchestrator: true });
-        const runs = h.judges.runs();
-        expect(result.mode?.specialists?.passes.length).toBe(runs.length);
-        expect(runs.length).toBeGreaterThan(1);
-        expect(new Set(runs.map(run => run.cwd)).size).toBeLessThanOrEqual(2);
-        for (const run of runs) expect(inCopy(run)).toBe(true);
-        cleanedUp(h.repo, runs);
     });
 
     /** A review in a process of its own, its judge running until killed; resolves once the judge and its child run. */
