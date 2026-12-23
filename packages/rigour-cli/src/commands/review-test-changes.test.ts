@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { summaryBody } from './review-post.js';
+import { summaryBody } from './review-post-summary.js';
 import { testChangeLines, testChangesBlock, testChangeSummary, recordedTestChanges } from './review-test-changes.js';
 import { eventsOfPr } from './studio-pulls-rounds.js';
 import type { ThreadEvent } from '@rigour-labs/core';

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { commentBody, GitHub, lineFindings, postReview, type ReportFinding, type ReviewReport } from './review-post.js';
+import { commentBody, lineFindings, postReview, type ReportFinding, type ReviewReport } from './review-post.js';
 import type { ReportItem } from './review-post-reviewer.js';
+import { GitHubForge } from './review-post-forge.js';
 import { closeAnswered } from './review-post-threads.js';
 
 const target = { token: 't', repo: 'acme/app', pr: 7, sha: 'abc1234def' };
@@ -110,7 +111,7 @@ describe('a thread whose finding is gone', () => {
         await post(discussed, { status: 'FAIL', failures: [finding()] });
         discussed.comments.push({ id: 500, in_reply_to_id: 100, user: PERSON, body: 'why?' });
         expect(await post(discussed, clean)).toMatchObject({ fixed: 1, closed: 0 });
-        expect(await closeAnswered(new GitHub(target, discussed.fetch as any), target, c => c.user.login === BOT.login)).toBe(0);
+        expect(await closeAnswered(new GitHubForge(target, discussed.fetch as any))).toBe(0);
         const theirs = new FakeGitHub(true);
         await post(theirs, { status: 'FAIL', failures: [finding()] });
         theirs.closed.add(100);
@@ -139,18 +140,16 @@ describe('a thread whose finding is gone', () => {
 });
 
 describe('the job that closes what the review answered', () => {
-    const ours = (c: any) => c.user.login === BOT.login;
-
     it('closes it once, and leaves one a person opened again', async () => {
         const github = new FakeGitHub(false);
         await post(github, { status: 'FAIL', failures: [finding()] });
         await post(github, clean);
         const allowed = Object.assign(new FakeGitHub(true), { comments: github.comments });
-        const api = new GitHub(target, allowed.fetch as any);
-        expect(await closeAnswered(api, target, ours)).toBe(1);
+        const api = new GitHubForge(target, allowed.fetch as any);
+        expect(await closeAnswered(api)).toBe(1);
         expect([...allowed.closed]).toEqual([100]);
         allowed.closed.clear(); // a person opens it again
-        expect(await closeAnswered(api, target, ours)).toBe(0);
+        expect(await closeAnswered(api)).toBe(0);
         expect(allowed.closed.size).toBe(0);
     });
 
@@ -158,7 +157,7 @@ describe('the job that closes what the review answered', () => {
         const github = new FakeGitHub(false);
         await post(github, { status: 'FAIL', failures: [finding()] });
         await post(github, clean);
-        await expect(closeAnswered(new GitHub(target, github.fetch as any), target, ours)).rejects.toThrow('contents: write');
+        await expect(closeAnswered(new GitHubForge(target, github.fetch as any))).rejects.toThrow('contents: write');
     });
 
     it('asks GitHub Enterprise at its own GraphQL address', async () => {

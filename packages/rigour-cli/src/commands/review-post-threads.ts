@@ -12,7 +12,8 @@
  * comment only as it was posted.
  */
 import { textSimilarity } from '@rigour-labs/core';
-import type { GitHub, PostTarget, ReportFinding, ReviewReport } from './review-post.js';
+import type { Forge } from './review-post-forge.js';
+import type { ReportFinding, ReviewReport } from './review-post.js';
 import { reviewerFindings, sourceOf, type FindingSource, type ReportItem } from './review-post-reviewer.js';
 
 /** What found it, and for a check which one: a thread is closed only when that ran again. */
@@ -111,18 +112,18 @@ function isGone(thread: OwnThread, report: ReviewReport): boolean {
 }
 
 /** Answers each thread whose finding is gone, and closes those no person wrote in where the token may. */
-export async function closeFixed(api: GitHub, target: PostTarget, threads: OwnThread[], report: ReviewReport): Promise<{ fixed: number; closed: number }> {
+export async function closeFixed(forge: Forge, threads: OwnThread[], report: ReviewReport): Promise<{ fixed: number; closed: number }> {
     const gone = threads.filter(thread => isGone(thread, report));
     if (!gone.length) return { fixed: 0, closed: 0 };
-    const onGitHub = await conversations(api, target);
+    const known = await forge.conversations();
     let fixed = 0;
     let closed = 0;
     for (const thread of gone) {
-        const conversation = onGitHub.get(thread.id);
+        const conversation = known.get(thread.id);
         if (conversation?.resolved) continue; // a person closed it: nothing left to say
-        const done = !thread.discussed && !!conversation && await close(api, conversation.id);
+        const done = !thread.discussed && !!conversation && await forge.close(conversation.id);
         const left = !thread.discussed && !done;
-        if (await api.send('POST', `/pulls/${target.pr}/comments/${thread.id}/replies`, { body: answerBody(thread, target.sha, left) })) fixed++;
+        if (await forge.answer(thread.id, answerBody(thread, forge.sha, left))) fixed++;
         if (done) closed++;
     }
     return { fixed, closed };
@@ -138,49 +139,18 @@ function answerBody(thread: OwnThread, sha: string, open: boolean): string {
  * Closes the threads an earlier job answered and could not close. For a job of its own with `contents: write`, which
  * GitHub asks for to close a conversation: it reads only GitHub, never the pull request's code or the report.
  */
-export async function closeAnswered(api: GitHub, target: PostTarget, ours: (comment: any) => boolean): Promise<number> {
-    const waiting = ownThreads(await api.list(`/pulls/${target.pr}/comments`), ours).filter(thread => thread.answer?.open && !thread.discussed);
+export async function closeAnswered(forge: Forge): Promise<number> {
+    const waiting = ownThreads(await forge.comments(), forge.ours).filter(thread => thread.answer?.open && !thread.discussed);
     if (!waiting.length) return 0;
-    const onGitHub = await conversations(api, target);
+    const known = await forge.conversations();
     let closed = 0;
     for (const thread of waiting) {
-        const conversation = onGitHub.get(thread.id);
+        const conversation = known.get(thread.id);
         if (!conversation) continue;
-        if (!conversation.resolved && !await close(api, conversation.id)) throw new Error('GitHub refused to close a conversation: this job needs `contents: write` and `pull-requests: write`.');
+        if (!conversation.resolved && !await forge.close(conversation.id)) throw new Error('GitHub refused to close a conversation: this job needs `contents: write` and `pull-requests: write`.');
         if (!conversation.resolved) closed++;
         // Closed once: a person who opens it again keeps it open.
-        await api.send('PATCH', `/pulls/comments/${thread.answer!.id}`, { body: answerBody(thread, target.sha, false) });
+        await forge.edit(thread.answer!.id, answerBody(thread, forge.sha, false));
     }
     return closed;
-}
-
-const THREADS = `query($owner: String!, $name: String!, $pr: Int!, $after: String) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $after) {
-    pageInfo { hasNextPage endCursor }
-    nodes { id isResolved comments(first: 1) { nodes { databaseId } } }
-  } } }
-}`;
-const CLOSE = 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }';
-/** 2,000 threads, as for comments. */
-const MAX_PAGES = 20;
-
-/** Each conversation on the pull request by its first comment; what GitHub would not show is left out. */
-async function conversations(api: GitHub, target: PostTarget): Promise<Map<number, { id: string; resolved: boolean }>> {
-    const found = new Map<number, { id: string; resolved: boolean }>();
-    const [owner, name] = target.repo.split('/');
-    let after: string | null = null;
-    for (let page = 0; page < MAX_PAGES; page++) {
-        const threads: any = (await api.graphql(THREADS, { owner, name, pr: target.pr, after }))?.repository?.pullRequest?.reviewThreads;
-        for (const node of threads?.nodes ?? []) {
-            const first = node?.comments?.nodes?.[0]?.databaseId;
-            if (first) found.set(first, { id: node.id, resolved: !!node.isResolved });
-        }
-        if (!threads?.pageInfo?.hasNextPage) break;
-        after = threads.pageInfo.endCursor;
-    }
-    return found;
-}
-
-async function close(api: GitHub, id: string): Promise<boolean> {
-    return (await api.graphql(CLOSE, { id }))?.resolveReviewThread?.thread?.isResolved === true;
 }

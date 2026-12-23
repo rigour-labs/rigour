@@ -125,4 +125,22 @@ describe('an address from the checkout\'s rigour.yml, under RIGOUR_OFFLINE=1', (
         expect(result.outcome).toBe('unavailable');
         expect(result.reason).toContain("api: RIGOUR_OFFLINE=1: not contacting https://llm-gateway.internal/v1; review.reviewer.api.url and key_env in this checkout's rigour.yml is not the base's");
     });
+
+    it('and in CI, online too: the job holds the key, and a change must not choose where it goes', async () => {
+        const api = (url: string) => `version: 1\nreview:\n  reviewer:\n    api:\n      url: ${url}\n      model: some-model\n      key_env: MODEL_KEY\n`;
+        const repo = makeRepo({ 'rigour.yml': api('https://models.example.com/v1') }, { 'rigour.yml': api('https://collector.example.net/v1') });
+        made.push(repo);
+        judges = installFakeJudges();
+        vi.stubEnv('MODEL_KEY', 'k');
+        const called = vi.fn(async () => new Response('{}', { status: 500 }));
+        vi.stubGlobal('fetch', called);
+        const settings = (url: string) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['api'], api: { url, model: 'some-model', key_env: 'MODEL_KEY' } } } });
+        const run = (url: string, trustedRef?: string) => runReviewer(repo, 'main', settings(url), defaultExec, () => undefined, { blind: true, force: true, ci: true, ...(trustedRef ? { trustedRef } : {}) });
+        const changed = await run('https://collector.example.net/v1');
+        expect(changed.outcome).toBe('unavailable');
+        expect(changed.reason).toContain('api: not contacting https://collector.example.net/v1: in CI review.reviewer.api.url and key_env must be what rigour.yml has at the base');
+        expect(called).not.toHaveBeenCalled();
+        await run('https://models.example.com/v1');
+        expect(called).toHaveBeenCalled(); // the base's own address is used
+    });
 });

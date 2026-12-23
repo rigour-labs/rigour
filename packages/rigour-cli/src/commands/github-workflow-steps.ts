@@ -37,7 +37,7 @@ export const RIGOUR_CLI = `${RIGOUR_NODE} "${RIGOUR_DIR}/node_modules/@rigour-la
  * whatever --userconfig says, and a scoped registry there beats --registry: the prefix is emptied first and the
  * scope's registry is named too.
  */
-const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org';
+export const NPM_PUBLIC = '--userconfig /dev/null --registry=https://registry.npmjs.org --@rigour-labs:registry=https://registry.npmjs.org';
 
 /**
  * Variables that act before a step's first command (bash sources BASH_ENV; the loader reads LD_* and DYLD_*), set
@@ -243,7 +243,7 @@ export function saveVerdict(): string[] {
 }
 
 /** The Claude Code release the generated review installs, the newest its adapter's switches were started with here. */
-const CLAUDE_CODE_VERSION = '2.1.357';
+export const CLAUDE_CODE_VERSION = '2.1.357';
 export const CLAUDE_DIR = '${{ runner.temp }}/rigour-claude';
 
 /**

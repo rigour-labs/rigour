@@ -13,7 +13,7 @@ export * from './utils/logger.js';
 export { leaveCheckoutOffPath } from './utils/command-path.js';
 export { envProxyState, proxyVariable, useEnvProxy, type EnvProxy } from './utils/env-proxy.js';
 export { isOffline, offlineRefusal, OfflineRefused, refuseWhenOffline } from './utils/offline.js';
-export { ghOfflineRefusal, githubApiOfflineRefusal, originOfflineRefusal } from './utils/github-offline.js';
+export { forgeApiOfflineRefusal, ghOfflineRefusal, githubApiOfflineRefusal, originOfflineRefusal } from './utils/github-offline.js';
 export { hfEndpoint, HF_DEFAULT } from './utils/hf-endpoint.js';
 export { egressPlan, type EgressLine, type EgressPlan } from './utils/egress-plan.js';
 export { normalizeScopePatterns, isScoped } from './utils/scope.js';
