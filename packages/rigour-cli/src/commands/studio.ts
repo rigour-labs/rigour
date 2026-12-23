@@ -262,13 +262,14 @@ async function handleApiRequest(
                     return;
                 }
                 const { dismissFinding, reportedBreak } = await import('@rigour-labs/core');
+                (await import('./studio-rules.js')).mustBeAPersons();
                 // A broken rule is accepted, not dismissed: its own record, and never from a Studio an agent started.
                 if (reportedBreak(cwd, payload.key)) {
                     const { overrideFromStudio } = await import('./studio-rules.js');
                     sendJson(res, 200, overrideFromStudio(cwd, payload.key, reason));
                     return;
                 }
-                const ok = dismissFinding(cwd, payload.key, reason);
+                const ok = dismissFinding(cwd, payload.key, reason, 'studio');
                 sendJson(res, ok ? 200 : 400, ok ? { success: true } : { error: 'Not a finding key.' });
             } catch (e: any) {
                 sendJson(res, 400, { error: e.message });

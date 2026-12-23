@@ -19,10 +19,9 @@
 import fs from 'fs-extra';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import path from 'path';
-import yaml from 'yaml';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 import {
-    alreadyReviewed, appendAgentEvent, appendTaskEvent, clearStopAttempts, ConfigSchema, countUsage, nextStopAttempt, recordFixLessons, recordReviewed, recordReviewOutcome, workFingerprint,
+    alreadyReviewed, appendAgentEvent, appendTaskEvent, clearStopAttempts, countUsage, loadCountedConfig, takeStock, uncountedNotes, nextStopAttempt, recordFixLessons, recordReviewed, recordReviewOutcome, workFingerprint,
     sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, wordingRequest, Logger, type Config,
 } from '@rigour-labs/core';
 import { gitCommonDir } from '../enabled-marker.js';
@@ -94,11 +93,13 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
         const guidance = decision.guidance.filter(g => fresh.includes(g.key));
         recordTaught(cwd, session, fresh);
         const asides = [guidance.length ? teamMessage(guidance) : '', corrections].filter(Boolean);
+        const uncounted = notCounted(cwd);
         if (!decision.block) {
             clearStopAttempts(cwd, session);
-            return asides.length && !reportingOnly ? blockWith(tool, asides.join('\n\n')) : '';
+            // Nothing to hold the agent for: what does not count is said to the person beside it.
+            if (!asides.length || reportingOnly) return uncounted ? tellPerson(tool, uncounted) : '';
         }
-        return blockWith(tool, [decision.message, ...asides].join('\n\n'));
+        return blockWith(tool, [decision.block ? decision.message : '', ...asides, uncounted].filter(Boolean).join('\n\n'));
     } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(`Rigour stop review failed: ${reason}\n`);
@@ -106,6 +107,22 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
             ? blockWith(tool, `Rigour could not review this change: ${reason}\nFix the cause (often rigour.yml) and finish again; the next stop is not blocked.`)
             : '';
     }
+}
+
+/** What was written here that only a person may decide, said once (core uncounted.ts); never a reason to fail a review. */
+function notCounted(cwd: string): string {
+    try {
+        const { looser, changed } = loadCountedConfig(cwd);
+        return uncountedNotes(cwd, looser, changed).join('\n');
+    } catch {
+        return '';
+    }
+}
+
+/** Shown to the person as the agent finishes, where the tool has a place for it. */
+function tellPerson(tool: StopTool, message: string): string {
+    process.stderr.write(`Rigour: ${message}\n`);
+    return tool === 'claude' ? JSON.stringify({ systemMessage: `Rigour: ${message}` }) : '';
 }
 
 function blockWith(tool: StopTool, message: string): string {
@@ -147,8 +164,8 @@ export function writeHookLog(repo: string, name: string, sections: string[]): st
     }
 }
 
-/** The repository's rigour.yml, or the defaults; shared by the stop and push hooks. */
+/** The repository's rigour.yml, or the defaults, less what an agent loosened (core counted-config.ts); shared by every hook. */
 export async function loadHookConfig(cwd: string): Promise<Config> {
-    const file = path.join(cwd, 'rigour.yml');
-    return ConfigSchema.parse(await fs.pathExists(file) ? yaml.parse(await fs.readFile(file, 'utf8')) : {});
+    takeStock(cwd);
+    return loadCountedConfig(cwd).config;
 }

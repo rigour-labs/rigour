@@ -4,16 +4,17 @@
  * finding, .rigour/dismissed-review-items.json for a reviewer's; in a team
  * setup, commit them to share the judgement with the team and the PR bot; a
  * personal setup keeps .rigour/ out of git, so there it stays on this machine).
- * Agents are not offered this: dismissing is a human decision.
+ * Only a person dismisses: it asks at a terminal, and refuses an agent's shell (rules-person.ts).
  */
 import { spawnSync } from 'child_process';
 import chalk from 'chalk';
-import { notAPerson, overrideAsPerson } from './rules-person.js';
+import { decidedByAPerson, overrideAsPerson } from './rules-person.js';
 import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissReviewerFinding, isOpenRule, reportedBreak, reportedCheck, resolveReviewer, REVIEW_DISMISSALS } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 
 /** The shortest reason a dismissal keeps: a few words for whoever reads it next, never "ok". */
 const MIN_REASON_LENGTH = 5;
+const DISMISSING = 'Dismissing a finding';
 
 /** A check's finding has a 16-character key; a reviewer's finding a 10-character id (`rigour review --reviewer` shows both). */
 export async function dismissCommand(cwd: string, key: string, options: { reason?: string }): Promise<void> {
@@ -28,8 +29,8 @@ export async function dismissCommand(cwd: string, key: string, options: { reason
         return refused ? fail(refused) : undefined;
     }
     if (/^[0-9a-f]{10}$/.test(key)) {
-        // The AI reviewer found a must rule broken: the same decision, by another route.
-        const refused = await isOpenRule(cwd, key) ? notAPerson('Accepting a broken rule') : undefined;
+        // The AI reviewer found a must rule broken: the same decision as accepting a break, by another route.
+        const refused = await decidedByAPerson(await isOpenRule(cwd, key) ? 'Accepting a broken rule' : DISMISSING, `Is the reviewer's finding ${key} not a bug: "${reason}"?`, 'dismiss');
         if (refused) return fail(refused);
         const { item, error } = await dismissReviewerFinding(cwd, key, reason, resolveReviewer(await loadConfig(cwd, {})).dismissals);
         if (error) return fail(error);
@@ -43,6 +44,8 @@ export async function dismissCommand(cwd: string, key: string, options: { reason
     if (!reportedCheck(cwd, key) && !dismissedKeys(cwd).has(key)) {
         return fail(`No finding with key ${key} has been reported in this repository. Copy the key from what \`rigour review\` printed here; a key from a pull request comment counts once \`rigour review --base <branch>\` reports that finding in this checkout.`);
     }
+    const refused = await decidedByAPerson(DISMISSING, `${reportedCheck(cwd, key) ?? 'A finding'} (${key}) is not a bug here: "${reason}"?`, 'dismiss');
+    if (refused) return fail(refused);
     if (!dismissFinding(cwd, key, reason)) return fail(`Could not dismiss ${key}: this checkout is not a repository of the Rigour profile in use (see \`rigour profile which\`).`);
     console.log(chalk.green(`✔ Dismissed ${key}.`) + chalk.dim(` ${sharing(cwd, DISMISSED_FILE)}`));
 }

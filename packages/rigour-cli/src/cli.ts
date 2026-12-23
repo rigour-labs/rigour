@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import fs from 'fs';
+import path from 'path';
 import { Command, Option } from 'commander';
 import { initCommand } from './commands/init.js';
+import { allowCommand, writtenByRigour } from './commands/settings-person.js';
 import { checkCommand } from './commands/check.js';
 import { scanCommand } from './commands/scan.js';
 import { explainCommand } from './commands/explain.js';
@@ -104,7 +107,9 @@ Examples:
   $ rigour init --ide claude,cursor        # Hooks and MCP for these agents only
     `)
     .action(async (options: any) => {
-        await initCommand(process.cwd(), options);
+        const run = () => initCommand(process.cwd(), options);
+        // A new rigour.yml is Rigour's own template; one written over the team's is judged like any other change to it.
+        await (fs.existsSync(path.join(process.cwd(), 'rigour.yml')) ? run() : writtenByRigour(process.cwd(), run));
     });
 
 program
@@ -411,6 +416,13 @@ program
     .requiredOption('--reason <reason>', 'Why it is not a bug')
     .action(async (key: string, options: any) => {
         await dismissCommand(process.cwd(), key, options);
+    });
+
+program
+    .command('allow [settings...]')
+    .description('For a person: let this checkout go by a rigour.yml setting that lets more through than your team\'s copy does. Without one, lists what waits')
+    .action(async (settings: string[]) => {
+        await allowCommand(process.cwd(), settings);
     });
 
 const rules = program

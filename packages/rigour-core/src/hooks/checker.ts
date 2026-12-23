@@ -11,8 +11,8 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
-import yaml from 'yaml';
-import { ConfigSchema, Config } from '../types/index.js';
+import type { Config } from '../types/index.js';
+import { loadCountedConfig } from '../person/counted-config.js';
 import { HallucinatedImportsGate } from '../gates/hallucinated-imports/index.js';
 import type { HookCheckerResult } from './types.js';
 import { scanInputForCredentials } from './input-validator.js';
@@ -70,18 +70,6 @@ function isIgnored(relPath: string, patterns: string[]): boolean {
         }
         return false;
     });
-}
-
-/**
- * Load rigour config from cwd, falling back to defaults.
- */
-async function loadConfig(cwd: string): Promise<Config> {
-    const configPath = path.join(cwd, 'rigour.yml');
-    if (await fs.pathExists(configPath)) {
-        const raw = yaml.parse(await fs.readFile(configPath, 'utf-8'));
-        return ConfigSchema.parse(raw);
-    }
-    return ConfigSchema.parse({});
 }
 
 /**
@@ -161,7 +149,7 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
     let timedOut = false;
 
     try {
-        const config = await loadConfig(cwd);
+        const { config } = loadCountedConfig(cwd);
         const deadline = start + timeout_ms;
 
         const ignorePatterns = config.ignore ?? [];

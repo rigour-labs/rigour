@@ -6,7 +6,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import YAML from 'yaml';
-import { ConfigSchema } from '@rigour-labs/core';
+import { allowSettings, ConfigSchema, personOf } from '@rigour-labs/core';
 
 /**
  * Sets each key path to its value (`null` removes it: Rigour's default again) and returns the diff to commit. The whole
@@ -28,6 +28,15 @@ export function writeTeamSettings(cwd: string, edits: Array<[string[], unknown]>
     if (!parsed.success) throw new Error(`that would not be a valid rigour.yml: ${parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
     fs.writeFileSync(file, String(doc));
     return diffOf(cwd, exists);
+}
+
+/** The same for a person in Studio: they are on record for what they set, so it counts here before the team has it (core counted-config.ts). */
+export function personsTeamSettings(cwd: string, edits: Array<[string[], unknown]>, create: boolean): string {
+    const diff = writeTeamSettings(cwd, edits, create);
+    const now = ConfigSchema.parse(YAML.parse(fs.readFileSync(path.join(cwd, 'rigour.yml'), 'utf8')) ?? {}) as unknown as Record<string, unknown>;
+    const valueOf = (key: string[]) => key.reduce<unknown>((at, name) => (at as Record<string, unknown> | undefined)?.[name], now);
+    allowSettings(cwd, edits.map(([key]) => ({ setting: key.join('.'), to: valueOf(key) })), { by: personOf(cwd), via: 'studio' });
+    return diff;
 }
 
 /** What the person will commit: git's diff of rigour.yml, or the whole new file. */

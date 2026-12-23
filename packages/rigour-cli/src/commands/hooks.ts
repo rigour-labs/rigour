@@ -31,6 +31,8 @@ import {
     recordAgentWrites,
     recordAfterAgentCommit,
     captureEditOf,
+    loadCountedConfig,
+    looserNotes,
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
 import { localStatePath, rigourUserDir } from '@rigour-labs/core';
@@ -1065,7 +1067,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
         }
     } else {
         // What the agent should know beside the edit and that never blocks it: a write the database will reject, another agent's claim on the file.
-        const warning = hookEvent === 'PostToolUse' ? [writeContractWarning(result.notes ?? []), claimWarning(result.notes ?? [])].filter(Boolean).join('\n\n') : '';
+        const warning = hookEvent === 'PostToolUse' ? [writeContractWarning(result.notes ?? []), claimWarning(result.notes ?? []), ...runs.flatMap(run => (run.foreign ? [] : looserHere(run.root)))].filter(Boolean).join('\n\n') : '';
         process.stdout.write(JSON.stringify(warning ? { ...result, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: warning } } : result));
     }
 
@@ -1097,6 +1099,16 @@ function reportOnlyEditNote(failures: HookCheckerResult['failures']): string {
 function writeContractWarning(notes: HookCheckerResult['failures']): string {
     const lines = notes.filter(note => note.gate === 'write-contract').map(note => `- ${note.file}${note.line ? `:${note.line}` : ''}: ${note.message}`);
     return lines.length ? `Rigour (not blocked): the repository's migrations say the database will reject these writes.\n${lines.join('\n')}` : '';
+}
+
+/** A setting this checkout loosens and no person is on record for: told to the agent once, when it edits (core uncounted.ts). */
+function looserHere(root: string): string[] {
+    try {
+        const { looser, changed } = loadCountedConfig(root);
+        return looser.length ? looserNotes(root, looser, changed).map(note => `Rigour: ${note}`) : [];
+    } catch {
+        return [];
+    }
 }
 
 /** Another agent's claim on a file this edit wrote (core firewall/scope-claims.ts), as the agent is told; empty when nobody holds it. */

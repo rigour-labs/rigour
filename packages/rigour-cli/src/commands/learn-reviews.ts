@@ -11,6 +11,7 @@ import { execFileSync } from 'child_process';
 import chalk from 'chalk';
 import path from 'path';
 import { decider } from './git-identity.js';
+import { decidedByAPerson } from './rules-person.js';
 import { acceptSuggestedText, correctionOf, lessonPrs, wordCorrection, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 import { DEFAULT_BOT_LOGIN } from './review-post.js';
@@ -50,6 +51,12 @@ export interface LearnReviewsOptions {
 }
 
 export async function learnReviewsCommand(cwd: string, options: LearnReviewsOptions): Promise<void> {
+    const refused = await undecided(cwd, options);
+    if (refused) {
+        console.error(chalk.red(refused));
+        process.exitCode = 1;
+        return;
+    }
     if (options.promote) return decide(cwd, options.promote, 'accepted', options.why);
     if (options.reject) return decide(cwd, options.reject, 'rejected', options.why);
     if (options.notARule) return decide(cwd, options.notARule, 'not-a-rule', options.why);
@@ -84,6 +91,22 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
         console.error(chalk.red(error instanceof Error ? error.message : String(error)));
         process.exitCode = 1;
     }
+}
+
+/** The options that settle something for the team, and what each does, for the person who types it. */
+const DECISIONS: Array<[keyof LearnReviewsOptions, string]> = [
+    ['promote', 'Make this a lesson every agent is told'], ['reject', 'Settle that this team decided against it'], ['notARule', 'Drop it as a one-off, not a rule'],
+    ['takeBack', 'Take back the last decision on it'], ['useWording', 'Take its corrected wording'], ['scope', 'Change how far it reaches'],
+    ['approveCheck', 'Run this check on every review'], ['withdrawCheck', 'Stop running this check'],
+];
+
+/** Why a decision asked for is not taken: an agent asks, no one is at a terminal, or they did not type it. Undefined when none was asked for, or a person took it. */
+async function undecided(cwd: string, options: LearnReviewsOptions): Promise<string | undefined> {
+    const [option, what] = DECISIONS.find(([name]) => options[name]) ?? [];
+    if (!option || !what) return undefined;
+    const id = String(options[option]);
+    const about = readLessons(cwd).find(l => l.id === id)?.text ?? readCompiledChecks(cwd).find(c => c.id === id)?.message ?? id;
+    return decidedByAPerson('Deciding on a lesson', `${what}?\n  ${about}`, 'yes');
 }
 
 /** What people replied to Rigour's own comments, new this run; undefined when nobody did. */

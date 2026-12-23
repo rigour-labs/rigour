@@ -25,7 +25,7 @@ import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { gateInOwnProfile } from './push-elsewhere.js';
 import {
-    appendTaskEvent, branchBase, branchFailures, isCredentialFinding, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
+    appendTaskEvent, branchBase, branchFailures, isCredentialFinding, loadCountedConfig, uncountedNotes, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     Logger, type Config, type Failure, type ReviewerResult, type RuleStatus,
 } from '@rigour-labs/core';
 import { loadHookConfig, writeHookLog } from './hooks-stop.js';
@@ -89,7 +89,7 @@ export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Pr
     const { failures, branch } = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
     const log = writePushLog(repo, [...(logged.length ? [`## log\n${logged.join('\n')}`] : []), ...failures.log]);
     if (branch) appendTaskEvent(repo, { kind: 'push', passed: failures.lines.length === 0, failed: failures.lines.length });
-    const advice = couldNotRunAdvice(failures.couldNotRun);
+    const advice = [couldNotRunAdvice(failures.couldNotRun), ...uncounted(repo)].filter(Boolean).join('\n');
     if (failures.lines.length === 0) return { exitCode: 0, message: [advice, branch ? await backgroundReviewNote(repo, branch.mainRef, config) : ''].filter(Boolean).join('\n') };
     const against = `${path.basename(repo)}${branch ? ` against ${branch.mainRef.replace(/^refs\/(remotes\/|heads\/)/, '')}` : ''}${log ? ` (full output: ${log})` : ''}`;
     if (reportOnly(repo, config)) return reportOnlyResult(failures, against, advice);
@@ -105,6 +105,16 @@ function takeCorrections(repo: string): void {
         if (!hookProfileConflict(repo)) captureHumanEdits(repo);
     } catch {
         // learning never blocks
+    }
+}
+
+/** What was written here that only a person may decide, said once (core uncounted.ts). */
+function uncounted(repo: string): string[] {
+    try {
+        const { looser, changed } = loadCountedConfig(repo);
+        return uncountedNotes(repo, looser, changed).map(note => `Rigour: ${note}`);
+    } catch {
+        return [];
     }
 }
 

@@ -20,6 +20,7 @@ import { outcomeFor, revertOf } from './outcomes.js';
 import fs from 'fs';
 import path from 'path';
 import type { NotRequestReason } from './requests.js';
+import { carryDecisions } from './counted-lessons.js';
 import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
 import { mayWrite, readReplies, recordReplies, type PrReplies, type RepliesLearned } from './review-replies.js';
 import { readTeamDecisionCache } from './team-decisions.js';
@@ -142,6 +143,7 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
     if (options.writeRules && unwritten.length) {
         written = await rulesFromReviews(unwritten, options.writeRules);
         auditRules(cwd, unwritten, written.lessons);
+        carryDecisions(cwd, unwritten, written.lessons, lessonState);
         const replaced = new Set(unwritten.map(l => l.id));
         merged.lessons = [...merged.lessons.filter(l => !replaced.has(l.id)), ...written.lessons.map(l => ({ ...l, ...lessonState(l) }))];
     }

@@ -86,6 +86,9 @@ export { countedOverrides, overrideRule, reportedBreak, RULE_OVERRIDES, type Rul
 export { rememberMode, RULE_MODES, type RuleMode } from './rules/rule-settings.js';
 export { agentRunning } from './rules/person-state.js';
 export { recordDecision, decisionOn, decidedKeys, type Decision, type DecisionKind } from './person/decisions.js';
+export { allowSettings, loadCountedConfig, looserLine, type CountedConfig, type LooserSetting } from './person/counted-config.js';
+export { looserNotes, takeStock, uncountedNotes } from './person/uncounted.js';
+export { countedKeys } from './person/counted.js';
 export { askPerson, openQuestions, questionForSession, typedAnswer, withdrawQuestion, type Question } from './person/questions.js';
 export { answerQuestion } from './person/answer.js';
 export { isOpenRule } from './rules/reviewer-rule.js';

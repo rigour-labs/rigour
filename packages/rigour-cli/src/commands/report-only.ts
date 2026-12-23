@@ -6,12 +6,14 @@
  *
  * Read at run time, so the hook commands never change between the first week and after: from rigour.yml
  * (`hooks.report_only`, a team's choice, written by `rigour setup --team --report-only`) or from a marker in the
- * repository's git directory (a person's, written by `rigour setup --report-only`, never in the working tree).
+ * repository's git directory (a person's, written by `rigour setup --report-only`, never in the working tree). The
+ * marker alone is not enough: someone is on record for it (settings-person.ts), so an agent cannot let itself through.
  */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import type { Config } from '@rigour-labs/core';
+import { allowReportOnly, reportOnlyCounts } from './settings-person.js';
 
 const MARKER = 'rigour-report-only';
 
@@ -31,7 +33,7 @@ function markerPath(cwd: string): string | undefined {
 export function reportOnly(cwd: string, config?: Config): boolean {
     const team = config?.hooks?.report_only;
     const marker = markerPath(cwd);
-    const personal = !!marker && fs.existsSync(marker);
+    const personal = reportOnlyCounts(cwd, !!marker && fs.existsSync(marker));
     if (team === false && personal) process.stderr.write(`${TEAM_REQUIRES_BLOCKING}\n`);
     return team ?? personal;
 }
@@ -39,10 +41,11 @@ export function reportOnly(cwd: string, config?: Config): boolean {
 /** What a person's switch says where the team's rigour.yml requires blocking. */
 export const TEAM_REQUIRES_BLOCKING = "Rigour: report-only is on for this clone, but the team's rigour.yml requires blocking here (hooks.report_only: false), so the gates block.";
 
-/** Sets or clears the person's switch for this repository; false outside a git repository. */
-export function setReportOnlyHere(cwd: string, on: boolean): boolean {
+/** Sets or clears the switch for this repository, on `by`'s word; false outside a git repository. The caller has made sure who is deciding. */
+export function setReportOnlyHere(cwd: string, on: boolean, by = ''): boolean {
     const marker = markerPath(cwd);
     if (!marker) return false;
+    if (on) allowReportOnly(cwd, by);
     if (on) fs.writeFileSync(marker, 'Rigour reports and never blocks here (rigour setup --report-only). `rigour setup --block` makes it block.\n');
     else fs.rmSync(marker, { force: true });
     return true;

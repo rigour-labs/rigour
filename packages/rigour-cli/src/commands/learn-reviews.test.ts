@@ -7,6 +7,9 @@ import { readCompiledChecks, readLessons } from '@rigour-labs/core';
 import { learnReviewsCommand } from './learn-reviews.js';
 import { commentBody } from './review-post.js';
 
+// A person at their terminal types what it asks for; that an agent cannot is only-a-person.test.ts's to show.
+vi.mock('./rules-person.js', async original => ({ ...await original<typeof import('./rules-person.js')>(), decidedByAPerson: async () => undefined }));
+
 let repo: string;
 beforeEach(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-reviews-cli-'));

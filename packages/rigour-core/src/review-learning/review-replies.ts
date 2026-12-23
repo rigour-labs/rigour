@@ -20,6 +20,7 @@
  * it for a person (lessons.ts pendingDecision), and never change its state.
  */
 import crypto from 'crypto';
+import { recordThreadApprovals } from './counted-lessons.js';
 import { holdsDecision, lessonState, lessonSymbols, readStoredLessons, REPLY_KINDS, storedOrAdopted, updateLessons, withoutBlocks, type LessonEvidence, type ReviewLesson } from './lessons.js';
 import { withoutEmphasis } from './review-points.js';
 
@@ -169,10 +170,12 @@ export async function recordReplies(cwd: string, reads: PrReplies[], options: { 
         else if (allowed === undefined) result.unchecked++;
     }
     if (!fresh.length && !known.size) return result;
+    const approved: Parameters<typeof recordThreadApprovals>[1] = [];
     updateLessons(cwd, lessons => {
-        for (const reply of fresh) addReply(cwd, lessons, reply, options.teamDecides, result);
+        for (const reply of fresh) approved.push(...addReply(cwd, lessons, reply, options.teamDecides, result));
         for (const read of reads) result.withdrawn += withdraw(lessons, read);
     });
+    recordThreadApprovals(cwd, approved);
     return result;
 }
 
@@ -180,9 +183,10 @@ function isReply(e: LessonEvidence): boolean {
     return !!e.kind && REPLY_KINDS.has(e.kind);
 }
 
-function addReply(cwd: string, lessons: ReviewLesson[], reply: FindingReply, teamDecides: boolean, result: RepliesLearned): void {
+/** Puts a reply on its lesson's trail. Returned when it is an approval: someone with write access decided, on GitHub. */
+function addReply(cwd: string, lessons: ReviewLesson[], reply: FindingReply, teamDecides: boolean, result: RepliesLearned): Array<{ lesson: ReviewLesson; evidence: LessonEvidence }> {
     const lesson = lessonOf(cwd, lessons, reply);
-    if (lesson.evidence.some(e => isReply(e) && e.comment === reply.comment)) return;
+    if (lesson.evidence.some(e => isReply(e) && e.comment === reply.comment)) return [];
     const held = teamDecides || !!reply.finding.lesson;
     const evidence: LessonEvidence = {
         kind: reply.approves ? 'reply-approved' : 'overruled', pr: reply.pr, comment: reply.comment, author: reply.author, source: 'person',
@@ -196,6 +200,7 @@ function addReply(cwd: string, lessons: ReviewLesson[], reply: FindingReply, tea
     if (!reply.approves) result.overruled++;
     else if (held) result.held++;
     else result.approved++;
+    return reply.approves ? [{ lesson, evidence }] : [];
 }
 
 /**
