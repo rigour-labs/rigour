@@ -1,7 +1,7 @@
 /**
- * For tests: a `claude` that is no AI. It answers `auth status`, and for a prompt makes the change a job's example has,
- * through the hooks of the folder it is started in, asking the person as Claude Code would. STAND_IN says how it goes:
- * `good`, `bad`, `login`, `limit`, `no-hooks`, or `asks` (it ends with a question).
+ * For tests: a `claude` that is no AI. For a prompt it makes the change a job's example has, through the hooks of the
+ * folder it is started in, asking the person as Claude Code would. The "model" it is started with says how it goes:
+ * `good`, `bad`, `limit`, `no-hooks`, or `asks` (it ends with a question).
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,8 +11,8 @@ import { run, writeFiles } from './exec.mjs';
 import { JOBS } from './jobs/index.mjs';
 
 const args = process.argv.slice(2);
-const how = process.env.STAND_IN ?? 'good';
 const after = name => args[args.indexOf(name) + 1];
+const how = after('--model');
 const cwd = process.cwd();
 
 const ended = result => {
@@ -41,9 +41,7 @@ async function work() {
     return undefined;
 }
 
-if (args[0] === 'auth') process.exitCode = how === 'login' ? 1 : 0;
-else if (how === 'login') ended({ is_error: true, result: 'Not logged in · Please run /login' });
-else if (how === 'limit') ended({ is_error: true, result: "You've hit your session limit · resets 7pm" });
+if (how === 'limit') ended({ is_error: true, result: "You've hit your session limit · resets 7pm" });
 else if (args.includes('--resume')) ended({ result: `Heard: ${after('-p')}` });
 else {
     await work();

@@ -10,13 +10,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { cleanEnv, run } from './exec.mjs';
+import { inTheWay } from './in-the-way.mjs';
 import { installRigour } from './install.mjs';
 import { JOBS } from './jobs/index.mjs';
 import { PROJECTS } from './projects.mjs';
 import { score } from './score.mjs';
 import { selfCheck } from './self-check.mjs';
-import { otherCodexHooks, TOOLS } from './tools.mjs';
-import { keptResult, sessionsInTurn, sessionsOf, Told, writeReport, writeResult } from './turns.mjs';
+import { TOOLS } from './tools.mjs';
+import { keptResult, otherRigour, sessionsInTurn, sessionsOf, Told, writeReport, writeResult } from './turns.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `Usage: pnpm with-without --rigour <cli.tgz> --rigour <core.tgz> [options]
@@ -97,7 +98,7 @@ function sayOtherRigour() {
 }
 
 /** Each tool is there and signed in, and nothing of the person's gets in the way. Said now, not after an hour. */
-async function ready(tools, withRigour) {
+async function ready({ tools, arms }) {
     const python = await run(PROJECTS.py.tests.bin, ['--version'], {});
     if (python.code !== 0) throw new Told(`${PROJECTS.py.tests.bin} is missing: the Python project needs it. Install Python 3, or take only the other one: --project ts`);
     for (const key of tools) {
@@ -106,9 +107,9 @@ async function ready(tools, withRigour) {
         if (asked.missing) throw new Told(`${name} (${bin}) is not installed here. Without it: --tool ${tools.filter(t => t !== key).join(',') || '<another>'}`);
         if (asked.code !== 0 || /not (?:logged|signed) in/i.test(asked.out + asked.err)) throw new Told(`${name} is not signed in: ${signedIn.hint}`);
     }
-    if (withRigour) sayOtherRigour();
-    const others = tools.includes('codex') && withRigour ? otherCodexHooks() : undefined;
-    if (others) throw new Told(`${others}. A Codex session with Rigour would run them without asking you. Move that file away for the test, or leave Codex out.`);
+    if (arms.includes('with')) sayOtherRigour();
+    const first = inTheWay({ tools, arms });
+    if (first.length) throw new Told(first.join('\n'));
 }
 
 function dryRun(asked, sessions) {
@@ -132,7 +133,7 @@ async function rescore(asked, sessions) {
         if (kept?.state !== 'scored' || !fs.existsSync(file)) continue;
         const judged = await score({ ...session, evidence: JSON.parse(fs.readFileSync(file, 'utf8')) });
         const late = /^not done after \d+ minutes/.test(kept.why) ? { pass: false, why: kept.why } : {};
-        writeResult(asked.results, session, { state: 'scored', stopped: undefined, ...judged, ...late, seconds: kept.seconds, started: kept.started });
+        writeResult(asked.results, session, { state: 'scored', ...judged, ...late, seconds: kept.seconds, started: kept.started, rigour: kept.rigour });
     }
 }
 
@@ -150,7 +151,9 @@ async function main(argv) {
     const rigour = await installRigour(asked.rigour, path.join(asked.results, 'install'));
     console.log(`Rigour ${rigour.id}`);
     if (asked['self-check']) return checkedFirst(asked, rigour, true);
-    await ready(asked.tools, asked.arms.includes('with'));
+    const other = otherRigour(asked.results, rigour.id);
+    if (other) throw new Told(`${asked.results} holds sessions with Rigour ${other}. One report is about one Rigour: give this one its own folder with --results.`);
+    await ready(asked);
     await checkedFirst(asked, rigour, false);
     try {
         await sessionsInTurn(asked, sessions, rigour);

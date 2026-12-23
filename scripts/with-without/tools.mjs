@@ -3,7 +3,6 @@
  * README.md says which page. The same command line starts a session with Rigour and one without.
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -79,18 +78,3 @@ const cursor = {
 };
 
 export const TOOLS = { claude, codex, cursor };
-
-/**
- * Hooks of the person's own that a Codex session with Rigour would run without having been trusted, since the flag that
- * lets a script run Rigour's runs every enabled one. Rigour's own stay silent in a repository nobody switched on.
- */
-export function otherCodexHooks(home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')) {
-    const file = path.join(home, 'hooks.json');
-    try {
-        const { hooks = {} } = JSON.parse(fs.readFileSync(file, 'utf8'));
-        const others = Object.values(hooks).flat().flatMap(group => group.hooks ?? []).filter(hook => !/rigour/i.test(`${hook.command}`));
-        return others.length ? `${file} has ${others.length} hook(s) that are not Rigour's` : undefined;
-    } catch {
-        return undefined;
-    }
-}

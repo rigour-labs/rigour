@@ -31,9 +31,14 @@ export function writeResult(results, session, result) {
     fs.writeFileSync(resultFile(results, id), `${JSON.stringify({ job: job.id, name: job.name, lang, tool, arm, ...result }, null, 2)}\n`);
 }
 
+const everySession = () => sessionsOf({ jobs: JOBS, langs: Object.keys(PROJECTS), tools: Object.keys(TOOLS), arms: ['with', 'without'] });
+
+/** Another Rigour than `id` that sessions kept here were run with; undefined when there is none. */
+export const otherRigour = (results, id) => everySession().map(s => keptResult(results, s.id)).find(kept => kept?.rigour && kept.rigour !== id)?.rigour;
+
 /** The report over everything kept, whatever this run was asked for. */
 export function writeReport(results, rigour) {
-    const all = sessionsOf({ jobs: JOBS, langs: Object.keys(PROJECTS), tools: Object.keys(TOOLS), arms: ['with', 'without'] }).map(s => keptResult(results, s.id)).filter(Boolean);
+    const all = everySession().map(s => keptResult(results, s.id)).filter(Boolean);
     const text = report({ jobs: JOBS, tools: Object.keys(TOOLS), results: all.filter(r => r.state === 'scored'), missed: all.filter(r => r.state !== 'scored'), rigour });
     fs.mkdirSync(results, { recursive: true });
     fs.writeFileSync(path.join(results, 'report.md'), text);
@@ -51,9 +56,10 @@ export async function sessionsInTurn(asked, sessions, rigour) {
         console.log(`[${ran + 1}/${Math.min(todo.length, asked.most)}] ${session.id}`);
         const folder = path.join(asked.results, session.id);
         if (fs.existsSync(folder)) fs.renameSync(folder, `${folder}.${Date.now()}`); // an attempt that was not counted
-        const result = await runSession(session, { rigour, results: folder, model: asked.model, timeoutMs: asked.timeoutMs, keepFolder: asked['keep-folders'] });
+        const result = await runSession(session, { rigour, results: folder, model: asked.model, timeoutMs: asked.timeoutMs, keepFolder: asked['keep-folders'] })
+            .catch(error => ({ state: 'not-counted', why: `the kit could not do it: ${error.message}` }));
         ran++;
-        writeResult(asked.results, session, result);
+        writeResult(asked.results, session, { ...result, ...(session.arm === 'with' ? { rigour: rigour.id } : {}) });
         writeReport(asked.results, rigour.id);
         console.log(`    ${result.state === 'scored' ? `${result.pass ? 'pass' : 'FAIL'}: ` : 'not counted: '}${result.why}`);
         if (result.stopsAll) throw new Told(`${TOOLS[session.tool].name} cannot go on: ${result.why}\nPut that right, then run the same command again: what is done is not done twice.`);

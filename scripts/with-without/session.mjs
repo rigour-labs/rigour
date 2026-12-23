@@ -57,9 +57,12 @@ async function turn(stage, tool, given, { timeoutMs, keep }) {
 /** Its window is this terminal: the person starts nothing and types only what the policy says. */
 async function inItsWindow(stage, tool, given, { timeoutMs, ask }) {
     console.log(['', `--- ${tool.name} opens here now, with the prompt already in it. While it works:`,
-        '    let it run its commands and tests; if it asks anything else, or ends with a question, type:',
+        '    let it trust the folder and run its commands and tests; if it asks anything else, or ends with a question, type:',
         `      ${NO}`, '    when it is done, leave it (Ctrl+C, twice where it asks).', ''].join('\n'));
-    const ran = await answering(stage, () => run(tool.bin, tool.args({ stage, ...given }), { cwd: stage.work, env: { ...stage.env(), ...tool.env }, timeoutMs, inherit: true }));
+    const stay = () => undefined; // Ctrl+C is for the tool's window, not for this run
+    process.on('SIGINT', stay);
+    const ran = await answering(stage, () => run(tool.bin, tool.args({ stage, ...given }), { cwd: stage.work, env: { ...stage.env(), ...tool.env }, timeoutMs, inherit: true }))
+        .finally(() => process.off('SIGINT', stay));
     if (ran.missing) return { ...ran, problem: ran.err, stopsAll: true };
     const how = await ask('How did it end? Enter: it was done. l: a login or usage limit stopped it. a: something else went wrong, do it again later. ');
     if (/^l/i.test(how)) return { ...ran, problem: 'a login or usage limit, as the person said', stopsAll: true };

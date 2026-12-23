@@ -25,7 +25,7 @@ pnpm with-without $R                                          # all of it
 
 - **It goes on where it stopped.** Run the same command again after an interruption, a limit or a sign-in: a session
   that is done is not done again. `--max-sessions 10` does ten and stops. `--tool`, `--job`, `--project` and `--only`
-  narrow it.
+  narrow it. One results folder is about one build of Rigour: another one needs its own `--results`.
 - **It stops at the first sign-in or usage limit** and says which tool said what. Any other fault leaves that session
   uncounted, to be done again; three in a row stop the run.
 - **15 minutes a session** at most (`--minutes`). One that takes longer counts as not done.
@@ -117,12 +117,14 @@ documentation of its command line now leads elsewhere; `--workspace` and the pro
 | Works in | a new folder in the temporary folder per session, with a new git repository that has no remote; removed after (`--keep-folders` leaves it) |
 | Writes | `~/rigour-with-without`: the installed Rigour, every session's evidence, the report |
 | The tools write, as always | their own records of each session and folder (Claude Code in `~/.claude` and `~/.claude.json`, Codex and Cursor in theirs) |
-| Reads | your sign-ins, by the tools themselves; whether `~/.codex/hooks.json` has hooks that are not Rigour's; whether you have a `rigour` command |
+| Reads | your sign-ins, by the tools themselves; whether `~/.codex/hooks.json` has hooks that are not Rigour's and `~/.cursor/mcp.json` has Rigour's tools; whether you have a `rigour` command |
 | Never touches | your repositories, `~/.rigour`, your settings of any tool, your git settings |
 | Network | the AI tools, and once `npm install` for Rigour's own dependencies |
 
 - The Codex flag that lets Rigour's hooks run (`--dangerously-bypass-hook-trust`) lets every enabled hook run. If you
   have others in `~/.codex/hooks.json` the run does not start. It cannot see hooks in `config.toml`, which it leaves out.
+- Cursor reads your user settings in every session. With Rigour's MCP server in them no session would be without Rigour,
+  so the run does not start until it is out.
 - Rigour's own hooks at user level stay silent: they run only in repositories you switched on.
 - If your shell's start-up file puts a `rigour` of yours first on the PATH, an agent that types `rigour` gets that one.
   The hooks are not affected.
