@@ -17,6 +17,7 @@ import { HallucinatedImportsGate } from '../gates/hallucinated-imports/index.js'
 import type { HookCheckerResult } from './types.js';
 import { scanInputForCredentials } from './input-validator.js';
 import { evaluateWriteScope, loadAgentScopesFromDisk, normalizeRelPath } from '../firewall/scope-enforcement.js';
+import { claimNotices, operatorLocks } from '../firewall/scope-claims.js';
 import { lazyDatabases, type Databases, type WriteJudgement } from '../gates/write-contract/index.js';
 import type { Sources } from '../gates/write-contract/sources.js';
 import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
@@ -38,8 +39,10 @@ export interface CheckerOptions {
     files: string[];
     timeout_ms?: number;
     block_on_failure?: boolean;
-    /** Bound writer identity — required when agent scopes are registered */
+    /** The writing agent's id, where the host gives one: required where an operator locked the scopes (firewall/scope-claims.ts). */
     agentId?: string;
+    /** The agent's session, so an agent's own claim is never held against it. */
+    session?: string;
     /** How long the write contract may follow rows beyond the edited file, per edit (ms); 300 by default. */
     write_budget_ms?: number;
     /**
@@ -164,6 +167,10 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
         const ignorePatterns = config.ignore ?? [];
         const databases = lazyDatabases(cwd, config.gates.write_contract?.migrations ?? [], ignorePatterns);
         const agentScopes = await loadAgentScopesFromDisk(cwd);
+        const locked = operatorLocks(cwd, agentScopes);
+        if (agentScopes.length && !locked && !options.stateless) {
+            notes.push(...claimNotices(cwd, files.map(file => normalizeRelPath(cwd, file)), { agentId, session: options.session }).map(n => ({ gate: 'agent-scope', severity: 'low' as const, ...n })));
+        }
         // Reads the checkout's manifests once for the run.
         const importGate = new HallucinatedImportsGate(config.gates.hallucinated_imports);
 
@@ -180,7 +187,7 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                 continue;
             }
 
-            const scope = evaluateWriteScope(cwd, relPath, agentScopes, agentId);
+            const scope = evaluateWriteScope(cwd, relPath, locked ? agentScopes : [], agentId);
             // A denied grant stays denied for ignored or removed files.
             if (scope.ruleId === 'scope.operator-grant-required') {
                 failures.push({ gate: 'agent-scope', file: relPath, message: scope.reason, severity: 'critical' });

@@ -997,7 +997,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
     }
 
     const agentId = options.agent || process.env.RIGOUR_AGENT_ID;
-    const runs = await checkRepositories(cwd, files, { timeout_ms: Number.isFinite(timeout) ? timeout : 5000, ...(agentId ? { agentId } : {}) });
+    const runs = await checkRepositories(cwd, files, { timeout_ms: Number.isFinite(timeout) ? timeout : 5000, ...(agentId ? { agentId } : {}), ...(hookSession ? { session: hookSession } : {}) });
     for (const run of runs) if (run.foreign) process.stderr.write(`[rigour] ${run.files.join(', ')}: only checked for credentials and protected paths. ${run.foreign}\n`);
     const result = mergeHookResults(runs.map(r => r.result));
     // A team's first week: the findings are said, and the edit goes through (report-only.ts).
@@ -1049,8 +1049,8 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
             process.stdout.write(JSON.stringify({ continue: true }));
         }
     } else {
-        // A write the database will reject, while it is a note: told to Claude Code beside the edit, never blocking it.
-        const warning = hookEvent === 'PostToolUse' ? writeContractWarning(result.notes ?? []) : '';
+        // What the agent should know beside the edit and that never blocks it: a write the database will reject, another agent's claim on the file.
+        const warning = hookEvent === 'PostToolUse' ? [writeContractWarning(result.notes ?? []), claimWarning(result.notes ?? [])].filter(Boolean).join('\n\n') : '';
         process.stdout.write(JSON.stringify(warning ? { ...result, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: warning } } : result));
     }
 
@@ -1082,6 +1082,12 @@ function reportOnlyEditNote(failures: HookCheckerResult['failures']): string {
 function writeContractWarning(notes: HookCheckerResult['failures']): string {
     const lines = notes.filter(note => note.gate === 'write-contract').map(note => `- ${note.file}${note.line ? `:${note.line}` : ''}: ${note.message}`);
     return lines.length ? `Rigour (not blocked): the repository's migrations say the database will reject these writes.\n${lines.join('\n')}` : '';
+}
+
+/** Another agent's claim on a file this edit wrote (core firewall/scope-claims.ts), as the agent is told; empty when nobody holds it. */
+function claimWarning(notes: HookCheckerResult['failures']): string {
+    const lines = notes.filter(note => note.gate === 'agent-scope').map(note => `- ${note.file}: ${note.message}`);
+    return lines.length ? `Rigour (not blocked):\n${lines.join('\n')}` : '';
 }
 
 /** One verdict for a hook call that checked files in several repositories. */

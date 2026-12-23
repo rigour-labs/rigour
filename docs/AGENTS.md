@@ -370,7 +370,7 @@ name.
 
 | Tool | What it is for |
 | --- | --- |
-| `rigour_agent_register` | Claim a task scope (file globs) in a session with several agents, so conflicts between agents are detected. |
+| `rigour_agent_register` | Say which files (globs) an agent works on when several share a checkout. Another agent that writes there is told who claimed them and when it was last active; its edit is never refused. A claim lapses after 8 hours without a write or checkpoint. Where an operator set a lock (`.rigour/operator-scopes.json`, or [an exact grant](./FIREWALL.md)), a write outside the agent's own scope is reported as before. |
 | `rigour_agent_deregister` | Release that scope when the agent is done. |
 | `rigour_checkpoint` | Record progress, changed files, a summary and a self-assessed quality score during long work; refreshes the pattern index for the changed files. |
 | `rigour_handoff` | Hand a task to another agent, with the files in scope and context. |
