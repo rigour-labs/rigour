@@ -48,6 +48,8 @@ export interface Redundancy {
 }
 
 export const TYPED_CHECKS = 'typed-checks-unavailable';
+/** Every check here: when the program could not be read, none of them judged. */
+export const TYPED_CHECK_IDS: readonly string[] = ['constant-argument', 'constant-member', 'dead-null-guard', 'duplicate-null-filter', 'nullable-filtered-column', 'nullable-not-null-column', 'optional-always-supplied', 'write-only-property'];
 
 /** Why the typed checks gate is an error: the program could not be loaded, or building it needs code this run may not execute. */
 export function typedChecksReason(result: { typedError?: string; typedNotRun?: string }): string | undefined {

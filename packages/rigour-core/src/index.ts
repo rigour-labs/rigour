@@ -25,7 +25,7 @@ export { homeFor, rigourUserDir, repoStateDir, legacyStateNote, planStateMerge, 
 export { locateTransformers, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, semanticRuntimeInstalled, TRANSFORMERS_SPEC } from './pattern-index/semantic-runtime.js';
 export { testChangeText, type TestComparison, type TestChange } from './review/verification-integrity.js';
 export { reviewChange, toReviewFinding, type ReviewInput, type ReviewResult, type ReviewFinding } from './review/review.js';
-export { typedChecksReason } from './review/typed/redundancy.js';
+export { TYPED_CHECK_IDS, TYPED_CHECKS, typedChecksReason } from './review/typed/redundancy.js';
 export { splitByChangedLines, type ChangedLineSplit } from './review/changed-lines.js';
 export { isControlFile, mergeBaseOf, readStateFile } from './review/trusted-state.js';
 export { dismissFinding, dismissedKeys, findingKey, isProven, mustFix, quietSplit, shownSeverity, DISMISSED_FILE } from './review/quiet.js';
@@ -65,6 +65,7 @@ export { sharedBotWarning, sharedTrustedBots } from './review-learning/shared-bo
 export { decideCompiledCheck, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck } from './review-learning/compiled-lessons.js';
 export { ruleWriterFor } from './review/reviewer/rule-writer.js';
 export { backtestLast, formatLast, scoreLast, LAST_LEDGER_PATH, type LastReport } from './review/backtest-last.js';
+export { textSimilarity } from './review/reviewer/consensus.js';
 export { buildRecord, coverageLine, recordLines, recordIntact, type ReviewRecord } from './review/reviewer/record.js';
 export { readiness, type Readiness, type ReadinessInput, type ReadinessVerdict, type ReadyState } from './review/readiness.js';
 export { type CoverageRow, type CoverageState } from './review/readiness-coverage.js';

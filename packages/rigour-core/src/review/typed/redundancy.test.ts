@@ -3,9 +3,11 @@ import fs from 'fs';
 import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../../types/index.js';
 import { reviewChange } from '../review.js';
+import { TYPED_CHECK_IDS } from './redundancy.js';
 
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
@@ -574,5 +576,14 @@ export async function appSets(): Promise<SetRow[]> {
         git('commit', '-qm', 'sets');
         const result = await review(config({ schema_migrations: [migrations] }));
         expect(result.advisory.filter(f => f.id === 'nullable-not-null-column').map(f => [f.files?.[0], f.line])).toEqual([['src/sets.ts', 5]]);
+    });
+});
+
+describe('TYPED_CHECK_IDS', () => {
+    it('names every check of this folder: a comment thread is closed only when the check that opened it ran again', () => {
+        const folder = path.dirname(fileURLToPath(import.meta.url));
+        const reported = fs.readdirSync(folder).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+            .flatMap(f => [...fs.readFileSync(path.join(folder, f), 'utf8').matchAll(/\breport\('([a-z-]+)'/g)].map(m => m[1]));
+        expect([...new Set(reported)].sort()).toEqual([...TYPED_CHECK_IDS]);
     });
 });

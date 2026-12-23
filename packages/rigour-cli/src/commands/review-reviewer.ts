@@ -120,6 +120,7 @@ export function reviewerJson(result: ReviewerResult): Record<string, unknown> {
         spent_usd: result.spentUsd ?? 0,
         tokens: result.tokens ?? null,
         cached: result.cached,
+        dismissable: !!result.dismissable,
         previous_review: result.previousReview ?? null,
         record: result.record ?? null,
         pr: result.pr ?? null,

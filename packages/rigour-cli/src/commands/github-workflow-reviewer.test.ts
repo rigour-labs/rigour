@@ -163,3 +163,26 @@ describe('the full reviewer on GitHub', () => {
         expect(install['working-directory']).toBe('${{ runner.temp }}');
     });
 });
+
+describe('the job that closes fixed comment threads', () => {
+    it('is there only when asked for, and holds the only token that can push', () => {
+        for (const options of [{}, { enforce: true }, { reviewer: { judge: 'claude' as const } }]) {
+            expect(doc('review', options).jobs['close-threads']).toBeUndefined();
+            const { 'close-threads': job, ...others } = doc('review', { ...options, closeThreads: true }).jobs;
+            expect(job.permissions).toEqual({ contents: 'write', 'pull-requests': 'write' });
+            expect(JSON.stringify([others, doc('review', options).permissions])).not.toContain('"contents":"write"');
+        }
+    });
+
+    it('takes nothing from the pull request: no checkout, no artifact, no secret', () => {
+        const job = doc('review', { closeThreads: true }).jobs['close-threads'];
+        expect(job.steps.map((s: any) => s.uses ?? s.name).map((s: string) => s.replace(/@.*/, ''))).toEqual(['actions/setup-node', 'Install Rigour', 'Close what is fixed']);
+        expect(JSON.stringify(job)).not.toMatch(/checkout|artifact|secrets\.|github\.head_ref|pull_request\.(?:title|body)/);
+        expect(job.if).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+        expect(stepOf(job, 'Close what is fixed').run).toContain('review-post --close-threads');
+    });
+
+    it('cannot go with annotations, which have no threads', () => {
+        expect(() => doc('review', { closeThreads: true, checkRun: true })).toThrow('nothing to close');
+    });
+});

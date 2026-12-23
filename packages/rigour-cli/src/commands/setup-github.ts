@@ -27,6 +27,8 @@ export interface SetupGithubOptions {
     rigourVersion?: string;
     enforce?: boolean;
     checkRun?: boolean;
+    /** A job that closes Rigour's comment threads once their finding is gone. */
+    closeThreads?: boolean;
     force?: boolean;
     openPr?: boolean;
     /** The full reviewer on GitHub, run by this judge: `claude` (a Claude plan's token or an API key) or `api`. */
@@ -100,7 +102,7 @@ function reviewerFor(root: string, judge: string | undefined): WorkflowReviewer 
 /** The workflows for the project at `root` (the working tree, or --open-pr's checkout of the default branch). */
 function workflowsFor(root: string, options: SetupGithubOptions, defaultBranch: string): GeneratedWorkflow[] {
     return githubWorkflows({
-        version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun,
+        version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun, closeThreads: options.closeThreads,
         install: installFor(root, options.enforce), installScripts: options.installScripts, defaultBranch,
         reviewer: reviewerFor(root, options.reviewer),
     });

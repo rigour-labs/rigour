@@ -121,7 +121,11 @@ what must be fixed, use `filtered_failures` (or `failures.length`).
 
 - **Inline comments**, at most two by default (`--max-comments`). The most severe go first, and among
   equal severity, security findings before model findings before the rest. A finding is posted once:
-  a later push does not repeat it.
+  a later push does not repeat it. When the report holds the [reviewer](./REVIEWER.md)'s findings, those that
+  block are posted the same way, on their lines. Judges word a finding anew on each push, so theirs are matched
+  to an earlier comment by file, class, line and words.
+- **An answer when the finding is gone**, one line in its thread, and the thread closed where the token may
+  ([below](#when-a-finding-is-fixed)).
 - **One summary comment**, edited in place on every push: the verdict, the two readiness answers and the
   coverage table (from the report's `readiness`), the number of findings, notes
   elsewhere in changed files, how many findings were dismissed, any change the pull request makes to
@@ -159,6 +163,7 @@ rigour setup --github                      # write them; commit them yourself
 rigour setup --github --open-pr            # commit them on a branch off the default branch and open a pull request (needs gh)
 rigour setup --github --enforce            # the review fails the job on FAIL or ERROR (a required check)
 rigour setup --github --check-run          # findings as check run annotations instead of inline comments
+rigour setup --github --close-threads      # close a comment thread once its finding is gone (see below)
 rigour setup --github --reviewer claude    # run the full reviewer on each pull request (see below)
 rigour setup --github --install-scripts    # let the project's install scripts run in the review job (see the warning below)
 ```
@@ -228,7 +233,7 @@ package manager has other settings that name programs. That is why the advisory 
 
 | File | Runs on | Permissions | What it does |
 | --- | --- | --- | --- |
-| `rigour-review.yml` | every `pull_request` push | `contents: read`, `actions: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
+| `rigour-review.yml` | every `pull_request` push | `contents: read`, `actions: read`, `pull-requests: write` (and `checks: write` with `--check-run`); with `--close-threads`, a second job with `contents: write` and `pull-requests: write` | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
 | `rigour-learn.yml` | each push to the default branch (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
 | `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
@@ -543,6 +548,27 @@ action runs `node_modules/.bin/rigour` if the repository installs Rigour itself,
 project. When enforcing, read "No pull request code before the review" under
 [Make it a required check](#make-it-a-required-check). Its inputs are listed in `action.yml`; `post-as: check-run`
 posts a check run ([below](#results-as-a-check-run)) and needs `checks: write` in the calling workflow.
+
+### When a finding is fixed
+
+On each push, `rigour review-post` looks at the threads Rigour itself started. One whose finding is gone gets one
+line, `No longer reported as of <commit>`. Gone means:
+
+- **A check's finding:** the check ran again without crashing and reports it nowhere, not even as a note. A
+  dismissal counts too.
+- **The reviewer's finding:** the reviewer finished, the code under the comment changed, and no judge says it any
+  more, not even as disputed or as a note. Judges are not the same twice, so silence alone closes nothing.
+- **The single model pass's finding:** never. It looks only at the functions it judges risky, so not saying a
+  thing again proves nothing.
+
+A finding that comes back gets a new comment. A thread a person wrote in is answered and left for them to close, and
+one a person closed or opened again stays as they left it.
+
+**Closing the thread needs `contents: write`.** GitHub gives `resolveReviewThread` to no lesser token, and that one
+can also push, so the job that reads the pull request never gets it. Without it the answer is posted and the thread
+stays open. `rigour setup --github --close-threads` adds a job of its own for it, which checks nothing out, takes
+nothing from the pull request, and runs `rigour review-post --close-threads`. A fork's pull request has a read-only
+token, so its threads stay open.
 
 ### Results as a check run
 

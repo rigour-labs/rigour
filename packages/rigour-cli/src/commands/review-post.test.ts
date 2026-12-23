@@ -28,7 +28,7 @@ function fakeGitHub(state: { review: any[]; issue: any[] }, refuseInline = false
         if (method === 'GET' && path === '/issues/7/comments') return reply(true, page(state.issue));
         if (method === 'POST' && path === '/pulls/7/reviews') {
             if (refuseInline) return reply(false);
-            state.review.push(...body.comments.map((c: any) => ({ body: c.body, user: BOT })));
+            state.review.push(...body.comments.map((c: any) => ({ id: 1000 + state.review.length, body: c.body, path: c.path, line: c.line, user: BOT })));
             return reply(true);
         }
         if (method === 'POST' && path === '/issues/7/comments') { state.issue.push({ id: state.issue.length + 1, body: body.body, user: BOT }); return reply(true); }

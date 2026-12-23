@@ -18,7 +18,7 @@
  */
 import { isSafeBranchName } from './github-default-branch.js';
 import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
-import { CLAUDE_DIR, RIGOUR_CLI, RIGOUR_NODE, USE_LESSONS, downloadReport, fetchLessons, installClaude, installRigour, rigourStep, setupSteps, uploadReport } from './github-workflow-steps.js';
+import { CLAUDE_DIR, RIGOUR_CLI, RIGOUR_NODE, USE_LESSONS, downloadReport, fetchLessons, installClaude, installRigour, rigourStep, setupNode, setupSteps, uploadReport } from './github-workflow-steps.js';
 
 export type WorkflowKind = 'review' | 'learn' | 'outcomes';
 /** The project's package manager, as its lockfile says (`yarn-berry`: a yarn.lock with `__metadata`). */
@@ -37,6 +37,8 @@ export interface WorkflowOptions {
     enforce?: boolean;
     /** Post findings as a check run with annotations instead of inline comments; the summary comment stays. */
     checkRun?: boolean;
+    /** Add the job that closes Rigour's comment threads once their finding is gone. */
+    closeThreads?: boolean;
     /** The project's dependency install, run before the review so typed checks can load (none: no step). */
     install?: PackageManager;
     /** Run the project's install scripts too (off by default): the pull request's own code then runs in the review job. */
@@ -78,6 +80,7 @@ const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Re
 export function githubWorkflows(options: WorkflowOptions): GeneratedWorkflow[] {
     if (!EXACT_VERSION.test(options.version)) throw new Error(`"${options.version}" is not an exact version (X.Y.Z): pin the release you tested, never latest`);
     if (options.enforce && options.installScripts) throw new Error('--install-scripts cannot go with --enforce: an enforcing review installs nothing from the pull request, so it can be a required check');
+    if (options.closeThreads && options.checkRun) throw new Error('--close-threads has nothing to close with --check-run: findings are annotations then, not comment threads');
     if (options.reviewer?.judge === 'api' && !/^[A-Z][A-Z0-9_]*$/.test(options.reviewer.keyEnv)) throw new Error(`review.reviewer.api.key_env is ${JSON.stringify(options.reviewer.keyEnv)}, and a GitHub secret's name is upper case letters, digits and _`);
     if (!isSafeBranchName(options.defaultBranch)) throw new Error(`${JSON.stringify(options.defaultBranch)} is not a plain branch name: the learn workflow's push filter names the default branch`);
     return [
@@ -138,6 +141,7 @@ function reviewWorkflow(o: WorkflowOptions): string {
         '',
         'jobs:',
         ...(o.reviewer ? reviewerJobs(o, o.reviewer) : singleJob(o)),
+        ...(o.closeThreads ? closeThreadsJob(o) : []),
         '',
     ].join('\n');
 }
@@ -212,6 +216,29 @@ function reviewerJobs(o: WorkflowOptions, reviewer: WorkflowReviewer): string[] 
         ...downloadReport('${{ runner.temp }}'),
         ...postStep(o),
         ...(o.enforce ? enforceStep() : []),
+    ];
+}
+
+/**
+ * GitHub closes a conversation only for a token with `contents: write`. That token can also push, so it is never given
+ * to the job that reads the pull request: this one checks nothing out and takes nothing from it, only GitHub's answers.
+ */
+function closeThreadsJob(o: WorkflowOptions): string[] {
+    return [
+        '  close-threads: # closes the comments the review answered as fixed',
+        '    needs: review',
+        '    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }} # a fork\'s token is read-only',
+        '    runs-on: ubuntu-latest',
+        '    timeout-minutes: 10',
+        '    permissions:',
+        '      contents: write # GitHub asks for it to close a conversation; nothing here pushes',
+        '      pull-requests: write # mark the answer as closed',
+        '    env:',
+        `      RIGOUR_VERSION: '${o.version}' # PIN: change it on purpose`,
+        '    steps:',
+        ...setupNode(),
+        ...installRigour(),
+        ...rigourStep('Close what is fixed', ['          GITHUB_TOKEN: ${{ github.token }}'], [`          ${RIGOUR_CLI} review-post --close-threads`]),
     ];
 }
 

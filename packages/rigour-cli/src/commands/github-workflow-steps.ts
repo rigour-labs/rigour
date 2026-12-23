@@ -85,10 +85,12 @@ export function setupSteps(): string[] {
         '        with:',
         '          fetch-depth: 0 # the review and the learning read history',
         '          persist-credentials: false',
-        `      - uses: ${SETUP_NODE}`,
-        '        with:',
-        '          node-version: 22',
+        ...setupNode(),
     ];
+}
+
+export function setupNode(): string[] {
+    return [`      - uses: ${SETUP_NODE}`, '        with:', '          node-version: 22'];
 }
 
 export function installRigour(): string[] {

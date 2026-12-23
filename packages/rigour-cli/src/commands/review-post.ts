@@ -4,8 +4,11 @@
  * The PR bot is the safety net behind the pre-PR review, so it stays quiet:
  * at most `--max-comments` inline comments (default 2), the most severe
  * first, each posted once across pushes, and one summary comment that is
- * edited in place on every push rather than re-posted.
+ * edited in place on every push rather than re-posted. A comment whose finding
+ * is gone is answered and, where the token may, closed (review-post-threads.ts).
  */
+import { reviewerFindings, sourceOf, type ReportItem } from './review-post-reviewer.js';
+import { answered, closeFixed, closeAnswered, ownThreads, reportedAgain, SOURCE_MARKER } from './review-post-threads.js';
 import { testChangeLines } from './review-test-changes.js';
 import { withoutMentions } from './review-post-mentions.js';
 import { type TestComparison, readinessMarkdown, recordLines, githubApiOfflineRefusal, type Readiness, type ReviewRecord } from '@rigour-labs/core';
@@ -15,7 +18,7 @@ import fs from 'fs';
 const SUMMARY_MARKER = '<!-- rigour:summary -->';
 const FINDING_MARKER = (key: string) => `<!-- rigour:finding:${key} -->`;
 const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low', 'info'];
-const PROVENANCE_ORDER = ['security', 'deep-analysis', 'ai-drift', 'traditional', 'governance'];
+const PROVENANCE_ORDER = ['security', 'reviewer', 'deep-analysis', 'ai-drift', 'traditional', 'governance'];
 /** Who posts with the workflow's GITHUB_TOKEN. Another identity (an app, a PAT) sets RIGOUR_BOT_LOGIN. */
 export const DEFAULT_BOT_LOGIN = 'github-actions[bot]';
 
@@ -33,18 +36,30 @@ export interface ReportFinding {
     key?: string;
     /** Its key before keys left out lines and counts, when it differs: a comment posted with it is this finding's. */
     legacy_key?: string;
+    /** false: the team lets nobody dismiss it (a reviewer's finding without review.reviewer.dismissals). */
+    dismissable?: boolean;
 }
 
 export interface ReviewReport {
     status: string;
     failures: ReportFinding[];
     context_findings?: ReportFinding[];
+    file_findings?: ReportFinding[];
+    advisory?: ReportFinding[];
+    /** Checks that crashed or could not run, and what the typed checks did not judge: a finding missing then proves nothing. */
+    gate_errors?: string[];
+    typed_not_judged?: unknown;
     deep?: { model?: string; cost_usd?: number; router?: { routed: number; functions: number; already_reviewed?: number } };
     dismissed?: number;
     control_files_changed?: string[];
     receipt?: ReportReceipt;
-    /** The reviewer's part of `rigour review --json`, when it ran: its record is what the summary shows. */
-    reviewer?: { record?: ReviewRecord | null };
+    /** The reviewer's part of `rigour review --json`, when it ran: its record is what the summary shows, its items the inline comments. */
+    reviewer?: {
+        record?: ReviewRecord | null;
+        outcome?: string;
+        dismissable?: boolean;
+        items?: ReportItem[]; disputed?: ReportItem[]; unverified?: ReportItem[]; notes?: ReportItem[]; advisory?: ReportItem[];
+    };
     /** Technically and product ready, and the coverage table (review-readiness.ts); absent in a report from before 7.1. */
     readiness?: Readiness;
     /** Set by review-post itself, never by `rigour review`: the findings went to a check run (review-check-run.ts), not inline. */
@@ -81,6 +96,14 @@ export interface PostResult {
     skippedAlreadyPosted: number;
     summaryUpdated: boolean;
     summary: string;
+    /** Comments answered because their finding is gone, and how many of those conversations were closed. */
+    fixed: number;
+    closed: number;
+}
+
+/** Everything that blocks on a line of the change: the checks' findings, and the reviewer's. */
+export function lineFindings(report: ReviewReport): ReportFinding[] {
+    return rankFindings([...report.failures, ...reviewerFindings(report)].filter(f => f.file && (f.anchor_line ?? f.line)));
 }
 
 /** The most severe, most provable findings first; stable for equal ranks. */
@@ -102,25 +125,36 @@ export function findingKey(f: ReportFinding): string {
 export async function postReview(report: ReviewReport, target: PostTarget, maxComments = 2, fetchImpl: Fetch = fetch as unknown as Fetch): Promise<PostResult> {
     const api = new GitHub(target, fetchImpl);
     const ours = (c: any) => c?.user?.login === (target.botLogin || DEFAULT_BOT_LOGIN);
-    const posted = new Set((await api.list(`/pulls/${target.pr}/comments`)).filter(ours).flatMap(c => markerKeys(c.body)));
-    const ranked = rankFindings(report.failures.filter(f => f.file && (f.anchor_line ?? f.line)));
-    // A finding commented on before its key left out the line carries that key too: it is not commented on twice.
-    const fresh = ranked.filter(f => !posted.has(findingKey(f)) && !(f.legacy_key && posted.has(f.legacy_key)));
-    const inline = fresh.slice(0, Math.max(0, maxComments));
-    let inlinePosted = 0;
-    if (inline.length) {
-        const ok = await api.send('POST', `/pulls/${target.pr}/reviews`, {
-            commit_id: target.sha, event: 'COMMENT',
-            comments: inline.map(f => ({ path: f.file, line: f.anchor_line ?? f.line, side: 'RIGHT', body: commentBody(f) })),
-        });
-        inlinePosted = ok ? inline.length : 0;
-    }
+    const threads = ownThreads(await api.list(`/pulls/${target.pr}/comments`), ours);
+    // One answered as gone is not "posted": the finding came back, and gets a comment of its own.
+    const live = threads.filter(thread => !answered(thread));
+    const posted = new Set(live.map(thread => thread.key));
+    const ranked = lineFindings(report);
+    // A finding commented on before its key left out the line carries that key too: it is not commented on twice. A
+    // judge words the same finding anew on each push, so its comments are matched by place and words.
+    const fresh = ranked.filter(f => !posted.has(findingKey(f)) && !(f.legacy_key && posted.has(f.legacy_key)) && !live.some(thread => reportedAgain(thread, f)));
+    const inlinePosted = await postInline(api, target, fresh.slice(0, Math.max(0, maxComments)));
+    const { fixed, closed } = await closeFixed(api, target, live, report);
     const summary = withoutMentions(summaryBody(report, ranked.length, inlinePosted, ranked.length - fresh.length) + revisionLinks(report, target.repo));
     const existing = (await api.list(`/issues/${target.pr}/comments`)).find(c => ours(c) && typeof c.body === 'string' && c.body.includes(SUMMARY_MARKER));
     const summaryUpdated = existing
         ? await api.send('PATCH', `/issues/comments/${existing.id}`, { body: summary })
         : await api.send('POST', `/issues/${target.pr}/comments`, { body: summary });
-    return { inline: inlinePosted, skippedAlreadyPosted: ranked.length - fresh.length, summaryUpdated, summary };
+    return { inline: inlinePosted, skippedAlreadyPosted: ranked.length - fresh.length, summaryUpdated, summary, fixed, closed };
+}
+
+/**
+ * The comments as one review, so they notify once. GitHub refuses the whole review when one line is outside the diff
+ * (a finding inside a changed function can be): then each goes alone, and only that one is lost to the summary.
+ */
+async function postInline(api: GitHub, target: PostTarget, findings: ReportFinding[]): Promise<number> {
+    if (!findings.length) return 0;
+    const comments = findings.map(f => ({ path: f.file, line: f.anchor_line ?? f.line, side: 'RIGHT', body: commentBody(f) }));
+    if (await api.send('POST', `/pulls/${target.pr}/reviews`, { commit_id: target.sha, event: 'COMMENT', comments })) return comments.length;
+    if (comments.length === 1) return 0;
+    let posted = 0;
+    for (const comment of comments) if (await api.send('POST', `/pulls/${target.pr}/comments`, { commit_id: target.sha, ...comment })) posted++;
+    return posted;
 }
 
 /** An inline comment: the whole body notifies nobody it names (review-post-mentions.ts). */
@@ -129,11 +163,13 @@ export function commentBody(f: ReportFinding): string {
     return withoutMentions([
         `**${f.severity.toUpperCase()}** · ${f.gate}${anchored}`,
         '',
-        f.message,
+        // Never a marker of its own: a model's words may hold one.
+        f.message.replaceAll('<!--', '&lt;!--'),
         ...(f.suggestion ? ['', `**Fix:** ${f.suggestion}`] : []),
         '',
-        `<sub>Not a bug? \`rigour dismiss ${findingKey(f)} --reason "…"\` and commit \`.rigour/dismissed.json\`: it never comes back.</sub>`,
+        ...(f.dismissable === false ? [] : [`<sub>Not a bug? \`rigour dismiss ${findingKey(f)} --reason "…"\` and commit \`${sourceOf(f) === 'reviewer' ? '.rigour/dismissed-review-items.json' : '.rigour/dismissed.json'}\`: it never comes back.</sub>`]),
         '<sub>Or reply `/rigour not a bug because …`: `rigour learn-reviews` keeps your reason for the team to approve.</sub>',
+        SOURCE_MARKER(f),
         FINDING_MARKER(findingKey(f)),
     ].join('\n'));
 }
@@ -208,10 +244,6 @@ export function receiptLines(r: ReportReceipt): string[] {
     return lines;
 }
 
-function markerKeys(body: unknown): string[] {
-    return typeof body === 'string' ? [...body.matchAll(/<!-- rigour:finding:([0-9a-f]+) -->/g)].map(m => m[1]) : [];
-}
-
 function orderOf(order: string[], value: string): number {
     const index = order.indexOf(value);
     return index === -1 ? order.length : index;
@@ -257,6 +289,15 @@ export class GitHub {
         return { ok: response.ok, status: response.status, json };
     }
 
+    /** A GraphQL answer's data, or undefined when GitHub refused any of it: closing a conversation has no REST call. */
+    async graphql(query: string, variables: Record<string, unknown>): Promise<any> {
+        const api = this.target.apiUrl?.replace(/\/$/, '') || 'https://api.github.com';
+        // GitHub Enterprise serves REST at /api/v3 and GraphQL beside it.
+        const response = await this.fetchImpl(`${api.replace(/\/api\/v3$/, '/api')}/graphql`, { method: 'POST', headers: this.headers(), body: JSON.stringify({ query, variables }) });
+        const body = response.ok ? await response.json().catch(() => undefined) : undefined;
+        return body?.errors?.length ? undefined : body?.data;
+    }
+
     private headers(): Record<string, string> {
         return { Authorization: `Bearer ${this.target.token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' };
     }
@@ -283,7 +324,14 @@ export function targetFromEnv(env: NodeJS.ProcessEnv = process.env): PostTarget 
  * `as`: `comments` (default), a few inline comments; `check-run`, every finding as an annotation on one check run.
  * `blocking`: with a check run, FAIL and ERROR conclude `failure` (a required check), not `neutral`.
  */
-export async function reviewPostCommand(options: { report: string; maxComments?: string; as?: string; blocking?: boolean }): Promise<void> {
+export async function reviewPostCommand(options: { report?: string; maxComments?: string; as?: string; blocking?: boolean; closeThreads?: boolean }): Promise<void> {
+    if (options.closeThreads) {
+        const target = targetFromEnv();
+        const closed = await closeAnswered(new GitHub(target, fetch as unknown as Fetch), target, c => c?.user?.login === target.botLogin);
+        console.log(`Closed ${closed} conversation(s) whose finding is gone.`);
+        return;
+    }
+    if (!options.report) throw new Error('review-post needs --report <path>, or --close-threads.');
     if (options.as !== undefined && options.as !== 'comments' && options.as !== 'check-run') throw new Error(`--as is comments or check-run, not "${options.as}"`);
     const report = JSON.parse(fs.readFileSync(options.report, 'utf8')) as ReviewReport & { error?: unknown };
     // `rigour review --json` that could not start writes {"error": ...} and no verdict: say why, post nothing.
@@ -296,4 +344,5 @@ export async function reviewPostCommand(options: { report: string; maxComments?:
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, result.summary.replace(SUMMARY_MARKER, '') + '\n');
     const where = run ? `check run ${run.error ? 'with an error' : run.created ? 'created' : 'updated'} (${run.annotated} annotation(s))` : `${result.inline} inline comment(s)`;
     console.log(`Posted ${where}; summary ${result.summaryUpdated ? 'updated' : 'not updated'}.`);
+    if (result.fixed) console.log(`${result.fixed} earlier comment(s) answered: their finding is gone; ${result.closed} conversation(s) closed.${result.closed ? '' : ' Closing one needs `contents: write`: rigour setup --github --close-threads (docs/CI.md).'}`);
 }

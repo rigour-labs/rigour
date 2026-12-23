@@ -266,11 +266,12 @@ program
     .option('--open-pr', 'With --github: commit them on a new branch off the default branch and open a pull request (needs gh); the working tree is left alone')
     .option('--enforce', 'With --github: the review fails the job on FAIL or ERROR, reviewing with --independent (a required check)')
     .option('--check-run', 'With --github: post findings as a check run with annotations instead of inline comments')
+    .option('--close-threads', 'With --github: close a comment thread once its finding is gone, in a job of its own with the contents: write GitHub asks for')
     .option('--reviewer <judge>', "With --github: run the full reviewer on each pull request, by claude (a Claude plan's token or an API key as a secret) or api (review.reviewer.api)")
     .option('--rigour-version <version>', 'With --github: the exact @rigour-labs/cli version to pin (default: the installed one)')
     .option('--force', 'With --github: replace a workflow file that is already there')
     .option('--install-scripts', "With --github: run the project's install scripts in the review job (off by default: a pull request's own script would run before the review and could change what it reports)")
-    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; reviewer?: string; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
+    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; closeThreads?: boolean; reviewer?: string; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
         if (options.github) process.exit(await setupGithubCommand(process.cwd(), options));
         if (options.reportOnly && options.block) {
             console.error('Choose one: --report-only or --block.');
@@ -379,9 +380,10 @@ program
 program
     .command('review-post')
     .description('Post a `rigour review --json` report on the pull request (GitHub Actions): a few inline comments and one summary')
-    .requiredOption('--report <path>', 'The JSON report from rigour review --json')
+    .option('--report <path>', 'The JSON report from rigour review --json')
     .option('--max-comments <n>', 'Inline comments at most (default 2)', '2')
     .option('--as <how>', 'comments (default): a few inline comments; check-run: every finding as an annotation on one check run (needs checks: write). The summary comment is posted either way')
+    .option('--close-threads', 'Instead of posting: close the conversations review-post answered as fixed and could not close (needs contents: write)')
     .option('--blocking', 'With --as check-run: FAIL and ERROR conclude failure, for a required check (default: neutral)')
     .action(async (options: any) => {
         await reviewPostCommand(options);
