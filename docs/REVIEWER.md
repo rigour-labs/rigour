@@ -1006,7 +1006,8 @@ git email set in the checkout, the decision is refused. Each finding names its l
 
 - `rigour review --reviewer`: the verdict, what ran and why, and each finding with its id. What is
   shown gets the same discipline as what blocks: blocking items in full; then up to five should-fixes
-  the judge could show (a verified quote), worth a person's time and never blocking; everything else
+  the judge could show (a verified quote), worth a person's time and never blocking, most important first
+  (what a colleague asked for, a wrong outcome, a cost, then a comment or code that is only untidy); everything else
   (working notes, items whose quote or file the checkout does not have, dismissed
   items) folded into one count. `--notes` lists them all. The same point found in several places is
   one item carrying every location, and it blocks until every location is fixed. A rule break and the

@@ -14,6 +14,7 @@ import path from 'path';
 import type { RunTrace, Spend, Tokens } from './adapters.js';
 import { agreement, textSimilarity } from './consensus.js';
 import type { Coverage, UnitCheck } from './coverage.js';
+import { mostImportantFirst } from './importance.js';
 
 export interface PriorPoint { point: string; review?: string; severity?: 'blocking' | 'should-fix' | 'non-blocking'; resolved: boolean; evidence?: string; checked_siblings?: string[]; reviewer?: string; file?: string; line?: number; quote?: string; absent?: string }
 
@@ -343,7 +344,7 @@ export interface Accounting {
     answerInReply: PriorPoint[];
     /** Findings with no wrong outcome and no cost (an opinion): shown, never a block, however many judges agree. */
     notes: OpenItem[];
-    /** Should-fixes the judge could show (a verified quote): worth a person's time, never a block. */
+    /** Should-fixes the judge could show (a verified quote), most important first: worth a person's time, never a block. */
     advisory: OpenItem[];
     /** Review points (class review) whose quote checks out: never a block, at most review.max_review_points, most confident first. */
     reviewPoints?: OpenItem[];
@@ -538,7 +539,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
         }
     }
     const ranked = [...reviewPointItems].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
-    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes, advisory: onePerRootCause(advisory), reviewPoints: ranked.slice(0, maxPoints), reviewPointsHidden: Math.max(0, ranked.length - maxPoints), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
+    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes, advisory: onePerRootCause(mostImportantFirst(advisory)), reviewPoints: ranked.slice(0, maxPoints), reviewPointsHidden: Math.max(0, ranked.length - maxPoints), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
 }
 
 /** How alike two items' words must be to be the same point made in two places; and, on the same lines, to be one point said two ways. */
