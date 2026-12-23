@@ -37,7 +37,7 @@ const MAX_RESULT_CHARS = 60_000;
 /** The longest tool name both CLIs take, once Claude Code has put `mcp__host__` before it. */
 const MAX_NAME = 50;
 
-export interface HostToolsConfig { servers: Record<string, McpServer & { allow: string[] }>; /** The environment variables the file reads: kept from the judges. */ variables: string[]; hash: string }
+export interface HostToolsConfig { servers: Record<string, McpServer & { allow: string[] }>; /** The environment variables the file reads: kept from the judges. */ variables: string[]; /** Of the servers as filled in: another value of a variable can name another server. */ hash: string }
 export interface HostTool { name: string; server: string; tool: string; description: string; inputSchema: Record<string, unknown> }
 export interface HostTools {
     url: string;
@@ -89,7 +89,7 @@ export function readHostTools(file: string, env: NodeJS.ProcessEnv = process.env
         servers[name] = { allow: [...new Set<string>(server.allow)], ...(server.url ? { url: filled(server.url), headers: each(server.headers) } : { command: filled(server.command), args: (server.args ?? []).map(filled), env: each(server.env) }) };
     }
     if (missing.size) return said(`reads ${[...missing].map(name => `\${${name}}`).join(', ')}, not set here`);
-    return { servers, variables: [...variables].filter(name => !COMMAND_ENV.includes(name)), hash: createHash('sha256').update(text).digest('hex').slice(0, 16) };
+    return { servers, variables: [...variables].filter(name => !COMMAND_ENV.includes(name)), hash: hashOf(JSON.stringify(servers)).slice(0, 16) };
 }
 
 function safeUrl(text: string): boolean {
@@ -131,7 +131,10 @@ export async function serveHostTools(config: HostToolsConfig, cwd: string): Prom
         closeAll();
         return { problem };
     }
-    tools.sort((a, b) => a.name.localeCompare(b.name)); // the servers answer in any order
+    tools.sort((a, b) => a.name.localeCompare(b.name) || a.server.localeCompare(b.server)); // the servers answer in any order
+    // `a` with `b__c` and `a__b` with `c` read the same: every tool of a shared name gets its hash.
+    const shared = new Set(tools.map(t => t.name).filter((name, i, names) => names.indexOf(name) !== i));
+    for (const tool of tools) if (shared.has(tool.name)) tool.name = hashedName(tool.server, tool.tool);
     const calls: Record<string, number> = {};
     let made = 0;
     const call: HostTools['call'] = async (name, args) => {
@@ -165,10 +168,12 @@ export async function serveHostTools(config: HostToolsConfig, cwd: string): Prom
 
 /** `<server>__<tool>` as both CLIs take it: letters, digits, - and _, a long one cut and told apart by a hash. */
 function toolName(server: string, tool: string): string {
-    const name = `${server}__${tool.replace(/[^A-Za-z0-9_-]/g, '_')}`;
-    const plain = name === `${server}__${tool}` && name.length <= MAX_NAME;
-    return plain ? name : `${name.slice(0, MAX_NAME - 7)}_${createHash('sha256').update(tool).digest('hex').slice(0, 6)}`;
+    const name = `${server}__${tool}`;
+    return /^[A-Za-z0-9_-]+$/.test(name) && name.length <= MAX_NAME ? name : hashedName(server, tool);
 }
+
+const hashedName = (server: string, tool: string) => `${`${server}__${tool.replace(/[^A-Za-z0-9_-]/g, '_')}`.slice(0, MAX_NAME - 7)}_${hashOf(`${server}/${tool}`).slice(0, 6)}`;
+const hashOf = (text: string) => createHash('sha256').update(text).digest('hex');
 
 /** The one server a judge is given: MCP over HTTP on this machine, for whoever holds this review's key. */
 function judgeServer(key: string, tools: HostTool[], call: HostTools['call']): http.Server {

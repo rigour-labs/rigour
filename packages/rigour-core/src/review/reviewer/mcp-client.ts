@@ -125,12 +125,14 @@ function commandLink(server: McpServer, cwd: string): Link {
 /** One POST a message; the answer is JSON, or an event stream that holds it. */
 function httpLink(url: string, headers: Record<string, string>): Link {
     let session: string | undefined;
+    // What the server answered to initialize: every later request names it, with a session or without one.
+    let version: string | undefined;
     let next = 1;
     const post = (message: object, signal: AbortSignal) => fetch(url, {
         method: 'POST', signal, body: JSON.stringify({ jsonrpc: '2.0', ...message }),
         // A redirect is an error: the headers may carry a key, meant for this address only.
         redirect: 'error',
-        headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': MCP_VERSION } : {}) },
+        headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(session ? { 'mcp-session-id': session } : {}), ...(version ? { 'mcp-protocol-version': version } : {}) },
     });
     return {
         ask: async (method, params, timeoutMs) => {
@@ -140,14 +142,16 @@ function httpLink(url: string, headers: Record<string, string>): Link {
             if (!response.ok) throw new Error(`HTTP ${response.status}${response.status === 401 || response.status === 403 ? ': its key was refused' : ''}`);
             const text = await answerIn(response, id);
             if (!text) throw new Error(`${method} got no answer`);
-            return resultOf(text);
+            const result = resultOf(text);
+            if (method === 'initialize') version = String(result?.protocolVersion ?? MCP_VERSION);
+            return result;
         },
         tell: async method => {
             const response = await post({ method }, AbortSignal.timeout(CONNECT_TIMEOUT_MS));
             await response.body?.cancel();
         },
         close: () => {
-            if (session) void fetch(url, { method: 'DELETE', redirect: 'error', headers: { ...headers, 'mcp-session-id': session }, signal: AbortSignal.timeout(2_000) }).catch(() => undefined);
+            if (session) void fetch(url, { method: 'DELETE', redirect: 'error', headers: { ...headers, 'mcp-session-id': session, ...(version ? { 'mcp-protocol-version': version } : {}) }, signal: AbortSignal.timeout(2_000) }).catch(() => undefined);
         },
     };
 }

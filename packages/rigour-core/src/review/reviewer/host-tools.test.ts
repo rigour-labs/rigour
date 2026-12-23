@@ -70,6 +70,12 @@ describe("the host's MCP file", () => {
         expect(config).toMatchObject({ servers: { prod: { headers: { Authorization: 'Bearer k' } }, local: { command: '/home/me/bin/server' } }, variables: ['PROD_KEY'] });
     });
 
+    it('is another one when a variable in it names another server', () => {
+        const hash = (url: string) => (read({ prod: { url: '${MCP_URL}', allow: ['errors'] } }, { MCP_URL: url }) as { hash: string }).hash;
+        expect(hash('https://staging.example.com')).toBe(hash('https://staging.example.com'));
+        expect(hash('https://staging.example.com')).not.toBe(hash('https://prod.example.com'));
+    });
+
     it('is refused, with what to change, when it is not one', () => {
         const problem = (config: unknown) => (readHostTools(file(config), {}) as { problem?: string }).problem;
         const server = (s: object) => problem({ mcpServers: { prod: s } });
@@ -117,14 +123,16 @@ describe('the tools a judge is served', () => {
 
     it.each(['application/json', 'text/event-stream'])('reach a server over HTTP that answers in %s, with its key', async type => {
         const seen: Array<string | undefined> = [];
+        const versions: Array<unknown> = [];
         const server = http.createServer((req, res) => {
             let text = '';
             req.on('data', chunk => { text += chunk; }).on('end', () => {
                 seen.push(req.headers.authorization);
                 const message = text ? JSON.parse(text) : {};
+                if (message.method !== 'initialize') versions.push(req.headers['mcp-protocol-version']);
                 if (message.id === undefined) return res.writeHead(202).end();
                 const answer = JSON.stringify({ jsonrpc: '2.0', id: message.id, result: answerTo(message, String(req.headers['mcp-session-id'])) });
-                res.writeHead(200, { 'content-type': type, 'mcp-session-id': 'one' });
+                res.writeHead(200, { 'content-type': type, ...(type === 'application/json' ? {} : { 'mcp-session-id': 'one' }) });
                 // A stream left open after the answer: what comes first counts.
                 return type === 'application/json' ? res.end(answer) : res.write(`event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\n\ndata: ${answer}\n\n`);
             });
@@ -133,8 +141,16 @@ describe('the tools a judge is served', () => {
         open.push({ close: () => { server.close(); server.closeAllConnections(); } });
         const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
         const tools = await served({ prod: { url, headers: { Authorization: 'Bearer ${PROD_KEY}' }, allow: ['errors'] } }, { PROD_KEY: 'k' });
-        expect((await tools.call('prod__errors', {})).text).toContain('errors {} one');
+        expect((await tools.call('prod__errors', {})).text).toContain(`errors {} ${type === 'application/json' ? undefined : 'one'}`);
+        expect(new Set(versions)).toEqual(new Set(['2025-06-18'])); // with a session or without one
         expect(new Set(seen)).toEqual(new Set(['Bearer k']));
+    });
+
+    it('reach the server they are on when two names read the same', async () => {
+        const server = (tool: string, said: string) => ({ command: process.execPath, args: ['-e', `require('readline').createInterface({ input: process.stdin }).on('line', l => { const m = JSON.parse(l); if (m.id) console.log(JSON.stringify({ id: m.id, result: m.method === 'tools/list' ? { tools: [{ name: '${tool}', inputSchema: {} }] } : { content: [{ type: 'text', text: '${said}' }] } })); })`], allow: [tool] });
+        const tools = await served({ a: server('b__c', 'one'), a__b: server('c', 'two') });
+        expect(new Set(tools.tools.map(t => t.name)).size).toBe(2);
+        for (const { name, server: on } of tools.tools) expect((await tools.call(name, {})).text).toBe(on === 'a' ? 'one' : 'two');
     });
 
     it('are not served at all when one is missing, changes things, or its server cannot be used', async () => {
