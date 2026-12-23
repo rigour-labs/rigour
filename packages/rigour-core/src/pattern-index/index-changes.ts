@@ -56,29 +56,50 @@ export function addChanges(indexPath: string, changes: FileChange[]): void {
     fs.appendFileSync(changesPath(indexPath), lines.join(''));
 }
 
-/** The changes in the log's `text` made at `since` or later, one to a file, the newest. */
-export function changesIn(text: string, since = ''): ChangeLine[] {
+/** How much of the log an index holds already: what a build read itself, by time, and what was folded into it, by place. */
+export type Held = Pick<PatternIndex, 'changesUntil' | 'folded'>;
+
+/** Which log this is: the start of its first line, which stays as more is added. */
+const nameOf = (log: string) => log.slice(0, 160).trimStart().split('\n')[0];
+
+/** How far the log was read, for an index that takes in what it says: not past a last line that is still being written. */
+export function readUpTo(log: string): PatternIndex['folded'] {
+    const last = log.lastIndexOf('\n');
+    return { log: nameOf(log), upTo: parsed(log.slice(last + 1)) ? log.length : Math.max(last, 0) };
+}
+
+/**
+ * The changes in the log that an index does not hold yet, one to a file, the newest. By place and not by time where the
+ * log was read before: of two edits at once, the one with the earlier time may be added last.
+ */
+export function changesIn(log: string, { changesUntil = '', folded }: Held): ChangeLine[] {
     const newest = new Map<string, ChangeLine>();
-    for (const line of text.split('\n').reverse()) {
+    const since = folded && folded.log === nameOf(log) ? folded.upTo : 0;
+    for (const line of log.slice(since).split('\n').reverse()) {
         const start = START.exec(line);
-        if (!start || start[2] < since || newest.has(JSON.parse(start[1]))) continue;
-        try {
-            const change = JSON.parse(line) as ChangeLine;
-            newest.set(change.file, change);
-        } catch {
-            // Cut short: an earlier line of the file, if there is one, stands.
-        }
+        if (!start || start[2] < changesUntil || newest.has(JSON.parse(start[1]))) continue;
+        const change = parsed(line); // cut short: an earlier line of the file, if there is one, stands
+        if (change) newest.set(change.file, change);
     }
     return [...newest.values()];
 }
 
-/** Removes the log once an index written whole holds all of it. One that grew meanwhile stays, for the next time. */
-export function dropFolded(indexPath: string, until: string): void {
-    const log = changesPath(indexPath);
+function parsed(line: string): ChangeLine | undefined {
     try {
-        const held = fs.readFileSync(log);
-        const newer = held.toString('utf8').split('\n').some(line => (START.exec(line)?.[2] ?? '') > until);
-        if (!newer && fs.statSync(log).size === held.length) fs.rmSync(log, { force: true });
+        return JSON.parse(line) as ChangeLine;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Removes the log once an index written whole holds all of it. One that grew meanwhile stays, for the next time. */
+export function dropFolded(indexPath: string, held: Held): void {
+    const file = changesPath(indexPath);
+    try {
+        const log = fs.readFileSync(file);
+        const text = log.toString('utf8');
+        const whole = readUpTo(text)?.upTo === text.length;
+        if (whole && !changesIn(text, held).length && fs.statSync(file).size === log.length) fs.rmSync(file, { force: true });
     } catch {
         // No log, or one another process has open: read again next time, to the same result.
     }

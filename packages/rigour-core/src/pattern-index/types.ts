@@ -123,8 +123,11 @@ export interface PatternIndex {
     /** Names this writing of the index, for what is made from it (lookup.ts). */
     id?: string;
 
-    /** The files read again up to this time are in it (index-changes.ts); those since are not. */
+    /** When the build that read every file began: a file read again before then is in it as it was read (index-changes.ts). */
     changesUntil?: string;
+
+    /** What of the changes added since is in it too: which log, and how far. */
+    folded?: { log: string; upTo: number };
 
     /** Version of the text its embeddings were built from (embeddings.ts EMBEDDING_TEXT_VERSION). */
     embeddingTextVersion?: number;

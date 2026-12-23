@@ -119,6 +119,30 @@ describe('two processes, and a killed one', () => {
         expect(told(readIndex(indexPath)!)).toEqual(told(await new PatternIndexer(cwd).buildIndex()));
     });
 
+    it('keeps an edit that was stamped before another and added after it, though the index was written whole in between', async () => {
+        for (const file of edits(2)) write(file, 'export const X = 1;\n');
+        await ensureAutomaticIndex(cwd, { backgroundSemantic: false });
+        const indexPath = getDefaultIndexPath(cwd);
+        const lineOf = async (file: string, name: string) => {
+            write(file, LANGUAGES.ts(name, 1));
+            const before = fs.existsSync(changesPath(indexPath)) ? fs.readFileSync(changesPath(indexPath), 'utf8') : '';
+            await indexEditedFiles(cwd, [file]);
+            return fs.readFileSync(changesPath(indexPath), 'utf8').slice(before.length);
+        };
+        const slow = await lineOf('src/f0.ts', 'loadInvoice');
+        await new Promise(resolve => setTimeout(resolve, 5));
+        const quick = await lineOf('src/f1.ts', 'formatMoney');
+        fs.writeFileSync(changesPath(indexPath), quick);
+        const read = readIndex(indexPath)!;
+        fs.appendFileSync(changesPath(indexPath), slow);
+        await savePatternIndex(read, indexPath);
+        expect(told(readIndex(indexPath)!)).toEqual(told(await new PatternIndexer(cwd).buildIndex()));
+        expect(readKnownCode(indexPath)!.callable(() => true).map(p => p.name)).toContain('loadInvoice');
+        await savePatternIndex(readIndex(indexPath)!, indexPath);
+        expect(fs.existsSync(changesPath(indexPath))).toBe(false);
+        expect(told(readIndex(indexPath)!)).toEqual(told(await new PatternIndexer(cwd).buildIndex()));
+    });
+
     it('an edit leaves the index file itself alone, so one cut short costs a line and not the index', async () => {
         write('src/one.ts', LANGUAGES.ts('formatMoney', 1));
         write('src/two.ts', 'export const X = 1;\n');

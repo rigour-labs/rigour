@@ -9,7 +9,7 @@
  */
 import { isTestFile } from '../review/test-files.js';
 import { writeWhole } from '../utils/write-whole.js';
-import { besideIndex, byFile, changesIn, changesPath, textOf, type FileChange } from './index-changes.js';
+import { besideIndex, byFile, changesIn, changesPath, textOf, type FileChange, type Held } from './index-changes.js';
 import { callableEntries, isCalledCode, ofFewHomes } from './reusable.js';
 import type { IndexedFile, PatternEntry, PatternIndex, PatternType } from './types.js';
 
@@ -25,10 +25,9 @@ export interface KnownForEdit {
     callable(named: (lowerCaseName: string) => boolean): ReadCode[];
 }
 
-interface LookupFile {
+interface LookupFile extends Held {
     /** The index this was made from. */
     of: string;
-    changesUntil: string;
     /** Every file the index holds, also those with nothing to look up, and the text of each. */
     files: string[];
     hashes: string[];
@@ -46,7 +45,7 @@ interface LookupFile {
 
 export const lookupPath = (indexPath: string) => besideIndex(indexPath, 'lookup.json');
 
-type Columns = Omit<LookupFile, 'of' | 'changesUntil'>;
+type Columns = Omit<LookupFile, 'of' | keyof Held>;
 
 function columnsOf(patterns: PatternEntry[], indexed: IndexedFile[]): Columns {
     const callable = new Set(callableEntries(patterns));
@@ -71,7 +70,7 @@ function columnsOf(patterns: PatternEntry[], indexed: IndexedFile[]): Columns {
 }
 
 export function saveLookup(index: PatternIndex, indexPath: string): void {
-    const lookup: LookupFile = { of: index.id ?? '', changesUntil: index.changesUntil ?? '', ...columnsOf(index.patterns, index.files ?? []) };
+    const lookup: LookupFile = { of: index.id ?? '', ...(index.changesUntil ? { changesUntil: index.changesUntil } : {}), ...(index.folded ? { folded: index.folded } : {}), ...columnsOf(index.patterns, index.files ?? []) };
     writeWhole(lookupPath(indexPath), JSON.stringify(lookup));
 }
 
@@ -81,7 +80,7 @@ export function readLookup(indexPath: string, id: string): KnownForEdit | undefi
     const log = textOf(changesPath(indexPath));
     try {
         const lookup = JSON.parse(textOf(lookupPath(indexPath))) as LookupFile;
-        return lookup.of === id ? knownIn(lookup, changesIn(log, lookup.changesUntil)) : undefined;
+        return lookup.of === id ? knownIn(lookup, changesIn(log, lookup)) : undefined;
     } catch {
         return undefined;
     }

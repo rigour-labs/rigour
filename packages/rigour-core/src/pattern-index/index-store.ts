@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto';
 import fs from 'fs';
 import { localStatePath } from '../utils/local-state.js';
 import { writeWhole } from '../utils/write-whole.js';
-import { applyChanges, changesIn, changesPath, dropFolded, startOf, textOf } from './index-changes.js';
+import { applyChanges, changesIn, changesPath, dropFolded, readUpTo, startOf, textOf } from './index-changes.js';
 import { knownInIndex, lookupPath, readLookup, saveLookup, type KnownForEdit } from './lookup.js';
 import type { PatternIndex } from './types.js';
 import { saveVectors, withVectors } from './vectors.js';
@@ -49,10 +49,10 @@ export function readIndex(indexPath: string): PatternIndex | undefined {
     } catch {
         return undefined;
     }
-    const changes = isCurrentIndex(kept) ? changesIn(log, kept.changesUntil) : [];
+    const changes = isCurrentIndex(kept) ? changesIn(log, kept) : [];
     if (!changes.length) return kept;
     const until = changes.map(c => c.at).reduce((a, b) => (a > b ? a : b));
-    return { ...applyChanges(kept, changes), lastUpdated: until, changesUntil: until };
+    return { ...applyChanges(kept, changes), lastUpdated: until, folded: readUpTo(log) };
 }
 
 /** What an edit is compared with: from the small file made for it, or out of the whole index when that is not there. */
@@ -92,7 +92,7 @@ export async function savePatternIndex(index: PatternIndex, outputPath: string):
     const kept: PatternIndex = { version, id: randomUUID(), ...rest, patterns: index.patterns.map(({ embedding: _kept, ...p }) => p) };
     writeWhole(outputPath, JSON.stringify(kept));
     saveLookup(kept, outputPath);
-    dropFolded(outputPath, kept.changesUntil ?? '');
+    dropFolded(outputPath, kept);
 }
 
 /** The index as it stands, with its vectors; null when there is none to read. */
