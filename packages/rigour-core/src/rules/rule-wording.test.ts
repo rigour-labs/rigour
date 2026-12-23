@@ -52,7 +52,7 @@ describe('a wording an agent proposes', () => {
         expect(question.ask).toContain(CLEAR);
         expect(question.evidence).toEqual([
             `It says now: "${VAGUE}"`,
-            expect.stringMatching(/`src\/jobs\/` \(found in 2 files\), `withLock\(\)` \(found in 2 files\): an agent whose change touches that is asked/),
+            expect.stringMatching(/`src\/jobs\/` \(2 files\), `withLock\(\)` \(used in 2 files\): an agent whose change touches that is asked/),
             'In the last 1 commit it would have been asked about 1 time.',
         ]);
     });
@@ -61,10 +61,10 @@ describe('a wording an agent proposes', () => {
         write('src/web.ts', 'console.log("up");\n');
         commit('noise');
         const { evidence } = proposeWording(repo, idOf('rude'), 'Never use `console.log()`: a customer reads it.');
-        expect(evidence.join('\n')).toMatch(/`console\.log\(\)` \(in 1 file now\): an added line that uses it stops the work/);
+        expect(evidence.join('\n')).toMatch(/`console\.log\(\)` \(used in 1 file now\): an added line that uses `console\.log\(\)` stops the work/);
         expect(evidence.join('\n')).toContain('In the last 1 commit it would have been broken 1 time.');
         const never = proposeWording(repo, idOf('Every page'), 'Never use `document.write()`: it leaves a page with no title.');
-        expect(never.evidence.join('\n')).toContain('nowhere in the code now');
+        expect(never.evidence.join('\n')).toContain('(used in 0 files now)');
     });
 
     it('is refused when it is no better, weaker, or about what is not there', () => {
@@ -95,6 +95,13 @@ describe('a wording an agent proposes', () => {
         expect(evidence).toContain('It gives 2 orders where the old one gives 1: read both.');
     });
 
+    it('counts a pattern as it is read, by the folder before the star, and refuses one that matches nothing', () => {
+        const id = idOf('safe to run');
+        expect(() => proposeWording(repo, id, 'Every job in `src/**/tasks/` must be safe to run twice.')).toThrow(/no file or folder here/);
+        expect(() => proposeWording(repo, id, 'Every job in `src/**/*.job.ts` must be safe to run twice.')).toThrow(/no file or folder here/);
+        expect(proposeWording(repo, id, 'Every job in `src/**/jobs/` must be safe to run twice.').evidence[1]).toContain('`src/**/jobs/` (2 files)');
+    });
+
     it('is one per rule: a second cannot take the place of what the person was shown, and a no is final', () => {
         const id = idOf('safe to run');
         const question = proposeWording(repo, id, CLEAR);
@@ -115,7 +122,7 @@ describe('a wording an agent proposes', () => {
         commit('web');
         const id = idOf('raw error');
         expect(() => proposeWording(repo, id, 'Pages must never show a raw error: use `withLock()`.')).toThrow(/in no code file in web\//);
-        expect(proposeWording(repo, id, 'Pages must never show a raw error: use `showError()`.').evidence[1]).toContain('found in 1 file)');
+        expect(proposeWording(repo, id, 'Pages must never show a raw error: use `showError()`.').evidence[1]).toContain('(used in 1 file)');
     });
 });
 
@@ -178,6 +185,9 @@ describe('a person\'s yes', () => {
         write('CLAUDE.md', '<!-- @generated -->\n\n- Every answer must be kind to whoever reads it.\n');
         commit('generated');
         expect(() => proposeWording(repo, idOf('kind'), CLEAR)).toThrow(/is generated/);
+        // A rule about generated files does not make its own file one.
+        write('CLAUDE.md', '- `src/web/` is auto-generated: do not edit it.\n- Every answer must be kind to whoever reads it.\n');
+        expect(proposeWording(repo, idOf('kind'), CLEAR).kind).toBe('wording');
     });
 });
 

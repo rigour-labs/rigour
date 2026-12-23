@@ -11,7 +11,7 @@ import { askPerson, openQuestions, withdrawQuestion, type Question } from '../pe
 import { captureHumanEdits, recordAfterAgentCommit } from '../review-learning/human-edits.js';
 import { gitText } from '../review-learning/made-here.js';
 import { readRepoRules, rulesForDiff, ruleCovers, VENDORED, type RepoRule } from '../review-learning/repo-rules.js';
-import { isGeneratedFile } from '../review/generated-files.js';
+import { isGeneratedSource } from '../review/generated-files.js';
 import { parseDiff } from '../utils/diff.js';
 import { onChange, ruleWhere } from './rule-check.js';
 import { orderSentences } from './rule-strength.js';
@@ -41,6 +41,9 @@ function readText(file: string): string | undefined {
     }
 }
 
+/** What a rules file says about itself. "Do not edit" anywhere else in it is as likely one of its rules. */
+const saysOfItself = (text: string): string => (text.slice(0, 1024).match(/<!--[\s\S]*?-->|^.*\bthis file (?:is|was)\b.*$/gim) ?? []).join('\n');
+
 /** Why a rule's file is not one Rigour changes for a person; undefined when it is. */
 function notOurs(cwd: string, source: string): string | undefined {
     // A rules file may be a link to another: what a change would touch is the file it leads to.
@@ -48,7 +51,7 @@ function notOurs(cwd: string, source: string): string | undefined {
     if (real.startsWith('..') || path.isAbsolute(real)) return `${source} is a link to a file outside this repository: change the rule there.`;
     if (VENDORED.test(real)) return `${real} is another project's: change the rule there.`;
     if (!gitText(cwd, ['ls-files', '--', real])?.trim()) return `git does not track ${real}, so nobody could review or undo a change to it: change the rule by hand.`;
-    if (isGeneratedFile(cwd, real)) return `${real} is generated: change the rule in what it is made from.`;
+    if (isGeneratedSource(real, saysOfItself(readText(path.join(cwd, real)) ?? ''))) return `${real} is generated: change the rule in what it is made from.`;
     return undefined;
 }
 
@@ -132,8 +135,8 @@ export function callJudgment(cwd: string, id: string, why: string): void {
 const counted = (n: number, thing: string): string => `${n} ${thing}${n === 1 ? '' : 's'}`;
 
 function namesLine({ how, names, notLookedUp }: CheckedWording): string {
-    const listed = names.map(({ name, files, banned }) => `\`${name}\` (${banned && !files ? 'nowhere in the code now' : `${banned ? 'in' : 'found in'} ${counted(files, 'file')}${banned ? ' now' : ''}`})`).join(', ');
-    const then = how === 'words' ? 'an added line that uses it stops the work' : 'an agent whose change touches that is asked about the rule before it finishes';
+    const listed = names.map(({ name, files, kind }) => `\`${name}\` (${kind === 'path' ? '' : 'used in '}${counted(files, 'file')}${kind === 'ban' ? ' now' : ''})`).join(', ');
+    const then = how === 'words' ? `an added line that uses ${names.filter(n => n.kind === 'ban').map(n => `\`${n.name}\``).join(' or ')} stops the work` : 'an agent whose change touches that is asked about the rule before it finishes, and its answer is its own word';
     return `Nothing checks the old one, which names no file or code. The new one names ${listed || 'what the rule already quoted'}: ${then}.${notLookedUp.length ? ` Not looked up: ${notLookedUp.map(name => `\`${name}\``).join(', ')}.` : ''}`;
 }
 

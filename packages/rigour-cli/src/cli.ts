@@ -700,7 +700,7 @@ hooksCmd
 
 program
     .command('answer [id] [answer]')
-    .description('What waits for your yes or no here (a lesson, a habit, a plan), and your answer: rigour answer <id> yes|no. A person\'s, in their own terminal: an agent\'s shell is refused')
+    .description('What waits for your yes or no here (a lesson, a habit, a rule\'s wording, a plan), and your answer: rigour answer <id> yes|no. A person\'s, in their own terminal: an agent\'s shell is refused')
     .option('--note <note>', 'Why, in your words')
     .action((id: string | undefined, answer: string | undefined, options: { note?: string }) => {
         process.exitCode = answerCommand(process.cwd(), id, answer, options);

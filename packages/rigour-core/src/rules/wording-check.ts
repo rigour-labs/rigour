@@ -4,14 +4,13 @@
  * asks the same thing is not judged: a person reads the two side by side.
  */
 import micromatch from 'micromatch';
-import path from 'path';
 import { gitText } from '../review-learning/made-here.js';
 import { namesFile, ruleCovers, type RepoRule } from '../review-learning/repo-rules.js';
 import { isOrder } from './rule-strength.js';
 import { howChecked, isCodeFile, readBans } from './rule-words.js';
 
 /** A name the new wording brings in, and in how many files it is found. */
-export interface NamedHere { name: string; files: number; banned?: true }
+export interface NamedHere { name: string; files: number; kind: 'path' | 'code' | 'ban' }
 
 export interface CheckedWording {
     how: 'words' | 'agent';
@@ -49,10 +48,15 @@ function filesUsing(cwd: string, name: string): string[] {
     return (gitText(cwd, ['grep', '-l', '-z', '-w', '-F', '--untracked', '-e', name]) ?? '').split('\0').filter(file => file && isCodeFile(file));
 }
 
+/**
+ * The files a path stands for as the reader takes it: a pattern is read as the folder before its first star, so that is
+ * what is counted, once the pattern itself is known to match something.
+ */
 function filesNamed(name: string, files: string[]): string[] {
-    const bare = name.replace(/^\.\//, '');
-    if (bare.includes('*')) return files.filter(file => micromatch.isMatch(bare.includes('/') ? file : path.posix.basename(file), bare, { dot: true }));
-    return files.filter(file => namesFile(bare, file));
+    const star = name.indexOf('*');
+    if (star >= 0 && !micromatch.some(files, name.endsWith('/') ? `${name}**` : name, { dot: true })) return [];
+    const read = star >= 0 ? name.slice(0, star) : name;
+    return files.filter(file => namesFile(read, file));
 }
 
 /** Looks one name up where the rule applies; undefined when it is nothing to look up. Throws when it is not there. */
@@ -65,7 +69,7 @@ function lookUp(cwd: string, name: string, after: RepoRule, covered: string[]): 
     if (!isPath && !banned && !CODE_NAME.test(bare)) return undefined;
     const files = isPath ? filesNamed(bare, covered) : filesUsing(cwd, bare).filter(file => ruleCovers(after, file));
     if (!files.length && !banned) throw new Error(isPath ? `\`${name}\` is no file or folder ${where(after)}: name one that is, from the repository's top.` : `\`${name}\` is in no code file ${where(after)}: name code that is there.`);
-    return { name, files: files.length, ...(banned ? { banned: true as const } : {}) };
+    return { name, files: files.length, kind: banned ? 'ban' : isPath ? 'path' : 'code' };
 }
 
 /** Checks the new wording of a rule, or throws what is wrong with it. `before` and `after`: the rule as read with each. */

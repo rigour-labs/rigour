@@ -207,6 +207,9 @@ that an agent, which can start a turn by itself, cannot answer for you. Cursor h
 agent tells you that a question waits in Studio, and what about. In a terminal, `rigour answer` lists what waits and
 `rigour answer <id> yes|no` answers; it refuses an agent's shell.
 
+At most once a day, an agent that has nothing left to settle is asked for one of these itself: a clearer wording of a
+rule nothing can check ([how](./RULES.md#a-rule-nothing-can-check-worded-so-that-something-can)).
+
 ### What `--block` changes
 
 `--block` applies to the after-edit check. With it, a finding makes the check exit with code 2 (for
