@@ -13,7 +13,7 @@ import { uninstall } from './uninstall.js';
 vi.mock('@rigour-labs/core', async (importOriginal) => ({
     ...await importOriginal<typeof import('@rigour-labs/core')>(),
     recordInteractionEvidence: vi.fn().mockResolvedValue(undefined),
-    updateAutomaticIndexForFiles: vi.fn().mockResolvedValue(undefined),
+    indexEditedFiles: vi.fn().mockResolvedValue(undefined),
 }));
 
 const PERSON_HOOK = { command: 'node scripts/format-on-write.js' };

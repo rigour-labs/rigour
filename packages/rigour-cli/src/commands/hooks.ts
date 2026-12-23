@@ -22,7 +22,7 @@ import {
     recordInteractionEvidence,
     countUsage,
     scanInputForCredentials,
-    updateAutomaticIndexForFiles,
+    indexEditedFiles,
     writeDLPBlockManifest,
     DLP_TOOL_MATCHER,
     STOP_MAX_ATTEMPTS,
@@ -1015,7 +1015,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
         return [
             Promise.resolve().then(() => recordAgentWrites(root, repoFiles)), // as the agent left them: a person's later change is a lesson
             Promise.resolve().then(() => appendTaskEvent(root, { kind: 'edit-check', ...(hookSession ? { session: hookSession } : {}), ...(agentId || cursorMode ? { agent: agentId || 'cursor' } : {}), files: repoFiles, findings: repoResult.failures.length, status: repoResult.status })),
-            updateAutomaticIndexForFiles(root, repoFiles),
+            indexEditedFiles(root, repoFiles),
             recordEditCatches(root, repoResult, repoFiles),
             recordInteractionEvidence(root, {
                 tool: 'rigour_hooks_check', requestId, phase: 'response', outcome,
