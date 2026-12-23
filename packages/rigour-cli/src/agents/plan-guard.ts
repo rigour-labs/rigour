@@ -136,5 +136,5 @@ export const afterCommand: Part = event => {
     const outside = outsidePlan(here, files, file => fs.readFileSync(path.join(here.top, file), 'utf8'));
     if (!outside.length) return sizeSay(event, here, files, '');
     const names = outside.map(o => o.file);
-    return { context: [`That command wrote ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${someOf(names, 5).replace(/,/g, '')} --why "<reason>".`] };
+    return { context: [`That command wrote ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${names.slice(0, 5).join(' ')} --why "<reason>".`] };
 };

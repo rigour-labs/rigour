@@ -74,8 +74,8 @@ async function set(cwd: string, file: string): Promise<void> {
 async function add(cwd: string, files: string[], why: string | undefined): Promise<void> {
     const here = inForce(cwd);
     if (!here) return;
-    const named = files.map(file => path.relative(here.top, path.resolve(fs.realpathSync.native(cwd), file)).split(path.sep).join('/')).map(file => file || '.');
-    if (named.some(file => file.startsWith('../'))) return fail('Name files of this repository.');
+    const named = files.map(file => path.relative(here.top, path.resolve(fs.realpathSync.native(cwd), file)).split(path.sep).join('/'));
+    if (named.some(file => !file || file.startsWith('..'))) return fail('Name the files or folders of this repository it needs, not all of it.');
     if (notAPerson('Adding to a plan')) {
         if (!why) return fail('Say why the plan needs them: --why "<reason>". The person reads it.');
         const question = askForFiles(here, named, why);

@@ -180,6 +180,7 @@ describe('rigour plan in an agent\'s shell', () => {
         s.write('p.md', PLAN);
         for (const args of [['plan', 'set', 'p.md'], ['plan', 'end']]) expect(s.rigour(args)).toMatchObject({ code: 1, out: expect.stringContaining('is a person\'s decision') });
         expect(s.rigour(['plan', 'add', 'src/admin.ts', '--why', 'x']).out).toContain('Waiting for the person');
+        expect(s.rigour(['plan', 'add', '.', '--why', 'x'])).toMatchObject({ code: 1, out: expect.stringContaining('not all of it') });
         expect(planInForce(s.dir)!.plan.extras).toEqual([]);
     }, LONG);
 
