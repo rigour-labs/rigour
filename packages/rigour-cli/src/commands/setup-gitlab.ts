@@ -51,7 +51,7 @@ function model(reviewer: WorkflowReviewer | undefined): string[] {
         `for v in ${logins.join(' ')}; do [ -n "\${!v:-}" ] || unset -v "$v"; done`,
         `if [ -n "${logins.map(name => `\${${name}:-}`).join('')}" ]; then`,
         ...claude.map(line => `  ${line}`),
-        '  args+=(--reviewer)',
+        '  args+=(--reviewer --blind) # the reviewer reads pull requests from GitHub only',
         `else echo "No ${logins.join(' or ')} in this pipeline (a fork gets none): the reviewer did not run."; fi`,
     ];
 }
