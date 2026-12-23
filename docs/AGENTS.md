@@ -15,13 +15,17 @@ tool, and what to do when something does not fire. Setting Rigour up is covered 
 | Agent | After every edit | Before "done" | Before push | Credential warnings (DLP) | MCP server written by setup |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code | yes | yes | yes, in the agent and through git | yes, before every write, shell command or read | yes, in a new or an existing repository |
-| Cursor | yes | yes | yes, through git | yes, before a prompt is sent | yes |
+| Codex, once you [trust the hooks](#codex) | yes, its shell's writes too | yes | yes, through git | yes, before every write or shell command | yes |
+| Cursor | yes | yes | yes, through git | yes, before a prompt is sent and before a write | yes |
 | Cline | yes | no | yes, through git | yes, before every tool call | no |
 | Windsurf (Devin Desktop): `.devin/hooks.json` or `.windsurf/hooks.json` | yes | no | yes, through git | yes, before code is written | no |
-| Codex, Gemini CLI, or you in a terminal | no | no | yes, through git | no | no |
+| Gemini CLI, or you in a terminal | no | no | yes, through git | no | no |
 
 "Through git" is git's own `pre-push` hook, which Rigour installs in the clone. It applies to every
 tool and to a push from your terminal. Claude Code also checks a push before the command reaches git.
+
+Claude Code, Codex and Cursor are also briefed by their hooks, at the prompt that starts each task and before a file's
+first edit: [when](./BRIEF.md#when-an-agent-is-briefed).
 
 Every hook runs Rigour through Rigour's launcher, a small Node script, as `node -e "<loader>" hooks …`: one line
 that bash, PowerShell and cmd all run as it is.
@@ -50,13 +54,13 @@ npx resolve. Node 22.13 or later is required, as `node` on the agent's `PATH`.
 
 | You run | Where the hooks are written | For which agents |
 | --- | --- | --- |
-| `rigour setup` (personal) | Each agent's user-level config, once per machine. Nothing in the working tree. | The agents installed on this machine: those with a `~/.claude`, `~/.cursor`, `~/.codeium/windsurf` or `~/Documents/Cline` folder. Claude Code when none is found. |
+| `rigour setup` (personal) | Each agent's user-level config, once per machine. Nothing in the working tree. | The agents installed on this machine: those with a `~/.claude`, `~/.codex` (or `$CODEX_HOME`), `~/.cursor`, `~/.codeium/windsurf` or `~/Documents/Cline` folder. Claude Code when none is found. |
 | `rigour setup --team` | The repository, to commit. | The agents the repository shows signs of (below). Claude Code when there are none. |
-| `rigour hooks init --tool <name>` | The repository. | The one you name: `claude`, `cursor`, `cline`, `windsurf`, or `all`; several comma-separated. |
+| `rigour hooks init --tool <name>` | The repository. | The one you name: `claude`, `codex`, `cursor`, `cline`, `windsurf`, or `all`; several comma-separated. |
 
-**Personal install.** The user-level files are `~/.claude/settings.json`, `~/.cursor/hooks.json`,
+**Personal install.** The user-level files are `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`,
 `~/.codeium/windsurf/hooks.json` and `~/Documents/Cline/Hooks/`. Each hook command carries
-`--if-enabled`: the CLI finds the project (Claude Code's `CLAUDE_PROJECT_DIR`, else the hook payload's `cwd`, else
+`--if-enabled`: the CLI finds the project (Claude Code's `CLAUDE_PROJECT_DIR`, else the hook payload's `cwd` or, from Cursor, its workspace folder, else
 where the hook started), looks for a `rigour-enabled` marker in its git directory, and exits 0 without printing
 anything when there is none. `rigour setup` writes that marker, so the hooks run only in repositories you have
 switched on and stay silent everywhere else. Every hook is a plain command, so it runs in whatever shell the agent
@@ -68,13 +72,15 @@ uses: bash, or PowerShell (Claude Code on Windows without Git Bash). Before 6.13
 | Sign | Agent set up |
 | --- | --- |
 | `CLAUDE.md` or `.claude/` | Claude Code |
+| `.codex/` | Codex |
 | `.cursor/` | Cursor |
 | `.clinerules` | Cline |
 | `.windsurfrules` or `.windsurf/` | Windsurf |
 
 When none is present it falls back to the terminal it runs in (for example, `TERM_PROGRAM` naming
-Cursor), and then to Claude Code. An `AGENTS.md`, `.gemini/` or `.vscode/` is recognised, but those
-agents get no hooks. `rigour setup --team` writes the hooks for the agents it detects (the same signs,
+Cursor), and then to Claude Code. A `.gemini/` or `.vscode/` is recognised, but those
+agents get no hooks. An `AGENTS.md` says nothing about which agent reads it: for Codex in a repository without a
+`.codex/`, run `rigour hooks init --tool codex`. `rigour setup --team` writes the hooks for the agents it detects (the same signs,
 plus `.cursorrules`). In a repository that commits Rigour's hooks already, a plain `rigour setup` leaves
 them as committed and changes no file in the working tree.
 
@@ -83,7 +89,8 @@ repository. `--dry-run` lists the files without writing them. `--force` replaces
 wrote earlier; a script of your own is never overwritten.
 
 In every case a JSON config you already have is merged into: Rigour's earlier entries are swapped for
-the new ones and everything else is kept. A file that is not valid JSON is left alone and named.
+the new ones and everything else is kept. `rigour uninstall` takes them out and leaves a config you did not change since
+as it was before setup, to the byte. A file that is not valid JSON is left alone and named.
 `rigour hooks init` also installs git's `pre-push` hook (below).
 
 ## Hooks for each agent
@@ -104,6 +111,37 @@ File: `.claude/settings.json` (team) or `~/.claude/settings.json` (personal).
 | `PreToolUse` | `Bash` | `<cli> hooks push --stdin` (timeout 1800 s); the CLI passes a command that is not a push straight through, after noting when the call started (for the edit check after it) | The push gate. A failure exits 2 and the agent is told each problem. `git push --dry-run` and every other command pass untouched. |
 | `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash\|Read` | `<cli> hooks check --mode dlp --stdin` | Credentials in what the agent writes or runs: a real secret's format denies the call, anything else is a warning the agent sees. A read is recorded, for the context savings Studio measures. Other tool calls (a search, a web fetch, an MCP tool) start no process and are not scanned. |
 
+With the briefing on (`rigour setup` turns it on):
+
+| Event | Matcher | Command | What it does |
+| --- | --- | --- | --- |
+| `UserPromptSubmit` | none | `<cli> hooks brief` | The briefing, at the prompt that starts a task, and your answer to [a question of Rigour's](#questions-for-you). |
+| `SessionStart` | `clear\|compact\|fork` | `<cli> hooks run --tool claude` | The task's briefing again once the context was shortened. |
+| `SubagentStart` | none | the same | The rules that stop the work, in at most about 1,000 characters. |
+| `PreToolUse`, `PostToolUse` | `AskUserQuestion`; that or `ExitPlanMode` | the same | What you are asked, and answer, in Claude Code's own prompts. |
+| `PreToolUse` | as the credential check | the credential check's command, plus `--brief` | The team's word on a file before its first edit, in the same process. |
+
+### Codex
+
+File: `.codex/hooks.json` (team) or `~/.codex/hooks.json` (personal; in `$CODEX_HOME` where you set it). Every event
+runs one command, `<cli> hooks run --tool codex --block`:
+
+| Event | Matcher | What it does |
+| --- | --- | --- |
+| `UserPromptSubmit`, `SessionStart`, `SubagentStart` | none | The briefing: at the prompt that starts a task, again after the context was shortened, in short for a subagent. |
+| `PreToolUse` | `apply_patch`, `Bash` | A real secret's format is refused; the team's word on each file of a patch (the first four), and on a file a shell command writes by name. |
+| `PostToolUse` | `apply_patch`, `Bash` | The fast checks on every file the patch or the shell command wrote. A finding goes back to Codex as feedback on the call. |
+| `Stop` | none | The branch review before Codex finishes. At most three stops. |
+
+**Trust them once.** Codex runs a hook only after you trust it, and skips an untrusted one without a word. After setup,
+start `codex`, type `/hooks` and trust Rigour's. Until then only git's `pre-push` hook reaches Codex. `rigour doctor`
+says whether they have ever run in this repository: Codex does not tell a tool what you trusted, so doctor goes by what
+the hooks recorded when they ran. Codex ties the trust to the hook's text, so this file holds no version and one
+command for everything: an upgrade does not ask for your trust again. A project's own `.codex/hooks.json` is read only
+in a project you trust in Codex, and each person trusts its hooks once.
+
+Codex has no push hook from Rigour; git's `pre-push` hook covers it.
+
 ### Cursor
 
 File: `.cursor/hooks.json` (team) or `~/.cursor/hooks.json` (personal).
@@ -112,7 +150,17 @@ File: `.cursor/hooks.json` (team) or `~/.cursor/hooks.json` (personal).
 | --- | --- | --- |
 | `afterFileEdit` | `<cli> hooks check --stdin`, plus `--block` when asked | Fast checks on the edited file. |
 | `stop` (`loop_limit: 3`) | `<cli> hooks stop --tool cursor` | The branch review before the agent finishes. |
-| `beforeSubmitPrompt` | `<cli> hooks check --mode dlp --stdin` | Credential warnings on the prompt you are about to send. |
+| `beforeSubmitPrompt` | `<cli> hooks run --tool cursor` | Credential warnings on the prompt you are about to send, and the briefing at a prompt that starts a task. |
+| `preToolUse`, on `Write` | the same | A real secret's format is refused; the team's word on a file before its first edit. |
+| `sessionStart` | the same | On a task's branch, the rules that stop the work, in short: some Cursor versions pass on only what this event adds. |
+| `preCompact` | the same | Notes that the context is about to be shortened: the next prompt or edit carries the task's briefing again. |
+
+With `rigour hooks init` and no `--brief`, `beforeSubmitPrompt` runs `<cli> hooks check --mode dlp --stdin` and the last
+three are left out. Cursor's `subagentStart` takes no context, so a subagent there hears the word on each file it edits
+and nothing at its start.
+
+Cursor also runs the hooks written for Claude Code. In Cursor, where Rigour's hooks for Cursor are installed, those for
+Claude Code do nothing, so nothing is checked or said twice; where they are not, they work.
 
 Cursor has no push hook from Rigour; git's `pre-push` hook covers it.
 
@@ -137,11 +185,27 @@ File: `.devin/hooks.json` when it defines hooks, else `.windsurf/hooks.json` (te
 | `post_write_code` | `<cli> hooks check --stdin`, plus `--block` when asked | Fast checks after Cascade writes a file. |
 | `pre_write_code` | `<cli> hooks check --mode dlp --stdin` | Credential warnings on the hook input before code is written. |
 
-### Codex, other agents, and the terminal
+### Other agents, and the terminal
 
-Rigour writes no hook or MCP config for Codex, Gemini CLI or VS Code. Their pushes, and yours, go
-through git's `pre-push` hook. To give Codex the brief and the other MCP tools, add the server yourself
-([Codex](#codex) below).
+Rigour writes no hook or MCP config for Gemini CLI or VS Code. Their pushes, and yours, go
+through git's `pre-push` hook.
+
+### Questions for you
+
+Some things only a person decides: whether a lesson or a habit holds, what a rule's clearer wording is. Each is asked
+once, with its evidence. A session of Claude Code or Codex brings up at most one, as the agent finishes a turn, in a
+line you see and the agent does not:
+
+```text
+Rigour asks: Always page with a cursor here?
+  - src/list.ts: you changed offset to cursor
+Answer here: yes 4821  or  no 4821. Or later, in Studio (rigour studio).
+```
+
+Type `yes 4821` (words after it are kept as your reason) and the agent is told what you decided. The number is there so
+that an agent, which can start a turn by itself, cannot answer for you. Cursor has no line only you see, so there the
+agent tells you that a question waits in Studio, and what about. In a terminal, `rigour answer` lists what waits and
+`rigour answer <id> yes|no` answers; it refuses an agent's shell.
 
 ### What `--block` changes
 
@@ -218,7 +282,8 @@ them with a reference before they leave your machine. They are written with ever
 | Agent | Hook | What is scanned |
 | --- | --- | --- |
 | Claude Code | `PreToolUse`, on Write, Edit, MultiEdit, NotebookEdit, Bash and Read | The tool call's input |
-| Cursor | `beforeSubmitPrompt` | Your prompt |
+| Codex | `PreToolUse`, on `apply_patch` and `Bash` | The lines a patch adds, or the command |
+| Cursor | `beforeSubmitPrompt`; `preToolUse` on `Write` | Your prompt; what the write puts in the file |
 | Cline | `PreToolUse` | The text values of the tool input |
 | Windsurf | `pre_write_code` | The hook input before code is written |
 
@@ -232,15 +297,15 @@ GitHub, Stripe, Twilio, Slack, SendGrid), private keys, database URLs with crede
 and JWTs, password and `.env`-style assignments, credentials in URLs, CI and registry secrets, and
 high-entropy encoded values.
 
-For Claude Code, a credential in a real secret's format (a provider's own key format such as an AWS
-access key or a Stripe live key, a private key, a GCP service account) **denies the tool call**: Claude
-Code shows the agent the reason, and the credential is never written. Anything the scan only suspects
+For Claude Code, Codex and Cursor's writes, a credential in a real secret's format (a provider's own key format such as an AWS
+access key or a Stripe live key, a private key, a GCP service account) **denies the tool call**: the
+agent is shown the reason, and the credential is never written. Anything the scan only suspects
 (a database URL with a password, a high-entropy value) is a warning added to the agent's context
 beside the tool result. Before 6.13.0, a Claude Code payload was mistaken for Cursor's and nothing
 was scanned; the hooks pin Rigour's version, so run `rigour setup` (or `rigour hooks init`) after
 upgrading to move them to the new one.
 
-For the other agents the DLP hooks **warn and never block**: the hook command carries no `--block`.
+For a prompt in Cursor, and for the other agents, the DLP hooks **warn and never block**: the hook command carries no `--block`.
 The hook prints the warning (for Cursor, as a message on the prompt; for Cline, in the agent's
 context) and records it in the event log, `.git/rigour/events.jsonl`.
 
@@ -288,25 +353,27 @@ This repository uses Rigour. Its hooks check your work after each edit, before y
 | Personal (`rigour setup`) | `claude mcp add --scope user rigour -- <server>`. Needs the `claude` CLI on `PATH`; if it is missing, setup prints the command to run. A server already registered as `rigour` is left as it is; if it is not Rigour's, setup and `rigour doctor` say so, naming every agent whose server holds the name, and ask you to rename it, since Rigour's tools are not registered over it. | Merged into `~/.cursor/mcp.json` under `mcpServers.rigour`, only when Cursor is installed. An existing `rigour` entry is left as it is. |
 | Team (`rigour setup --team`) | `.mcp.json` at the repository root, under `mcpServers.rigour`. Rigour's own entry is moved to this version: only its `command` and `args` change, and its `env` and any other keys stay. An entry that runs something else is kept as it is. An `.mcp.json` that is not valid JSON is left alone. | `.cursor/mcp.json`, under `mcpServers.rigour`, the same way. A file that is not valid JSON is left alone. |
 
-Setup writes no MCP config for Cline, Windsurf or Codex. The server speaks MCP over stdio, so any
+For Codex, see [below](#rigours-tools-in-codex). Setup writes no MCP config for Cline or Windsurf. The server speaks MCP over stdio, so any
 client that starts stdio servers can be given the same command.
 
-### Codex
+### Rigour's tools in Codex
 
-Codex reads MCP servers from `~/.codex/config.toml` (or a project's `.codex/config.toml`). Add:
+Codex reads MCP servers from `~/.codex/config.toml` (or a project's `.codex/config.toml`). `rigour setup` adds this
+table at the end of the first when Codex is installed, `rigour setup --team` of the second when the repository has a
+`.codex/`:
 
 ```toml
 [mcp_servers.rigour]
 command = "npx"
 args = ["-y", "@rigour-labs/mcp@<version>"]
-startup_timeout_sec = 30   # the first start downloads the package
 ```
 
-`<version>` is your CLI's (`rigour --version`), as for every other client. Each call serves the repository named
+Everything else in the file stays as it is, comments and order included; a later setup moves only the version, and
+`rigour uninstall` takes the table out again. An entry you wrote yourself is kept, and a file that defines its servers
+as one value (`mcp_servers = { … }`) is left alone and named. If the first start is too slow for Codex (it downloads the
+package), add `startup_timeout_sec = 30` to the table. Each call serves the repository named
 by its `cwd` argument, else the directory the server started in (see [Which repository it serves](#which-repository-it-serves));
-add `env = { RIGOUR_CWD = "/path/to/repo" }` to the table to pin one. Codex then lists the tools below, `rigour_brief` among them; it gets the brief when it calls that tool,
-since Codex has no hook that briefs it on its own. An `AGENTS.md` line such as "Before editing a file, call
-`rigour_brief` with that file" asks it to.
+add `env = { RIGOUR_CWD = "/path/to/repo" }` to the table to pin one. Codex then lists the tools below.
 
 ### What it runs
 
@@ -413,12 +480,14 @@ For this repository it reports, each as working (fired in the last seven days), 
 not seen firing), broken, or missing, with the command that fixes it:
 
 - the project settings (`rigour.yml`, or a personal install's defaults);
-- the after-edit hook for Claude Code, Cursor and Windsurf, in the project and, for a personal
+- the after-edit hook for Claude Code, Codex, Cursor and Windsurf, in the project and, for a personal
   install, at user level. It names the old hook that passes a variable the agent never sets, so no
   edit is checked (fix: `rigour setup`, which rewrites Rigour's own entries in the project or, for a
   personal install, at user level). Cline's hooks are checked too. For Windsurf it names the file Devin Desktop reads, `✘` when Rigour's hooks are only in the one it ignores (fix: `rigour setup`);
 - the stop hook;
-- the MCP server, found in `.mcp.json`, `~/.claude.json` or `~/.cursor/mcp.json`, or seen through tool
+- whether Codex runs Rigour's hooks: when each last ran here, or that none ever has, which is what a hook you have not
+  trusted looks like (fix: `/hooks` in Codex);
+- the MCP server, found in `.mcp.json`, `~/.claude.json`, `~/.cursor/mcp.json` or Codex's `config.toml`, or seen through tool
   calls;
 - whether the agent hooks (Claude Code's, Cursor's, Windsurf's and Cline's) and the MCP server run the Rigour that is installed. Each pins a version, so an upgrade
   reaches them only when `rigour setup` rewrites the pin; doctor names the pinned and the installed version (fix:
@@ -445,6 +514,8 @@ so and whether Rigour's line is in the script it runs (`✘` with the line to ad
 - **Personal install, wrong repository.** The hooks stay silent in a repository you have not switched
   on. Run `rigour setup` in it. The marker is `rigour-enabled` in the directory
   `git rev-parse --git-common-dir` prints.
+- **Codex, not trusted.** Codex skips a hook until you trust it, and says nothing. In `codex`, type `/hooks` and trust
+  Rigour's; do it again if a setup changed `hooks.json` (with other options, or from a version before one that changed it).
 - **The agent has not reloaded.** Reload the Cursor window (its Output panel has a Hooks log) or the
   Windsurf editor after the hooks are written.
 - **The agent was not set up.** Setup writes hooks only for the agents it found. Add one with

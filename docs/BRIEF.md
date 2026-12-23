@@ -20,7 +20,7 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
 4. Already in this codebase; look here before writing your own: `withBackoff(run, tries)` in src/lib/backoff.ts:8. (the code index, checked just now)
 ```
 
-## Two moments
+## When an agent is briefed
 
 - **The first edit of a file** (the main one). The first time a session edits a file, the agent is told what the team
   asks of that file: the requirement rules that name it or its folder, the lessons learned on it, then those a person
@@ -31,8 +31,27 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
   three, each cited; nothing when nothing applies. Once per file per session. Beside those three, on this edit or a
   later one: the code that exists already, when the edit writes it again. This is when the task's files are known,
   and so when a briefing can be specific.
-- **The start of a session.** From the session's first prompt, up to ten items for the task as a whole. At that moment
-  often only the goal's words are known, so this briefing is the thinner of the two.
+- **The prompt that starts a task.** Up to ten items for the task as a whole: at a session's first prompt, and again at
+  a later one that starts another task. At that moment often only the goal's words are known, so this briefing is the
+  thinner of the two.
+
+**Another task in the same session.** A prompt starts one when it asks for something to be made or changed and names at
+least two things the work so far never named, when it names another ticket, or when it says so ("next task: …", "the same
+for the invoices"); so does a switch to a branch whose name says none of the work in hand. "Yes", "continue", "fix the
+tests", a question, a pasted error, or a prompt that begins with "also" goes on with the task and is not briefed. The
+rule reads words alone and leans to no. On 45 example prompts it was settled on it is right on all, on 40 written
+beside them and kept apart on 39 (it briefs once where nobody needed it); both lists are ours, not a sample of real
+sessions. The second briefing leaves out what the session was told already, and when nothing is new nothing is said.
+
+**After the context was shortened** (compaction) the agent gets the task's briefing again, and each file's word again at
+its next edit. After `/clear` the next prompt starts over. A resumed session keeps what it was told.
+
+**A subagent** starts with the rules that stop the work, for the task its session was briefed for, in at most about
+1,000 characters, and gets each file's word before its own first edit of it. Claude Code and Codex only: Cursor's hook for a
+subagent takes no context.
+
+In Codex, whose one edit can touch many files, the first four files of a patch are briefed. For a shell command, only a
+file it names as its target (`> a.ts`, `tee a.ts`) is.
 
 ## Order and limits
 
@@ -163,7 +182,7 @@ else the likeliest one the goal points at.
 A briefing is read from the repository's top, wherever in it the agent or the command starts, so a session started in
 a subfolder is briefed with the same rules and lessons, and the same `rigour.yml` switch, as one started at the root.
 
-The goal is what the task is for: the session's first prompt (the hook), the argument or tool parameter (`rigour brief`,
+The goal is what the task is for: the prompt that started it (the hook), the argument or tool parameter (`rigour brief`,
 `rigour_brief`), else the pull request's title and description (`rigour brief`, when `gh` can read them within five
 seconds), else the branch name. The files are the ones given, else the branch's own changes and the tracked files whose
 path names a word of the goal, likeliest first: by how many of the goal's words the path names and how often the last
@@ -175,7 +194,9 @@ shares the goal's words kept changing counts too. The name of a default branch (
 
 | Agent | How |
 | --- | --- |
-| Claude Code | `rigour setup` installs it (`--no-brief` leaves it out); `rigour hooks init --brief` adds the briefing to Claude Code's hooks: each file's first edit is briefed by the credential-scan hook that already runs before every tool (`--brief`, one process for both), or by an edit hook of its own (`rigour hooks brief-file`) when that scan is off; the session's first prompt by a prompt hook (`rigour hooks brief`) |
+| Claude Code | `rigour setup` installs it (`--no-brief` leaves it out); `rigour hooks init --brief` adds the briefing to Claude Code's hooks: each file's first edit is briefed by the credential-scan hook that already runs before every tool (`--brief`, one process for both), or by an edit hook of its own (`rigour hooks brief-file`) when that scan is off; the prompt that starts a task by a prompt hook (`rigour hooks brief`); a shortened context and a subagent by `rigour hooks run --tool claude` |
+| Codex | `rigour setup` installs it, for `~/.codex` or a repository's `.codex/`; it runs once you [trust the hooks](./AGENTS.md#codex) |
+| Cursor | `rigour setup` installs it: on `beforeSubmitPrompt` and `preToolUse`, with the must rules alone at `sessionStart` too |
 | Any agent with MCP | `rigour_brief` with `files` and no `goal` before editing them (the team's word on each), or with a `goal` for the task as a whole |
 | A person, a script, any agent with a shell | `rigour brief [goal] [--files a,b] [--json]` (the JSON holds the goal, the files, the items and `text`, exactly what the plain output prints) |
 
