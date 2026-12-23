@@ -90,7 +90,7 @@ It is a pointer, never a block. Only code other files can call is named: not a t
 nor a name three or more files export (`run`, `GET`), which is a convention rather than a helper.
 
 **A missing or old index.** Without an index (a fresh clone or worktree where `rigour setup` has not run since) the
-briefing says nothing about code, and an agent's first checked edit builds one. Before a session's first briefing (and `rigour brief`), files changed since they were indexed, such as by a
+briefing says nothing about code, and an agent's first checked edit builds one. Before a session's first briefing (`rigour brief` and `rigour_brief` too), files changed since they were indexed, such as by a
 pull, are read again, up to 200 of them; past that the index is used as it is until `rigour index`. Every hit is looked
 up in its file before it is said, so a helper that was deleted or renamed is never named, and one that moved is cited
 where it is now.
@@ -191,9 +191,11 @@ as the scan alone, before every edit. When the team's own word on a file leaves 
 the last 2,000 commits: on Vite (10,061 commits, 3,061 files) that `git log` takes about 0.25 s, and `rigour brief`
 with a goal takes about 2 to 2.5 s end to end on a shared machine (7.5.1 took 1.5 to 2.4 s there), most of it starting Node.
 
-An edit that declares no function or class does not open the index. One that does reads it: on this repository (762
-files, 6,800 entries) about 40 ms, or 110 to 140 ms once every entry carries its vector for semantic search. Saved notes
-take about 15 ms for a hundred of them.
+An edit that declares no function or class does not open the index and costs what it did. One that does reads it.
+Measured on this repository (762 indexed files, 6,800 entries, median of 7 runs, on a machine where the scan alone takes
+about 860 ms): an edit that declares a function takes 160 to 220 ms more than before, with or without vectors in the
+index. A session's first prompt takes 0.3 to 0.6 s more, once, and about a second more again when 150 files changed since
+the last session.
 
 ## Off, and the kill switch
 

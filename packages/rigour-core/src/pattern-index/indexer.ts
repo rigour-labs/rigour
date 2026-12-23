@@ -81,7 +81,7 @@ export class PatternIndexer {
             const batch = files.slice(i, i + BATCH_SIZE);
             const results = await Promise.all(batch.map(async (file) => {
                 try {
-                    const relativePath = path.relative(this.rootDir, file);
+                    const relativePath = slashed(path.relative(this.rootDir, file));
                     const content = await fs.readFile(file, 'utf-8');
                     const fileHash = hashContent(content);
                     const filePatterns = await this.extractPatterns(file, content);
@@ -140,19 +140,19 @@ export class PatternIndexer {
         const updatedPatterns: PatternEntry[] = [];
         const updatedFiles: IndexedFile[] = [];
 
-        const existingFileMap = new Map(existingIndex.files.map(f => [f.path, f]));
+        const existingFileMap = new Map(existingIndex.files.map(f => [slashed(f.path), f]));
 
         const BATCH_SIZE = 10;
         for (let i = 0; i < files.length; i += BATCH_SIZE) {
             const batch = files.slice(i, i + BATCH_SIZE);
             const results = await Promise.all(batch.map(async (file) => {
-                const relativePath = path.relative(this.rootDir, file);
+                const relativePath = slashed(path.relative(this.rootDir, file));
                 const content = await fs.readFile(file, 'utf-8');
                 const fileHash = hashContent(content);
                 const existingFile = existingFileMap.get(relativePath);
 
                 if (existingFile && existingFile.hash === fileHash) {
-                    const existingPatterns = existingIndex.patterns.filter(p => p.file === relativePath);
+                    const existingPatterns = existingIndex.patterns.filter(p => slashed(p.file) === relativePath);
                     return { patterns: existingPatterns, fileInfo: existingFile };
                 }
 
@@ -207,10 +207,10 @@ export class PatternIndexer {
             const absolute = path.resolve(root, file);
             const relative = path.relative(root, absolute);
             if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return [];
-            return [relative.split(path.sep).join('/')];
+            return [slashed(relative)];
         }));
-        const patterns = existingIndex.patterns.filter(pattern => !changed.has(pattern.file));
-        const files = existingIndex.files.filter(file => !changed.has(file.path));
+        const patterns = existingIndex.patterns.filter(pattern => !changed.has(slashed(pattern.file)));
+        const files = existingIndex.files.filter(file => !changed.has(slashed(file.path)));
 
         for (const relativePath of changed) {
             const absolutePath = path.join(root, relativePath);
@@ -329,6 +329,15 @@ export class PatternIndexer {
  * the content need not be on disk, so a briefing can read what an agent is about to write.
  */
 export function patternsOf(filePath: string, content: string, rootDir: string, minNameLength = DEFAULT_CONFIG.minNameLength): PatternEntry[] {
+    return declarations(filePath, content, rootDir, minNameLength).map(p => ({ ...p, file: slashed(p.file) }));
+}
+
+/** A path as the index keeps it, on every system: an entry must be found again by the file it came from. */
+function slashed(file: string): string {
+    return file.split(path.sep).join('/');
+}
+
+function declarations(filePath: string, content: string, rootDir: string, minNameLength: number): PatternEntry[] {
     const ext = path.extname(filePath).toLowerCase();
     if (ext === '.py') return extractPythonPatterns(filePath, content, rootDir, minNameLength);
     if (ext === '.go') return extractGoPatterns(filePath, content, rootDir);

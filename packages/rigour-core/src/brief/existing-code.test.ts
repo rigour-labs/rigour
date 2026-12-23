@@ -94,6 +94,7 @@ describe('code that exists already, for an edit', () => {
         write('src/receipt.ts', copy('formatMoney'));
         expect(existingCodeForEdit(repo, 'src/receipt.ts', copy('formatMoney'))).toBeUndefined(); // the file has it already: not new
         expect(mayDeclare('return total * 100;')).toBe(false);
+        for (const text of ['const unique = <T>(items: T[]) => [...new Set(items)];', 'const pick = async (id: string) => load(id);', 'def pick(id):', 'func Pick(id string) {']) expect(mayDeclare(text), text).toBe(true);
     });
 
     it("is told on the file's first edit and on a later one, and recorded as a reuse suggestion", () => {

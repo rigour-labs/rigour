@@ -28,7 +28,7 @@ const MIN_BODY_TOKENS = 12;
 const BODIES_READ = 8;
 const TEST_PATH = /(^|[/._-])(test|tests|spec|specs|__tests__|__mocks__|fixtures?|test-support)([/._-]|$)/i;
 /** A text that may declare a function or a class, in the languages the index reads: checked before the index is read. */
-const DECLARES = /\b(function|class|def|func|fn)\s+[A-Za-z_(]|\b(const|let|var)\s+[A-Za-z_$][\w$]*\s*(:[^=]+)?=\s*(async\b|function\b|\(|[A-Za-z_$][\w$]*\s*=>)/;
+const DECLARES = /\b(function|class|def|func|fn)\s+[A-Za-z_(]|\b(const|let|var)\s+[A-Za-z_$][\w$]*\s*(:[^=]+)?=\s*(async\b|function\b|[(<]|[A-Za-z_$][\w$]*\s*=>)/;
 
 /** Whether an edit may declare something worth looking up; when not, the index is never opened. */
 export function mayDeclare(written: string): boolean {
@@ -53,6 +53,7 @@ function readIndex(cwd: string): PatternIndex | undefined {
     }
 }
 
+/** An entry's file as the briefing says it: an index written on Windows by an earlier version holds backslashes. */
 const slashed = (file: string) => file.split(path.sep).join('/');
 
 /** The index's reusable code by name: callable from elsewhere, not a test's, and not a name half the repository declares. */
@@ -72,8 +73,8 @@ function reusable(index: PatternIndex): PatternEntry[] {
 /**
  * For a task: the code the goal names, at most three, in one item. A goal names it when it holds the identifier itself
  * (`formatMoney`), or all the words of its name side by side, in any order and form ("compare prompts",
- * "comparing the prompts"). Words merely scattered over the goal name nothing: measured on this repository's own last
- * 400 commits, taking those too made two suggestions in three beside the point.
+ * "comparing the prompts"). Words merely scattered over the goal name nothing: with this repository's own commit subjects
+ * as goals, two in three of the names those gave were of code the commit never touched, against half of these.
  */
 export function existingCodeForGoal(cwd: string, goal: string): BriefingItem | undefined {
     const said = goal.split(/[^A-Za-z0-9_$]+/).filter(Boolean).map(word => ({ word, stems: [...stems(word)] }));

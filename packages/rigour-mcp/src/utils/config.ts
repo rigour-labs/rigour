@@ -39,7 +39,7 @@ function noteMissingConfig(cwd: string): void {
 
 // ─── Memory Persistence ───────────────────────────────────────────
 // Where notes live and how they are read is core's (memory/store.ts), so the briefing reads what is saved here.
-export { userMemoryEnabled, type MemoryStore };
+export { userMemoryEnabled };
 
 export const USER_MEMORY_OFF = 'User memory is off on this server (RIGOUR_USER_MEMORY=off); use scope "repo".';
 
