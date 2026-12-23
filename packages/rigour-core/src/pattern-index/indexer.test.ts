@@ -61,7 +61,7 @@ export function formatDate(date: Date): string {
             const index = await indexer.buildIndex();
 
             expect(index.files.map(file => file.path)).toContain(
-                path.join('packages', 'api', 'src', 'handler.ts')
+                'packages/api/src/handler.ts' // with slashes on every system, so an update finds a file's entries again
             );
             expect(index.patterns.some(pattern => pattern.name === 'handleRequest')).toBe(true);
         });
