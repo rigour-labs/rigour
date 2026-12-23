@@ -59,7 +59,7 @@ function labelled(p: PriorPoint, labels: LabelledPoint[]): { point: PriorPoint; 
     const note = `the review labels it ${best.label.severity}${p.severity ? `; the judge read ${p.severity}` : ''}`;
     return { point: { ...p, severity: best.label.severity, evidence: p.evidence ? `${p.evidence}; ${note}` : note }, took: true, disagreed: true };
 }
-const NO_PRIOR_CHECKS: PriorChecks = { approvals: [], inCheckout: () => undefined };
+export const NO_PRIOR_CHECKS: PriorChecks = { approvals: [], inCheckout: () => undefined };
 
 /** The lines a change touched, per file: every line added, and the place of every deletion, in the new file's numbering. */
 export type ChangedLines = Map<string, Set<number>>;

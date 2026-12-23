@@ -53,7 +53,7 @@ import { trackUsage } from '../telemetry/telemetry.js';
 import { reviewerUsage } from './reviewer/usage.js';
 import { buildContext, dismissedAs, lessonsApplied, readReviewDismissals, relatedDocs, type ReviewDismissal } from './reviewer/context.js';
 import { buildRecord, type ReviewRecord } from './reviewer/record.js';
-import { account, attachServedRules, changedLinesOf, checkoutSearch, checkoutVerifier, carryResolved, evidenceTouched, mergeVerdicts, parseVerdict, type Accounting, type OpenItem, type PriorChecks, type PriorPoint, type Verdict } from './reviewer/verdict.js';
+import { account, NO_PRIOR_CHECKS, attachServedRules, changedLinesOf, checkoutSearch, checkoutVerifier, carryResolved, evidenceTouched, mergeVerdicts, parseVerdict, type Accounting, type OpenItem, type PriorChecks, type PriorPoint, type Verdict } from './reviewer/verdict.js';
 import { judgeUnset } from './reviewer/judge-env.js';
 import { acceptanceCriteria, descriptionHash, goalAnswers, lessonAnswers, type GoalAnswer, type LessonAnswers } from './reviewer/answers.js';
 import { confirmingVerifier, redactDeep, redactionCaveat, storedVerifier } from './reviewer/redact.js';
@@ -948,8 +948,10 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         // Two judges or more decide as a panel where one was asked for, each on the whole change or on its orchestrated parts.
         const panelled = settings.panel && byJudge.length > 1;
         if (panelled) {
-            // Each judge's own blocking items, unmerged: the panel groups them into findings and decides each one.
-            const judgeItems = byJudge.map(({ parts }) => account({ ...(parts.length === 1 ? parts[0] : mergeVerdicts(parts)), prior_points: [], carried: [], resolved_previous: [] }, undefined, verify).open);
+            // Each judge's own blocking items, unmerged: the panel groups them into findings and decides each one. Held to the
+            // touched lines as a single judge's are: what the code already had is a note, and judges agreeing is no reason to block on it.
+            const aboutTheChange = prior.changed ? { ...NO_PRIOR_CHECKS, changed: prior.changed } : undefined;
+            const judgeItems = byJudge.map(({ parts }) => account({ ...(parts.length === 1 ? parts[0] : mergeVerdicts(parts)), prior_points: [], carried: [], resolved_previous: [] }, undefined, verify, aboutTheChange).open);
             let reserved = 0;
             // The judges cross-examine at once: each its equal share, fixed before any starts, so which starts first decides nothing.
             const crossShare = shareOfCap(byJudge.length);

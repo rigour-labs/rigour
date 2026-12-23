@@ -170,7 +170,8 @@ export function applyPanel<T extends { open: OpenItem[] }>(accounted: T, judgeIt
     const fresh: PanelItem[] = [];
     for (const d of decided) {
         const own = [d.item, ...(d.grouped ?? []).map(g => g.item)];
-        const at = standing.findIndex(item => own.some(o => o.id === item.id && earlier.has(o.id)));
+        // Never onto one the team dismissed: that one leaves, and would take the others with it.
+        const at = standing.findIndex(item => !dismissed(item) && own.some(o => o.id === item.id && earlier.has(o.id)));
         if (at >= 0) standing[at] = withOthers(standing[at], own);
         else if (d.grouped || !earlier.has(d.item.id)) fresh.push(d);
     }

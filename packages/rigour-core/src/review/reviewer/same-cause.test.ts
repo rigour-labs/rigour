@@ -169,4 +169,11 @@ describe('a grouped finding in the accounting', () => {
         expect(applyPanel({ open: [x, y] }, ids, decided, { dismissed }).open).toMatchObject([{ id: y.id, reviewer: 'a+b', locations: [{ id: x.id, file: 'src/key.ts' }] }]);
         expect(applyPanel({ open: [x, y] }, ids, decided, { dismissed: () => true }).open).toMatchObject([{ id: x.id }]);
     });
+
+    it('is not carried off by one dismissed in an earlier round either: that one goes, the new finding still blocks', async () => {
+        const { x, y, decided, ids } = await group();
+        const carried = { ...y, status: 'carried' as const };
+        const { open } = applyPanel({ open: [x, carried] }, ids, decided, { earlier: new Set([y.id]), dismissed: i => i.id === y.id });
+        expect(open.filter(i => i.id !== y.id)).toMatchObject([{ id: x.id, reviewer: 'a+b' }]);
+    });
 });

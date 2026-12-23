@@ -69,6 +69,18 @@ describe('a panel on one bug seen from two files', () => {
     }, 30_000);
 });
 
+describe('a panel on code the change did not touch', () => {
+    it('blocks nothing there however many judges agree, keeps it as a note, and still blocks on the change', async () => {
+        const old = { class: 'correctness', file: 'a.ts', line: 1, issue: '`a` is never read', input: 'any', consequence: 'dead code', quote: 'export const a = 1' };
+        const both = await review(old, old, () => ({}));
+        expect([both.result.items, both.result.disputed, both.result.dropped]).toEqual([[], [], []]);
+        expect(both.result.notes).toMatchObject([{ file: 'a.ts', evidence: expect.stringContaining('did not touch') }]);
+        expect(both.prompts).toHaveLength(2); // nothing to cross-examine, so nobody is asked
+        const mixed = await review(old, READER, () => ({}), { force: true });
+        expect(mixed.result.items.map(i => i.issue)).toEqual([READER.issue]);
+    }, 30_000);
+});
+
 describe('a panel on two bugs of one line', () => {
     it('shows both, in one class or not', async () => {
         const other = { ...WRITER, issue: 'two rows with no id share a key', input: 'a draft row', consequence: 'one of them is never sent' };
