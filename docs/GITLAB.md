@@ -54,6 +54,8 @@ install script. Nothing from the merge request is installed, so typed checks tha
 
 ## What it cannot promise
 
+- **The full reviewer sees the code, not the merge request.** It reads descriptions and people's reviews from GitHub only, so
+  the job runs it with `--blind`: no description, and no earlier review to follow up on.
 - **Anyone who can push a branch can change the pipeline that judges it.** GitLab runs the merge request's own
   `.gitlab-ci.yml`, so its author can also name the `rigour` environment and read the token. Give the token to a project
   whose developers you trust with it, and protect `.gitlab-ci.yml` and `.gitlab/` with `CODEOWNERS`.

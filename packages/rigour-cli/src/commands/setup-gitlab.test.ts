@@ -119,7 +119,7 @@ fi`);
         expect(run(reviewer).stdout).toContain('No MODEL_KEY in this pipeline');
         expect(read('log')).not.toContain('--reviewer');
         run(reviewer, { MODEL_KEY: 'k' });
-        expect(read('log')).toContain('--json --reviewer');
+        expect(read('log')).toContain('--json --reviewer --blind');
         run(jobs()['rigour-review'], { RIGOUR_API_KEY: 'k' });
         expect(read('log')).toContain('--json --deep --provider claude');
     });
