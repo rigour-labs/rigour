@@ -84,6 +84,9 @@ export { answerRule, RULE_VERDICTS, type RuleAnswer } from './rules/rule-answers
 export { countedOverrides, overrideRule, reportedBreak, RULE_OVERRIDES, type RuleBreak, type RuleOverride } from './rules/rule-overrides.js';
 export { rememberMode, RULE_MODES, type RuleMode } from './rules/rule-settings.js';
 export { agentRunning } from './rules/person-state.js';
+export { recordDecision, decisionOn, decidedKeys, type Decision, type DecisionKind } from './person/decisions.js';
+export { askPerson, openQuestions, questionForSession, typedAnswer, withdrawQuestion, type Question } from './person/questions.js';
+export { answerQuestion } from './person/answer.js';
 export { isOpenRule } from './rules/reviewer-rule.js';
 export { diffFromGit, GitDiffError, type DiffSource } from './review/git-diff.js';
 export { defaultBaseRef, gitSourceProblem, isGitRepository, type GitSourceOptions } from './review/git-base.js';

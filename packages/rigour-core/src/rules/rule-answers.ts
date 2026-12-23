@@ -8,8 +8,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
-import { assertOwnRepository } from '../utils/profile.js';
-import { ruleStateDir } from './person-state.js';
+import { assertOwnRepository, repositoryTop } from '../utils/profile.js';
+import { repoStateDir } from '../utils/user-state.js';
 
 const FILE = 'rule-answers.json';
 const KEPT = 300;
@@ -37,7 +37,8 @@ export interface RuleAnswer {
 
 interface Store { questions: RuleQuestion[]; answers: RuleAnswer[] }
 
-const storeFile = (cwd: string) => path.join(ruleStateDir(cwd), FILE);
+/** Per checkout, not per repository: an answer is about the files as this working tree has them. */
+const storeFile = (cwd: string) => path.join(repoStateDir(repositoryTop(cwd) ?? cwd), FILE);
 
 function readStore(cwd: string): Store {
     try {

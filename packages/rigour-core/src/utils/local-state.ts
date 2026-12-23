@@ -151,7 +151,7 @@ export function excludeSharedStateDir(cwd: string): boolean {
 }
 
 /** The git directory every worktree of the repository shares (`commondir` names it from a linked worktree's own). */
-function commonGitDir(cwd: string): string | undefined {
+export function commonGitDir(cwd: string): string | undefined {
     const place = gitPlace(cwd);
     if (!place) return undefined;
     try {
