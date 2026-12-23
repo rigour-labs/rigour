@@ -55,6 +55,8 @@ describe('what people keep asking for', () => {
         const fix = (file: string, from: string, to: string, session: string): Ask => ({ source: 'correction', author: 'dana', session, file, text: `In ${file}, a person changed what the agent wrote:\n import x from 'x';\n-    ${from}\n+    ${to}` });
         const [habit] = repeatedAsks([fix('src/a.ts', "console.log('saved', id);", "logger.info('saved', { id });", 's1'), fix('src/b.ts', "console.log(`done ${n}`);", "logger.info('done', { n });", 's2')]);
         expect(habit).toMatchObject({ source: 'corrections', text: 'Write `logger.info`, not `console.log`.', scope: 'src/**/*', question: 'dana corrected this in 2 sessions: "Write `logger.info`, not `console.log`." Is that how your team wants it?' });
+        const twoWays = repeatedAsks([["logger.info('a');", 's1'], ["logger.info('b');", 's2'], ["metrics.count('a');", 's3'], ["metrics.count('b');", 's4']].map(([to, session]) => fix('src/a.ts', `console.log('${session}');`, to, session)));
+        expect(new Set(twoWays.map(h => h.about)).size).toBe(2); // two answers to one thing are two habits, and neither hides the other
         expect(repeatedAsks([fix('src/a.ts', "console.log('a');", "logger.info('a');", 's1'), fix('src/b.ts', "console.log('b');", "metrics.count('b');", 's2')])).toEqual([]);
         expect(repeatedAsks([fix('src/a.ts', 'const a = data;', 'const b = data;', 's1'), fix('src/b.ts', 'const a = rows;', 'const b = rows;', 's2')])).toEqual([]);
     });

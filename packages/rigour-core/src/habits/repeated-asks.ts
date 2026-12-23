@@ -107,7 +107,7 @@ function habitFrom(group: Subject[]): Habit {
     const text = first.swap ? swapText(group) : sentence(first.ask.text);
     const [times, by] = [occasions(group), people(group)];
     const where = times > 1 ? `in ${times} ${group.every(s => s.ask.pr) ? 'pull requests' : 'sessions'}` : 'once each';
-    const key = first.swap ? [...first.swap.from].sort().join(' ') : [...first.words].sort().join(' ');
+    const key = first.swap ? [first.swap.from, first.swap.to].map(side => [...side].sort().join(' ')).join(' > ') : [...first.words].sort().join(' ');
     return {
         key: `asked:${crypto.createHash('sha256').update(key).digest('hex').slice(0, 12)}`,
         about: `asked-${crypto.createHash('sha256').update(key).digest('hex').slice(0, 12)}`,

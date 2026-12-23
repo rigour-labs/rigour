@@ -56,6 +56,14 @@ describe("the project's own way to something", () => {
         }]);
     });
 
+    it('a wrapper around a whole package is passed over by every import of one of its names', () => {
+        const own = { 'src/ui/Dialog.tsx': "import * as Primitive from '@radix-ui/react-dialog';\nexport function Dialog() {\n    return <Primitive.Root />;\n}\n" };
+        const past = Object.fromEntries(Object.entries(users("import { Root } from '@radix-ui/react-dialog';\nexport const all = Root;")).map(([file, text]) => [file.replace('.ts', 'Direct.ts'), text]));
+        const through = users("import { Dialog } from '../ui/Dialog';\nexport const all = Dialog;");
+        expect(house({ ...own, ...through })).toHaveLength(1);
+        expect(house({ ...own, ...through, ...past })).toEqual([]);
+    });
+
     it('names the part of a package it is in place of, or the whole package where that is closer', () => {
         const wrap = (name: string, used: string, from: string) => ({ [`src/lib/${name}.ts`]: `import { ${used} } from '${from}';\nexport function ${name}(...args: any[]) {\n    return ${used}(...args);\n}\n`, ...users(`import { ${name} } from '../lib/${name}';\nexport const x = ${name};`) });
         const instead = (files: Record<string, string>) => house(files).map(h => h.text.split('instead of ')[1]);

@@ -118,7 +118,8 @@ function traitFor(outside: string, standIns: StandIn[], facts: JsFacts[]): Trait
     const homes = new Map<string, StandIn[]>();
     for (const s of standIns) gather(homes, s.house.file, s);
     const { names, whole } = stoodInFor(outside, standIns);
-    const goesDirect = (f: JsFacts) => f.globals.includes(outside) || f.imports.some(i => i.from === outside && i.values.some(v => names.has(v.name) || v.name === '*'));
+    // A house name around the whole package (`import * as Primitive`) stands in for each of its names.
+    const goesDirect = (f: JsFacts) => f.globals.includes(outside) || f.imports.some(i => i.from === outside && i.values.some(v => names.has('*') || names.has(v.name) || v.name === '*'));
     const sightings = facts.filter(f => !homes.has(f.file)).flatMap((f): Sighting[] => {
         const ways = [...homes].filter(([, list]) => list.some(s => s.house.names.get(s.name)?.has(f.file))).map(([home]) => home);
         const direct = goesDirect(f);
