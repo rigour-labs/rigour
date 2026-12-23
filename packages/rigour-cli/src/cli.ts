@@ -8,6 +8,7 @@ import { runLoop } from './commands/run.js';
 import { guideCommand } from './commands/guide.js';
 import { setupCommand } from './commands/setup.js';
 import { setupGithubCommand } from './commands/setup-github.js';
+import { setupGitlabCommand } from './commands/setup-gitlab.js';
 import { indexCommand } from './commands/index.js';
 import { studioCommand } from './commands/studio.js';
 import { exportAuditCommand } from './commands/export-audit.js';
@@ -263,17 +264,19 @@ program
     .option('--report-only', 'A team\'s first week: the edit check, the stop review and the push gate (git\'s pre-push hook too) say what they would block and block nothing. A real credential is still refused. With --team, for everyone (rigour.yml)')
     .option('--block', 'Make the gates block again after --report-only')
     .option('--github', "Write Rigour's GitHub workflows instead: review on each pull request, learn on merge, a nightly outcomes sweep (docs/CI.md)")
+    .option('--gitlab', "Write Rigour's GitLab merge request jobs instead (.gitlab/rigour.yml, docs/GITLAB.md)")
     .option('--open-pr', 'With --github: commit them on a new branch off the default branch and open a pull request (needs gh); the working tree is left alone')
-    .option('--enforce', 'With --github: the review fails the job on FAIL or ERROR, reviewing with --independent (a required check)')
+    .option('--enforce', 'With --github or --gitlab: the review fails the job on FAIL or ERROR, reviewing with --independent (a required check)')
     .option('--check-run', 'With --github: post findings as a check run with annotations instead of inline comments')
     .option('--close-threads', 'With --github: close a comment thread once its finding is gone, in a job of its own with the contents: write GitHub asks for')
     .option('--on-request', 'With --github: a "/rigour review" comment by someone who may write to the repository reviews the pull request again, whole')
-    .option('--reviewer <judge>', "With --github: run the full reviewer on each pull request, by claude (a Claude plan's token or an API key as a secret) or api (review.reviewer.api)")
-    .option('--rigour-version <version>', 'With --github: the exact @rigour-labs/cli version to pin (default: the installed one)')
-    .option('--force', 'With --github: replace a workflow file that is already there')
+    .option('--reviewer <judge>', "With --github or --gitlab: run the full reviewer on each pull request, by claude (a Claude plan's token or an API key as a secret) or api (review.reviewer.api)")
+    .option('--rigour-version <version>', 'With --github or --gitlab: the exact @rigour-labs/cli version to pin (default: the installed one)')
+    .option('--force', 'With --github or --gitlab: replace a workflow file that is already there')
     .option('--install-scripts', "With --github: run the project's install scripts in the review job (off by default: a pull request's own script would run before the review and could change what it reports)")
-    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; closeThreads?: boolean; onRequest?: boolean; reviewer?: string; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
+    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; gitlab?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; closeThreads?: boolean; onRequest?: boolean; reviewer?: string; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
         if (options.github) process.exit(await setupGithubCommand(process.cwd(), options));
+        if (options.gitlab) process.exit(setupGitlabCommand(process.cwd(), options));
         if (options.reportOnly && options.block) {
             console.error('Choose one: --report-only or --block.');
             process.exit(2);
@@ -380,7 +383,7 @@ program
 
 program
     .command('review-post')
-    .description('Post a `rigour review --json` report on the pull request (GitHub Actions): a few inline comments and one summary')
+    .description('Post a `rigour review --json` report on the pull request (GitHub Actions, GitLab CI): a few inline comments and one summary')
     .option('--report <path>', 'The JSON report from rigour review --json')
     .option('--max-comments <n>', 'Inline comments at most (default 2)', '2')
     .option('--as <how>', 'comments (default): a few inline comments; check-run: every finding as an annotation on one check run (needs checks: write). The summary comment is posted either way')

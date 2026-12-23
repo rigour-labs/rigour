@@ -1,6 +1,7 @@
 import { buildRecord } from '@rigour-labs/core';
 import { describe, expect, it } from 'vitest';
-import { commentBody, postReview, summaryBody, type ReportFinding, type ReviewReport } from './review-post.js';
+import { commentBody, postReview, type ReportFinding, type ReviewReport } from './review-post.js';
+import { summaryBody } from './review-post-summary.js';
 import { withoutMentions } from './review-post-mentions.js';
 
 const ZWJ = '‍';

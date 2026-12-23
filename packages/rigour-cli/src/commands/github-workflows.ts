@@ -64,7 +64,7 @@ const WORKFLOW_PATHS: Record<WorkflowKind, string> = {
 /** The first line of each generated file: how doctor and Studio recognise it even after a team edits the rest. */
 export const WORKFLOW_MARKER = (kind: WorkflowKind) => `# rigour:workflow ${kind}`;
 
-const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 /** Corepack fetches the package manager package.json names: never from a URL the pull request wrote. */
 const COREPACK = { COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: '0' };
@@ -254,7 +254,7 @@ function closeThreadsJob(o: WorkflowOptions): string[] {
 const REPORT_FILE = '${{ runner.temp }}/rigour-review.json';
 
 /** The secrets a judge signs in with, any one of them enough. */
-function reviewerLogins(reviewer: WorkflowReviewer): string[] {
+export function reviewerLogins(reviewer: WorkflowReviewer): string[] {
     return reviewer.judge === 'claude' ? ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'] : [reviewer.keyEnv];
 }
 

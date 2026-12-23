@@ -16,6 +16,7 @@ To see it all in about 15 seconds, run `npx @rigour-labs/cli demo`.
 | Know what happens while you and your agent work, and what to do with a finding | [During development](./DEVELOPMENT.md) |
 | Give everyone on a repository the same setup | [Team setup](./TEAM_SETUP.md) |
 | Review every pull request, or make it a required check | [Pull requests and CI](./CI.md) |
+| Review merge requests on GitLab | [GitLab](./GITLAB.md) |
 | Change what Rigour checks | [Configuration](./CONFIGURATION.md), and every setting in the [Configuration reference](./CONFIG_REFERENCE.md) |
 | Approve it for your organization | [Security, privacy and network use](./SECURITY.md) and [Telemetry](../TELEMETRY.md) |
 | Run it where models are reached only through your own gateway | [Behind a model gateway](./GATEWAY.md) |
