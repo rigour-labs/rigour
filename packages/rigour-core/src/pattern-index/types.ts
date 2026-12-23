@@ -95,6 +95,13 @@ export interface PatternEntry {
     /** Is this pattern exported? */
     exported: boolean;
 
+    /** The class, module or type a method belongs to. */
+    container?: string;
+
+    /** What a function's body is apart from its name and layout, and apart from its variables' names too (fingerprint.ts). Absent on a body too small to compare. */
+    bodyHash?: string;
+    shapeHash?: string;
+
     /** How many files import this pattern */
     usageCount: number;            // How many files import this?
 
@@ -156,10 +163,10 @@ export interface IndexedFile {
  * Configuration for the pattern indexer.
  */
 export interface PatternIndexConfig {
-    /** Directories to index (defaults to src/) */
+    /** Globs of files to index (every code file git lists when absent) */
     include: string[];
 
-    /** Directories to exclude */
+    /** Globs of files to leave out, in place of the usual dependency and build folders */
     exclude: string[];
 
     /** File extensions to index */

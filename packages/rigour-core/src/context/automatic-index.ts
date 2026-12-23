@@ -1,7 +1,7 @@
-import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
-import { PatternIndexer, getDefaultIndexPath, loadPatternIndex, savePatternIndex } from '../pattern-index/indexer.js';
+import { gitFiles, isSource } from '../pattern-index/indexed-files.js';
+import { PatternIndexer, getDefaultIndexPath, isCurrentIndex, loadPatternIndex, savePatternIndex } from '../pattern-index/indexer.js';
 import type { PatternIndex } from '../pattern-index/types.js';
 import { EMBEDDING_TEXT_VERSION } from '../pattern-index/embeddings.js';
 import { affectedDependents, buildDependencyGraph, updateDependencyGraph, type DependencyGraph } from './dependency-graph.js';
@@ -128,6 +128,16 @@ function startEnrichment(cwd: string, index: PatternIndex): void {
     enrichmentJobs.set(key, job);
 }
 
+/** The index as this version reads the code: one an earlier version wrote holds fewer files and no methods, and is read again whole, once. */
+async function upgraded(cwd: string, existing: PatternIndex): Promise<PatternIndex> {
+    if (isCurrentIndex(existing)) return existing;
+    const index = await new PatternIndexer(cwd, { useEmbeddings: false }).updateIndex(existing);
+    if (!assertOwnRepository(cwd)) return index;
+    await savePatternIndex(index, getDefaultIndexPath(cwd));
+    await buildDependencyGraph(cwd, index);
+    return index;
+}
+
 export async function ensureAutomaticIndex(
     cwd: string,
     options: { backgroundSemantic?: boolean } = {},
@@ -135,7 +145,7 @@ export async function ensureAutomaticIndex(
     const indexPath = getDefaultIndexPath(cwd);
     const existing = await loadPatternIndex(indexPath);
     const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
-    const index = existing ?? await indexer.buildIndex();
+    const index = existing ? await upgraded(cwd, existing) : await indexer.buildIndex();
     if (!assertOwnRepository(cwd)) return index; // another profile's repository: indexed for this call, never kept
 
     if (!existing) await savePatternIndex(index, indexPath);
@@ -161,22 +171,25 @@ const REFRESH_FILES = 200;
  * Brings the index up to date with files that changed outside an agent's edits (a pull, a teammate's branch, a person's
  * editor), before a session's briefing reads it: those written since each was indexed, by file time, without reading the
  * rest. Returns how many were read again; 0 when there is no index (an explicit setup or the first edit builds it) or
- * too many changed (`rigour index` rebuilds it). No embedding is computed here: that is left to the next edit.
+ * too many changed (`rigour index` rebuilds it). An index an earlier version wrote is read again whole, once. No
+ * embedding is computed here: that is left to the next edit.
  */
 export async function refreshAutomaticIndex(cwd: string): Promise<number> {
     const indexPath = getDefaultIndexPath(cwd);
     if (!(await fs.pathExists(indexPath)) || !assertOwnRepository(cwd)) return 0;
     const existing = await loadPatternIndex(indexPath);
     if (!existing?.files || !existing.patterns) return 0;
-    const listed = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd, encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 * 1024 });
-    if (listed.status !== 0) return 0;
+    if (!isCurrentIndex(existing)) return (await upgraded(cwd, existing)).files.length;
+    const listed = gitFiles(cwd);
+    if (!listed) return 0;
     const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
     const indexedAt = new Map(existing.files.map(f => [f.path.split(path.sep).join('/'), Date.parse(f.indexedAt) || 0]));
-    const present = new Set<string>(listed.stdout.split('\0').filter(Boolean));
+    const present = new Set(listed);
     const changed = [...present].filter(file => {
         try {
             const at = indexedAt.get(file);
-            return fs.statSync(path.join(cwd, file)).mtimeMs > (at ?? 0) && (at !== undefined || indexer.covers(file));
+            if (at === undefined) return indexer.covers(file) && isSource(path.join(cwd, file));
+            return fs.statSync(path.join(cwd, file)).mtimeMs > at;
         } catch {
             return indexedAt.has(file); // deleted, not yet staged
         }
@@ -189,16 +202,17 @@ export async function refreshAutomaticIndex(cwd: string): Promise<number> {
 
 export async function updateAutomaticIndexForFiles(cwd: string, changedFiles: string[]): Promise<{ index: PatternIndex; affectedFiles: string[] }> {
     const normalizedChangedFiles = projectRelativeFiles(cwd, changedFiles);
-    const existing = await loadPatternIndex(getDefaultIndexPath(cwd));
-    if (!existing || !assertOwnRepository(cwd)) return { index: await ensureAutomaticIndex(cwd), affectedFiles: normalizedChangedFiles };
+    const kept = await loadPatternIndex(getDefaultIndexPath(cwd));
+    const existing = kept && assertOwnRepository(cwd) ? await upgraded(cwd, kept) : undefined;
+    if (!existing) return { index: await ensureAutomaticIndex(cwd), affectedFiles: normalizedChangedFiles };
     const previousStatus = await getAutomaticIndexStatus(cwd);
     let graph: DependencyGraph | null = null;
     try { graph = await fs.readJson(localStatePath(cwd, 'dependency-graph.json')); } catch { /* baseline below */ }
     const affectedFiles = graph ? affectedDependents(graph, normalizedChangedFiles) : normalizedChangedFiles;
     const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
-    const index = await indexer.updateFiles(existing, affectedFiles);
+    const index = await indexer.updateFiles(existing, normalizedChangedFiles, affectedFiles);
     await savePatternIndex(index, getDefaultIndexPath(cwd));
-    if (graph) await updateDependencyGraph(cwd, index, graph, affectedFiles);
+    if (graph) await updateDependencyGraph(cwd, index, graph, normalizedChangedFiles);
     else await buildDependencyGraph(cwd, index);
     await writeStatus(cwd, {
         structural: 'ready', graph: 'ready',

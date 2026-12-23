@@ -44,7 +44,7 @@ export interface StudioPatterns {
     reuse: { days: number; recent: number; total: number; examples: ReuseSuggestion[] };
 }
 
-interface RawIndex { lastUpdated?: string; patterns?: Array<Partial<IndexEntry>>; files?: Array<{ path?: string; patternCount?: number }> }
+interface RawIndex { lastUpdated?: string; patterns?: Array<Partial<IndexEntry> & { container?: string }>; files?: Array<{ path?: string; patternCount?: number }> }
 
 function readJson<T>(file: string): T | null {
     try {
@@ -67,7 +67,7 @@ function buildIndex(raw: RawIndex | null, status: { semantic?: string } | null):
     const meaning = status?.semantic ? MEANING[status.semantic] ?? null : null;
     if (!raw) return { indexed: false, lastIndexed: null, total: 0, files: 0, byType: [], topFiles: [], entries: [], more: 0, meaning };
     const entries: IndexEntry[] = (raw.patterns ?? []).filter(p => p.name && p.file).map(p => ({
-        name: String(p.name), type: String(p.type ?? 'other'), file: String(p.file), line: Number(p.line ?? 0), exported: !!p.exported,
+        name: p.container ? `${p.container}.${p.name}` : String(p.name), type: String(p.type ?? 'other'), file: String(p.file), line: Number(p.line ?? 0), exported: !!p.exported,
     }));
     const byFile = countBy(entries, e => e.file);
     const ranked = (counts: Map<string, number>) => [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
@@ -78,7 +78,8 @@ function buildIndex(raw: RawIndex | null, status: { semantic?: string } | null):
         files: raw.files?.length ?? byFile.size,
         byType: ranked(countBy(entries, e => e.type)).map(([type, count]) => ({ type, count })),
         topFiles: ranked(byFile).slice(0, TOP_FILES).map(([file, count]) => ({ file, count })),
-        entries: entries.slice(0, ENTRY_CAP),
+        // Methods last: past the cap they are the ones only counted, and what stands on its own is still found.
+        entries: [...entries.filter(e => e.type !== 'method'), ...entries.filter(e => e.type === 'method')].slice(0, ENTRY_CAP),
         more: Math.max(0, entries.length - ENTRY_CAP),
         meaning,
     };

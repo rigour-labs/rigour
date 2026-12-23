@@ -8,7 +8,8 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { getDefaultIndexPath, patternsOf } from '../pattern-index/indexer.js';
+import { patternsOf } from '../pattern-index/declarations.js';
+import { getDefaultIndexPath } from '../pattern-index/indexer.js';
 import type { PatternEntry, PatternIndex, PatternType } from '../pattern-index/types.js';
 import { isSpecific } from '../review-learning/lessons.js';
 import { sharedCount, stems } from './words.js';
@@ -44,8 +45,8 @@ function readIndex(cwd: string): PatternIndex | undefined {
         const stat = fs.statSync(file);
         const stamp = `${stat.mtimeMs}:${stat.size}`;
         if (lastRead?.file === file && lastRead.stamp === stamp) return lastRead.index;
-        // Without its vectors, which no name is compared by: on an embedded index they are nine tenths of the file.
-        const index = JSON.parse(fs.readFileSync(file, 'utf8').replace(/"embedding":\s*\[[^\]]*\]/g, '"embedding": null')) as PatternIndex;
+        // Its vectors stay packed (embeddings.ts): no name is compared by them.
+        const index = JSON.parse(fs.readFileSync(file, 'utf8')) as PatternIndex;
         lastRead = { file, stamp, index: Array.isArray(index?.patterns) ? index : undefined };
         return lastRead.index;
     } catch {
