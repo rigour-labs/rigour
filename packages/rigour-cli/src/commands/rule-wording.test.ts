@@ -123,7 +123,7 @@ describe('a rule nothing can check, worded so that something can', () => {
         expect(printed(() => rulesWordCommand(repo, id, {}))).toContain(VAGUE);
         printed(() => rulesWordCommand(repo, id, { judgment: 'what counts as internal is for a reader' }));
         expect(printed(() => rulesCommand(repo, {}))).toContain('what counts as internal is for a reader');
-        printed(() => rulesWordCommand(repo, id, { as: '-' }, () => `${CLEAR}\n`));
+        printed(() => rulesWordCommand(repo, id, { as: `${CLEAR}\n` }));
         expect(openQuestions(repo)[0]).toMatchObject({ kind: 'wording', proposal: CLEAR });
         expect(printed(() => rulesCommand(repo, {}))).toContain('waits for your yes or no: rigour answer');
         expect(printed(() => rulesWordCommand(repo, id, { as: CLEAR }))).toContain('waits for a person');

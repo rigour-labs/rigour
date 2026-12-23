@@ -50,7 +50,7 @@ export async function hooksStopCommand(told: StopTool, stdin: string, fallbackCw
     const named = payload.session_id || payload.conversation_id;
     const held = await judgedAtStop(tool, payload, cwd, named || 'default');
     if (held || !named) return held;
-    const wording = shouldReview(tool, payload) ? await wordingAtFinish(tool, cwd, named) : '';
+    const wording = await wordingAtFinish(tool, payload, cwd, named);
     // Finishing: the one moment a question for the person breaks into nothing. Cursor's stop has no line for them.
     if (wording || tool === 'cursor') return wording;
     const question = questionAtFinish(cwd, named);
@@ -135,10 +135,10 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
  * With nothing left to settle: a rule of the team's that nothing can check, for the agent to word so that something can
  * (core rules/rule-wording.ts). Rare by itself, and never while a team is in its report-only week.
  */
-async function wordingAtFinish(tool: StopTool, cwd: string, session: string): Promise<string> {
+async function wordingAtFinish(tool: StopTool, payload: StopPayload, cwd: string, session: string): Promise<string> {
     try {
         const top = repositoryTop(cwd) ?? cwd;
-        if (hookProfileConflict(top) || heldLast(cwd, session) || !mayAskWording(top, session)) return '';
+        if (!shouldReview(tool, payload) || hookProfileConflict(top) || heldLast(cwd, session) || !mayAskWording(top, session)) return '';
         const config = await loadHookConfig(cwd);
         const rules = config.gates.team_rules;
         if (rules?.enabled === false || rules?.ask_agent === false || reportOnly(cwd, config)) return '';

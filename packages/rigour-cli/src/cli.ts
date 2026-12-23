@@ -460,8 +460,8 @@ rules
     .description('For the agent: word a rule that names no file or code so that a change can be held to it. A person is shown both wordings and says yes or no. Without an option, says what to do')
     .option('--as <wording>', 'The rule, reworded to name a file, a folder or a function in backticks; - reads it from standard input')
     .option('--judgment <why>', 'No file or code could settle this rule: say why, and it is not asked about again')
-    .action((id: string, options: any) => {
-        rulesWordCommand(process.cwd(), id, options);
+    .action(async (id: string, options: any) => {
+        rulesWordCommand(process.cwd(), id, options.as === '-' ? { ...options, as: await hookStdin() } : options);
     });
 
 program

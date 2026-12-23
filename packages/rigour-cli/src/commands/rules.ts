@@ -4,7 +4,6 @@
  * asked about at the finish; `word` its wording of a rule that names nothing to check, for a person's yes.
  */
 import chalk from 'chalk';
-import fs from 'fs';
 import { agentRunning, answerRule, callJudgment, howChecked, openQuestions, proposeWording, readAllRepoRules, readWordings, rememberMode, repositoryTop, ruleWhere, RULE_MODES, wordingAsk, type RepoRule, type RuleMode } from '@rigour-labs/core';
 import { notAPerson, typed } from './rules-person.js';
 import { writeTeamSettings } from './studio-team-settings.js';
@@ -113,7 +112,7 @@ export function rulesAnswerCommand(from: string, id: string, options: { verdict:
 }
 
 /** With neither option: what an agent is to do with the rule, for a person who starts it themselves. */
-export function rulesWordCommand(from: string, id: string, options: { as?: string; judgment?: string }, input: () => string = () => fs.readFileSync(0, 'utf8')): void {
+export function rulesWordCommand(from: string, id: string, options: { as?: string; judgment?: string }): void {
     const cwd = repositoryTop(from) ?? from;
     try {
         if (options.as !== undefined && options.judgment !== undefined) throw new Error('Give a wording or call it judgment, not both.');
@@ -121,7 +120,7 @@ export function rulesWordCommand(from: string, id: string, options: { as?: strin
             callJudgment(cwd, id, options.judgment);
             console.log('Recorded: this rule is about judgment, and Rigour does not ask for a wording again.');
         } else if (options.as !== undefined) {
-            const question = proposeWording(cwd, id, options.as === '-' ? input() : options.as);
+            const question = proposeWording(cwd, id, options.as);
             console.log(['The person is asked:', question.ask, ...question.evidence.map(line => `  - ${line}`), `Only they can answer it: in their terminal (rigour answer ${question.id} yes|no), in the chat, or in Studio. Do not change the rule yourself.`].join('\n'));
         } else {
             console.log(`This rule names no file or code, so nothing can check it.\n${wordingAsk(cwd, id)}`);
