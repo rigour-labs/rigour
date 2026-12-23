@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusBlock, SPECIALISTS } from './orchestrator.js';
+import { focusBlock, judgesTogether, SPECIALISTS, type OrchestratedRun } from './orchestrator.js';
 import { goalStep, renderPrompt, reviewSteps, type PromptInputs } from './prompt.js';
 
 const inputs = (extra: Partial<PromptInputs>): PromptInputs => ({
@@ -41,5 +41,21 @@ describe('the steps the orchestrator points a judge at', () => {
         expect(askedFor(['rules-and-goal'], none)).toEqual(['Claims', 'Team lessons', 'Repository rules']);
         expect(askedFor(['rules-and-goal'], { goalBlock: goalStep('goal.md') })).toEqual(['Claims', 'Team lessons', 'Repository rules', 'The declared goal']);
         expect(askedFor(['prior-points'], data)).toEqual(['Prior points']);
+    });
+});
+
+describe('what several judges\' passes come to', () => {
+    const run = (returned: string[], missing: string[]): OrchestratedRun => ({ parts: [], returned, missing, stands: returned.length >= missing.length });
+
+    it('counts a part reviewed when a judge whose verdict stands returned it, and names every gap', () => {
+        const together = judgesTogether([{ judge: 'claude', run: run(['part 1', 'part 2'], ['part 3']) }, { judge: 'codex', run: run(['part 1', 'part 3'], ['part 2']) }], new Map());
+        expect(together).toMatchObject({ returned: ['part 1', 'part 2', 'part 3'], missing: [], lost: [], back: '4 of 6 passes returned' });
+        expect(together.gaps).toEqual(['claude did not return part 3', 'codex did not return part 2']);
+    });
+
+    it('takes nothing from a judge with fewer than half of its passes back, and says why it is missing', () => {
+        const together = judgesTogether([{ judge: 'claude', run: run(['part 1', 'part 2'], ['part 3']) }, { judge: 'codex', run: run(['part 3'], ['part 1', 'part 2']) }], new Map([['codex', 'crashed']]));
+        expect(together).toMatchObject({ missing: ['part 3'], lost: ['codex'] });
+        expect(together.gaps).toEqual(['not reviewed: part 3 (no verdict)', 'codex gave no verdict (crashed); claude judged without it']);
     });
 });

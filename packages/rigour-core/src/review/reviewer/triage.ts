@@ -1,7 +1,7 @@
 /**
  * The orchestrator's router: which specialists a change needs, hunk by hunk, decided without a model, and the passes
  * that takes. One combined pass is the plan at every size; a change over the judge's limit (orchestrator.ts passLimit)
- * also gets a split by hunk, each part within the limit, which runs only when the savings ledger covers it. A change
+ * also gets a split by hunk, each part within the limit, which runs only when routing.ts finds it paid for. A change
  * with nothing for a model to review (only lockfiles, generated files) gets no pass at all.
  */
 import type { Specialist } from './orchestrator.js';

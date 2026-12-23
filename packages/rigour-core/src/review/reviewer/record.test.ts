@@ -34,6 +34,13 @@ describe('the review record', () => {
         expect(lines.at(-1)).toMatch(/^Judged by claude 2\.1\.0 \(opus\) \$1\.25 on `abcdef012` against `012345678` \(full\); 2 human review\(s\) seen\. Integrity `[0-9a-f]{16}`\.$/);
     });
 
+    it('says the route in the hashed record and in one line of the pull request, and nothing without one', () => {
+        const record = buildRecord({ ...input(), route: 'one judge: no risky changed function and no human review' });
+        expect(recordLines(record)).toContain('Route: one judge: no risky changed function and no human review.');
+        expect(recordIntact({ ...record, route: 'two judges' })).toBe(false);
+        expect(buildRecord(input())).not.toHaveProperty('route');
+    });
+
     it("counts the prior points that took the review's own severity label, and only when the reviews carry labels", () => {
         const labelled = input();
         labelled.accounted = { ...labelled.accounted, labels: { served: 4, taken: 2, disagreed: 1 } };

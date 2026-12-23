@@ -36,6 +36,16 @@ describe('the reviewer as the CLI prints it', () => {
         expect(text).toContain('1 open item(s), $0.42, 26,589 tokens'); // a Codex judge reports tokens, not dollars
     });
 
+    it('says the route the change took and why in one line, once, and nothing of it for a skipped review', () => {
+        const mode = { asked: 'full' as const, ran: 'single' as const, source: 'team' as const, escalation: 'the escalation', route: { judges: 1, passes: 1, why: { judges: 'nothing risky' }, line: 'one judge: nothing risky', after: ['no verdict from codex'] } };
+        printReviewer({ ...base, mode });
+        expect(out.join('\n')).toContain('route: one judge: nothing risky; then no verdict from codex');
+        expect(out.join('\n')).not.toContain('the escalation'); // the route already says why there was one judge
+        out = [];
+        printReviewer({ ...base, outcome: 'skipped', reason: 'the daily run cap is reached', mode });
+        expect(out.join('\n')).not.toContain('route:');
+    });
+
     it('shows at most five verified should-fixes, folds the rest, and lists everything with --notes', () => {
         const advisory = Array.from({ length: 6 }, (_, i) => ({ ...LOCK, id: `s${i}`, issue: `should fix ${i}` }));
         printReviewer({ ...base, advisory });
