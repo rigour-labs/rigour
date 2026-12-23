@@ -7,13 +7,13 @@
 export interface BriefKinds {
     rules: number;
     lessons: number;
+    /** Notes a person approved for the team. */
+    approved?: number;
     history: number;
     commands: number;
     /** Saved by an agent, not confirmed by a person. Absent in records from before briefings held them, as is `code`. */
     notes?: number;
     code?: number;
-    /** Notes a person approved for the team. */
-    approved?: number;
 }
 
 /** The kind of each briefing item, counted. */

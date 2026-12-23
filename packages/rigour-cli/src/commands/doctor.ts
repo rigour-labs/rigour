@@ -10,6 +10,7 @@ import { pushGateLine, pushHookTarget, runsFromWorkingTree, selfTestCommandFor, 
 import { pinnedCliCommand } from './hooks.js';
 import { semanticStatusLine } from './semantic.js';
 import { printEgress } from './doctor-egress.js';
+import { printMemory } from './doctor-memory.js';
 import { machineLauncherPath, readLauncher } from './launcher.js';
 
 function runText(command: string, args: string[]): string {
@@ -132,6 +133,7 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     }
     let failed = await printRepoSetup(cwd);
     console.log(semanticStatusLine(cwd) + '\n');
+    printMemory(cwd);
     failed += await printPushGate(cwd);
     await printProfileJudges(cwd);
     await printEgress(cwd);

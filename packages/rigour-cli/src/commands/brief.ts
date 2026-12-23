@@ -9,6 +9,7 @@ import path from 'path';
 import chalk from 'chalk';
 import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, isGitRepository, mayDeclare, refreshAutomaticIndex, threadsDir, type Briefing } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
+import { fetchTeamInBackground } from '../agents/team-fetch.js';
 import { loadHookConfig } from './hooks-stop.js';
 
 /** The repository's top, where its rigour.yml, rules and briefing state live; the directory itself outside a repository. */
@@ -37,6 +38,7 @@ export async function briefCommand(start: string, goal: string | undefined, opti
         else console.error(chalk.yellow('Briefings are switched off here (brief.enabled: false in rigour.yml, or RIGOUR_BRIEF=0).'));
         return 0;
     }
+    await fetchTeamInBackground(cwd); // for the next one: this one never waits for the network
     await refreshAutomaticIndex(cwd).catch(() => 0); // an index that cannot be refreshed is read as it is
     const files = options.files?.split(',').map(f => f.trim()).filter(Boolean);
     const briefing = briefTask(cwd, { goal: goal?.trim() || pullRequestGoal(cwd), ...(files?.length ? { files } : {}), limit: max, agent: 'cli', ...(lessons ? { lessons } : {}) });
@@ -71,6 +73,7 @@ export async function hooksBriefCommand(stdin: string, fallbackCwd: string): Pro
     // Never a briefing from another profile's state: say why there is none instead (bin.ts applies the payload's profile).
     const conflict = hookProfileConflict(cwd);
     if (conflict) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: conflict } });
+    await fetchTeamInBackground(cwd); // what the team approved since; the prompt never waits for it
     await refreshAutomaticIndex(cwd).catch(() => 0); // what a pull brought since the last session counts too
     const briefing: Briefing = briefTask(cwd, { goal: payload.prompt, limit: max, session, agent: 'claude', ...(lessons ? { lessons } : {}) });
     markBriefed(cwd, session);

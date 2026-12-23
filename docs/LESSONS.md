@@ -59,8 +59,8 @@ Use a file the lesson was written on. The lesson appears with its source, for ex
 `rigour setup`, Claude Code is told it before its first edit of that file; Cursor and Codex get it when they call the
 `rigour_brief` tool ([Coding agents and MCP](./AGENTS.md)).
 
-Candidates and lessons are kept in this checkout, so a fresh clone or a new worktree starts with none: run
-`rigour learn-reviews` there too. Where they are kept and how they are shared: [The reviewer](./REVIEWER.md#how-it-learns).
+Candidates and lessons are kept on this machine for every worktree of the repository, so a fresh clone starts with none:
+run `rigour learn-reviews` there too. Where they are kept and how they are shared: [The reviewer](./REVIEWER.md#how-it-learns).
 
 ## From a reply to Rigour's own comment
 

@@ -10,10 +10,11 @@ import { randomUUID } from 'crypto';
 import { followStudioEvents } from './studio-events.js';
 import { resolveStudioVersion } from './studio-contracts.js';
 import { loadStudioLearnedRules } from './studio-learned-rules.js';
+import { studioMemory } from './studio-memory.js';
 import { loadPrePrReview } from './studio-pre-pr.js';
 import { createStudioGuard, refuseStudioRequest, STUDIO_KEY_HEADER, studioLaunchUrl, type StudioGuard } from './studio-guard.js';
 import { enabledHere } from './personal.js';
-import { localStatePath, memoryFile, repositoryTop, rigourUserDir } from '@rigour-labs/core';
+import { localStatePath, repositoryTop, rigourUserDir } from '@rigour-labs/core';
 
 type StudioContext = {
     cwd: string;
@@ -24,43 +25,6 @@ type StudioContext = {
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
-}
-
-async function readJsonIfExists(filePath: string): Promise<any | null> {
-    if (!(await fs.pathExists(filePath))) return null;
-    try {
-        return await fs.readJson(filePath);
-    } catch {
-        return null;
-    }
-}
-
-async function mergeMemoryStores(cwd: string): Promise<{ memories: Record<string, any>; sources: string[] }> {
-    const sources: string[] = [];
-    const memories: Record<string, any> = {};
-
-    // The files the MCP server writes (core memory/store.ts): one for the repository, whichever worktree Studio was opened in.
-    const projectPath = memoryFile(cwd, 'repo');
-    const globalPath = memoryFile(cwd, 'user');
-
-    for (const [label, filePath] of [
-        ['project', projectPath],
-        ['global', globalPath],
-    ] as const) {
-        const data = await readJsonIfExists(filePath);
-        if (!data) continue;
-        sources.push(label);
-        const entries = data.memories && typeof data.memories === 'object' ? data.memories : data;
-        for (const [key, value] of Object.entries(entries || {})) {
-            const namespaced = memories[key] ? `${label}:${key}` : key;
-            memories[namespaced] = {
-                ...(typeof value === 'object' && value !== null ? value : { value }),
-                source: label,
-            };
-        }
-    }
-
-    return { memories, sources };
 }
 
 async function handleApiRequest(
@@ -179,7 +143,7 @@ async function handleApiRequest(
 
     if (url.pathname === '/api/memory') {
         try {
-            sendJson(res, 200, await mergeMemoryStores(cwd));
+            sendJson(res, 200, studioMemory(cwd));
         } catch (e: any) {
             sendJson(res, 500, { error: e.message });
         }

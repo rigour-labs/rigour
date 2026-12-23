@@ -25,7 +25,7 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
 - **The first edit of a file** (the main one). The first time a session edits a file, the agent is told what the team
   asks of that file: the requirement rules that name it or its folder, the lessons learned on it, then those a person
   widened to its folder or to the whole repository (`rigour learn-reviews --scope <id> --to folder|repo`, see
-  [the reviewer](./REVIEWER.md)), the points settled against on it, a saved note about it; then, where those leave
+  [the reviewer](./REVIEWER.md)), the points settled against on it, a note the team approved or an agent saved about it; then, where those leave
   room, the file's recent
   fixes and the files that usually change with it (from git history), and the guidance rules that name it. At most
   three, each cited; nothing when nothing applies. Once per file per session. Beside those three, on this edit or a
@@ -43,10 +43,10 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
    point as its reviewer wrote it, which no person has confirmed: often a remark about that one pull request ("Is this
    name final?", a reply to the author), not an instruction for the next task. That is why the default serves verified lessons
    only. A new team sees few lessons in its briefings until a person confirms some (Studio, or
-   `rigour learn-reviews --promote`): by design, a person decides what the team's agents are told. Candidates and
-   lessons live in the checkout (`.rigour/review-lessons.json`), so a throwaway worktree briefs with none until
-   `rigour learn-reviews` runs there (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
-3. Points the team settled against, so the agent neither does them nor raises them.
+   `rigour learn-reviews --promote`): by design, a person decides what the team's agents are told. Every worktree of
+   the repository briefs with the same ones (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
+3. Points the team settled against, so the agent neither does them nor raises them. Then the notes a person approved for
+   the team about the task: up to three, marked `[approved]`.
 4. Code that exists already for the task (one item, up to three functions, hooks or classes).
 5. Notes agents saved about the task: up to two, marked `[note]`.
 6. How the repository builds and tests (one item).
@@ -104,6 +104,10 @@ own history (every function added since 6.11.1, against the code as it was then)
 functions, 8 of them functions that had only moved. Class methods, and the languages the index does not read, are not
 in it.
 
+**A new worktree** starts from the index of the repository's worktree that was indexed last: only the files that differ
+are read again, and the vectors of the on-device model are kept. On Cal.com (4,466 files) the first brief takes about
+1 second for it, or 2.4 with vectors, instead of the 6 to 7 seconds a full build takes there.
+
 ## Notes agents saved
 
 What an agent saved with `rigour_remember`, for this repository or for all of yours (`scope: user`), reaches the next
@@ -122,11 +126,29 @@ agent's briefing without it calling `rigour_recall`:
 **A note is not a lesson.** A lesson was confirmed by a person or by what happened after a merge; a note is what one
 agent wrote down. So a note is marked `[note]` with who saved it and when, comes after the team's own word, never blocks,
 and the briefing's first line says to check it against the code. The two are kept apart where they are stored, too:
-nothing is moved or merged, and `rigour_recall` and `rigour_forget` work on the same notes as before. A note holding
-a credential is not served, nor one that is JSON (state an agent saved for itself), nor user notes under
-`RIGOUR_USER_MEMORY=off`. Notes live in the checkout, as lessons do: a throwaway worktree has none of its own. A note
-shared with the team (`scope: team`) reaches the briefing on the machine that saved it; a teammate's agent still gets
-it from `rigour_recall`.
+`rigour_recall` and `rigour_forget` work on the notes, never on a lesson. A note holding a credential is not served, nor
+one that is JSON (state an agent saved for itself), nor user notes under `RIGOUR_USER_MEMORY=off`.
+
+**One memory for every worktree.** The notes are in the git directory the repository's worktrees share
+(`.git/rigour/memory.json`), so what an agent saved in one worktree, or in a folder of it, is in the brief of the next.
+Lessons, dismissals and learned rules are shared the same way unless the team commits them
+([Security](./SECURITY.md#in-the-git-directory)). Earlier versions kept a copy per worktree: those are taken in the first
+time the notes are used. Where two worktrees had different words under one key, the newer is the note, and
+`rigour_recall` with that key shows the older too. `rigour doctor` says where the memory is and how much of it a brief
+can use.
+
+**A note the team approved.** A note saved for the team (`scope: team`) that a person then shared in Studio is the
+team's word: it is marked `[approved]`, comes before what agents noted, and takes the place of an agent's own note under
+the same key, whose title is still listed. It is given in the repository it was saved in, on every machine:
+
+```text
+3. [approved] Outbound calls time out after 10 seconds. ("timeouts", approved by the team on 2026-12-20)
+```
+
+With a [team database](./TEAM_DATABASE.md), what the team approved and decided is fetched when a session starts, in the
+background: the session's first prompt is answered with what this machine had already, and never waits. So the first
+brief on a machine that never fetched has nothing of the team's yet (through the `rigour_brief` tool it waits up to 8
+seconds). When the database cannot be reached the brief says nothing of it, and `rigour doctor` says when and why.
 
 ## A repository with no record yet
 

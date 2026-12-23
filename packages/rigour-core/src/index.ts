@@ -95,6 +95,7 @@ export { checkPrecisions, checkId, precisionOf, isMuted, readOutcomes, reportedC
 export { recordReviewOutcome, recheckOpenFindings, listResolvedFixes, removeResolvedFix, openFindingCount, listOpenFindings, type ResolvedFix, type FixCapture } from './review/agent-fixes.js';
 export { appendStory, readStories, compactDiff, STORIES_FILE, type Story, type CatchStage } from './review/stories.js';
 export { recordLessonsServed, recordPrCatches, recordReuseSuggested, type LessonChannel } from './review/learning-events.js';
+export { keptNotes } from './brief/saved-notes.js';
 export { briefKinds, briefToldText, type BriefKinds } from './brief/brief-kinds.js';
 export { computeEffectiveness, readAgentEvents, appendAgentEvent, findingKeys, type AgentEvent, type ReviewEffectiveness } from './review/effectiveness.js';
 export { parseDiff, changedLinesByFile } from './utils/diff.js';
@@ -142,6 +143,7 @@ export { recordInteractionEvidence, countInteractionEvidence, listLessons, listK
 export { rankMemories, rankByMeaning, memoryText, SEMANTIC_FLOOR, RECALL_LIMIT, type MemoryEntry, type MemoryScope, type RankedMemory, type Ranked } from './memory/recall.js';
 export { changeNotes, memoryFile, olderNotes, readMemoryStore, savedNotes, userMemoryEnabled, type MemoryStore } from './memory/store.js';
 export { approvedNotes } from './storage/approved-notes.js';
+export { beginTeamFetch, fetchTeamKnowledge, lastTeamFetch, type TeamFetch } from './storage/team-fetch.js';
 export type { ApplicableLessons, InteractionEvidence, LessonRecord, LessonState, LessonVisibility, LocalLessonImportOptions, LocalLessonImportResult } from './storage/index.js';
 export {
   loadTeamConfiguration,

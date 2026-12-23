@@ -8,6 +8,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { carryOver } from './carry-over.js';
+import { writeJsonAtomic } from './file-lock.js';
 import { gitignoreNamesRigour, isInside, sharedStateDir, type GitPlace } from './local-state.js';
 import { linkedWorktrees, namesIn, repositoryOf, type Repository } from './worktrees.js';
 
@@ -75,20 +76,40 @@ function committedHere({ inside }: Repository, place: GitPlace, name: string): b
     return (tracked.has('rigour.yml') || gitignoreNamesRigour(place.top)) && !ignored(place, path.join(inside, DIR, name));
 }
 
-const trackedAt = new Map<string, { at: string; names: Set<string> }>();
+/** What git tracks in a checkout's `.rigour/`, as of its index `at` a moment. */
+interface Tracked { at: string; names: string[] }
+const trackedAt = new Map<string, Tracked>();
+/** Kept beside the checkout's state too: each hook is a process of its own, and would otherwise ask git on every edit. */
+const TRACKED_FILE = 'tracked-files.json';
 
 /** The names git tracks in `.rigour/`, and rigour.yml; asked again only when the checkout's index was written since. */
 function trackedBy({ gitDir, top }: GitPlace, inside: string): Set<string> {
     const index = fs.statSync(path.join(gitDir, 'index'), { throwIfNoEntry: false });
     const at = index ? `${index.mtimeMs}:${index.size}` : '';
     const key = `${gitDir}\u0000${inside}`;
-    const known = trackedAt.get(key);
-    if (known?.at === at) return known.names;
+    const kept = path.join(gitDir, 'rigour', inside ? path.join('in', inside) : '', TRACKED_FILE);
+    const known = trackedAt.get(key) ?? readTracked(kept);
+    if (known?.at === at) {
+        trackedAt.set(key, known);
+        return new Set(known.names);
+    }
     const folder = path.join(inside, DIR).replace(/\\/g, '/');
     const listed = git(top, ['ls-files', '-z', '--', `:(literal)${folder}`, ':(literal)rigour.yml']).stdout.split('\0').filter(Boolean);
-    const names = new Set(listed.map(file => (file.startsWith(`${folder}/`) ? file.slice(folder.length + 1).split('/')[0] : file)));
+    const names = [...new Set(listed.map(file => (file.startsWith(`${folder}/`) ? file.slice(folder.length + 1).split('/')[0] : file)))];
     trackedAt.set(key, { at, names });
-    return names;
+    try {
+        if (at && fs.existsSync(path.dirname(kept))) writeJsonAtomic(kept, { at, names } satisfies Tracked);
+    } catch { /* asked again next time */ }
+    return new Set(names);
+}
+
+function readTracked(file: string): Tracked | undefined {
+    try {
+        const read = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return typeof read?.at === 'string' && Array.isArray(read.names) ? read : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 const ignoredAt = new Map<string, boolean>();

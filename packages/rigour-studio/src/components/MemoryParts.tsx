@@ -88,7 +88,7 @@ export const RememberedTable: React.FC<{ memories: Array<[string, Memory]> }> = 
                     </div>
                 )}
             <Pager paged={paged} label="remembered facts" />
-            <div className="ui-card-body"><div className="mem-note">Agents recall these by meaning. They stay on this machine: <code>.rigour/memory.json</code> for this repository, <code>~/.rigour/memory.json</code> for you. A memory reaches teammates' agents only once a person shares it.</div></div>
+            <div className="ui-card-body"><div className="mem-note">Agents recall these by meaning. They stay on this machine: one store in the git directory for this repository, whichever worktree saved them, and <code>~/.rigour/memory.json</code> for you. A memory reaches teammates' agents only once a person shares it.</div></div>
         </Card>
     );
 };
