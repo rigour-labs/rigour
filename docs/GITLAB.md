@@ -57,8 +57,12 @@ install script. Nothing from the merge request is installed, so typed checks tha
 - **The full reviewer sees the code, not the merge request.** It reads descriptions and people's reviews from GitHub only, so
   the job runs it with `--blind`: no description, and no earlier review to follow up on.
 - **Anyone who can push a branch can change the pipeline that judges it.** GitLab runs the merge request's own
-  `.gitlab-ci.yml`, so its author can also name the `rigour` environment and read the token. Give the token to a project
-  whose developers you trust with it, and protect `.gitlab-ci.yml` and `.gitlab/` with `CODEOWNERS`.
+  `.gitlab-ci.yml`, so its author can also name the `rigour` environment and read the token. `CODEOWNERS` does not
+  stop that, since the pipeline runs before the merge. To close it, keep the pipeline where that author can't edit it: put
+  `.gitlab-ci.yml` and `.gitlab/rigour.yml` in a second project that only maintainers can write to, and name it under
+  **Settings > CI/CD > General pipelines > CI/CD configuration file**, as `.gitlab-ci.yml@group/pipelines`
+  ([GitLab's page](https://docs.gitlab.com/ci/pipelines/settings/)). Otherwise, set the token and the model's key only in a
+  project whose developers you would trust with them.
 - **A fork's merge request** runs in the fork's own project, without your variables: the deterministic checks run, the
   log says what they found, and nothing is posted.
 - Not on GitLab yet: learning from merge request comments (`rigour learn-reviews`) and the team's lessons in the review,

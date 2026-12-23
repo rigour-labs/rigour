@@ -119,6 +119,7 @@ function gitlabJobs(o: GitlabOptions): string {
         `# Written by \`rigour setup --gitlab\` for @rigour-labs/cli ${o.version} (docs/GITLAB.md).`,
         '# Reviews each merge request, then posts what it found. RIGOUR_VERSION is pinned: change it on purpose.',
         '# RIGOUR_GITLAB_TOKEN: a project access token with the api scope, a masked variable scoped to the rigour environment.',
+        '# Whoever can edit this pipeline in a branch can read that token and the model key: docs/GITLAB.md says how to keep it out of reach.',
         `# A model runs only with ${(o.reviewer ? reviewerLogins(o.reviewer) : ['RIGOUR_API_KEY']).join(' or ')} set.`,
         yaml.stringify(jobs, { lineWidth: 0 }),
     ].join('\n');
@@ -153,7 +154,7 @@ export function setupGitlabCommand(cwd: string, options: SetupGitlabOptions = {}
         console.log(chalk.green(`✔ Wrote ${JOBS}`));
     }
     include(path.join(cwd, PIPELINE));
-    console.log(chalk.dim('  Then add RIGOUR_GITLAB_TOKEN in Settings > CI/CD > Variables, scoped to the rigour environment, and protect .gitlab-ci.yml and .gitlab/ with CODEOWNERS (docs/GITLAB.md).'));
+    console.log(chalk.dim('  Then add RIGOUR_GITLAB_TOKEN in Settings > CI/CD > Variables, scoped to the rigour environment. Anyone who can push a branch can change this pipeline and read it: to stop that, keep these two files in a project only maintainers can write to (docs/GITLAB.md).'));
     return 0;
 }
 
