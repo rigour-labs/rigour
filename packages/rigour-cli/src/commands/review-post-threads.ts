@@ -11,15 +11,14 @@
  * closed or opened again stays as they left it. The answer is a reply, not an edit: `rigour learn-reviews` trusts a
  * comment only as it was posted.
  */
-import { textSimilarity, TYPED_CHECKS, TYPED_CHECK_IDS } from '@rigour-labs/core';
+import { textSimilarity } from '@rigour-labs/core';
 import type { GitHub, PostTarget, ReportFinding, ReviewReport } from './review-post.js';
 import { reviewerFindings, sourceOf, type FindingSource, type ReportItem } from './review-post-reviewer.js';
 
 /** What found it, and for a check which one: a thread is closed only when that ran again. */
-export const SOURCE_MARKER = (f: ReportFinding) => `<!-- rigour:source:${sourceOf(f)}${sourceOf(f) === 'check' && CHECK_ID.test(f.id) ? `:${f.id}` : ''} -->`;
-const CHECK_ID = /^[a-z0-9][a-z0-9-]*$/;
+export const SOURCE_MARKER = (f: ReportFinding) => `<!-- rigour:source:${sourceOf(f)}${sourceOf(f) === 'check' && f.checks?.length ? `:${f.checks.join(',')}` : ''} -->`;
 /** The end of a comment as commentBody writes it. Only the end counts: what is above it holds a model's words. */
-const MARKERS = /(?:<!-- rigour:source:(check|reviewer|model)(?::([a-z0-9-]+))? -->\s*)?<!-- rigour:finding:([0-9a-f]+) -->\s*$/;
+const MARKERS = /(?:<!-- rigour:source:(check|reviewer|model)(?::([\w,.-]+))? -->\s*)?<!-- rigour:finding:([0-9a-f]+) -->\s*$/;
 /** The end of an answer. `open`: the token could not close the thread, so a job that may still should. */
 const ANSWER = /<!-- rigour:fixed(:open)? -->\s*$/;
 
@@ -27,7 +26,8 @@ export interface OwnThread {
     id: number;
     key: string;
     source?: FindingSource;
-    check?: string;
+    /** The checks it came from. */
+    checks: string[];
     file: string;
     /** Where it sits now, or sat when it was posted. */
     line?: number;
@@ -53,7 +53,7 @@ export function ownThreads(comments: any[], ours: (comment: any) => boolean): Ow
         const answer = inThread.filter(ours).filter(r => ANSWER.test(String(r.body ?? ''))).at(-1);
         const line = c.line ?? c.original_line;
         return [{
-            id: c.id, key: found[3], ...(found[1] ? { source: found[1] as FindingSource } : {}), ...(found[2] ? { check: found[2] } : {}),
+            id: c.id, key: found[3], ...(found[1] ? { source: found[1] as FindingSource } : {}), checks: found[2]?.split(',') ?? [],
             file: String(c.path ?? ''), ...(line ? { line } : {}), outdated: c.line === null, finding: findingIn(body),
             discussed: inThread.some(r => !ours(r)),
             ...(answer ? { answer: { id: answer.id, open: !!ANSWER.exec(answer.body)![1] } } : {}),
@@ -91,18 +91,12 @@ function alike(thread: OwnThread, file: string | undefined, line: number | undef
     return words >= SAME_WORDS || (samePlace && words >= SAME_PLACE_WORDS);
 }
 
-/** Whether a check judged this time: it did not crash, and a check of the typed program had one to read. */
-function ran(check: string, report: ReviewReport): boolean {
-    const crashed = report.gate_errors ?? [];
-    if (crashed.includes(check)) return false;
-    return !TYPED_CHECK_IDS.includes(check) || !(crashed.includes(TYPED_CHECKS) || report.typed_not_judged);
-}
-
 /** Whether this report shows the thread's finding is gone. */
-export function isGone(thread: OwnThread, report: ReviewReport): boolean {
+function isGone(thread: OwnThread, report: ReviewReport): boolean {
     if (report.status !== 'PASS' && report.status !== 'FAIL') return false;
     if (thread.source === 'check') {
-        if (!thread.check || !ran(thread.check, report)) return false;
+        // Shown to have run, each of them: one that is off now, was skipped or crashed reports nothing either.
+        if (!thread.checks.length || !thread.checks.every(check => report.checks_run?.includes(check))) return false;
         const reported = [report.failures, report.file_findings, report.context_findings, report.advisory].flatMap(list => list ?? []);
         return !reported.some(f => f.key === thread.key || f.legacy_key === thread.key);
     }

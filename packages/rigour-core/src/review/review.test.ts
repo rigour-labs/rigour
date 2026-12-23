@@ -113,6 +113,10 @@ describe('git-backed review', () => {
         // The per-file finding becomes the violation on the changed line, both of the check's notes on it in one finding.
         expect(deprecated).toEqual([expect.objectContaining({ line: 4, lines: [4] })]);
         expect(deprecated[0].details.match(/^\s*L\d+:/gm)).toEqual(['  L4:', '  L4:']);
+        // Which check found it, also for the copy re-anchored here: a comment thread is closed only when that one ran again.
+        expect(result.findingChecks?.[toReviewFinding(deprecated[0]).key]).toEqual(['deprecated-apis']);
+        expect(result.checksRun).toContain('deprecated-apis');
+        expect(result.checksRun).not.toContain('unused-exports'); // off here
         expect(result.status).toBe('FAIL');
     }, 30_000);
 
@@ -311,6 +315,10 @@ describe('git-backed review', () => {
         const introduced = await reviewChange({ cwd: repo, config });
         expect(introduced.preexistingByCheck[gate]).toBeGreaterThanOrEqual(1);
         expect(introduced.report?.summary[gate]).toBe('FAIL');
+        // What a comment thread is closed on (review-post): which check found it, and which checks judged this change.
+        expect(introduced.checksRun).toContain(gate);
+        const off = await reviewChange({ cwd: repo, config: ConfigSchema.parse({ version: 1, gates: { ast: { enabled: false } } }), typed: true });
+        expect(off.checksRun).not.toContain('redundancy'); // no tsconfig.json: nothing was judged
     }, 30_000); // two whole reviews, each running the rules on the change and on the base tree
 
     it('passes a check whose findings sit only on files or lines the change did not touch, counting them', async () => {

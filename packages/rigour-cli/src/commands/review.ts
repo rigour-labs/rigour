@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -316,7 +316,8 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         unlocated_failures: result.unlocated,
         ci_summary: summary,
         ...(stats?.deep ? { deep: stats.deep } : {}),
-        failures: result.findings.map(toReviewFinding),
+        failures: result.findings.map(f => ({ ...toReviewFinding(f), checks: result.findingChecks?.[findingKey(f)] })),
+        checks_run: result.checksRun ?? [],
         file_findings: result.fileFindings.map(toReviewFinding),
         context_findings: result.contextFindings.map(toReviewFinding),
         advisory: result.advisory.map(toReviewFinding),
