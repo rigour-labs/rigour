@@ -1615,7 +1615,7 @@ describe('judges under a profile', () => {
         const seen = { ...seenNow(), installed: ['codex'] };
         const result = await runReviewer(repo, 'main', configWith({ reviewers: ['codex'] }), fakes(clean, seen), () => undefined);
         expect(result.outcome).toBe('passed');
-        expect(seen.env).toEqual([{ CODEX_HOME: own }]);
+        expect(seen.env).toEqual([{ RIGOUR_JUDGE: '1', CODEX_HOME: own }]);
         expect(result.mode?.skipped).toBeUndefined();
     });
 

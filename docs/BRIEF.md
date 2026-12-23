@@ -216,8 +216,8 @@ with a goal takes about 2 to 2.5 s end to end on a shared machine (7.5.1 took 1.
 An edit that declares no function or class does not open the index and costs what it did. One that does reads it.
 Measured on this repository (762 indexed files, 6,800 entries, median of 7 runs, on a machine where the scan alone takes
 about 860 ms): an edit that declares a function takes 160 to 220 ms more than before, with or without vectors in the
-index. A session's first prompt takes 0.3 to 0.6 s more, once, and about a second more again when 150 files changed since
-the last session.
+index. A prompt that starts a task takes 0.3 to 0.6 s more, and about a second more again when 150 files changed since
+the last one; any other prompt only reads what the session was told.
 
 ## Off, and the kill switch
 
