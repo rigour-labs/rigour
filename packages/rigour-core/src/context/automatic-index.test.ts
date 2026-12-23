@@ -32,7 +32,7 @@ describe('automatic incremental index', () => {
         expect(result.index.patterns).toEqual(baseline.patterns);
     });
 
-    it('keeps what is read again while the vectors are being made, and the vectors of what was there', async () => {
+    it('merges background embeddings onto the latest structural snapshot', async () => {
         await fs.outputFile(path.join(cwd, 'src/value.ts'), 'export function value() { return 1; }');
         await ensureAutomaticIndex(cwd, { backgroundSemantic: false });
         const embedding = embedIndex(cwd);
