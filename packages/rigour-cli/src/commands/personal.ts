@@ -1,6 +1,6 @@
 /**
  * The personal install: nothing in the working tree. Agent hooks live once per machine in each
- * agent's user-level config (`~/.claude/settings.json`, `~/.cursor/hooks.json`,
+ * agent's user-level config (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`,
  * `~/.codeium/windsurf/hooks.json`, `~/Documents/Cline/Hooks/`), and every one starts with a guard
  * that lets it through only in a repository someone switched on with `rigour setup`. Switching a
  * repository on writes only inside its git directory, which is never committed: a marker, the
@@ -12,23 +12,15 @@
  */
 import { execaSync } from 'execa';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { excludeSharedStateDir, rigourUserDir } from '@rigour-labs/core';
+import { agentHome, codexHome, installedAgents, userFile } from './agent-home.js';
+import { registerCodexMcp, removeCodexMcp, type CodexMcpState } from './codex-config.js';
 import { ENABLED_MARKER, enabledHere, gitCommonDir } from '../enabled-marker.js';
 import { jsonText } from './json-file.js';
-import { isEmptyConfig, isRigourMcpEntry, namesRigourMcp, readInstallRecord, recordCreated, unchangedSinceInstall, withoutRigour } from './install-record.js';
+import { configWithoutRigour, isRigourMcpEntry, namesRigourMcp, readInstallRecord, recordCreated, recordOriginal, unchangedSinceInstall } from './install-record.js';
 
 const MARKER = ENABLED_MARKER;
-
-/**
- * Where the agents keep their user-level configs: RIGOUR_AGENT_HOME when set (tests, a sandbox),
- * else the OS home. Read from the environment Rigour sees, not os.homedir() alone, which ignores a
- * changed HOME inside worker threads: every write to an agent's home goes through this.
- */
-export function agentHome(): string {
-    return process.env.RIGOUR_AGENT_HOME || os.homedir();
-}
 
 /** The Claude Code CLI Rigour asks to register its MCP server (RIGOUR_CLAUDE_CLI overrides it). */
 function claudeCli(): string {
@@ -151,23 +143,18 @@ function guardScript(script: string): string {
     return `${shebang}${guard}${script.slice(shebang.length)}`;
 }
 
+/** Codex's settings, where its MCP servers are, as the install record names the file. */
+const CODEX_CONFIG = '.codex/config.toml';
+
 /** Where each agent reads user-level hooks, relative to the home directory, for the project path Rigour writes. */
 const USER_LEVEL_PATH: Record<string, string> = {
     '.claude/settings.json': '.claude/settings.json',
+    '.codex/hooks.json': '.codex/hooks.json',
     '.cursor/hooks.json': '.cursor/hooks.json',
     '.windsurf/hooks.json': '.codeium/windsurf/hooks.json',
     '.clinerules/hooks/PostToolUse': 'Documents/Cline/Hooks/PostToolUse',
     '.clinerules/hooks/PreToolUse': 'Documents/Cline/Hooks/PreToolUse',
 };
-
-/** Where each agent keeps its settings at user level: an agent with no such folder is not installed here. */
-const AGENT_HOME_DIR = { claude: '.claude', cursor: '.cursor', windsurf: '.codeium/windsurf', cline: 'Documents/Cline' } as const;
-
-/** The agents installed on this machine, Claude Code when none is: the only ones whose user-level config Rigour writes. */
-export function installedAgents(): Array<keyof typeof AGENT_HOME_DIR> {
-    const found = (Object.keys(AGENT_HOME_DIR) as Array<keyof typeof AGENT_HOME_DIR>).filter(agent => fs.existsSync(path.join(agentHome(), AGENT_HOME_DIR[agent])));
-    return found.length ? found : ['claude'];
-}
 
 /** A project hook file as its user-level twin: the agent's home path, every command guarded. */
 export function asUserLevel<T extends { path: string; content: string }>(file: T): T {
@@ -190,9 +177,20 @@ export const MCP_NAME_TAKEN = "a user-level MCP server named rigour exists and i
 
 /**
  * The Rigour MCP server at user level: Claude Code through its own `claude mcp add --scope user`
- * (its state file is Claude's, not Rigour's to edit), Cursor merged into `~/.cursor/mcp.json`.
+ * (its state file is Claude's, not Rigour's to edit), Cursor merged into `~/.cursor/mcp.json`, Codex as a table of its
+ * own in `~/.codex/config.toml` (codex-config.ts).
  */
-export function registerUserMcp(server: { command: string; args: string[] }): { claude: McpState; cursor: McpState } {
+export function registerUserMcp(server: { command: string; args: string[] }): { claude: McpState; cursor: McpState; codex: CodexMcpState } {
+    const installed = installedAgents();
+    const root = path.dirname(rigourUserDir());
+    return {
+        claude: registerWithClaude(server),
+        cursor: installed.includes('cursor') ? registerWithCursor(server) : 'absent',
+        codex: installed.includes('codex') ? registerCodexMcp(codexHome(), server, root, CODEX_CONFIG) : 'absent',
+    };
+}
+
+function registerWithClaude(server: { command: string; args: string[] }): McpState {
     let state: McpState = 'no CLI';
     if (claude(['--version']).ok) {
         const add = () => claude(['mcp', 'add', '--scope', 'user', 'rigour', '--', server.command, ...server.args]).ok;
@@ -206,7 +204,10 @@ export function registerUserMcp(server: { command: string; args: string[] }): { 
             state = add() ? 'updated' : 'no CLI';
         } else state = 'present';
     }
-    if (!installedAgents().includes('cursor')) return { claude: state, cursor: 'absent' };
+    return state;
+}
+
+function registerWithCursor(server: { command: string; args: string[] }): McpState {
     const cursorFile = path.join(agentHome(), '.cursor', 'mcp.json');
     let config: any = {};
     const existed = fs.existsSync(cursorFile);
@@ -215,18 +216,19 @@ export function registerUserMcp(server: { command: string; args: string[] }): { 
         try {
             config = JSON.parse(before!);
         } catch {
-            return { claude: state, cursor: 'absent' }; // not valid JSON: the person's to fix, not Rigour's to replace
+            return 'absent'; // not valid JSON: the person's to fix, not Rigour's to replace
         }
     }
     const current = config?.mcpServers?.rigour;
-    if (current && !namesRigourMcp(current)) return { claude: state, cursor: 'taken' };
-    if (current && (JSON.stringify(current) === JSON.stringify(server) || !isRigourMcpEntry(current))) return { claude: state, cursor: 'present' };
+    if (current && !namesRigourMcp(current)) return 'taken';
+    if (current && (JSON.stringify(current) === JSON.stringify(server) || !isRigourMcpEntry(current))) return 'present';
     config.mcpServers = { ...(config.mcpServers ?? {}), rigour: server };
     fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
     const content = jsonText(config, before);
+    if (before !== undefined) recordOriginal(path.dirname(rigourUserDir()), path.relative(agentHome(), cursorFile), before, content);
     fs.writeFileSync(cursorFile, content);
     if (!existed) recordCreated(path.dirname(rigourUserDir()), path.relative(agentHome(), cursorFile), content);
-    return { claude: state, cursor: current ? 'updated' : 'added' };
+    return current ? 'updated' : 'added';
 }
 
 /**
@@ -244,30 +246,26 @@ export function uninstallMachine(dryRun: boolean, all = false): { changes: strin
         if (!dryRun) run();
         changes.push(change);
     };
-    const home = agentHome();
     const record = readInstallRecord(path.dirname(rigourUserDir()));
-    const configs = [...Object.values(USER_LEVEL_PATH).filter(p => p.endsWith('.json')), path.join('.cursor', 'mcp.json')];
+    const textOf = (rel: string) => { try { return fs.readFileSync(userFile(rel), 'utf8'); } catch { return undefined; } };
+    const configs = [...Object.values(USER_LEVEL_PATH).filter(p => p.endsWith('.json')), '.cursor/mcp.json'];
     for (const rel of configs) {
-        const file = path.join(home, rel);
-        if (!fs.existsSync(file)) continue;
-        let parsed: unknown;
-        const text = fs.readFileSync(file, 'utf8');
+        const text = textOf(rel);
+        if (text === undefined) continue;
+        let without: ReturnType<typeof configWithoutRigour>;
         try {
-            parsed = JSON.parse(text);
+            without = configWithoutRigour(record, rel, text);
         } catch {
-            continue;
+            continue; // not valid JSON: the person's to fix
         }
-        const stripped = withoutRigour(parsed);
-        if (JSON.stringify(stripped) === JSON.stringify(parsed)) continue;
-        const recordKey = rel.split(path.sep).join('/');
-        if (isEmptyConfig(stripped) && recordKey in record.created) act(`delete ~/${recordKey}`, () => fs.unlinkSync(file));
-        else act(`remove Rigour entries from ~/${recordKey}`, () => fs.writeFileSync(file, jsonText(stripped, text)));
+        if (without?.deletes) act(`delete ~/${rel}`, () => fs.unlinkSync(userFile(rel)));
+        else if (without) { const { text: kept } = without; act(`remove Rigour entries from ~/${rel}`, () => fs.writeFileSync(userFile(rel), kept)); }
     }
+    const codex = removeCodexMcp(userFile(CODEX_CONFIG), CODEX_CONFIG in record.created);
+    if (codex) act(`${codex.deletes ? 'delete' : 'remove Rigour\'s MCP server from'} ~/${CODEX_CONFIG}`, codex.run);
     for (const rel of Object.values(USER_LEVEL_PATH).filter(p => !p.endsWith('.json'))) {
-        const file = path.join(home, rel);
-        if (!fs.existsSync(file)) continue;
-        const text = fs.readFileSync(file, 'utf8');
-        if (unchangedSinceInstall(record, rel, text) || /hook for Rigour/.test(text)) act(`delete ~/${rel}`, () => fs.unlinkSync(file));
+        const text = textOf(rel);
+        if (text !== undefined && (unchangedSinceInstall(record, rel, text) || /hook for Rigour/.test(text))) act(`delete ~/${rel}`, () => fs.unlinkSync(userFile(rel)));
     }
     if (claude(['mcp', 'get', 'rigour']).ok) {
         act('remove the Rigour MCP server from Claude Code (user scope)', () => claude(['mcp', 'remove', '--scope', 'user', 'rigour']));

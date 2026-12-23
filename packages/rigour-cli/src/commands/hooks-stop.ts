@@ -1,5 +1,5 @@
 /**
- * `rigour hooks stop --tool claude|cursor`: the stop hook.
+ * `rigour hooks stop --tool claude|codex|cursor`: the stop hook.
  *
  * When the agent is about to finish, review the branch against where it left main
  * (on main, what this session changed since the commit it started from), so
@@ -9,6 +9,7 @@
  * tool's contract:
  *   - Claude Code `Stop`: print {"decision":"block","reason":...}; `stop_hook_active`
  *     marks a stop that a hook already extended.
+ *   - Codex `Stop`: as Claude Code's; the reason becomes the agent's next prompt.
  *   - Cursor `stop`: print {"followup_message": ...}; `loop_count` counts follow-ups.
  *
  * It never traps an agent: at most STOP_MAX_ATTEMPTS blocks per session, counted
@@ -24,9 +25,11 @@ import {
     alreadyReviewed, appendAgentEvent, appendTaskEvent, clearStopAttempts, countUsage, loadCountedConfig, takeStock, uncountedNotes, nextStopAttempt, recordFixLessons, recordReviewed, recordReviewOutcome, workFingerprint,
     sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, wordingRequest, Logger, type Config,
 } from '@rigour-labs/core';
+import type { AgentTool } from '../agents/event.js';
+import { questionAtFinish } from '../agents/person-part.js';
 import { gitCommonDir } from '../enabled-marker.js';
 
-export type StopTool = 'claude' | 'cursor';
+export type StopTool = AgentTool;
 
 export interface StopPayload {
     cwd?: string;
@@ -34,13 +37,23 @@ export interface StopPayload {
     conversation_id?: string;
     stop_hook_active?: boolean;
     loop_count?: number;
+    cursor_version?: string;
     status?: string;
 }
 
-export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCwd: string): Promise<string> {
+export async function hooksStopCommand(told: StopTool, stdin: string, fallbackCwd: string): Promise<string> {
     const payload = parsePayload(stdin);
+    const tool = payload.cursor_version ? 'cursor' : told; // Cursor also runs the hooks written for Claude Code
     const cwd = payload.cwd || fallbackCwd;
-    const session = payload.session_id || payload.conversation_id || 'default';
+    const named = payload.session_id || payload.conversation_id;
+    const held = await reviewAtStop(tool, payload, cwd, named || 'default');
+    // Finishing: the one moment a question for the person breaks into nothing. Cursor's stop has no line for them.
+    if (held || tool === 'cursor' || !named) return held;
+    const question = questionAtFinish(cwd, named);
+    return question ? JSON.stringify({ systemMessage: question }) : '';
+}
+
+async function reviewAtStop(tool: StopTool, payload: StopPayload, cwd: string, session: string): Promise<string> {
     if (!shouldReview(tool, payload)) return '';
     const conflict = hookProfileConflict(cwd);
     if (conflict) { // never reviewed with another profile's state
@@ -122,11 +135,11 @@ function notCounted(cwd: string): string {
 /** Shown to the person as the agent finishes, where the tool has a place for it. */
 function tellPerson(tool: StopTool, message: string): string {
     process.stderr.write(`Rigour: ${message}\n`);
-    return tool === 'claude' ? JSON.stringify({ systemMessage: `Rigour: ${message}` }) : '';
+    return tool !== 'cursor' ? JSON.stringify({ systemMessage: `Rigour: ${message}` }) : '';
 }
 
 function blockWith(tool: StopTool, message: string): string {
-    return tool === 'claude' ? JSON.stringify({ decision: 'block', reason: message }) : JSON.stringify({ followup_message: message });
+    return tool !== 'cursor' ? JSON.stringify({ decision: 'block', reason: message }) : JSON.stringify({ followup_message: message });
 }
 
 /** Review only a finished turn; Cursor's aborted or errored runs are left alone. */

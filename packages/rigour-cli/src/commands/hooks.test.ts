@@ -4,7 +4,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'child_process';
 import { readThread } from '@rigour-labs/core';
-import { hooksInitCommand, hooksCheckCommand, parseStdinFiles } from './hooks.js';
+import { hooksInitCommand, hooksCheckCommand } from './hooks.js';
+import { parseStdinFiles } from './hooks-payload.js';
 import { Readable } from 'stream';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -19,7 +20,7 @@ vi.mock('@rigour-labs/core', async (importOriginal) => {
     return {
         ...actual,
         recordInteractionEvidence: vi.fn().mockResolvedValue(undefined),
-        updateAutomaticIndexForFiles: vi.fn().mockResolvedValue(undefined),
+        indexEditedFiles: vi.fn().mockResolvedValue(undefined),
     };
 });
 

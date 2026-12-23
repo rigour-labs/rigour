@@ -31,6 +31,8 @@ export const FILE_BRIEFING_MAX_ITEMS = 3;
 const ITEM_MAX_CHARS = 400;
 /** All items of a briefing together, at most: once one would pass it, the rest wait for the reviewer. */
 const BRIEFING_MAX_CHARS = 3000;
+/** The same for the short briefing a subagent gets, with its first line about 1,000 characters. */
+const SHORT_BRIEFING_MAX_CHARS = 750;
 /** The most files a briefing reads the task's likely reach from. */
 const LIKELY_FILES = 20;
 /** The most of the task's files whose git history is read: the given ones, or the likeliest of those guessed from the goal. */
@@ -48,9 +50,10 @@ export interface BriefingItem {
     /**
      * rule: the repository's rules files (whole when it names the task's paths, else summarized); lesson and settled: the
      * team's review record; note: what an agent saved, which no person confirmed; code: what the codebase already has;
+     * likely: what it may have, by its words or its meaning, for the agent to judge;
      * commands: how the repository builds and tests; fix and co-change: the task's files in git history.
      */
-    kind: 'rule' | 'lesson' | 'settled' | 'note' | 'code' | 'commands' | 'fix' | 'co-change';
+    kind: 'rule' | 'lesson' | 'settled' | 'note' | 'code' | 'likely' | 'commands' | 'fix' | 'co-change';
     /** What to do, in the team's words (a rule's text, a lesson's rule), or what the repository's files and history say. */
     text: string;
     /** Where it came from: the rules file (and line), the pull requests a lesson was learned and proven on, the manifests, the git log. */
@@ -72,15 +75,21 @@ export interface BriefingInput {
     goal?: string;
     /** The files the task will touch, when known; otherwise the branch's own changes and the files the goal names. */
     files?: string[];
+    /** The goal's vector from the on-device model (goalMeaning), where the index was embedded by it. */
+    meaning?: number[];
     lessons?: LessonMode;
     limit?: number;
+    /** Ids of items the agent was given already: left out, and what comes after them takes their place. */
+    given?: ReadonlySet<string>;
+    /** Only the rules that stop the work, for an agent another one started: it has a part of the task and little room. */
+    short?: boolean;
 }
 
 /**
  * The briefing for a task in this checkout: requirement rules first (a break of one blocks later), then the team's
  * verified lessons, then the points the team settled against; then the code that exists already for it and the notes
- * agents saved about it; then what the repository itself says (how it builds and tests, past fixes on the task's files
- * and the files that change with them); then guidance rules for the task's files, the titles of the other saved notes,
+ * agents saved about it; then what the repository itself says (how it builds and tests), the code that may exist already
+ * under other words, past fixes on the task's files and the files that change with them; then guidance rules for the task's files, the titles of the other saved notes,
  * then the repository's own rules for any task, summarized; `limit` items at most.
  */
 export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing {
@@ -94,31 +103,35 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
     // The rule and lesson matchers read a change: the task's files and the goal's words stand in for the code to come.
     const shape = shapeOf(files, goal);
     // Only rules that name a path or identifier of the task: the reviewer can judge a rule against code; a briefing cannot.
-    const rules = rulesForDiff(cwd, shape, true, limit, true);
-    const lessons = lessonsForDiff(cwd, shape, input.lessons ?? 'verified', 5, limit, 3).filter(l => l.state === 'verified' || input.lessons === 'all');
+    const read = limit + (input.given?.size ?? 0); // past what was given already, to what was not
+    const rules = rulesForDiff(cwd, shape, true, read, true);
+    if (input.short) return { ...(task ? { task: task.key } : {}), goal, files, items: withinBudget(rules.filter(r => r.requirement).map(ruleItem), SHORT_BRIEFING_MAX_CHARS) };
+    const lessons = lessonsForDiff(cwd, shape, input.lessons ?? 'verified', 5, read, 3).filter(l => l.state === 'verified' || input.lessons === 'all');
     const settled = rejectedForDiff(cwd, shape);
     const reached = files.slice(0, input.files?.length ? HISTORY_FILES_GIVEN : HISTORY_FILES_GUESSED);
     const commands = commandsItem(cwd, files);
-    const code = existingCodeForGoal(cwd, pickBy);
+    const existing = existingCodeForGoal(cwd, pickBy, { files: input.files ?? [], ...(input.meaning ? { meaning: input.meaning } : {}) });
+    const [code, likely] = ['code', 'likely'].map(kind => existing.filter(i => i.kind === kind));
     // The files a goal only guesses at are too many to pick notes by: a note must be about the goal, or the given files.
     const notes = noteItems(cwd, { goal: pickBy, files: input.files ?? [] }, TASK_NOTES);
-    const items: BriefingItem[] = [
+    const all: BriefingItem[] = [
         ...rules.filter(r => r.requirement).map(ruleItem),
         ...lessons.map(l => {
             const view = lessonView(l);
             return { kind: 'lesson' as const, text: describeLesson({ ...view, prs: [], correction: undefined }), cite: lessonCite(l), id: `lesson:${l.id}` };
         }),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
-        ...(code ? [code] : []),
+        ...code,
         ...notes,
         ...(commands ? [commands] : []),
+        ...likely,
         ...historyItems(cwd, reached, history),
         ...rules.filter(r => !r.requirement).map(ruleItem),
     ];
     const titles = noteTitlesItem(cwd, notes);
-    if (titles) items.push(titles);
+    const items = [...all, ...(titles ? [titles] : [])].filter(item => !input.given?.has(item.id));
     const room = Math.min(GUIDANCE_ITEMS, limit - items.length);
-    items.push(...guidanceItems(cwd, pickBy, files, new Set(items.map(i => i.id)), room, commands?.text));
+    items.push(...guidanceItems(cwd, pickBy, files, new Set([...items.map(i => i.id), ...(input.given ?? [])]), room, commands?.text));
     return { ...(task ? { task: task.key } : {}), goal, files, items: withinBudget(items.slice(0, limit)) };
 }
 
@@ -149,12 +162,12 @@ function ruleItem(r: RepoRule): BriefingItem {
     return { kind: 'rule', text, cite: ruleCite(r.source, r.scope), ...(r.requirement ? { requirement: true } : {}), id: `rule:${r.id}` };
 }
 
-/** Items in order while their text and citations fit BRIEFING_MAX_CHARS together; the first always. */
-function withinBudget(items: BriefingItem[]): BriefingItem[] {
+/** Items in order while their text and citations fit `max` characters together; the first always. */
+function withinBudget(items: BriefingItem[], max = BRIEFING_MAX_CHARS): BriefingItem[] {
     let used = 0;
     return items.filter((item, i) => {
         used += item.text.length + item.cite.length;
-        return i === 0 || used <= BRIEFING_MAX_CHARS;
+        return i === 0 || used <= max;
     });
 }
 
@@ -162,6 +175,11 @@ function withinBudget(items: BriefingItem[]): BriefingItem[] {
 export function briefingText(briefing: Briefing): string {
     if (briefing.items.length === 0) return '';
     return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these. When you finish, Rigour checks each [must] it can, by its words or by asking you, and one your change breaks holds you until it is fixed or a person accepts it.${noteCaution(briefing)}`, ...itemLines(briefing)].join('\n');
+}
+
+/** The short briefing as a subagent reads it; empty when no rule that stops the work applies. */
+export function shortBriefingText(briefing: Briefing): string {
+    return briefing.items.length ? ['Rigour, for your part of this task: break none of these, your change is checked against them.', ...itemLines(briefing)].join('\n') : '';
 }
 
 /** Each item on its line, numbered, marked when it is a requirement, a settled point or an agent's note, and cited. */

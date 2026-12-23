@@ -129,6 +129,9 @@ function atLeast(version: string | undefined, floor: string): boolean {
     return i < 0 || at[i] > want[i];
 }
 
+/** Rigour's own hooks stay out of a judge that may load the person's: it is briefed by its prompt and held by no one. */
+const IS_JUDGE = { RIGOUR_JUDGE: '1' };
+
 export const ADAPTERS: Record<ReviewerName, Adapter> = {
     claude: {
         vendor: 'anthropic',
@@ -184,6 +187,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
         // Ask mode is read-only and cannot run git: every input the prompt names is a file. It reads ~/.cursor (rules, MCP
         // servers, hooks) whatever CURSOR_CONFIG_DIR says: under a profile it runs only when the profile allows it.
         outsideRepo: () => 'cursor also reads your own Cursor rules and settings',
+        env: IS_JUDGE,
         // Verified on 2026.10.19 with `--sandbox enabled`: home writes and example.com were refused, but /tmp and $TMPDIR
         // writes were not, and no switch narrows them; its network rules are the person's own Cursor settings.
         runCodeRefusal: () => "cursor's sandbox lets commands write to /tmp and $TMPDIR outside the throwaway copy, and no switch narrows it",
@@ -213,6 +217,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             const file = path.join(dir, 'AGENTS.md');
             return fs.existsSync(file) ? `codex also reads ${file}` : undefined;
         },
+        env: IS_JUDGE,
         runCodeRefusal: version => process.platform === 'linux' && !atLeast(version, LINUX_FLOOR.codex) ? `its sandbox is verified on codex-cli ${LINUX_FLOOR.codex} or later on Linux, and this is ${version?.trim() || 'an unknown version'}` : runCodePlatformRefusal('codex'),
         args: (prompt, model, options) => ['exec', ...(options?.runCode ? [...CODEX_RUN_CODE, ...codexWritable(options.place)] : CODEX_READ_ONLY), ...(options?.codexConfig ?? []), ...(options?.hostToolsUrl ? codexHostTools(options.hostToolsUrl) : []), '--json', ...(model ? ['--model', model] : []), '-c', `model_reasoning_effort=${options?.reasoning ?? 'high'}`, prompt],
         // `codex exec --json` streams events; the last text-bearing one carries the answer.

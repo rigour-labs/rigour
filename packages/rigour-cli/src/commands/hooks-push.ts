@@ -100,7 +100,7 @@ export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Pr
 }
 
 /** A person's edits to an agent's work, kept to ask about: never in the way of the command or the push. */
-function takeCorrections(repo: string): void {
+export function takeCorrections(repo: string): void {
     try {
         if (!hookProfileConflict(repo)) captureHumanEdits(repo);
     } catch {

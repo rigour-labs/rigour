@@ -16,6 +16,7 @@ import type {
     PatternOverride
 } from './types.js';
 import { generateEmbedding, cosineSimilarity, patternEmbeddingText } from './embeddings.js';
+import { searchable } from './reusable.js';
 
 /**
  * The similarity a match by meaning needs. Measured by scripts/eval/pattern-intent.mjs: at 0.30,
@@ -66,7 +67,7 @@ const DEFAULT_MATCHER_CONFIG: MatcherConfig = {
  * Finds similar patterns in the index.
  */
 export class PatternMatcher {
-    private index: PatternIndex;
+    private patterns: PatternEntry[];
     private config: MatcherConfig;
     private overrides: PatternOverride[];
     private nameMap: Map<string, PatternEntry[]>;
@@ -76,13 +77,13 @@ export class PatternMatcher {
         config: Partial<MatcherConfig> = {},
         overrides: PatternOverride[] = []
     ) {
-        this.index = index;
+        this.patterns = searchable(index.patterns);
         this.config = { ...DEFAULT_MATCHER_CONFIG, ...config };
         this.overrides = overrides;
 
         // Build name map for O(1) lookups
         this.nameMap = new Map();
-        for (const pattern of index.patterns) {
+        for (const pattern of this.patterns) {
             const normalized = pattern.name.toLowerCase();
             const existing = this.nameMap.get(normalized) || [];
             existing.push(pattern);
@@ -135,7 +136,7 @@ export class PatternMatcher {
             // but we can skip checking these specific patterns again in the main loop.
         }
 
-        for (const pattern of this.index.patterns) {
+        for (const pattern of this.patterns) {
             // Skip if we already matched this pattern via exact match
             if (query.name && pattern.name.toLowerCase() === query.name.toLowerCase()) {
                 continue;
@@ -200,8 +201,10 @@ export class PatternMatcher {
         const topMatches = matches.slice(0, this.config.maxMatches);
 
         // Determine status and action
-        const hasExact = topMatches.some(m => m.matchType === 'exact');
-        const hasHighConfidence = topMatches.some(m => m.confidence >= 90);
+        // Another class's method of the same name is worth a look, never proof that this one is written already.
+        const provable = topMatches.filter(m => m.pattern.type !== 'method');
+        const hasExact = provable.some(m => m.matchType === 'exact');
+        const hasHighConfidence = provable.some(m => m.confidence >= 90);
 
         let status: PatternMatchResult['status'] = 'NO_MATCH';
         let action: PatternMatchResult['action'] = 'ALLOW';

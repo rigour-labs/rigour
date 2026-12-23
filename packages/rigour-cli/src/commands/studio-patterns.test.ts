@@ -40,6 +40,19 @@ describe('the function index, for the Patterns page', () => {
             fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
     });
+
+    it('names a method by its class and lists methods last, so a page capped in length still holds what stands on its own', async () => {
+        const repo = tempRepo();
+        try {
+            write(repo, 'patterns.json', { patterns: [
+                { name: 'render', container: 'Chart', type: 'method', file: 'src/chart.ts', line: 3, exported: true },
+                { name: 'formatCents', type: 'function', file: 'src/money.ts', line: 3, exported: true },
+            ] });
+            expect((await loadPatterns(repo, undefined, now)).index.entries.map(e => e.name)).toEqual(['formatCents', 'Chart.render']);
+        } finally {
+            fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    });
 });
 
 describe('reuse suggestions, for the Patterns page', () => {

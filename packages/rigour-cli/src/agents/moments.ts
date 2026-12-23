@@ -17,7 +17,8 @@ export function joinSays(says: Say[]): Say {
     const ask = says.find(say => say.ask)?.ask;
     const context = says.flatMap(say => say.context ?? []);
     const toPerson = lines(say => say.toPerson);
-    return { ...(deny ? { deny } : {}), ...(ask && !deny ? { ask } : {}), ...(context.length ? { context } : {}), ...(toPerson ? { toPerson } : {}) };
+    const notice = lines(say => say.notice);
+    return { ...(deny ? { deny } : {}), ...(ask && !deny ? { ask } : {}), ...(context.length ? { context } : {}), ...(toPerson ? { toPerson } : {}), ...(notice ? { notice } : {}) };
 }
 
 /** Runs a moment's parts. One that fails says so on stderr and never stops the agent or the other parts. */

@@ -19,9 +19,9 @@ one before.
 | Agent | After every edit | Before "done" | Before push |
 | --- | --- | --- | --- |
 | Claude Code | yes | yes | yes |
-| Cursor | yes | yes | yes, through git |
+| Codex (once you [trust the hooks](./AGENTS.md#codex)), Cursor | yes | yes | yes, through git |
 | Cline, Windsurf | yes | no | yes, through git |
-| Codex, or you in a terminal | no | no | yes, through git |
+| Any other agent, or you in a terminal | no | no | yes, through git |
 
 The push check is git's own `pre-push` hook, so it applies to every tool and to a push from your
 terminal. Claude Code also checks a push before it reaches git. It checks the commit you have checked

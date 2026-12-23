@@ -7,10 +7,14 @@ import fs from 'fs';
 import path from 'path';
 import { getContextEvents, type AgentEvent, type ContextEvent } from '@rigour-labs/core';
 import { resolveMCPServerConfig } from './init.js';
-import { agentHome, enabledHere, MCP_NAME_TAKEN } from './personal.js';
+import { userFile } from './agent-home.js';
+import { withCodexServer } from './codex-config.js';
+import { codexTrustCheck } from './codex-check.js';
+import { enabledHere, MCP_NAME_TAKEN } from './personal.js';
 import { namesRigourMcp } from './install-record.js';
 import { isOldEditHook } from './setup-migrations.js';
 import { getCliVersion } from '../utils/cli-version.js';
+import { CODEX_HOOKS } from './hooks-for-codex.js';
 import { gatePins, pushHookTarget } from './hooks-git.js';
 import { readLauncher, REPO_LAUNCHER } from './launcher.js';
 import { checkoutRoots, eventsAcross } from './studio-checkouts.js';
@@ -31,6 +35,8 @@ export interface SetupCheck {
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** A user-level file's text, where each agent keeps its own (agent-home.ts). */
+const readUser = (rel: string) => { try { return fs.readFileSync(userFile(rel), 'utf8'); } catch { return ''; } };
 const readFrom = (base: string) => (rel: string) => { try { return fs.readFileSync(path.join(base, rel), 'utf8'); } catch { return ''; } };
 
 export async function checkRepoSetup(cwd: string, now = new Date(), toolCalls?: ContextEvent[], installed = getCliVersion()): Promise<SetupCheck[]> {
@@ -40,10 +46,10 @@ export async function checkRepoSetup(cwd: string, now = new Date(), toolCalls?: 
     const read = readFrom(cwd);
     // A personal install keeps its hooks and MCP server at user level, switched on per repository (personal.ts).
     const personal = enabledHere(cwd);
-    const home = personal ? readFrom(agentHome()) : () => '';
+    const home = personal ? readUser : () => '';
     const windsurfFile = liveWindsurfHooks(read);
     const agents = agentHookConfigs(cwd);
-    const mcpConfig = read('.mcp.json') + read('.cursor/mcp.json') + home('.claude.json') + home('.cursor/mcp.json');
+    const mcpConfig = ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml'].map(read).join('') + ['.claude.json', '.cursor/mcp.json', '.codex/config.toml'].map(home).join('');
     // The repository's own committed install: only `rigour setup --team` changes it (a plain setup leaves it as committed).
     const setup = !personal && /rigour/i.test(agents.map(a => a.config).join('\n')) ? 'rigour setup --team' : 'rigour setup';
     const gate = pushGateIn(cwd, personal);
@@ -52,11 +58,13 @@ export async function checkRepoSetup(cwd: string, now = new Date(), toolCalls?: 
     const repoLauncher = hookText.includes(REPO_LOADER_MARK) ? read(REPO_LAUNCHER) : '';
     const version = versionCheck(`${agents.map(a => a.config).join('\n')}\n${repoLauncher}`, mcpConfig, installed, setup, gate, repoLauncher ? throughNpx(cwd, readLauncher(repoLauncher)?.pin) : false);
     const binary = hookBinaryCheck(cwd, hookText, setup);
+    const codex = codexTrustCheck(cwd, agents.find(a => a.name === 'Codex')?.config ?? '', at => ago(at, now));
     return [
         configCheck(cwd, personal),
         editCheck(agents, now, events, setup),
         stopCheck(agents.map(a => a.config).join('\n'), now, events, setup),
-        mcpCheck(mcpConfig, now, calls, nameTaken(readFrom(agentHome()))),
+        ...(codex ? [codex] : []),
+        mcpCheck(mcpConfig, now, calls, nameTaken(readUser)),
         ...(version ? [version] : []),
         ...(binary ? [binary] : []),
         ...(rigourHooksIgnored(read) ? [windsurfFileCheck(windsurfFile, setup)] : []),
@@ -70,11 +78,12 @@ export async function checkRepoSetup(cwd: string, now = new Date(), toolCalls?: 
  */
 export function agentHookConfigs(cwd: string): Array<{ name: string; config: string }> {
     const read = readFrom(cwd);
-    const home = enabledHere(cwd) ? readFrom(agentHome()) : () => '';
+    const home = enabledHere(cwd) ? readUser : () => '';
     // Devin Desktop (formerly Windsurf) reads one project file: the agent's config is that one, named in the check.
     const windsurfFile = liveWindsurfHooks(read);
     return [
         { name: 'Claude Code', config: read('.claude/settings.json') + read('.claude/settings.local.json') + home('.claude/settings.json') },
+        { name: 'Codex', config: read(CODEX_HOOKS) + home(CODEX_HOOKS) },
         { name: 'Cursor', config: read('.cursor/hooks.json') + home('.cursor/hooks.json') },
         { name: `Windsurf (${windsurfFile})`, config: read(windsurfFile) + home('.codeium/windsurf/hooks.json') },
         { name: 'Cline', config: ['PostToolUse', 'PreToolUse'].map(hook => read(`.clinerules/hooks/${hook}`) + home(`Documents/Cline/Hooks/${hook}`)).join('') },
@@ -201,9 +210,14 @@ function configCheck(cwd: string, personal: boolean): SetupCheck {
         : { id: 'config', name: 'Project settings', state: 'missing', detail: 'No rigour.yml: Rigour uses its defaults', fix: 'rigour setup' };
 }
 
+/** Whether a hook config runs Rigour after an edit, or at the finish: by the command for it, or by the one that does every moment (Codex's). */
+export function runsAt(config: string, what: 'check' | 'stop'): boolean {
+    return config.includes(`hooks ${what}`) || (/\bhooks run --tool codex\b/.test(config) && config.includes(what === 'check' ? '"PostToolUse"' : '"Stop"'));
+}
+
 /** One check for every agent's edit hook: events do not say which agent fired them, so counts are not split. */
 function editCheck(agents: Array<{ name: string; config: string }>, now: Date, events: AgentEvent[], setup: string): SetupCheck {
-    const wired = agents.filter(a => a.config.includes('hooks check'));
+    const wired = agents.filter(a => runsAt(a.config, 'check'));
     const name = wired.length ? `Checks ${listOf(wired.map(a => a.name))} as it writes` : 'Checks your agent as it writes';
     if (wired.length === 0) return { id: 'edit', name, state: 'missing', detail: 'No edit hook configured', fix: setup };
     const broken = wired.find(a => isOldEditHook(a.config));
@@ -216,21 +230,22 @@ function editCheck(agents: Array<{ name: string; config: string }>, now: Date, e
 
 function stopCheck(config: string, now: Date, events: AgentEvent[], setup: string): SetupCheck {
     const name = 'Stops an agent finishing with a known bug';
-    if (!config.includes('hooks stop')) return { id: 'stop', name, state: 'missing', detail: 'No stop hook configured', fix: setup };
+    if (!runsAt(config, 'stop')) return { id: 'stop', name, state: 'missing', detail: 'No stop hook configured', fix: setup };
     return fired('stop', name, events.filter(e => e.type === 'stop_review'), now, 'finish checks');
 }
 
 /** Which agent's user-level config holds a server named rigour that is not Rigour's (personal.ts MCP_NAME_TAKEN). */
 function nameTaken(home: (rel: string) => string): string[] {
     // Every agent whose server holds the name, in one run: fixing one should not reveal the next on the run after.
-    return (([['Claude Code', '.claude.json'], ['Cursor', '.cursor/mcp.json']] as const)).filter(([, rel]) => {
+    const codex = withCodexServer(home('.codex/config.toml'), { command: '', args: [] }).state === 'taken' ? ['Codex'] : [];
+    return [...(([['Claude Code', '.claude.json'], ['Cursor', '.cursor/mcp.json']] as const)).filter(([, rel]) => {
         try {
             const entry = JSON.parse(home(rel) || '{}')?.mcpServers?.rigour;
             return !!entry && !namesRigourMcp(entry);
         } catch {
             return false; // not JSON: not Rigour's to judge
         }
-    }).map(([agent]) => agent);
+    }).map(([agent]) => agent as string), ...codex];
 }
 
 function mcpCheck(mcpJson: string, now: Date, calls: ContextEvent[], taken: string[] = []): SetupCheck {

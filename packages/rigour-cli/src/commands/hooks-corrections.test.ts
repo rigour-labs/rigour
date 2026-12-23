@@ -55,6 +55,7 @@ describe('a person\'s correction', () => {
         await learnReviewsCommand(repo, { word: key, as: 'Page with a cursor, never one large slice.' });
         expect(openQuestions(repo)).toEqual([expect.objectContaining({ kind: 'lesson', key, proposal: 'Page with a cursor, never one large slice.' })]);
         expect(readLessons(repo)).toEqual([]);
+        expect(JSON.parse(await stop()).systemMessage).toContain('Page with a cursor, never one large slice.'); // to the person, not the agent
         expect(await stop()).toBe('');
     });
 

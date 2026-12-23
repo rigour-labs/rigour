@@ -16,6 +16,7 @@ import {
     assessPattern,
     loadPatternIndex,
     getDefaultIndexPath,
+    namesByFile,
     SecurityDetector,
 } from '@rigour-labs/core/pattern-index';
 
@@ -27,6 +28,8 @@ export interface CheckPatternOptions {
     name: string;
     type?: string;
     intent?: string;
+    /** The file it is or will be in: when it is written there already, its code is looked for under any name. */
+    file?: string;
     json?: boolean;
 }
 
@@ -54,7 +57,7 @@ export async function checkPatternCommand(cwd: string, options: CheckPatternOpti
         const indexPath = getDefaultIndexPath(cwd);
         const index = await loadPatternIndex(indexPath);
         if (index) {
-            const assessment = await assessPattern(cwd, index, { name: patternName, type, intent });
+            const assessment = await assessPattern(cwd, index, { name: patternName, type, intent, ...(options.file ? { file: options.file } : {}) });
             if (assessment.match) {
                 const best = assessment.match.pattern;
                 findings.push({
@@ -63,6 +66,9 @@ export async function checkPatternCommand(cwd: string, options: CheckPatternOpti
                     message: `${assessment.action === 'BLOCK' ? 'Already exists' : 'Similar pattern exists'}: "${best.name}" in ${best.file}:${best.line} (${assessment.match.matchType}, ${assessment.match.confidence}%)`,
                     suggestion: assessment.suggestion,
                 });
+            }
+            for (const line of namesByFile(assessment.candidates ?? [])) {
+                findings.push({ level: 'info', category: 'candidate', message: `May do it already, by its name only: ${line}` });
             }
             for (const issue of assessment.deprecations) {
                 findings.push({ level: 'warning', category: 'staleness', message: `The existing function: ${issue.reason}`, suggestion: issue.replacement });
@@ -108,6 +114,8 @@ export async function checkPatternCommand(cwd: string, options: CheckPatternOpti
             recommendation = 'STOP and update dependencies or find an alternative.';
         } else if (hasWarnings) {
             recommendation = 'Proceed with caution, addressing the warnings above.';
+        } else if (findings.some(f => f.category === 'candidate')) {
+            recommendation = 'Open the candidates that sound right and reuse what does it; write your own only when none does.';
         }
 
         // JSON output
@@ -130,7 +138,7 @@ export async function checkPatternCommand(cwd: string, options: CheckPatternOpti
         console.log(chalk.bold(`\nPattern Check: ${patternName}\n`));
 
         if (findings.length === 0) {
-            console.log(chalk.green(`✅ Pattern "${patternName}" is fresh, secure, and unique to the codebase.\n`));
+            console.log(chalk.green(`✅ No existing code found for "${patternName}", by its name and words.\n`));
         } else {
             for (const f of findings) {
                 const icon = f.level === 'error' ? chalk.red('🚨') :

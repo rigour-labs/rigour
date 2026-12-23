@@ -21,6 +21,8 @@ import fs from 'fs';
 import path from 'path';
 import { printRepoSetup } from './doctor.js';
 import { describePushGate, installGitPushHook, pushHookTarget } from './hooks-git.js';
+import { CODEX_INLINE } from './codex-config.js';
+import { CODEX_HOOKS, CODEX_TRUST } from './hooks-for-codex.js';
 import { hooksInitCommand, installMachineHooks, localCliCommand, pinnedCliCommand, projectHookPaths } from './hooks.js';
 import { buildPatternIndex, initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
 import { writeAgentInstructions } from './init-handshake.js';
@@ -34,7 +36,7 @@ import { loadHookConfig } from './hooks-stop.js';
 import { writtenByRigour } from './settings-person.js';
 import yaml from 'yaml';
 
-const AGENT_NAME = { claude: 'Claude Code', cursor: 'Cursor', cline: 'Cline', windsurf: 'Windsurf' } as const;
+const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', cline: 'Cline', windsurf: 'Windsurf' } as const;
 
 export interface SetupOptions {
     semantic?: boolean;
@@ -106,12 +108,14 @@ async function personalSetup(cwd: string, brief: boolean): Promise<void> {
     console.log('');
     console.log(chalk.green('✔ Switched on for this repository (a marker and .rigour/ in .git/info/exclude; nothing to commit)'));
     console.log(chalk.green(`✔ Agent hooks for ${hooks.agents.map(agent => AGENT_NAME[agent]).join(', ')}, the agents installed here, once per machine (${hooks.written} config(s) merged or written; they stay silent in repositories you have not switched on)`));
+    if (hooks.agents.includes('codex') && !hooks.failed.includes(CODEX_HOOKS)) console.log(chalk.yellow(`  ${CODEX_TRUST}. rigour doctor says whether they have run.`));
     for (const failed of hooks.failed) console.log(chalk.yellow(`  Left alone: ~/${failed} is not valid JSON`));
     const gate = describePushGate(push, pinnedCliCommand());
     if (gate) console.log(gate.ok ? chalk.green(`✔ ${gate.text}`) : chalk.yellow(gate.text));
     if (mcp.claude === 'no CLI') console.log(chalk.yellow(`Claude Code MCP: add it with ${chalk.cyan(`claude mcp add --scope user rigour -- ${[resolveMCPServerConfig().command, ...resolveMCPServerConfig().args].join(' ')}`)}`));
-    else console.log(chalk.green(`✔ Rigour tools for agents (MCP): Claude Code ${mcp.claude}, Cursor ${mcp.cursor}`));
-    for (const [agent, state] of [['Claude Code', mcp.claude], ['Cursor', mcp.cursor]] as const) if (state === 'taken') console.log(chalk.yellow(`${agent}: ${MCP_NAME_TAKEN}.`));
+    else console.log(chalk.green(`✔ Rigour tools for agents (MCP): Claude Code ${mcp.claude}, Codex ${mcp.codex}, Cursor ${mcp.cursor}`));
+    for (const [agent, state] of [['Claude Code', mcp.claude], ['Codex', mcp.codex], ['Cursor', mcp.cursor]] as const) if (state === 'taken') console.log(chalk.yellow(`${agent}: ${MCP_NAME_TAKEN}.`));
+    if (mcp.codex === 'inline') console.log(chalk.yellow(`Codex's config.toml: ${CODEX_INLINE}`));
 }
 
 async function teamSetup(cwd: string, options: SetupOptions): Promise<void> {
@@ -147,6 +151,7 @@ function teamSummary(before: Map<string, string | undefined>, after: Map<string,
     return [
         chalk.green('✔ Written for everyone who clones this repository. Commit these files:'),
         ...changed.map(file => `    ${file}`),
+        ...(changed.some(file => file.startsWith(CODEX_HOOKS)) ? [chalk.dim(`  ${CODEX_TRUST}, in each teammate's Codex, once they trust this project.`)] : []),
         ...(pushHookCommitted ? [] : [chalk.dim('  Git keeps its pre-push hook in .git, so it is not committed: each teammate runs rigour setup once for it.')]),
         '',
     ].join('\n');
@@ -229,7 +234,7 @@ async function leaveTeamInstall(cwd: string, committed: string[], instructions: 
 
 /** Where a team's Rigour install lives in the repository: the project hook and MCP configs. */
 function rigourInstallPaths(): string[] {
-    return [...projectHookPaths(), '.mcp.json', '.cursor/mcp.json'];
+    return [...projectHookPaths(), '.mcp.json', '.cursor/mcp.json', '.codex/config.toml'];
 }
 
 /** Which of these paths git tracks here. */

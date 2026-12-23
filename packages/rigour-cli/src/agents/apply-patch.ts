@@ -5,13 +5,21 @@
  */
 const HEADER = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/;
 
-export function patchedFiles(patch: string): { files: string[]; written: string } {
-    const files = new Set<string>();
-    const written: string[] = [];
+/** Each file a patch names, once, with the lines it adds under that name. */
+export function patchParts(patch: string): Array<{ file: string; written: string }> {
+    const parts = new Map<string, string[]>();
+    let written: string[] = [];
     for (const line of patch.split(/\r?\n/)) {
         const named = HEADER.exec(line)?.[1];
-        if (named) files.add(named);
-        else if (line.startsWith('+')) written.push(line.slice(1));
+        if (named) {
+            written = parts.get(named) ?? [];
+            parts.set(named, written);
+        } else if (line.startsWith('+')) written.push(line.slice(1));
     }
-    return { files: [...files], written: written.join('\n') };
+    return [...parts].map(([file, lines]) => ({ file, written: lines.join('\n') }));
+}
+
+export function patchedFiles(patch: string): { files: string[]; written: string } {
+    const parts = patchParts(patch);
+    return { files: parts.map(part => part.file), written: parts.map(part => part.written).filter(Boolean).join('\n') };
 }
