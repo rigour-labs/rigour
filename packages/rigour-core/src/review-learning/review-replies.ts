@@ -20,7 +20,7 @@
  * it for a person (lessons.ts pendingDecision), and never change its state.
  */
 import crypto from 'crypto';
-import { holdsDecision, lessonState, lessonSymbols, readStoredLessons, REPLY_KINDS, updateLessons, withoutBlocks, type LessonEvidence, type ReviewLesson } from './lessons.js';
+import { holdsDecision, lessonState, lessonSymbols, readStoredLessons, REPLY_KINDS, storedOrAdopted, updateLessons, withoutBlocks, type LessonEvidence, type ReviewLesson } from './lessons.js';
 import { withoutEmphasis } from './review-points.js';
 
 /** The hidden marker Rigour's comment ends with (review-post.ts). Only the last line counts: a finding's message may quote one. */
@@ -170,7 +170,7 @@ export async function recordReplies(cwd: string, reads: PrReplies[], options: { 
     }
     if (!fresh.length && !known.size) return result;
     updateLessons(cwd, lessons => {
-        for (const reply of fresh) addReply(lessons, reply, options.teamDecides, result);
+        for (const reply of fresh) addReply(cwd, lessons, reply, options.teamDecides, result);
         for (const read of reads) result.withdrawn += withdraw(lessons, read);
     });
     return result;
@@ -180,8 +180,8 @@ function isReply(e: LessonEvidence): boolean {
     return !!e.kind && REPLY_KINDS.has(e.kind);
 }
 
-function addReply(lessons: ReviewLesson[], reply: FindingReply, teamDecides: boolean, result: RepliesLearned): void {
-    const lesson = lessonOf(lessons, reply);
+function addReply(cwd: string, lessons: ReviewLesson[], reply: FindingReply, teamDecides: boolean, result: RepliesLearned): void {
+    const lesson = lessonOf(cwd, lessons, reply);
     if (lesson.evidence.some(e => isReply(e) && e.comment === reply.comment)) return;
     const held = teamDecides || !!reply.finding.lesson;
     const evidence: LessonEvidence = {
@@ -198,9 +198,12 @@ function addReply(lessons: ReviewLesson[], reply: FindingReply, teamDecides: boo
     else result.approved++;
 }
 
-/** The lesson a reply is about: the one its check was compiled from, else the finding's own candidate, made on its first reply. */
-function lessonOf(lessons: ReviewLesson[], { finding, pr, prAuthor }: FindingReply): ReviewLesson {
-    const compiledFrom = finding.lesson && lessons.find(l => l.id === finding.lesson);
+/**
+ * The lesson a reply is about: the one its check was compiled from, also when this clone knows it only from its team,
+ * else the finding's own candidate, made on its first reply.
+ */
+function lessonOf(cwd: string, lessons: ReviewLesson[], { finding, pr, prAuthor }: FindingReply): ReviewLesson {
+    const compiledFrom = finding.lesson && storedOrAdopted(cwd, lessons, finding.lesson);
     if (compiledFrom) return compiledFrom;
     let lesson = lessons.find(l => l.finding === finding.key);
     if (!lesson) {

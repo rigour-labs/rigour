@@ -2,12 +2,15 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildFileBriefing } from '../brief/briefing.js';
 import { buildContext } from '../review/reviewer/context.js';
 import { learnFromReviews } from './learn-from-reviews.js';
 import { decideLesson, lessonState, mergeLessons, pendingDecision, quietBotCandidate, readLessons, readStoredLessons, type LessonEvidence, type ReviewLesson } from './lessons.js';
 import { seedLessons } from './seed-lessons.test-support.js';
+import { repositoryIdSync } from '../storage/repository-origin.js';
+import { writeJsonAtomic } from '../utils/file-lock.js';
+import { teamDecisionCachePath, type TeamDecisionCache } from './team-decisions.js';
 import { lessonsForDiff } from './team-lessons.js';
 
 const api = 'https://api.github.com/repos/acme/app';
@@ -313,6 +316,24 @@ describe('a lesson people keep overruling', () => {
         expect((await learn(github([compiled(100), reasoned(), approve()]))).replies).toMatchObject({ approved: 0, held: 1 });
         expect(lesson().state).toBe('verified');
         expect(pendingDecision(lesson())).toMatchObject({ kind: 'reply-approved', author: 'lead' });
+    });
+
+    it('is the one the check came from when this clone knows it only from its team', async () => {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'review-replies-home-'));
+        vi.stubEnv('RIGOUR_HOME', home);
+        try {
+            const team: TeamDecisionCache = { version: 1, sharing: { shares: false, reason: 'member' }, mine: {}, decisions: [{ id: 'r1', lessonId: LESSON, kind: 'accepted', name: 'Lead', decidedAt: at(0), receivedAt: at(0), detail: '', text: 'Never call `fetchAll` in a request handler.', file: FILE, points: [{ pr: 1, comment: 'c1', source: 'person' }] }] };
+            const file = teamDecisionCachePath(repositoryIdSync(repo));
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            writeJsonAtomic(file, team);
+            await learn(github([compiled(100), reasoned(), approve()]));
+            expect(readLessons(repo).map(l => l.id)).toEqual([LESSON]);
+            expect(pendingDecision(lesson())).toMatchObject({ kind: 'reply-approved', author: 'lead' });
+            expect(lesson()).toMatchObject({ state: 'verified', promotedBy: 'person' });
+        } finally {
+            vi.unstubAllEnvs();
+            fs.rmSync(home, { recursive: true, force: true });
+        }
     });
 
     it('keeps the state it had when it is from before evidence kinds', async () => {

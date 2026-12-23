@@ -113,7 +113,9 @@ function addReceived(lessons: Map<string, ReviewLesson>, d: ReceivedDecision): b
     }
     const comment = `team-${d.id}`;
     if (lesson.evidence.some(e => e.kind === d.kind && e.comment === comment)) return false;
-    lesson.evidence.push({
+    // Before a reply posted after it was made: whoever decided had not read that reply, so it still waits on a person.
+    const later = lesson.evidence.findIndex(e => (e.kind === 'overruled' || e.kind === 'reply-approved') && Date.parse(e.postedAt ?? '') > Date.parse(d.decidedAt));
+    lesson.evidence.splice(later === -1 ? lesson.evidence.length : later, 0, {
         kind: d.kind, pr: d.points[0]?.pr ?? lesson.evidence[0]?.pr ?? 0, comment, author: '', detail: d.detail, at: d.decidedAt,
         ...(d.text !== undefined ? { text: d.text } : {}),
         team: { name: d.name ?? 'a teammate', receivedAt: d.receivedAt },
