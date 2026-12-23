@@ -5,7 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { repositoryIdSync } from '../storage/repository-origin.js';
 import { exportLessons } from './lesson-export.js';
-import { readLessons, scopeLesson, trustLessonsAt } from './lessons.js';
+import { lessonState, readLessons, scopeLesson, trustLessonsAt } from './lessons.js';
 import { teamDecisionCachePath } from './team-decisions.js';
 import { activeLessons, rejectedForDiff } from './team-lessons.js';
 
@@ -64,6 +64,19 @@ describe('exportLessons', () => {
         expect(fs.readFileSync(file, 'utf8')).not.toMatch(/dev-a|dev-b|Dev C|Typo here/);
         expect(elsewhere(file)).toEqual(['Cap every query', 'Close the handle']);
         expect(rejectedForDiff(repo, 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n').map(l => l.text)).toEqual(['Rename this']);
+    });
+
+    it('keeps which of two decisions wins for a reader that works it out again', () => {
+        // The team accepted it; this repository's own later rejection stands over that.
+        const own = lesson('from-team', 'rejected', 'Cap every query');
+        own.evidence[1] = { ...own.evidence[1], at: '2026-12-05T00:00:00Z' } as typeof own.evidence[1];
+        keep(own);
+        received();
+        expect(readLessons(repo)[0].state).toBe('rejected');
+        const file = path.join(root, 'lessons.json');
+        exportLessons(repo, file);
+        const [shared] = JSON.parse(fs.readFileSync(file, 'utf8')).lessons;
+        expect(lessonState(shared).state).toBe('rejected');
     });
 
     it('leaves a lesson received from the team out of the repository\'s own, also once someone decided on it here', () => {
