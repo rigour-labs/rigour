@@ -12,6 +12,7 @@ person made them:
 | Something the team does alike is how it wants it | A yes to the question Rigour asks about the [habit](./HABITS.md) |
 | A setting lets more through than your team's does | `rigour allow <setting>`; a setting you change in Studio is allowed with it |
 | A written rule may be broken here, or is loosened | [Team rules](./RULES.md#accepting-a-break) |
+| A must rule nothing can check gets the wording an agent proposed | A yes to the question ([how](./RULES.md#a-rule-nothing-can-check-worded-so-that-something-can)) |
 | Report-only, once Rigour blocks here | `rigour setup --report-only` |
 
 The commands ask you to type a word at your terminal. They refuse in a shell that Claude Code, Cursor's agent, Codex,

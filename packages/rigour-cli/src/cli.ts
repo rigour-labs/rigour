@@ -40,7 +40,7 @@ import { reviewAckCommand, reviewExportCommand, reviewImportCommand, reviewTaskC
 import { reviewPostCommand } from './commands/review-post.js';
 import { learnReviewsCommand } from './commands/learn-reviews.js';
 import { dismissCommand } from './commands/dismiss.js';
-import { rulesAnswerCommand, rulesCommand, rulesSetCommand } from './commands/rules.js';
+import { rulesAnswerCommand, rulesCommand, rulesSetCommand, rulesWordCommand } from './commands/rules.js';
 import { precisionCommand } from './commands/precision.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { defaultBaseRef, durationBucket, flushDailyUsage, trackUsage, useEnvProxy } from '@rigour-labs/core';
@@ -455,6 +455,15 @@ rules
         rulesAnswerCommand(process.cwd(), id, options);
     });
 
+rules
+    .command('word <id>')
+    .description('For the agent: word a rule that names no file or code so that a change can be held to it. A person is shown both wordings and says yes or no. Without an option, says what to do')
+    .option('--as <wording>', 'The rule, reworded to name a file, a folder or a function in backticks; - reads it from standard input')
+    .option('--judgment <why>', 'No file or code could settle this rule: say why, and it is not asked about again')
+    .action(async (id: string, options: any) => {
+        rulesWordCommand(process.cwd(), id, options.as === '-' ? { ...options, as: await hookStdin() } : options);
+    });
+
 program
     .command('precision')
     .description('How this repository treats each check: findings fixed vs dismissed, and which advisory checks are muted')
@@ -691,7 +700,7 @@ hooksCmd
 
 program
     .command('answer [id] [answer]')
-    .description('What waits for your yes or no here (a lesson, a habit, a plan), and your answer: rigour answer <id> yes|no. A person\'s, in their own terminal: an agent\'s shell is refused')
+    .description('What waits for your yes or no here (a lesson, a habit, a rule\'s wording, a plan), and your answer: rigour answer <id> yes|no. A person\'s, in their own terminal: an agent\'s shell is refused')
     .option('--note <note>', 'Why, in your words')
     .action((id: string | undefined, answer: string | undefined, options: { note?: string }) => {
         process.exitCode = answerCommand(process.cwd(), id, answer, options);

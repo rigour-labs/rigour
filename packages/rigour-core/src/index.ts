@@ -82,6 +82,8 @@ export { wordCorrection, wordingRequest } from './review-learning/corrections.js
 export { readAllRepoRules, readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
 export { ruleWhere, TEAM_RULE, type RuleState, type RuleStatus } from './rules/rule-check.js';
 export { howChecked } from './rules/rule-words.js';
+export { callJudgment, mayAskWording, proposeWording, ruleWordingRequest, wordingAsk } from './rules/rule-wording.js';
+export { readWordings } from './rules/wording-state.js';
 export { answerRule, RULE_VERDICTS, type RuleAnswer } from './rules/rule-answers.js';
 export { countedOverrides, overrideRule, reportedBreak, RULE_OVERRIDES, type RuleBreak, type RuleOverride } from './rules/rule-overrides.js';
 export { rememberMode, RULE_MODES, type RuleMode } from './rules/rule-settings.js';

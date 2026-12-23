@@ -7,6 +7,7 @@ import { askAboutHabits, habitAnswered } from '../habits/look.js';
 import { extraAnswered, planAnswered } from '../plan/approve-plan.js';
 import { openQuestions, settleQuestion, type Question } from './questions.js';
 import { lessonFromCorrection } from '../review-learning/corrections.js';
+import { wordingAnswered } from '../rules/rule-wording.js';
 
 export type Given = Pick<Decision, 'answer' | 'by' | 'via' | 'note'>;
 
@@ -18,6 +19,7 @@ const EFFECTS: Partial<Record<DecisionKind, Effect>> = {
     'plan-extra': extraAnswered,
     lesson: (cwd, question, given) => (given.answer === 'yes' ? lessonFromCorrection(cwd, question, given.by) : undefined),
     habit: habitAnswered,
+    wording: wordingAnswered,
 };
 
 /** What an answer makes room for, once it is recorded: the next question of a kind that comes a few at a time. */
