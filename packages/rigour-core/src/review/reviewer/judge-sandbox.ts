@@ -1,20 +1,60 @@
 /**
- * How a judge that runs code is confined (review.reviewer.run_code), each claim verified with a real run of the CLI in a
- * scratch repository outside /tmp/claude-<uid>, on macOS (docs/REVIEWER.md lists the evidence). Elsewhere it is
- * unverified, so no judge runs code there.
+ * How a judge that runs code is confined (review.reviewer.run_code), each claim verified with real runs of the CLIs: on
+ * macOS, and on Linux with scripts/run-code-sandbox.mjs, which CI repeats on every change to this file
+ * (docs/REVIEWER.md lists the evidence). Elsewhere it is unverified, so no judge runs code there.
  */
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { claudeTmp } from './cli-leftovers.js';
 
-/** Where the sandboxes were verified: run_code is refused on any other platform. */
-export function runCodePlatformRefusal(platform: NodeJS.Platform = process.platform): string | undefined {
-    return platform === 'darwin' ? undefined : `its sandbox is verified on macOS only, and this is ${platform}`;
+/** The oldest version whose sandbox held on Linux: Claude Code 2.1.285, verified on macOS, cannot start its sandbox there. */
+export const LINUX_FLOOR = { claude: '2.1.357', codex: '0.160.1' };
+
+/** Why this machine cannot confine this judge's commands, or undefined when it can. */
+export function runCodePlatformRefusal(judge: 'claude' | 'codex', platform: NodeJS.Platform = process.platform): string | undefined {
+    if (platform === 'darwin') return undefined;
+    return platform === 'linux' ? linuxRefusal(judge) : `its sandbox is verified on macOS and Linux only, and this is ${platform}`;
+}
+
+/** What bubblewrap said on this PATH: asked once, since it cannot change while a review runs. */
+const tried = new Map<string, string | undefined>();
+
+/**
+ * On Linux both judges confine commands with bubblewrap (Claude Code through socat too, for its network rules), and it
+ * needs the kernel to give an ordinary user a namespace of its own, which Ubuntu since 23.10 and many containers refuse.
+ * So the same kind of sandbox is started once around `true`: a review on a machine that cannot is read-only and says what
+ * to change, instead of a judge whose every command fails.
+ */
+function linuxRefusal(judge: 'claude' | 'codex'): string | undefined {
+    const key = `${judge} ${process.env.PATH ?? ''}`;
+    if (!tried.has(key)) tried.set(key, bubblewrapRefusal(judge));
+    return tried.get(key);
+}
+
+function bubblewrapRefusal(judge: 'claude' | 'codex'): string | undefined {
+    const run = spawnSync('bwrap', ['--new-session', '--die-with-parent', '--unshare-net', '--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', 'true'], { encoding: 'utf8', timeout: 20_000 });
+    if (run.error && 'code' in run.error && run.error.code === 'ENOENT') return 'its sandbox needs bubblewrap, and there is no bwrap here (Ubuntu and Debian: apt install bubblewrap socat)';
+    if (run.status !== 0) {
+        const said = (run.stderr ?? '').trim().split('\n')[0] || `bwrap ended with ${run.status ?? run.signal}`;
+        return `bubblewrap cannot start its sandbox here (${said})${appArmorBlocks() ? "; Ubuntu's AppArmor allows it with one rule: docs/REVIEWER.md, \"On Linux\"" : ''}`;
+    }
+    if (judge === 'claude' && spawnSync('socat', ['-V'], { stdio: 'ignore' }).error) return 'its sandbox needs socat, which is not here (Ubuntu and Debian: apt install socat)';
+    return undefined;
+}
+
+/** Whether this kernel gives a user namespace only to programs AppArmor names (Ubuntu 23.10 and later). */
+function appArmorBlocks(): boolean {
+    try {
+        return fs.readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1';
+    } catch {
+        return false;
+    }
 }
 
 /**
- * codex-cli 0.160.1, verified: workspace-write with network off and the temporary directories left out writes only its
+ * codex-cli 0.160.1, verified (on Linux 0.180.0 too): workspace-write with network off and the temporary directories left out writes only its
  * working directory. `--ignore-user-config` drops the person's config.toml, and with it every project trust entry, so a
  * `.codex/config.toml` the reviewed commit carries is never loaded (a committed one that widened writable_roots, turned
  * the network on and set variables was ignored); `--ignore-rules` drops execpolicy rules; the keys a project config
@@ -66,7 +106,7 @@ function claudeTmpEntries(env: NodeJS.ProcessEnv): string[] {
 export interface SandboxPlace { copy: string; repo: string; work?: string; tmp?: string; /** Related repositories the host gave (host-context.ts): read, never written. */ related?: string[] }
 
 /**
- * Claude Code 2.1.285's sandbox for a judge that runs code, verified with real runs (docs/REVIEWER.md): commands run
+ * Claude Code's sandbox for a judge that runs code (2.1.285 on macOS, 2.1.357 on Linux), verified with real runs: commands run
  * sandboxed without a prompt, the dangerouslyDisableSandbox escape is ignored, a sandbox that cannot start fails the
  * run, no host is reachable. Reads: the whole home directory and the temporary directory are denied (logins, keys,
  * history, browser profiles, app settings, other processes' temporary files) and only the copy, this review's input
