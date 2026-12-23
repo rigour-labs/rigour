@@ -27,7 +27,15 @@ const MIN_BODY_TOKENS = 12;
 /** Similar names whose bodies are read, at most, per edit. */
 const BODIES_READ = 8;
 /** A text that may declare a function or a class, in the languages the index reads: checked before the index is read. */
-const DECLARES = /\b(function|class|def|func|fn|fun|trait|module)\s+[&A-Za-z_(<]|\b(const|let|var)\s+[A-Za-z_$][\w$]*\s*(:[^=]+)?=\s*(async\b|function\b|[(<]|[A-Za-z_$][\w$]*\s*=>)|^\s*(?!(?:if|for|while|switch|catch|using|lock|return|else)\b)(?:[\w<>[\],.?]+\s+)*[#\w]+\s*\([^;]*\)[^;(){}]*\{\s*$/m;
+const DECLARES = new RegExp([
+    /\b(function|class|def|func|fn|fun|trait|module)\s+[&A-Za-z_(<]/,
+    /\b(const|let|var)\s+[A-Za-z_$][\w$]*\s*(:[^=]+)?=\s*(async\b|function\b|[(<]|[A-Za-z_$][\w$]*\s*=>)/,
+    // A class's property that holds a function: `private load = async () => {`.
+    /^\s*(?:[a-z]+\s+)*[#\w$]+\s*=\s*(?:async\b|\([^()]*\)[^;={}]*=>)/,
+    // A method on one line, then the end of one whose parameters fill several.
+    /^\s*(?!(?:if|for|while|switch|catch|using|lock|return|else)\b)(?:[\w<>[\],.?]+\s+)*[#\w]+\s*\([^;]*\)[^;(){}]*\{\s*$/,
+    /^\s*\}?\)\s*(?::[^;]*)?\{\s*$/,
+].map(r => r.source).join('|'), 'm');
 
 /** Whether an edit may declare something worth looking up; when not, the index is never opened. */
 export function mayDeclare(written: string): boolean {

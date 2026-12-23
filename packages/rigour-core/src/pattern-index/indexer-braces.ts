@@ -90,16 +90,22 @@ function blockAfter(source: SourceText, from: number): number | undefined {
 function nameOfFunction({ tokens, lang }: SourceText, i: number): number | undefined {
     const t = tokens[i];
     if (t.kind !== 'word') return undefined;
-    if (lang === 'php') {
-        if (t.text !== 'function') return undefined;
-        const at = tokens[i + 1]?.text === '&' ? i + 2 : i + 1;
-        return tokens[at]?.kind === 'word' && tokens[at + 1]?.text === '(' ? at : undefined;
-    }
+    if (lang === 'php') return t.text === 'function' ? phpName(tokens, i) : undefined;
     if (lang === 'kotlin') return t.text === 'fun' ? kotlinName(tokens, i) : undefined;
-    const before = tokens[i - 1];
     if (tokens[lang === 'csharp' ? pastGenerics(tokens, i + 1) : i + 1]?.text !== '(') return undefined;
-    if (!before || NOT_A_NAME.has(t.text) || t.text.startsWith('@')) return undefined;
-    return (before.kind === 'word' ? !NOT_A_TYPE.has(before.text) && !before.text.startsWith('@') : /^[>\]?]$/.test(before.text)) ? i : undefined;
+    return !NOT_A_NAME.has(t.text) && !t.text.startsWith('@') && isTypeEnd(tokens[i - 1]) ? i : undefined;
+}
+
+/** Whether a Java or C# result type, or a modifier, may end at a token: what stands before a method's name and before no call. */
+function isTypeEnd(t: Token | undefined): boolean {
+    if (t?.kind === 'word') return !NOT_A_TYPE.has(t.text) && !t.text.startsWith('@');
+    return !!t && /^[>\]?]$/.test(t.text);
+}
+
+/** `function &name(`; undefined for a function without a name. */
+function phpName(tokens: Token[], i: number): number | undefined {
+    const at = tokens[i + 1]?.text === '&' ? i + 2 : i + 1;
+    return tokens[at]?.kind === 'word' && tokens[at + 1]?.text === '(' ? at : undefined;
 }
 
 /** Over `<T, U>`, when there is one at `i`. */
@@ -159,15 +165,16 @@ function firstOf(tokens: Token[], i: number): number {
 /** What runs, after a parameter list ends at `from`: a block, or an expression (`=> x;`, `= x`); undefined for a promise with no code. */
 function bodyAfter(source: SourceText, from: number): { header: number; from: number; to: number; end: number } | undefined {
     const { masked, lang } = source;
+    const arrow = lang === 'kotlin' ? '=' : lang === 'csharp' ? '=>' : undefined;
     for (let at = from; at < masked.length; at++) {
         const c = masked[at];
         if (c === '{') return { header: at, from: at + 1, to: source.past(at) - 1, end: source.past(at) };
-        if (c === ';' || c === '}' || c === ')' || c === ',') return undefined;
+        if (arrow && masked.startsWith(arrow, at)) {
+            const end = expressionEnd(source, at + arrow.length);
+            return { header: at, from: at + arrow.length, to: end, end };
+        }
+        if (';}),.&+'.includes(c)) return undefined; // a promise with no code, or a call that goes on
         if (c === '(' || c === '[') at = source.past(at) - 1;
-        else if (c === '=' && (lang === 'kotlin' || (lang === 'csharp' && masked[at + 1] === '>'))) {
-            const end = expressionEnd(source, at + (lang === 'kotlin' ? 1 : 2));
-            return { header: at, from: at + (lang === 'kotlin' ? 1 : 2), to: end, end };
-        } else if (c === '.' || c === '&' || c === '+') return undefined; // the call goes on: no declaration
     }
     return undefined;
 }

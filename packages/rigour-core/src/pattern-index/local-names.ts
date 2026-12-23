@@ -60,22 +60,29 @@ const after = (words: string[]): Finder => (t, i, found) => {
 
 const python: Finder = (t, i, found) => {
     after(['for', 'as'])(t, i, found);
-    if (text(t, i) === 'lambda') for (let at = i + 1; at < t.length && text(t, at) !== ':'; at++) if (isWord(t, at)) found.add(text(t, at));
+    if (text(t, i) === 'lambda') wordsUntil(t, i + 1, ':', found);
     if (text(t, i) === ':=') chainBefore(t, i, found);
-    // A statement `a = ...`, `a, b = ...`, `a: int = ...`.
-    if (i > 0 && t[i].kind !== 'line' && t[i - 1].kind !== 'line') return;
-    const names = new Set<string>();
-    const start = t[i].kind === 'line' ? i + 1 : i;
-    if (text(t, start + 1) === '.' || text(t, start + 1) === '[') return;
-    const end = pattern(t, start, names);
-    if (text(t, end) === '=' || (names.size === 1 && text(t, end) === ':' && !PYTHON_BLOCK.has(text(t, start)))) for (const name of names) found.add(name);
+    if (i === 0 || t[i].kind === 'line') assigned(t, t[i].kind === 'line' ? i + 1 : i, found);
 };
+
+/** What a Python statement assigns: `a = ...`, `a, b = ...`, `a: int = ...`. */
+function assigned(t: Token[], start: number, found: Set<string>): void {
+    if (/^[.[]$/.test(text(t, start + 1))) return;
+    const names = new Set<string>();
+    const next = text(t, pattern(t, start, names));
+    if (next === '=' || (names.size === 1 && next === ':' && !PYTHON_BLOCK.has(text(t, start)))) for (const name of names) found.add(name);
+}
 const PYTHON_BLOCK = new Set(['else', 'try', 'finally', 'lambda']);
+
+/** Every word up to a closing token: a lambda's or a block's parameters. */
+function wordsUntil(t: Token[], from: number, close: string, found: Set<string>): void {
+    for (let at = from; at < t.length && text(t, at) !== close; at++) if (isWord(t, at)) found.add(text(t, at));
+}
 
 const ruby: Finder = (t, i, found) => {
     if (/^(=|\|\|=)$/.test(text(t, i)) && isWord(t, i - 1)) chainBefore(t, i, found);
     if (text(t, i) === '=>' && isWord(t, i + 1) && /^[a-z_]/.test(text(t, i + 1)) && t.slice(Math.max(0, i - 6), i).some(p => p.text === 'rescue')) found.add(text(t, i + 1));
-    if (text(t, i) === '|' && /^(\{|do)$/.test(text(t, i - 1))) for (let at = i + 1; at < t.length && text(t, at) !== '|'; at++) if (isWord(t, at)) found.add(text(t, at));
+    if (text(t, i) === '|' && /^(\{|do)$/.test(text(t, i - 1))) wordsUntil(t, i + 1, '|', found);
     after(['for'])(t, i, found);
 };
 
@@ -83,18 +90,21 @@ const php: Finder = (t, i, found) => {
     if (isWord(t, i) && text(t, i).startsWith('$') && text(t, i) !== '$this') found.add(text(t, i));
 };
 
-/** `Type name =`, `Type name;`, `for (Type name :`, `catch (Type name)`, and a lambda's parameters. */
+/** `Type name =`, `for (Type name :`, `catch (Type name)`, and a lambda's parameters. */
 const typed = (arrow: string): Finder => (t, i, found) => {
-    if (!isWord(t, i)) {
-        if (text(t, i) === arrow && text(t, i - 1) === ')') for (let at = i - 2; at >= 0 && text(t, at) !== '('; at--) if (isWord(t, at) && /^[,)]$/.test(text(t, at + 1))) found.add(text(t, at));
-        return;
-    }
-    const before = t[i - 1];
-    const next = text(t, i + 1);
-    if (next === arrow) found.add(text(t, i));
-    if (!before || !(before.kind === 'word' ? !NOT_A_TYPE.has(before.text) : /^[>\]?]$/.test(before.text))) return;
-    if (next === '=' || next === ':' || next === 'in' || (next === ')' && t.slice(Math.max(0, i - 4), i).some(p => p.text === 'catch'))) found.add(text(t, i));
+    if (text(t, i) === arrow) lambdaParams(t, i, found);
+    if (isWord(t, i) && afterType(t[i - 1]) && (/^(=|:|in)$/.test(text(t, i + 1)) || caught(t, i))) found.add(text(t, i));
 };
+
+const caught = (t: Token[], i: number) => text(t, i + 1) === ')' && t.slice(Math.max(0, i - 4), i).some(p => p.text === 'catch');
+const afterType = (t: Token | undefined) => !!t && (t.kind === 'word' ? !NOT_A_TYPE.has(t.text) : /^[>\]?]$/.test(t.text));
+
+/** The parameters before a lambda's arrow at `i`: `x ->`, `(a, b) ->`. */
+function lambdaParams(t: Token[], i: number, found: Set<string>): void {
+    if (isWord(t, i - 1)) found.add(text(t, i - 1));
+    if (text(t, i - 1) !== ')') return;
+    for (let at = i - 2; at >= 0 && text(t, at) !== '('; at--) if (isWord(t, at) && /^[,)]$/.test(text(t, at + 1))) found.add(text(t, at));
+}
 
 const go: Finder = (t, i, found) => {
     if (text(t, i) === ':=') chainBefore(t, i, found);
@@ -104,7 +114,7 @@ const go: Finder = (t, i, found) => {
 
 const rust: Finder = (t, i, found) => {
     after(['let', 'for'])(t, i, found);
-    if (text(t, i) === '|' && /^[(,={]|move$/.test(text(t, i - 1))) for (let at = i + 1; at < t.length && text(t, at) !== '|'; at++) if (isWord(t, at)) found.add(text(t, at));
+    if (text(t, i) === '|' && /^[(,={]|move$/.test(text(t, i - 1))) wordsUntil(t, i + 1, '|', found);
 };
 
 const kotlin: Finder = (t, i, found) => {

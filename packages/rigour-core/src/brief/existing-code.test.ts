@@ -49,7 +49,7 @@ describe('code that exists already, for a task', () => {
         expect(briefingText(buildBriefing(repo, { goal: 'format the money on the receipt' }))).toContain('`formatMoney(cents: number): string` in src/utils/money.ts:2');
     });
 
-    it('names nothing when the words are only scattered over the goal, when one word is shared, or for a goal in other words', () => {
+    it('says nothing when the words are only scattered over the goal, when one word is shared, or for a goal in other words', () => {
         expect(named('change the date format, then ask the customer again for the money')).toBeUndefined();
         expect(named('show the money')).toBeUndefined();
         expect(named('show the price in dollars')).toBeUndefined();
@@ -109,7 +109,7 @@ describe('code that exists already, for an edit', () => {
         write('src/receipt.ts', copy('formatMoney'));
         expect(existingCodeForEdit(repo, 'src/receipt.ts', copy('formatMoney'))).toBeUndefined(); // the file has it already: not new
         expect(mayDeclare('return total * 100;')).toBe(false);
-        for (const text of ['const unique = <T>(items: T[]) => [...new Set(items)];', 'const pick = async (id: string) => load(id);', 'def pick(id):', 'func Pick(id string) {']) expect(mayDeclare(text), text).toBe(true);
+        for (const text of ['const unique = <T>(items: T[]) => [...new Set(items)];', 'const pick = async (id: string) => load(id);', 'def pick(id):', 'func Pick(id string) {', '  private pick = async () => {\n    return this.load();\n  };', '  private async pick({\n    id,\n  }: {\n    id: string;\n  }): Promise<Item> {']) expect(mayDeclare(text), text).toBe(true);
     });
 
     it('names a copy under any name, word for word or with its variables renamed, and says when it must be exported first', () => {

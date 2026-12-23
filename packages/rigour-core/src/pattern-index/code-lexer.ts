@@ -151,58 +151,77 @@ const STRINGS: Record<Lang, Reader[]> = {
 };
 
 export function lex(text: string, lang: Lang): Lexed {
-    const state: State = { text, tokens: [], heredocs: [] };
-    const masked: string[] = [];
-    const words = by(lang === 'ruby' ? RUBY_WORD : WORD);
-    const numbers = by(NUMBER);
-    const punct = by(PUNCT);
-    const first = (readers: Reader[], at: number) => {
-        for (const read of readers) {
-            const end = read(at, state);
-            if (end > at) return end;
-        }
-        return at;
-    };
-    const lines = lang === 'python' ? new PythonLines(state) : undefined;
-    let at = lang === 'php' ? phpFrom(text, 0) : 0;
-    masked.push(blank(text.slice(0, at)));
-    const take = (kind: Token['kind'], end: number) => {
-        state.tokens.push({ kind, text: text.slice(at, end), start: at, end });
-        masked.push(kind === 'string' ? blank(text.slice(at, end)) : text.slice(at, end));
-        at = end;
-    };
-    while (at < text.length) {
-        const c = text[at];
-        if (c === '\n') {
-            const from = at++;
-            if (state.heredocs.length) at = heredocsEnd(state, at);
-            lines?.newline(at);
-            masked.push('\n', blank(text.slice(from + 1, at)));
-        } else if (c === ' ' || c === '\t' || c === '\r') {
-            masked.push(c);
-            at++;
-        } else if (lang === 'php' && text.startsWith('?>', at)) {
-            const end = phpFrom(text, at + 2);
-            masked.push(blank(text.slice(at, end)));
-            at = end;
-        } else {
-            const comment = first(COMMENTS[lang], at);
-            if (comment > at) {
-                masked.push(blank(text.slice(at, comment)));
-                at = comment;
-                continue;
-            }
-            lines?.code(at);
-            const string = first(STRINGS[lang], at);
-            if (string > at) take('string', string);
-            else if (words(at, state) > at) take('word', words(at, state));
-            else if (numbers(at, state) > at) take('number', numbers(at, state));
-            else take('punct', punct(at, state));
-        }
-    }
-    return { tokens: state.tokens, masked: masked.join('') };
+    return new Lexer(text, lang).run();
 }
 
+class Lexer {
+    private state: State;
+    private masked: string[] = [];
+    private at = 0;
+    private words: Reader;
+    private lines: PythonLines | undefined;
+
+    constructor(private text: string, private lang: Lang) {
+        this.state = { text, tokens: [], heredocs: [] };
+        this.words = by(lang === 'ruby' ? RUBY_WORD : WORD);
+        this.lines = lang === 'python' ? new PythonLines(this.state) : undefined;
+    }
+
+    run(): Lexed {
+        if (this.lang === 'php') this.skip(phpFrom(this.text, 0));
+        while (this.at < this.text.length) {
+            const c = this.text[this.at];
+            if (c === '\n') this.newline();
+            else if (c === ' ' || c === '\t' || c === '\r') this.skip(this.at + 1);
+            else if (this.lang === 'php' && this.text.startsWith('?>', this.at)) this.skip(phpFrom(this.text, this.at + 2));
+            else this.code();
+        }
+        return { tokens: this.state.tokens, masked: this.masked.join('') };
+    }
+
+    /** What is no code, up to `end`: blanked, so everything after stays where it was. */
+    private skip(end: number): void {
+        this.masked.push(blank(this.text.slice(this.at, end)));
+        this.at = end;
+    }
+
+    private newline(): void {
+        this.skip(this.at + 1);
+        if (this.state.heredocs.length) this.skip(heredocsEnd(this.state, this.at));
+        this.lines?.newline(this.at);
+    }
+
+    private code(): void {
+        const comment = this.first(COMMENTS[this.lang]);
+        if (comment > this.at) return this.skip(comment);
+        this.lines?.code(this.at);
+        const string = this.first(STRINGS[this.lang]);
+        if (string > this.at) return this.take('string', string);
+        const word = this.words(this.at, this.state);
+        if (word > this.at) return this.take('word', word);
+        const number = numbers(this.at, this.state);
+        if (number > this.at) return this.take('number', number);
+        this.take('punct', punct(this.at, this.state));
+    }
+
+    private first(readers: Reader[]): number {
+        for (const read of readers) {
+            const end = read(this.at, this.state);
+            if (end > this.at) return end;
+        }
+        return this.at;
+    }
+
+    private take(kind: Token['kind'], end: number): void {
+        const text = this.text.slice(this.at, end);
+        this.state.tokens.push({ kind, text, start: this.at, end });
+        this.masked.push(kind === 'string' ? blank(text) : text);
+        this.at = end;
+    }
+}
+
+const numbers = by(NUMBER);
+const punct = by(PUNCT);
 const blank = (text: string) => text.replace(/[^\n]/g, ' ');
 
 /** Where PHP code starts at or after `at`: what is outside `<?php ... ?>` is the page's text. */

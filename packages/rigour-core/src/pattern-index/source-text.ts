@@ -105,14 +105,15 @@ const DOC_TAG = /^(@\w|:nodoc:|rubocop:|eslint|noinspection)/;
 function docAbove(lines: string[], line: number): string {
     let i = line - 2;
     while (i >= 0 && ANNOTATION.test(lines[i].trim())) i--;
+    const block = !!lines[i]?.trim().endsWith('*/');
+    const starts = (text: string) => text.startsWith('/*');
+    const ends = (text: string) => !COMMENT_LINE.test(text) || text.startsWith('*');
     const said: string[] = [];
-    const block = lines[i]?.trim().endsWith('*/');
     for (; i >= 0; i--) {
         const text = lines[i].trim();
-        if (!block && !COMMENT_LINE.test(text)) break;
-        if (!block && text.startsWith('*')) break;
+        if (!block && ends(text)) break;
         said.unshift(text.replace(/\*\/$/, '').replace(COMMENT_LINE, '').trim());
-        if (block && text.startsWith('/*')) break;
+        if (block && starts(text)) break;
     }
     const end = said.findIndex(text => DOC_TAG.test(text));
     return (end < 0 ? said : said.slice(0, end)).filter(Boolean).join(' ');

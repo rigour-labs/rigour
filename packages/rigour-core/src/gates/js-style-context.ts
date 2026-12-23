@@ -1,15 +1,11 @@
 import ts from 'typescript';
 import { classifyCasing, type NamingPattern } from './language-adapters/types.js';
+import { isExported } from '../utils/export-modifier.js';
 
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 
 function isNextRoute(file: string): boolean {
     return /(?:^|\/)app(?:\/[^/]+)*\/route\.[cm]?[jt]sx?$/.test(file.replace(/\\/g, '/'));
-}
-
-function exported(node: ts.Node): boolean {
-    return ts.canHaveModifiers(node)
-        && Boolean(ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword));
 }
 
 function containsJsx(node: ts.Node): boolean {
@@ -50,7 +46,7 @@ export function extractComparableJsNames(content: string, file: string): NamingP
     const visit = (node: ts.Node): void => {
         if (ts.isFunctionDeclaration(node) && node.name) {
             const name = node.name.text;
-            if (!(route && exported(node) && HTTP_METHODS.has(name)) && !isComponent(name, node, file)) {
+            if (!(route && isExported(node) && HTTP_METHODS.has(name)) && !isComponent(name, node, file)) {
                 patterns.push({ name, kind: 'function', convention: classifyCasing(name) });
             }
         }
@@ -58,7 +54,7 @@ export function extractComparableJsNames(content: string, file: string): NamingP
             const name = node.name.text;
             const fn = isFunctionValue(node.initializer);
             const statement = node.parent.parent;
-            const routeExport = route && HTTP_METHODS.has(name) && ts.isVariableStatement(statement) && exported(statement);
+            const routeExport = route && HTTP_METHODS.has(name) && ts.isVariableStatement(statement) && isExported(statement);
             const component = fn && isComponent(name, node.initializer, file);
             const conventionalConstant = !fn && isModuleConstant(node) && classifyCasing(name) === 'SCREAMING_SNAKE';
             if (!routeExport && !component && !conventionalConstant) {

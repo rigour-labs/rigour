@@ -3,6 +3,7 @@
  * components, classes and their methods, types and constants, and what a CommonJS module puts on its `exports`.
  */
 import ts from 'typescript';
+import { isExported } from '../utils/export-modifier.js';
 import { SourceText, type Declaration } from './source-text.js';
 import type { PatternEntry, PatternType } from './types.js';
 
@@ -18,7 +19,7 @@ export function extractTsPatterns(source: SourceText, scriptKind: ts.ScriptKind,
         for (const entry of declared(node, tree)) {
             if (entry.name.length < minNameLength) continue;
             // At the top the module's own lists count too; deeper, only the word `export` (in a namespace).
-            const given = (name: string) => (node.parent === tree ? exports.has(name) : hasExportModifier(node));
+            const given = (name: string) => (node.parent === tree ? exports.has(name) : isExported(node));
             found.push({ ...entry, exported: entry.container ? entry.exported !== false && given(entry.container) : entry.exported ?? given(entry.name) });
         }
         ts.forEachChild(node, visit);
@@ -85,30 +86,29 @@ function classAndMethods(node: ts.ClassLikeDeclaration, tree: ts.SourceFile): Fo
     const found: Found[] = [];
     if (node.name && ts.isClassDeclaration(node)) found.push({ type: detectClassType(node.name.text, node), name: node.name.text, ...at(node, tree), signature: classSignature(node, tree) });
     if (!name) return found;
-    for (const member of node.members) {
-        const run = ts.isMethodDeclaration(member) ? member : ts.isPropertyDeclaration(member) && member.initializer ? functionIn(member.initializer) : undefined;
-        if (!run?.body || !member.name || !(ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name))) continue;
-        const hidden = ts.isPrivateIdentifier(member.name) || !!(ts.getCombinedModifierFlags(member) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected));
-        found.push({ type: 'method', name: member.name.text.replace(/^#/, ''), container: name, ...at(member, tree), signature: signatureOf(run, tree), ...bodyOf(run, tree), exported: !hidden });
-    }
-    return found;
+    return [...found, ...node.members.flatMap(member => method(member, name, tree))];
+}
+
+/** A method, or a member that holds a function (`onChange = () => ...`); not a promise of one. */
+function method(member: ts.ClassElement, container: string, tree: ts.SourceFile): Found[] {
+    const run = ts.isMethodDeclaration(member) ? member : ts.isPropertyDeclaration(member) && member.initializer ? functionIn(member.initializer) : undefined;
+    if (!run?.body || !member.name || !(ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name))) return [];
+    const hidden = ts.isPrivateIdentifier(member.name) || !!(ts.getCombinedModifierFlags(member) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected));
+    return [{ type: 'method', name: member.name.text.replace(/^#/, ''), container, ...at(member, tree), signature: signatureOf(run, tree), ...bodyOf(run, tree), exported: !hidden }];
 }
 
 /** The names a module gives out: by a modifier, in a list (`export { a }`, `module.exports = { a }`), or as its default. */
 function exportedNames(tree: ts.SourceFile): Set<string> {
-    const names = new Set<string>();
-    for (const node of tree.statements) {
-        if (ts.isExportDeclaration(node) && !node.moduleSpecifier && node.exportClause && ts.isNamedExports(node.exportClause)) {
-            for (const e of node.exportClause.elements) names.add((e.propertyName ?? e.name).text);
-        } else if (ts.isExportAssignment(node)) {
-            if (ts.isIdentifier(node.expression)) names.add(node.expression.text);
-        } else if (hasExportModifier(node)) {
-            for (const name of namesOf(node)) names.add(name);
-        } else if (ts.isExpressionStatement(node)) {
-            for (const name of commonJsExports(node.expression)) names.add(name);
-        }
-    }
-    return names;
+    return new Set(tree.statements.flatMap(node => {
+        if (ts.isExportDeclaration(node)) return exportList(node);
+        if (ts.isExportAssignment(node)) return ts.isIdentifier(node.expression) ? [node.expression.text] : [];
+        if (ts.isExpressionStatement(node)) return commonJsExports(node.expression);
+        return isExported(node) ? namesOf(node) : [];
+    }));
+}
+
+function exportList({ moduleSpecifier, exportClause }: ts.ExportDeclaration): string[] {
+    return !moduleSpecifier && exportClause && ts.isNamedExports(exportClause) ? exportClause.elements.map(e => (e.propertyName ?? e.name).text) : [];
 }
 
 function namesOf(node: ts.Statement): string[] {
@@ -123,10 +123,6 @@ function commonJsExports(node: ts.Expression): string[] {
     if (ts.isIdentifier(node.right)) return [node.right.text];
     if (!ts.isObjectLiteralExpression(node.right)) return [];
     return node.right.properties.flatMap(p => (ts.isShorthandPropertyAssignment(p) ? [p.name.text] : ts.isPropertyAssignment(p) && ts.isIdentifier(p.initializer) ? [p.initializer.text] : []));
-}
-
-function hasExportModifier(node: ts.Node): boolean {
-    return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
 }
 
 /** What a function runs, the names it takes and the names it declares, from the tree. */

@@ -9,34 +9,34 @@ import type { PatternEntry, PatternType } from './types.js';
 interface Block { name: string; indent: number; to: number; exported: boolean; kind: 'class' | 'function' }
 
 export function extractPythonPatterns(source: SourceText, minNameLength: number): PatternEntry[] {
-    const { masked, text } = source;
     const found: PatternEntry[] = [];
     let around: Block[] = [];
-    for (const m of masked.matchAll(/^([ \t]*)(?:(class)[ \t]+(\w+)|(?:async[ \t]+)?def[ \t]+(\w+))|^([A-Z][A-Z0-9_]*)[ \t]*(?::[^=\n]+)?=(?!=)/gm)) {
+    for (const m of source.masked.matchAll(/^([ \t]*)(?:(class)[ \t]+(\w+)|(?:async[ \t]+)?def[ \t]+(\w+))|^([A-Z][A-Z0-9_]*)[ \t]*(?::[^=\n]+)?=(?!=)/gm)) {
+        const name = m[3] ?? m[4] ?? m[5];
+        const said = name.length >= minNameLength && !/^__\w+__$/.test(name); // Python calls `__x__` itself
         if (m[5]) {
-            if (m[5].length >= minNameLength) found.push(constant(source, m[5], m.index));
+            if (said) found.push(constant(source, name, m.index));
             continue;
         }
-        const name = m[3] ?? m[4];
         const start = m.index + m[1].length;
-        const colon = headerEnd(source, start + m[0].length - m[1].length);
+        const colon = headerEnd(source, m.index + m[0].length);
         if (colon === undefined) continue;
-        const end = pythonEnd(source, start, m[1].length, colon);
         around = around.filter(b => m.index < b.to && b.indent < m[1].length);
         const owner = around[around.length - 1];
-        const exported = !name.startsWith('_') && (owner?.exported ?? true);
-        around.push({ name, indent: m[1].length, to: end, exported, kind: m[2] ? 'class' : 'function' });
+        const block: Block = { name, indent: m[1].length, to: pythonEnd(source, start, m[1].length, colon), exported: !name.startsWith('_') && (owner?.exported ?? true), kind: m[2] ? 'class' : 'function' };
         // A function inside a function is its own business; `@overload` promises a function written further down.
-        if (name.length < minNameLength || around.slice(0, -1).some(b => b.kind === 'function') || overloaded(source, start) || /^__\w+__$/.test(name)) continue;
-        const open = masked.indexOf('(', start);
-        found.push(source.entry({
-            type: m[2] ? pythonClassType(name) : owner ? 'method' : pythonFunctionType(name), name, start, end,
-            signature: text.slice(start, colon), exported, description: docstring(source, colon + 1),
-            ...(owner ? { container: owner.name } : {}),
-            ...(m[2] ? {} : { body: { from: colon + 1, to: end, params: pythonParams(masked.slice(open + 1, source.past(open) - 1)) } }),
-        }));
+        if (said && !around.some(b => b.kind === 'function') && !overloaded(source, start)) found.push(pythonEntry(source, block, { start, colon, owner }));
+        around.push(block);
     }
     return found;
+}
+
+function pythonEntry(source: SourceText, { name, to: end, exported, kind }: Block, { start, colon, owner }: { start: number; colon: number; owner?: Block }): PatternEntry {
+    const { masked, text } = source;
+    const declared = { name, start, end, exported, signature: text.slice(start, colon), description: docstring(source, colon + 1), ...(owner ? { container: owner.name } : {}) };
+    if (kind === 'class') return source.entry({ ...declared, type: pythonClassType(name) });
+    const open = masked.indexOf('(', start);
+    return source.entry({ ...declared, type: owner ? 'method' : pythonFunctionType(name), body: { from: colon + 1, to: end, params: pythonParams(masked.slice(open + 1, source.past(open) - 1)) } });
 }
 
 function constant(source: SourceText, name: string, start: number): PatternEntry {
@@ -97,48 +97,61 @@ function pythonFunctionType(name: string): PatternType {
     return 'function';
 }
 
+const RUBY_LINE = /^([ \t]*)(?:(class|module)[ \t]+(?!<<)([\w:]+)|class[ \t]*<<[ \t]*self|((?:private|protected|public|module_function|memoize)[ \t]+)?def[ \t]+(self\.|\w+\.)?([A-Za-z_]\w*[?!]?=?)|(private|protected|public)[ \t]*$)/gm;
+
 export function extractRubyPatterns(source: SourceText, minNameLength: number): PatternEntry[] {
-    const { masked, text } = source;
     const found: PatternEntry[] = [];
     let around: RubyBlock[] = [];
     const types: RubyBlock[] = [];
-    const line = /^([ \t]*)(?:(class|module)[ \t]+(?!<<)([\w:]+)|class[ \t]*<<[ \t]*self|((?:private|protected|public|module_function|memoize)[ \t]+)?def[ \t]+(self\.|\w+\.)?([A-Za-z_]\w*[?!]?=?)|(private|protected|public)[ \t]*$)/gm;
-    for (const m of masked.matchAll(line)) {
-        const indent = m[1].length;
+    for (const m of source.masked.matchAll(RUBY_LINE)) {
         around = around.filter(b => m.index < b.to);
         const owner = around[around.length - 1];
         if (m[7]) {
             if (owner) owner.hidden = m[7] !== 'public';
-            continue;
+        } else if (!m[6]) {
+            const block = rubyType(source, m, owner);
+            if (!block) continue;
+            around.push(block);
+            if (block.entry) types.push(block);
+        } else {
+            if (owner) owner.holds.methods++;
+            // A constructor is its class.
+            if (m[6].replace(/=$/, '').length >= minNameLength && m[6] !== 'initialize') found.push(rubyMethod(source, m, owner));
         }
-        const start = m.index + indent;
-        const end = rubyEnd(source, start, indent, start + m[0].length - indent);
-        if (!m[6]) {
-            const name = m[3]?.split('::').pop() ?? owner?.name;
-            if (!name) continue;
-            around.push({ name, indent, to: end, exported: true, hidden: false, kind: 'class', holds: { types: 0, methods: 0 } });
-            if (!m[3]) continue;
-            if (owner) owner.holds.types++;
-            types.push({ ...around[around.length - 1], entry: source.entry({ type: rubyType(name), name, start, end, signature: text.slice(start, lineEnd(text, start)), exported: true }) });
-            continue;
-        }
-        const name = m[6];
-        if (owner) owner.holds.methods++;
-        if (name.replace(/=$/, '').length < minNameLength || name === 'initialize') continue; // a constructor is its class
-        const header = start + m[0].length - indent;
-        const parens = /^[ \t]*\(/.exec(masked.slice(header, header + 40));
-        const open = parens ? header + parens[0].length - 1 : undefined;
-        const from = open === undefined ? lineEnd(masked, header) : source.past(open);
-        const params = open === undefined ? masked.slice(header, from).replace(/;.*$/, '') : masked.slice(open + 1, from - 1);
-        found.push(source.entry({
-            type: owner ? 'method' : 'function', name, start, end, signature: text.slice(start, from),
-            exported: m[4] ? !/^(private|protected)/.test(m[4]) : !(owner?.hidden && !m[5]),
-            ...(owner ? { container: owner.name } : {}),
-            body: { from, to: Math.max(from, end - 3), params: topLevel(params).map(p => /(\w+)/.exec(p)?.[1]).filter((p): p is string => !!p) },
-        }));
     }
     // A module that only holds other modules is their namespace, written again in every file under it.
     return [...types.filter(t => t.holds.methods || !t.holds.types).map(t => t.entry!), ...found].sort((a, b) => a.line - b.line);
+}
+
+/** `class Name < Base`, `module Name`; and `class << self`, which is more of the class around it. */
+function rubyType(source: SourceText, m: RegExpExecArray, owner: RubyBlock | undefined): RubyBlock | undefined {
+    const name = m[3]?.split('::').pop() ?? owner?.name;
+    if (!name) return undefined;
+    const indent = m[1].length;
+    const start = m.index + indent;
+    const to = rubyEnd(source, start, indent, m.index + m[0].length);
+    const block = { name, indent, to, exported: true, hidden: false, kind: 'class' as const, holds: { types: 0, methods: 0 } };
+    if (!m[3]) return block;
+    if (owner) owner.holds.types++;
+    const type = /(Error|Exception)$/.test(name) ? 'error' : 'class';
+    return { ...block, entry: source.entry({ type, name, start, end: to, signature: source.text.slice(start, lineEnd(source.text, start)), exported: true }) };
+}
+
+function rubyMethod(source: SourceText, m: RegExpExecArray, owner: RubyBlock | undefined): PatternEntry {
+    const { masked, text } = source;
+    const start = m.index + m[1].length;
+    const header = m.index + m[0].length;
+    const end = rubyEnd(source, start, m[1].length, header);
+    const parens = /^[ \t]*\(/.exec(masked.slice(header, header + 40));
+    const open = parens ? header + parens[0].length - 1 : undefined;
+    const from = open === undefined ? lineEnd(masked, header) : source.past(open);
+    const params = open === undefined ? masked.slice(header, from).replace(/;.*$/, '') : masked.slice(open + 1, from - 1);
+    const hidden = m[4] ? /^(private|protected)/.test(m[4]) : !!owner?.hidden && !m[5]; // `private` never covers `def self.x`
+    return source.entry({
+        type: owner ? 'method' : 'function', name: m[6], start, end, signature: text.slice(start, from), exported: !hidden,
+        ...(owner ? { container: owner.name } : {}),
+        body: { from, to: Math.max(from, end - 3), params: topLevel(params).map(p => /(\w+)/.exec(p)?.[1]).filter((p): p is string => !!p) },
+    });
 }
 
 /** A class or module while its lines are read: whether `private` was said, and what it holds of its own. */
@@ -162,8 +175,6 @@ function rubyEnd(source: SourceText, start: number, indent: number, header: numb
     }
     return masked.length;
 }
-
-const rubyType = (name: string): PatternType => (/(Error|Exception)$/.test(name) ? 'error' : 'class');
 
 function lineEnd(text: string, from: number): number {
     const at = text.indexOf('\n', from);
