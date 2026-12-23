@@ -1034,7 +1034,9 @@ describe('the routing switches together', () => {
 
     it("never answers for another commit's same content from a review the caps cut short", async () => {
         big();
-        await run(routed({ max_runs_per_day: 1 }));
+        await run(routed({ max_usd_per_review: 0.02 }));
+        git('commit', '-q', '--amend', '-m', 'big, still short');
+        expect((await run(routed({ max_usd_per_review: 0.02 }))).result).toMatchObject({ cache: 'content' }); // as short as the first: not paid for again
         git('commit', '-q', '--amend', '-m', 'big, reworded');
         const whole = await run(routed());
         expect(whole.seen.prompts.length).toBeGreaterThan(1);
@@ -1044,6 +1046,7 @@ describe('the routing switches together', () => {
         expect(reused.seen.prompts).toEqual([]);
         expect(reused.result).toMatchObject({ cache: 'content' });
         expect(reused.result.mode?.route?.passes).toBe(whole.result.mode?.route?.passes);
+        expect(reused.result.reviewers).toEqual(whole.result.reviewers);
     });
 
     it('never answers with a verdict from the cheap model once tiering is off, or on another model', async () => {

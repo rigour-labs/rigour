@@ -555,13 +555,16 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
 
     // The same content, reviewed on another commit (a rebase, an amend, a cherry-pick, another branch): its verdict, once the
     // base under every file it cites is checked unchanged. Only a full review: a delta depends on the verdict before it.
-    const contentKey = scope === 'full' ? sha([inputsKey, modeRecord.ran, reviewerVersions, context.key, reviewableBlobs(fullDiff), ...route.keys.whole]) : undefined;
-    const reused = contentKey && !options.force ? store.contentEntry(contentKey) : undefined;
+    const contentKeyOf = (names: ReviewerName[], keys: string[]) => sha([inputsKey, modeRecord.ran, versionsOf(names), context.key, reviewableBlobs(fullDiff), ...keys]);
+    const contentKey = scope === 'full' ? contentKeyOf(reviewers, route.keys.taken) : undefined;
+    // Where the caps cut this route short, a review that took all of it answers first; one cut short never answers for all of it.
+    const reused = contentKey && !options.force ? store.contentEntry(contentKeyOf(route.whole, route.keys.whole)) ?? store.contentEntry(contentKey) : undefined;
     if (reused && sameBlobs(reused.cited, await baseBlobs(git, baseSha, Object.keys(reused.cited)))) {
-        const verdict = store.readJson<Verdict & { inputs?: { mode?: ModeRecord } }>(reused.verdict);
+        const verdict = store.readJson<Verdict & { inputs?: { mode?: ModeRecord; reviewers?: ReviewerName[] } }>(reused.verdict);
         if (verdict) {
-            // The route that verdict took, which the caps may not have left room for now.
+            // The route that verdict took, and who judged it: the caps may not leave room for either now.
             if (verdict.inputs?.mode?.route) modeRecord = { ...modeRecord, route: verdict.inputs.mode.route };
+            if (route.record?.needs && verdict.inputs?.reviewers) reviewers = verdict.inputs.reviewers;
             why = `same content as the verdict on ${reused.head.slice(0, 9)}`;
             const accounted = decide(verdict, undefined, reuseVerify(verdict), prior, dismissals);
             store.writeJson(verdictFile, { ...verdict, inputs: { head, base: baseSha, scope, why, mode: modeRecord, reviewers, versions: reviewerVersions, authors: [...authors], fingerprint, human_reviews: reviews.count, reviews_before: options.reviewsBefore ?? null, since: null, at: new Date().toISOString(), cache: 'content', from: reused.head, body_sha256: bodySha256 } });
@@ -1009,8 +1012,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         store.writeJson(store.decidedPath(verdictFile), accounted);
         recordReviewCost();
         if (branch !== 'HEAD') store.recordBranch(branch, { head, verdict: verdictFile, mode: scope, rulesHash, reviewsKey: reviews.key, inputsKey });
-        // Not one the caps cut short: the same content asked again would take it for the whole route.
-        if (contentKey && !route.record?.needs) {
+        if (contentKey) {
             const cited = [...new Set(verdict.findings.map(f => f.file).filter((file): file is string => !!file))];
             store.recordContent(contentKey, { verdict: verdictFile, head, at: new Date().toISOString(), cited: await baseBlobs(git, baseSha, cited) });
         }

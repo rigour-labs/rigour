@@ -84,6 +84,8 @@ export interface Route {
     tier?: TierDecision;
     /** With `escalate: risk` and more than one judge to choose from: why one or all of them. */
     escalation?: string;
+    /** The judges it would have been without the caps. */
+    whole: ReviewerName[];
     /** What the verdict's keys hold of the route taken, and of the one it would have been without the caps. */
     keys: { taken: string[]; whole: string[] };
     record?: RouteRecord;
@@ -127,7 +129,7 @@ export function chooseRoute(settings: RouteSettings, change: RouteChange, budget
     const tiered = [...(tier ? [`tier ${tier.model ?? tier.tier}`] : [])];
     const keyOf = (size: { judges: number; passes: number }) => [...tiered, ...(together ? [`route ${size.judges}x${size.passes}`] : [])];
     const route: Route = {
-        judges, hunks: planned.hunks, parts: planned.parts, passes, limit: planned.limit,
+        judges, whole: choice.judges, hunks: planned.hunks, parts: planned.parts, passes, limit: planned.limit,
         ...(note ? { plan: note } : {}), ...(tier ? { tier } : {}), ...(choice.escalation ? { escalation: choice.escalation } : {}),
         keys: { taken: keyOf({ judges: judges.length, passes: passes.length }), whole: keyOf(whole) },
     };
