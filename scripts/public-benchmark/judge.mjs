@@ -38,7 +38,8 @@ export async function cliJudge(name, model, repo) {
     const args = (system, question) => (name === 'claude' ? claudeArgs(system, question, model) : adapter.args(`${system}\n\n${question}`, model, { version: found.version, reasoning: 'medium', ...readOnlyConfig(name, isolated.env) }));
     const configured = name === 'codex' ? model ?? codexModel(isolated.env?.CODEX_HOME ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')).model : model;
     return {
-        name, version: found.version, key: `${name}-${(model ?? 'default').replace(/[^\w.-]/g, '_')}`,
+        // The model that will answer, also when the CLI's own configuration picked it: another one's answers are not this one's.
+        name, version: found.version, key: `${name}-${(configured ?? 'default').replace(/[^\w.-]/g, '_')}`,
         async ask(system, question) {
             const run = await defaultExec(found.binary, args(system, question), { cwd: repo, timeoutMs: TIMEOUT_MS, unset: judgeUnset(name, {}), env: { ...adapter.env, ...isolated.env } });
             const answer = pricedAnswer(adapter.answer(run.stdout), configured);

@@ -65,7 +65,9 @@ test('a run reviews blind, asks the benchmark its own questions, and never asks 
     }
     // shop-1: 2 golden comments x 2 findings; blog-4: 1 x 2; and one grouping, the same question for both.
     assert.equal(questions.length, 7);
-    const match = questions.find(q => q.prompt.startsWith('Same problem?'));
+    // Several are asked at once, so any of them may be written down first.
+    const match = questions.find(q => /^Same problem\?\nGolden: the job .*\nCandidate: src\/job\.ts:1: never locks\n/.test(q.prompt));
+    assert.ok(match);
     assert.match(match.prompt, /^Same problem\?\nGolden: the job .*\nCandidate: src\/job\.ts:1: never locks\nInput: two runs at once\nConsequence: the second one reads stale rows\nAnswer \{"match": true\}$/);
     assert.equal(match.argv[match.argv.indexOf('--system-prompt') + 1], 'You match comments.');
     assert.equal(match.argv[match.argv.indexOf('--tools') + 1], '');
@@ -194,6 +196,35 @@ test('two settings are compared only against how much a repeated run differs', o
     assert.match(three.out, /a and a-again have the same settings: F1 differs by 0\.0 points, and 0 of 1 pull requests scored differently/);
     assert.match(three.out, /a to b: F1 -100\.0 points \(95% interval -100\.0 to -100\.0\): a real difference here/);
     assert.match(three.out, /PARTIAL: 1 of 4/);
+});
+
+test("a judge is the model that answers, also one Codex's own configuration names", options, () => {
+    const codex = path.join(home, '.codex', 'config.toml');
+    const judgedWith = model => {
+        fs.mkdirSync(path.dirname(codex), { recursive: true });
+        fs.writeFileSync(codex, `model = "${model}"\n`);
+        judges.behave({ answer: says([finding('never locks')], true) });
+        const calls = () => judges.runs().filter(r => r.name === 'codex').length;
+        const before = calls();
+        const { status, err } = rigour('run', 'compare', '--name', 'a', '--repo', 'shop', '--judge', 'codex');
+        assert.equal(status, 0, err);
+        return calls() - before;
+    };
+    assert.ok(judgedWith('judge-five') > 0);
+    assert.equal(judgedWith('judge-five'), 0); // answered already
+    assert.ok(judgedWith('judge-six') > 0); // another model, never the first one's answers
+    assert.deepEqual(fs.readdirSync(path.join(work('compare'), 'runs', 'a', 'judged')).filter(d => d.startsWith('codex')).sort(), ['codex-judge-five', 'codex-judge-six']);
+    fs.rmSync(codex);
+});
+
+test('runs one folder says two models judged are not compared', options, () => {
+    const file = path.join(work('compare'), 'runs', 'b', 'judged', 'claude-judge-one', 'judge.json');
+    const kept = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(kept), models: ['judge-two'] }));
+    const { status, out } = rigour('compare', 'compare', 'a', 'b');
+    fs.writeFileSync(file, kept);
+    assert.equal(status, 2);
+    assert.match(out, /Not compared under claude-judge-one: it was judge-one for a, judge-two for b\./);
 });
 
 test("a person's own reviewer settings, which nobody else could reproduce, are refused", options, () => {

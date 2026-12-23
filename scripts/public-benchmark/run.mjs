@@ -284,8 +284,13 @@ function compareCommand(clone, work, names, profile) {
         return [...(fs.existsSync(dir) ? fs.readdirSync(dir) : []), ...pipelineResults(runDirOf(work, name)).map(p => p.judge)];
     };
     const shared = judgesOf(names[0]).filter(judge => names.every(name => judgesOf(name).includes(judge)));
-    if (!shared.length) throw new UsageError('no judge scored every one of these runs: runs compare only under the same judge');
-    for (const judge of shared) {
+    // One folder may hold two models' answers: a CLI whose default model moved between the runs is not the same judge.
+    const modelsOf = (name, judge) => (readJson(path.join(runDirOf(work, name), 'judged', judge, 'judge.json'))?.models ?? []).join(' and ');
+    const moved = shared.filter(judge => new Set(names.map(name => modelsOf(name, judge))).size > 1);
+    for (const judge of moved) console.log(`Not compared under ${judge}: it was ${names.map(name => `${modelsOf(name, judge) || 'a model it did not name'} for ${name}`).join(', ')}.`);
+    const same = shared.filter(judge => !moved.includes(judge));
+    if (!same.length) throw new UsageError('no judge scored every one of these runs: runs compare only under the same judge');
+    for (const judge of same) {
         const { lines, json } = compareRuns(clone, names.map(name => comparable(clone, work, name, judge)), profile);
         console.log([`Judge: ${judge}.`, ...lines].join('\n'));
         writeJson(path.join(work, 'compared', `${names.join('-vs-')}.${judge}.json`), json);
