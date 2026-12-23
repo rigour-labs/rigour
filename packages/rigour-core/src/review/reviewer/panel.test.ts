@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clusterItems, similarity, statusOf } from './consensus.js';
+import { clusterItems, mayShareCause, statusOf } from './consensus.js';
 import { applyPanel, parseAnswers, runPanel, type Answer } from './panel.js';
 import type { OpenItem } from './verdict.js';
 
@@ -10,32 +10,28 @@ const evidenced = (answer: Answer) => !!answer.quote && /src\/q\.ts:\d+/.test(an
 const members = (judges: string[], items: OpenItem[][]) => clusterItems(judges, items).map(c => c.members.map(m => `${m.judge}:${m.item.issue}`));
 
 describe('matching findings across judges', () => {
-    it('needs the same file, and shared wording unless it is the same line and class', () => {
-        const a = item('src/a.ts', 10, 'correctness', 'window not bounded at both ends', 'scans every past event');
-        expect(similarity(a, { ...a, file: 'src/b.ts' })).toBe(0);
-        expect(similarity(a, item('src/a.ts', 11, 'correctness', 'dedupe key changes when the user edits', 'duplicate emails go out'))).toBe(0);
-        expect(similarity(a, item('src/a.ts', 10, 'correctness', 'something else entirely', 'duplicate emails go out'))).toBeGreaterThanOrEqual(0.5);
-    });
-
     it('keeps two different findings on adjacent lines apart, even listed in a misleading order (first-fit by line would cross them)', () => {
         const judgeA = [item('src/q.ts', 10, 'production-cost', 'time window not bounded at both ends'), item('src/q.ts', 11, 'correctness', 'dedupe key changes when the user edits')];
-        const judgeB = [item('src/q.ts', 10, 'correctness', 'dedupe key built from updated_at changes when the user edits'), item('src/q.ts', 11, 'production-cost', 'read window has no upper bound at either end')];
+        const judgeB = [item('src/q.ts', 10, 'correctness', 'the dedupe key changes when a user edits'), item('src/q.ts', 11, 'production-cost', 'the read window is not bounded at both ends')];
         expect(members(['a', 'b'], [judgeA, judgeB])).toEqual([
-            ['a:time window not bounded at both ends', 'b:read window has no upper bound at either end'],
-            ['a:dedupe key changes when the user edits', 'b:dedupe key built from updated_at changes when the user edits'],
+            ['a:time window not bounded at both ends', 'b:the read window is not bounded at both ends'],
+            ['a:dedupe key changes when the user edits', 'b:the dedupe key changes when a user edits'],
         ]);
     });
 
-    it('matches one bug two judges cite at different lines', () => {
+    it('leaves one bug two judges cite at different lines for them to call one', () => {
         const judgeA = [item('src/q.ts', 10, 'correctness', 'lock is checked after the first read of rows')];
         const judgeB = [item('src/q.ts', 40, 'correctness', 'the first read of rows happens before the lock is checked')];
-        expect(members(['a', 'b'], [judgeA, judgeB])).toHaveLength(1);
+        expect(members(['a', 'b'], [judgeA, judgeB])).toHaveLength(2);
+        expect(mayShareCause(judgeA[0], judgeB[0])).toBeGreaterThan(0);
     });
 
-    it('puts what one judge split under the one item another judge wrote', () => {
-        const judgeA = [item('src/q.ts', 10, 'production-cost', 'both reads, rows and cards, are unbounded')];
-        const judgeB = [item('src/q.ts', 10, 'production-cost', 'rows read is unbounded'), item('src/q.ts', 14, 'production-cost', 'cards read is unbounded')];
-        expect(members(['a', 'b'], [judgeA, judgeB])).toEqual([['a:both reads, rows and cards, are unbounded', 'b:rows read is unbounded', 'b:cards read is unbounded']]);
+    it('leaves what one judge split, and another wrote as one item, for them to call one (same-cause.test.ts)', () => {
+        const [rows, cards] = [{ quote: 'const rows = await db.rows();' }, { quote: 'const cards = await db.cards();' }];
+        const judgeA = [{ ...item('src/q.ts', 10, 'production-cost', 'both reads, rows and cards, are unbounded'), ...rows }];
+        const judgeB = [{ ...item('src/q.ts', 10, 'production-cost', 'rows read is unbounded'), ...rows }, { ...item('src/q.ts', 14, 'production-cost', 'cards read is unbounded'), ...cards }];
+        expect(members(['a', 'b'], [judgeA, judgeB])).toHaveLength(3);
+        for (const part of judgeB) expect(mayShareCause(judgeA[0], part)).toBeGreaterThan(0);
     });
 
     it('never merges one judge\'s own two findings, however close', () => {

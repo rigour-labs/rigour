@@ -12,8 +12,8 @@ for your own runs. Start with one judge; add more when the backtest says they ea
 | --- | --- |
 | Judge | One run of one agent CLI reviewing the change. |
 | Vendor | Who makes the model behind a judge: Anthropic (`claude`), OpenAI (`codex`), Cursor (`cursor`), or, for the `api` judge, the maker of the model you name. Judges from different vendors have different blind spots. |
-| Panel | Two or three judges from different vendors whose findings are matched, and whose disagreements are settled by evidence. |
-| Cross-examination | The one follow-up question a judge is asked about findings it did not raise: confirm or refute, quoting the code at its `file:line`. |
+| Panel | Two or three judges from different vendors who say which of their findings are one, and whose disagreements are settled by evidence. |
+| Cross-examination | The one follow-up question a judge is asked about findings it did not raise: confirm or refute, quoting the code at its `file:line`, and say which share a cause. |
 | Floor | A setting in `rigour.yml` that no person's choice may go below. |
 
 ## What each judge checks
@@ -77,7 +77,8 @@ from being blocked:
   finding about a call or check that is there is unverified.
 - **A block sits on a line the change touched.** A finding or rule break in a touched file, verified,
   but on lines the change did not touch (or naming no line) is what the code already had: shown as a
-  note, never a block on this change. A human's point is about the change by definition.
+  note, never a block on this change, also when every judge of a panel agrees on it. A human's point is
+  about the change by definition.
 - **A human's open point blocks only where the judge quotes the code that keeps it open**, checked like a
   finding: a later commit may already have done what it asked. A point whose own reviewer approved the
   pull request after raising it is settled, with or without words in the approval, and is shown as a
@@ -100,7 +101,7 @@ from being blocked:
 | --- | --- | --- |
 | `single` (default) | one | Most changes. Cheapest. |
 | `cross` | one, from a vendor that did not write the code | When an agent wrote the change: its own model reviewing itself shares its blind spots. |
-| `full` | one per vendor, up to `judges` (2 or 3) | The step before asking a person to review. Findings are merged. |
+| `full` | one per vendor, up to `judges` (2 or 3) | The step before asking a person to review. Findings are merged ([how](#two-judges-without-a-panel)). |
 | `full` + `panel` | one per vendor, up to `judges` (2 or 3) | When noise matters as much as recall: only what most judges agree on blocks. |
 
 A judge from another vendor matters because two runs of the same model share blind spots. Rigour
@@ -352,17 +353,16 @@ minutes. Set `reasoning` lower for a slow judge, and measure before you rely on 
 The panel never trusts one model's word, and it does not pay to ask every question twice.
 
 1. **Every judge reviews blind**, in parallel, from the same inputs.
-2. **Their findings are matched.** Two findings are the same when they name the same file and are
-   close in wording, line and class. The matching is an optimal one-to-one assignment (the
-   Hungarian algorithm), not first come first served, so two different bugs on adjacent lines stay
-   two and one bug cited at different lines stays one. When one judge names two things another
-   judge wrote as one finding, they are grouped together.
+2. **What they plainly wrote alike is one finding.** Without a model that is only this: the same file, within five
+   lines, quoting the same code, with at least half their words in common, and neither naming code the other does not.
+   The matching is an optimal one-to-one assignment (the Hungarian algorithm), not first come first served.
 3. **A finding most judges raised is confirmed.** No more model calls.
 4. **Everything else is cross-examined, once.** Each judge gets one batched question about the
    findings it did not raise: confirm or refute, with the code that shows it quoted at its `file:line`.
    The quote is checked against your checkout as a finding's is: an answer without one, or whose quote
    is not there, counts as unsure. A finding had to quote its code; so does throwing it out.
-5. **The majority decides.** Confirmed: a strict majority raised it or confirmed it with evidence.
+5. **The judges say which findings share a cause**, in that same call: see [below](#one-cause-one-finding).
+6. **The majority decides.** Confirmed: a strict majority raised it or confirmed it with evidence.
    Dropped: more judges refuted it with evidence than supported it, and every judge answered, none
    unsure. Disputed: everything else, one judge against one included: with two judges a finding is
    never thrown out on the other's word, only kept from blocking.
@@ -380,6 +380,57 @@ passes a change.
 Every finding keeps who raised it, each judge's call, the cross-examination and its class, so the
 panel can later be re-scored against what your reviewers actually found without running anyone
 again.
+
+### One cause, one finding
+
+Two judges often see one bug from two files: the function that is wrong, and a caller it breaks. And two bugs can sit on
+one line. Wording cannot tell these apart, so it decides neither. A score only picks what is worth asking: beside each
+finding in the cross-examination, up to three findings of other judges that may share its cause (any within five lines
+in the same file; elsewhere, findings in like words, or that use the same name in somewhat like words). The judge says
+which are one bug, where a single change to the code would fix both. Its word is held to the same evidence as the rest:
+
+- It quotes the code of the shared cause at its `file:line`. The quote must be in your checkout, and in a file one of the
+  two findings is in, or name code both of them name. A quote that is not there, a finding it was not asked about or an
+  answer in another shape changes nothing. Neither does the word of a judge that refuted one of the two.
+- **A strict majority of the judges must say it**: both of two, two of three. One judge calling a finding a duplicate
+  changes nothing, so two findings on one line stay two unless the judges say they are one. Two findings are never
+  joined through a third when the judges were asked about those two and did not call them one.
+- **Nothing is taken away.** The strongest finding is shown (confirmed before disputed, then the one more judges
+  support), and the others stay on it with their file, line and words: `same cause: src/send.ts:41 …` in the terminal,
+  `(also …)` in the record's lines and the pull request summary, `also` in the MCP verdict, `locations` in the JSON, and
+  each as it was decided on its own under `panel[].grouped`. It is one block, one item in the record's count. Studio's
+  Review page shows the strongest only.
+- **Each judge counts once.** A judge that raised either finding raised the group; one that confirmed one and refuted
+  the other is unsure.
+- A finding the team dismissed never carries off another one grouped with it: the one nobody dismissed is shown.
+  Dismissing a group dismisses the findings shown on it.
+
+This adds no run of its own: it is part of the one call each judge makes about findings it did not raise. But two
+findings that wording used to match, and so confirm unasked, are now two until a judge is asked. A review whose only
+findings were such a pair now makes that call, inside the same caps; where a cap leaves no run, both are shown as
+disputed.
+
+How the rules do on 29 made-up pairs of findings, labelled by hand, in 11 languages
+(`packages/rigour-core/src/review/reviewer/__tests__/finding-pairs.ts`):
+
+| Rule | 15 pairs with one cause | 14 pairs of two bugs |
+| --- | --- | --- |
+| The earlier score, which made two findings one by itself | 4 matched | 9 wrongly made one |
+| What is one finding without asking a judge, now | 3 matched | 0 made one |
+| What the judges are asked about, now | 13 suggested | 11 suggested, for the judges to keep apart |
+
+The set is small and written with the rule, so it shows which shapes each rule handles, not how often they occur. Not
+suggested: a cause whose two findings share too few words and no name of code. They stay two. How well real judges answer the
+question is not measured yet.
+
+### Two judges without a panel
+
+With `mode: full` and no panel nobody is asked, so Rigour folds two judges' findings only where that is safe: in one
+file, only what they plainly wrote alike (step 2 above); in two files, the same class with at least 60% of their words in
+common, shown with every place. On the pairs above that folds 3 of 15 with one cause and none of the 14 others, where
+like words alone folded 4 of those. What it cannot tell without a model: one cause in other words, or seen from two
+files, is shown as two findings, and both block. The panel is what settles that. One judge's own findings are folded as
+before.
 
 ## A second look, without a panel
 
@@ -445,7 +496,8 @@ step, because it turns a personal install into the team's.
   with a risky function (the same router that scores changed functions for review), or one a
   person has reviewed. Any other change gets one judge. The `--full` step before a human review
   always gets every judge. The default is `always`, so an upgrade never changes how many judges
-  you get; switch to `risk` when the backtest shows it loses nothing.
+  you get; switch to `risk` when the backtest shows it loses nothing. It adds judges only in `full` or
+  `panel` mode. With the orchestrator on too, see [one route per change](#one-route-per-change).
 - **Cross-examination is narrow:** only findings without a majority, one call per judge, capped
   by `panel_max_items`, and it can run on a cheaper model (`cross_models`).
 - **Nothing is paid for twice:** the same commit asked again with the same settings and reviews
@@ -472,7 +524,8 @@ step, because it turns a personal install into the team's.
   and telemetry say so. That comparison is in dollars once Rigour has frozen a dollar
   baseline from this repository's single reviews; before that it compares characters given to the
   model, which cannot see a cheap model's lower price, only the extra runs an escalation adds. Don't rely on it until a backtest on your own history shows what the cheap
-  model misses.
+  model misses. Turning tiering on or off, or naming another cheap model, reviews the commit again: a
+  verdict from the cheap model never answers for the team's.
 
 **Caps**, per repository, on by default (a team raises them in `rigour.yml`):
 
@@ -537,6 +590,64 @@ costing (a failed run, a retry, the orchestrator's fallback and cross-examinatio
 for a verdict reused from the cache. `cost_usd` is the verdict's judges only, kept for compatibility:
 read `spent_usd` for what a review cost. The terminal shows the same spent figure.
 
+## One route per change
+
+Three settings, each off by default, decide how a change is reviewed: `escalate: risk` (more judges on a risky change),
+`tiers.cheap` (a cheaper model on a change with no risk signal) and [`orchestrator`](#the-orchestrator) (only the parts
+of the review a change needs). One decision, made before any run and never by a model, reads all three with the facts of
+the change. Each setting alone does what its own section says. The orchestrator with either of the others on makes one
+plan. With all three on, and `mode: full`:
+
+| The change | Its route |
+| --- | --- |
+| Nothing for a model to review (lockfiles, generated files) | no run |
+| No risk signal | one judge, on the cheap model, does the picked parts in one pass |
+| Normal: a migration, a declared goal, a security finding or carried items, but no risky function or human review | the same on the team's model |
+| Risky: a risky changed function, a human review, or a change the router could not score | every judge does the same picked parts on the team's model; with `panel: on` they decide as a panel |
+| Too large for one run | the route above, split by hunk into at most three passes for each judge |
+
+```yaml
+review:
+  reviewer:
+    enabled: true
+    reviewers: [claude, codex]
+    mode: full                 # the judges a risky change gets; with single or cross, always one
+    escalate: risk
+    orchestrator: on
+    tiers: { cheap: { claude: claude-haiku-4-5 } }
+```
+
+With `second_look: on`, what would block is looked at again after any of these without a panel.
+
+- **A split is paid for by the review's own caps**, not by earlier savings, so the first large change is split too.
+  It runs when the day's runs leave one for every pass of every judge, and when each run's equal share of
+  `max_usd_per_review` (or of what the day has left, if less) pays at least for reading its part once at the model's list
+  price ($5 per million tokens for a model Rigour has no price for). That is the least a run costs, not what it will
+  cost: a run that reaches its share stops there, as any run does. A change that would need more than three passes is
+  one pass, and the route says so.
+- **When the caps leave less**, the second judge goes first, then the split: the whole change read by one judge comes
+  before a second opinion. The route says so ("the caps leave 2 run(s), not 6: one judge, one pass"). That verdict stands
+  while the caps stay short; asked again once they leave room, the change is reviewed in full.
+- **Judges with different limits** do the same passes, held to the smallest limit among them.
+- **A judge that gives nothing** (fewer than half of its passes came back) is not replaced: the others' verdicts stand, and
+  the review names the judge and why. A part counts as reviewed when a judge whose verdict stands returned it. With no
+  judge left, one judge reviews the whole change once, on the team's model. `orchestrator: required` still gives no verdict
+  when a part came back from no judge.
+- **A delta review** routes the new commits only, always in one pass.
+- **`--full`** asks every judge, each on the picked parts.
+
+**Where you see it.** With any of the three on, one line says the route and why: in the log as the review starts, in the
+output of `rigour review --reviewer` and `--status`, in the review record and in the pull request summary:
+
+```
+route: 2 judges on the team's model, 2 passes each (correctness, cleanup): 3 risky changed function(s); over the judge's limit: 2 parts
+```
+
+What happened after that follows on the same line ("; then no verdict from codex"). `mode.route` in `--json` has a reason
+for each choice (`why.judges`, `why.model`, `why.parts`, `why.split`).
+
+None of this is measured yet: compare `rigour backtest --reviewer` with the settings on and off before you rely on it.
+
 ## The orchestrator
 
 **Experimental, off by default.** One judge doing every step of a review spreads its attention thin.
@@ -585,7 +696,8 @@ lets it read, less the team's instructions when they are set. The windows are de
 measurements; every orchestrated review records the limit it used and the judge it came from.
 
 A split always costs more than one pass for that review, because each part re-reads the shared
-inputs. So a change over the limit is split only from **savings**:
+inputs. So with the orchestrator alone (neither `escalate: risk` nor a cheap tier on; with one of them, see
+[one route per change](#one-route-per-change)), a change over the limit is split only from **savings**:
 
 - **The savings ledger** sums, over the last 20 orchestrated reviews, what one judge would have
   been given minus what every run was given. It counts in dollars once Rigour has a baseline (the
@@ -608,7 +720,8 @@ writes the same row; those rows are what the baseline is frozen from.
   change runs as one combined pass.
 - At least half of the passes returned: the result stands, and the parts not reviewed are named.
 - Fewer than half: one judge reviews the change instead, **once**, with no retry and no spare
-  judge, if the caps allow a run; otherwise the review is unavailable.
+  judge, if the caps allow a run; otherwise the review is unavailable. With more than one judge on the
+  parts, [the judges that answered stand](#one-route-per-change) instead.
 - A team floor on the panel or the mode wins over the orchestrator, and the refusal is recorded.
 
 What blocks is unchanged: findings merge through the same accounting, quote check and touched-lines
@@ -889,7 +1002,8 @@ git email set in the checkout, the decision is refused. Each finding names its l
 - **The record of the review**, written beside the verdict (`<git common dir>/rigour-reviewer/*.record.json`)
   and carried in `rigour review --json` under `reviewer.record`: what Rigour verified against the
   checkout (blocking items, should-fixes, the repository rules served and answered, the lessons served
-  and found to apply, prior points open and resolved, how much was unverified or a note), what it only
+  and found to apply, prior points open and resolved, how much was unverified or a note), the
+  [route the change took](#one-route-per-change), what it only
   recorded as reported (human reviews seen), what people decided (dismissals), who judged (reviewer,
   version, model, cost, turns), and an integrity hash over all of it, so a copy can be checked against
   the original. `rigour review-post` puts the record in the pull request's summary comment: blocks in

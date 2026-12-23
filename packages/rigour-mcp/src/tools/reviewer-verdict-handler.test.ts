@@ -38,6 +38,14 @@ describe('rigour_reviewer_verdict', () => {
         expect(result.next).toContain('only they can dismiss it');
     });
 
+    it('names every other place a finding is at, with what a judge found there, so the fix reaches each one', async () => {
+        const also = [{ file: 'src/send.ts', line: 41, issue: 'the dedupe misses an edited row', id: 'ffff000022' }];
+        reviewStatus.mockResolvedValue({ branch: 'feature', last: { head, mode: 'full', at: 'now', open: [{ ...LOCK, locations: also }, LOCK], disputed: [] } });
+        const { fix } = (await answer()).verdict;
+        expect(fix[0].also).toEqual(also);
+        expect(fix[1]).not.toHaveProperty('also');
+    });
+
     it('warns when the verdict is for an earlier commit', async () => {
         reviewStatus.mockResolvedValue({ branch: 'feature', last: { head: '0'.repeat(40), mode: 'delta', at: 'then', open: [LOCK], disputed: [] } });
         const result = await answer();

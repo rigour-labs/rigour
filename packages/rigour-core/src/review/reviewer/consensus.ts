@@ -1,19 +1,23 @@
 /**
- * How a panel agrees, as pure functions: when two judges' items are the same finding (similarity),
- * the minimum-cost one-to-one assignment (the Hungarian algorithm), the grouping of every judge's
- * items into findings, and the majority rule that decides a finding from every judge's call.
- * Deterministic: inputs sorted, ties broken on file, line and id. panel.ts runs the judges around it.
+ * How a panel agrees, as pure functions: when two judges wrote the same finding (agreement), which other findings may
+ * share a cause and are worth asking about (mayShareCause), the minimum-cost one-to-one assignment (the Hungarian
+ * algorithm), the grouping of every judge's items into findings, and the majority rule that decides a finding from every
+ * judge's call. Deterministic: inputs sorted, ties broken on file, line and id. panel.ts runs the judges around it, and
+ * same-cause.ts groups what they say shares a cause.
  */
 import type { OpenItem } from './verdict.js';
 
 export type Call = 'raised' | 'confirm' | 'refute' | 'unsure' | 'not asked';
 export type PanelStatus = 'confirmed' | 'disputed' | 'dropped';
 
-/** Similarity at or above which two items are the same finding. */
-export const MATCH_THRESHOLD = 0.5;
-/** Below this share of words, two items are the same finding only on the same line and in the same class. */
-const MIN_SHARED_WORDS = 0.15;
+/** Two findings in one file this close may be about one place: judges name lines loosely. */
 const LINE_WINDOW = 5;
+/** Shared words at or above which two judges, quoting the same code, wrote the same finding. */
+const AGREED_WORDS = 0.5;
+const SAME_ID = 3;
+/** Shared words that make two findings in different places worth asking about: alone, or beside a name of code both use. */
+const ALIKE_WORDS = 0.3;
+const ALIKE_WORDS_WITH_NAME = 0.1;
 const STOP = new Set(['the', 'and', 'for', 'that', 'this', 'with', 'from', 'when', 'into', 'are', 'not', 'but', 'its', 'has', 'have', 'every', 'each', 'one', 'can']);
 
 export const order = (a: OpenItem, b: OpenItem) => (a.file ?? '').localeCompare(b.file ?? '') || (a.line ?? 0) - (b.line ?? 0) || a.id.localeCompare(b.id);
@@ -31,15 +35,60 @@ function words(item: OpenItem): Set<string> {
     return new Set((text.match(/[a-z_][a-z0-9_]{2,}/g) ?? []).filter(w => !STOP.has(w)));
 }
 
-/** 0 for different files; otherwise wording, line distance and class, weighted. A far-apart pair needs close wording. */
-export function similarity(a: OpenItem, b: OpenItem): number {
-    if (!a.file || a.file !== b.file) return 0;
+/** The names of code a text uses: in backticks, called, camelCase, PascalCase or snake_case; lower case. */
+function codeNames(text: string): Set<string> {
+    const ticked = [...text.matchAll(/`([^`]+)`/g)].flatMap(m => m[1].match(/[A-Za-z_]\w+/g) ?? []);
+    const written = text.match(/\b(?:[A-Za-z_]\w+(?=\()|[A-Za-z][a-z0-9]*[A-Z]\w*|[A-Za-z0-9]+_\w+)/g) ?? [];
+    return new Set([...ticked, ...written].map(name => name.toLowerCase()));
+}
+
+const missing = (from: Set<string>, names: Set<string>) => [...names].some(name => !from.has(name));
+
+/** The names of code two findings both use, in their words or their quotes. */
+export function sharedNames(a: OpenItem, b: OpenItem): string[] {
+    const [x, y] = [a, b].map(i => codeNames(`${i.issue} ${i.consequence ?? ''} ${i.quote ?? ''}`));
+    return [...x].filter(name => y.has(name));
+}
+
+/** The same file, within LINE_WINDOW lines (or a line unknown). */
+export const near = (a: OpenItem, b: OpenItem) => !!a.file && a.file === b.file && (a.line === undefined || b.line === undefined || Math.abs(a.line - b.line) <= LINE_WINDOW);
+
+/**
+ * Whether two findings are plainly about different code: each names code the other does not ("`pageSize` is not checked",
+ * "`sortBy` is not checked"), or their quotes have no line in common. Like words then say only that the bugs are alike.
+ */
+function differentCode(a: OpenItem, b: OpenItem): boolean {
+    const [x, y] = [a, b].map(i => codeNames(`${i.issue} ${i.consequence ?? ''}`));
+    if (missing(x, y) && missing(y, x)) return true;
+    if (!a.quote?.trim() || !b.quote?.trim()) return false;
+    const [p, q] = [a.quote, b.quote].map(quote => quote.split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean));
+    return !p.some(line => q.some(other => line.includes(other) || other.includes(line)));
+}
+
+/**
+ * How surely two judges wrote the same finding, with no model to ask: the share of words when they quote the same code at
+ * the same place in like words, else 0. Anything less sure is two findings until the judges say otherwise: a wrong match
+ * here would confirm a bug only one judge saw and hide another. One id (the same words, class and file) outweighs any
+ * wording: everything after this tells findings apart by id, so one id is never two findings.
+ */
+export function agreement(a: OpenItem, b: OpenItem): number {
+    if (a.id === b.id) return SAME_ID;
+    if (!near(a, b) || differentCode(a, b)) return 0;
     const text = textSimilarity(a, b);
-    const distance = a.line !== undefined && b.line !== undefined ? Math.abs(a.line - b.line) : undefined;
-    const line = distance === undefined ? 0.5 : distance <= LINE_WINDOW ? 1 - distance / (LINE_WINDOW + 1) : 0;
-    if (line === 0 && text < 0.5) return 0;
-    if (text < MIN_SHARED_WORDS && !(distance === 0 && a.class === b.class)) return 0;
-    return 0.4 * text + 0.35 * line + 0.25 * (a.class === b.class ? 1 : 0);
+    return text >= AGREED_WORDS ? text : 0;
+}
+
+/**
+ * How much two findings look like one cause, 0 when they are not worth asking about. It decides only what the judges are
+ * asked, never what is one finding: near each other in a file always, anywhere else on like words, or fewer beside a name
+ * of code both use (a bug in a function, and the same bug seen from its caller).
+ */
+export function mayShareCause(a: OpenItem, b: OpenItem): number {
+    const text = textSimilarity(a, b);
+    const named = sharedNames(a, b).length > 0;
+    const close = near(a, b);
+    if (!close && text < (named ? ALIKE_WORDS_WITH_NAME : ALIKE_WORDS)) return 0;
+    return text + (close ? 0.5 : 0) + (named ? 0.3 : 0) + (a.class === b.class ? 0.1 : 0);
 }
 
 /**
@@ -99,40 +148,30 @@ export interface Cluster {
     members: Array<{ judge: string; item: OpenItem }>;
 }
 
-const clusterSimilarity = (cluster: Cluster, item: OpenItem) => Math.max(...cluster.members.map(m => similarity(m.item, item)));
-
 /**
- * The judges' items grouped into findings. Judges are taken in order; each judge's items are
- * assigned one-to-one to the findings so far by the Hungarian algorithm (a finding scores as its
- * closest member), never first-fit. An item left over that a finding already holding this judge
- * resembles joins it (one judge split what another named once); any other leftover is a new finding.
+ * The judges' items grouped into findings, where they plainly wrote the same one (agreement). Judges are taken in order;
+ * each judge's items are assigned one-to-one to the findings so far by the Hungarian algorithm (a finding scores as its
+ * closest member), never first-fit. Whatever is left over is a finding of its own: a judge's own two are never one here.
  */
 export function clusterItems(judges: string[], items: OpenItem[][]): Cluster[] {
     const clusters: Cluster[] = [];
     judges.forEach((judge, j) => {
         const mine = [...items[j]].sort(order);
-        const open = clusters.map((c, i) => ({ c, i })).filter(x => !x.c.members.some(m => m.judge === judge));
-        const sims = mine.map(item => open.map(x => clusterSimilarity(x.c, item)));
+        const open = [...clusters];
+        const sims = mine.map(item => open.map(c => Math.max(...c.members.map(m => agreement(m.item, item)))));
         const placed = new Set<number>();
         if (mine.length && open.length) {
             const transpose = mine.length > open.length;
             const matrix = transpose ? open.map((_, k) => mine.map((__, i) => sims[i][k])) : sims;
-            const column = assign(matrix.map(row => row.map(s => (s >= MATCH_THRESHOLD ? 1 - s : 1))));
-            column.forEach((col, row) => {
-                if (col < 0) return;
+            assign(matrix.map(row => row.map(s => 1 - s))).forEach((col, row) => {
                 const [i, k] = transpose ? [col, row] : [row, col];
-                if (sims[i][k] < MATCH_THRESHOLD) return;
-                open[k].c.members.push({ judge, item: mine[i] });
+                if (!sims[i][k]) return;
+                open[k].members.push({ judge, item: mine[i] });
                 placed.add(i);
             });
         }
         mine.forEach((item, i) => {
-            if (placed.has(i)) return;
-            // Only a finding another judge also holds: a judge's own two findings are never merged into one.
-            const home = clusters.filter(c => c.members.some(m => m.judge === judge) && c.members.some(m => m.judge !== judge)).map(c => ({ c, s: clusterSimilarity(c, item) }))
-                .filter(x => x.s >= MATCH_THRESHOLD).sort((a, b) => b.s - a.s || order(a.c.members[0].item, b.c.members[0].item))[0];
-            if (home) home.c.members.push({ judge, item });
-            else clusters.push({ members: [{ judge, item }] });
+            if (!placed.has(i)) clusters.push({ members: [{ judge, item }] });
         });
     });
     return clusters;

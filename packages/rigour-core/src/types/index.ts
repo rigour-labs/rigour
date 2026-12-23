@@ -518,7 +518,8 @@ export const ConfigSchema = z.object({
             /**
              * When a full or panel review adds judges. `always`: every review. `risk`: only when the change has a
              * risky function (the router's score), a human review exists, or the run is the --full hard stop; any
-             * other change gets one judge. Measured against `always` by the backtest before you rely on it.
+             * other change gets one judge. Measured against `always` by the backtest before you rely on it. With the
+             * orchestrator on, they make one route (reviewer/routing.ts).
              */
             escalate: z.enum(['always', 'risk']).optional().default('always'),
             /** A model per reviewer name for cross-examination (a narrow verification task), e.g. { claude: "haiku" }. */

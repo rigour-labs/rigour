@@ -21,6 +21,8 @@ export interface ReviewRecord {
     instructions?: { path: string; from: string; hash?: string; served: boolean };
     /** How the judges ran, when it is not the plain review: instructions not served or cut, run_code refused. */
     caveats?: string[];
+    /** The route the change took and why, in one line, with any of the routing switches on (routing.ts). */
+    route?: string;
     /** Checked by Rigour against the checkout. */
     verified: {
         blocking: OpenItem[];
@@ -63,6 +65,7 @@ export interface RecordInput {
     blind?: boolean;
     instructions?: ReviewRecord['instructions'];
     caveats?: string[];
+    route?: string;
 }
 
 export function buildRecord(input: RecordInput): ReviewRecord {
@@ -91,6 +94,7 @@ export function buildRecord(input: RecordInput): ReviewRecord {
         ...(input.blind ? { blind: true as const } : {}),
         ...(input.instructions ? { instructions: input.instructions } : {}),
         ...(input.caveats?.length ? { caveats: input.caveats } : {}),
+        ...(input.route ? { route: input.route } : {}),
         ...(input.verdict.coverage ? { coverage: { units: input.verdict.coverage.units, accounted: input.verdict.coverage.accounted, not_reviewed: input.verdict.coverage.notReviewed, not_offered: input.verdict.coverage.notOffered } } : {}),
     };
     return { ...body, integrity: integrityOf(body) };
@@ -119,7 +123,9 @@ function canonical(value: unknown): string {
 
 /** The record as a pull request summary shows it: blocks in full, a few should-fixes, the counts, the judges, the hash. */
 export function recordLines(r: ReviewRecord, shouldFixShown = 5): string[] {
-    const where = (i: OpenItem) => `${i.file ? `\`${i.file}${i.line ? `:${i.line}` : ''}\` ` : ''}${i.issue}${i.locations?.length ? ` (also ${i.locations.map(l => `\`${l.file}${l.line ? `:${l.line}` : ''}\``).join(', ')})` : ''}`;
+    // A place the judges showed to share the cause comes with what was found there; the same point elsewhere is its place alone.
+    const also = (l: NonNullable<OpenItem['locations']>[number]) => `\`${l.file}${l.line ? `:${l.line}` : ''}\`${l.issue ? ` ${l.issue}` : ''}`;
+    const where = (i: OpenItem) => `${i.file ? `\`${i.file}${i.line ? `:${i.line}` : ''}\` ` : ''}${i.issue}${i.locations?.length ? ` (also ${i.locations.map(also).join(i.locations.some(l => l.issue) ? '; ' : ', ')})` : ''}`;
     const v = r.verified;
     const lines = [`**Review record** · ${v.blocking.length} blocking · ${v.should_fix.length} should-fix · rules ${v.rules.followed} followed, ${v.rules.broken} broken, ${v.rules.not_applicable} not applicable of ${v.rules.served} · lessons ${v.lessons.applied} of ${v.lessons.served} apply · prior points ${v.prior_points.open} open, ${v.prior_points.resolved} resolved${v.prior_points.labelled !== undefined ? `, ${v.prior_points.labelled} by the review's own label (${v.prior_points.relabelled} relabelled)` : ''}`];
     for (const i of v.blocking) lines.push(`- **Blocking** ${where(i)}`);
@@ -150,6 +156,7 @@ function countLines(r: ReviewRecord): string[] {
 /** The team's instructions the judges were given, and how the judges ran when it is not the plain review. */
 function setupLines(r: ReviewRecord): string[] {
     return [
+        ...(r.route ? [`Route: ${r.route}.`] : []),
         ...(r.instructions?.served ? [`Team review instructions: \`${r.instructions.path}\` from ${r.instructions.from}${r.instructions.hash ? ` (sha256 ${r.instructions.hash})` : ''}.`] : []),
         ...(r.caveats ?? []).map(caveat => `- ${caveat}`),
     ];

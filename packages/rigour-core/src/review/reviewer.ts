@@ -37,9 +37,10 @@ import { copyPool, MAX_COPIES, type CopyPool } from './reviewer/copy-pool.js';
 import { copyCaveats, copySizeRefusal } from './reviewer/copy-size.js';
 import { baseRunCode, runCodeBase } from './reviewer/run-code-base.js';
 import { changedUnits, coverageStep, followUpPrompt, unaccounted, unitLabel, unitsText, type ChangedUnit, type Coverage } from './reviewer/coverage.js';
-import { BASELINE_MIN_SINGLES, focusBlock, formatLedger, ledger, passLimit, runPasses, SPECIALISTS, SPECIALISTS_KEY, splitNeeds } from './reviewer/orchestrator.js';
-import { isMigration, MAX_PARTS, parseHunks, planPasses, reviewable, skipped, touchesData, triage, type Pass } from './reviewer/triage.js';
-import { chooseTier, type TierDecision } from './reviewer/tiering.js';
+import { BASELINE_MIN_SINGLES, focusBlock, judgesTogether, passLimit, runPasses, SPECIALISTS, SPECIALISTS_KEY } from './reviewer/orchestrator.js';
+import { chooseRoute, roomFor, routeLine, ROUTES_KEY, routesTogether, type RouteRecord, type RouteSettings } from './reviewer/routing.js';
+import { isMigration, parseHunks, reviewable, skipped, touchesData, type Pass } from './reviewer/triage.js';
+import type { TierDecision } from './reviewer/tiering.js';
 import { PANEL_KEY, type Answer } from './reviewer/panel.js';
 import { SECOND_LOOK_KEY, secondLook, secondLookPrompt, type SecondLook } from './reviewer/second-look.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
@@ -52,7 +53,7 @@ import { trackUsage } from '../telemetry/telemetry.js';
 import { reviewerUsage } from './reviewer/usage.js';
 import { buildContext, dismissedAs, lessonsApplied, readReviewDismissals, relatedDocs, type ReviewDismissal } from './reviewer/context.js';
 import { buildRecord, type ReviewRecord } from './reviewer/record.js';
-import { account, attachServedRules, changedLinesOf, checkoutSearch, checkoutVerifier, carryResolved, evidenceTouched, mergeVerdicts, parseVerdict, type Accounting, type OpenItem, type PriorChecks, type PriorPoint, type Verdict } from './reviewer/verdict.js';
+import { account, NO_PRIOR_CHECKS, attachServedRules, changedLinesOf, checkoutSearch, checkoutVerifier, carryResolved, evidenceTouched, mergeVerdicts, parseVerdict, type Accounting, type OpenItem, type PriorChecks, type PriorPoint, type Verdict } from './reviewer/verdict.js';
 import { judgeUnset } from './reviewer/judge-env.js';
 import { acceptanceCriteria, descriptionHash, goalAnswers, lessonAnswers, type GoalAnswer, type LessonAnswers } from './reviewer/answers.js';
 import { confirmingVerifier, redactDeep, redactionCaveat, storedVerifier } from './reviewer/redact.js';
@@ -199,7 +200,8 @@ export interface ModeRecord {
      */
     specialists?: {
         selected: string[]; returned: string[]; missing: string[];
-        passes: Array<{ specialists: string[]; hunks: number; chars: number; readBeyondSlice: boolean | null }>;
+        /** `judge` when more than one judge made the passes. */
+        passes: Array<{ specialists: string[]; hunks: number; chars: number; readBeyondSlice: boolean | null; judge?: ReviewerName }>;
         /** The most diff one pass could be given, and the judge it came from (orchestrator.ts passLimit). */
         limit: { judge: ReviewerName; chars: number };
         plan?: string; fallback?: string; none?: string;
@@ -217,6 +219,8 @@ export interface ModeRecord {
     escalation?: string;
     /** With cheap-model-first tiering on: the tier, why, and whether it turned itself off or escalated (reviewer/tiering.ts). */
     tier?: TierDecision;
+    /** With `escalate: risk`, tiering or the orchestrator on: the route this change took and why, in one place (reviewer/routing.ts). */
+    route?: RouteRecord;
     /** The team's review instructions (review.reviewer.instructions): the file, where it was read, its hash, and whether the judges got it. */
     instructions?: { path: string; from: string; hash?: string; served: boolean };
     /** What the review says about how its judges ran (instructions not served or cut, run_code refused): shown, never hidden. */
@@ -366,7 +370,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         modeRecord = { ...modeRecord, refused: [...(modeRecord.refused ?? []), 'orchestrator refused: rigour.yml requires the panel or the mode'] };
     }
     if (orchestrate) {
-        reviewers = reviewers.slice(0, 1);
+        // The orchestrator asks the first judge; with escalate: risk, a risky change may get the others too (routing.ts).
+        if (settings.escalate !== 'risk') reviewers = reviewers.slice(0, 1);
         modeRecord = { ...modeRecord, asked: 'orchestrator', ran: 'orchestrator', source: orchestrator.source };
     }
 
@@ -404,8 +409,17 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const fromBase = baseRunCode(repoRoot, runCodeBase(repoRoot, head, baseSha, options.trustedRef), settings.run_code);
         return fromBase.refused ?? copySizeRefusal(repoRoot, head, fromBase.maxMb, orchestrate ? MAX_COPIES : 1);
     });
+    // How the switches route this change (routing.ts); a team's floor on the reviewer keeps the cheap model out (tiering.ts).
+    const routing: RouteSettings = {
+        judges: reviewers, mode: settings.mode, full: !!options.full, orchestrate, escalate: settings.escalate, cheap: settings.tiers,
+        modelOf: name => settings.models[name] ?? (name === 'claude' ? settings.model : name === 'api' ? settings.api?.model : undefined),
+        // Every pass carries the team's instructions in full: they come out of what a pass's diff may take.
+        limitOf: name => Math.max(1, passLimit(name, settings.timeout_ms) - (teamBlock?.length ?? 0)),
+    };
     // In the fingerprint only when set: with these off, every key is what it was before they existed.
-    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.panel ? [PANEL_KEY] : []), ...(settings.second_look ? [SECOND_LOOK_KEY] : [])];
+    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.panel ? [PANEL_KEY] : []), ...(settings.second_look ? [SECOND_LOOK_KEY] : []),
+        // A verdict from the cheap model, or from another plan, never answers once the switches that chose it change.
+        ...(Object.keys(settings.tiers).length ? [`tiers ${JSON.stringify(settings.tiers)}`] : []), ...(routesTogether(routing) ? [ROUTES_KEY] : [])];
     // The goal the description declares, for step 12: only what a model must judge (goal/goal.ts proves the rest), only with the goal check on.
     const goalOn = resolveSwitch('goal', config, options.goal).enabled;
     const goalItems = goalOn ? modelGoalItems(parseGoal(body)) : [];
@@ -420,7 +434,10 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const coverageOn = config.review?.coverage !== false;
     const reviewPointsOn = config.review?.review_points !== false;
     const inputsKey = sha([PROMPT_VERSION, rules, body, goalText, reviews.key, JSON.stringify([coverageOn, reviewPointsOn, settings.mode, settings.panel, settings.judges, settings.escalate, settings.panel_max_items, settings.cross_models, settings.models, candidates, orchestrate ? SPECIALISTS_KEY : '']), [...installed].map(([n, i]) => `${n} ${i.version}`).join(';'), ...switchKeys]);
-    if (!options.force && previous?.head === head && previous.inputsKey === inputsKey && !(options.full && previous.mode === 'delta') && fs.existsSync(store.decidedPath(previous.verdict))) {
+    // A review the caps cut short is not the answer, nor what a delta builds on, once they leave room for all of it.
+    const cutShort = previous ? store.readJson<{ inputs?: { mode?: ModeRecord } }>(previous.verdict)?.inputs?.mode?.route?.needs : undefined;
+    const owesWhole = !!cutShort && roomFor(cutShort, { spent: store.spend(), caps });
+    if (!options.force && !owesWhole && previous?.head === head && previous.inputsKey === inputsKey && !(options.full && previous.mode === 'delta') && fs.existsSync(store.decidedPath(previous.verdict))) {
         const verdict = store.readJson<Verdict & { inputs?: { mode?: ModeRecord; reviewers?: ReviewerName[] } }>(previous.verdict);
         const decided = store.readJson<Decided>(store.decidedPath(previous.verdict));
         if (verdict && decided) {
@@ -444,15 +461,55 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         previousPanel: previousIsAncestor ? store.readJson<Verdict>(previous!.verdict)?.panel?.items : undefined,
         docs: await relatedDocs(cwd, changedFiles, exec),
     });
-    // escalate: risk. More judges only where a second opinion can change the outcome; the --full hard stop always gets them.
-    if (settings.escalate === 'risk' && reviewers.length > 1 && !options.full) {
-        const escalation = escalationFor(reviews.count, context.risky);
-        if (!escalation.escalate) reviewers = reviewers.slice(0, 1);
-        modeRecord = { ...modeRecord, ...(escalation.escalate ? {} : { ran: 'single' as const }), escalation: escalation.why };
-    }
-    const reviewerVersions = reviewers.map(name => `${name} ${installed.get(name)!.version}`).join(';');
+    // Full or delta. It depends on who judges, since other judges review the whole change, so the route asks it of each choice.
+    const versionsOf = (names: ReviewerName[]) => names.map(name => `${name} ${installed.get(name)!.version}`).join(';');
     // What changes the instructions themselves; the context pack changes with every commit, so it is in the fingerprint, not here.
-    const rulesHash = sha([reviewerVersions, PROMPT_VERSION, rules, body, reviews.key, ...switchKeys]);
+    const rulesHashOf = (names: ReviewerName[]) => sha([versionsOf(names), PROMPT_VERSION, rules, body, reviews.key, ...switchKeys]);
+    const mergedBase = await mergesBaseIn(cwd, baseSha, exec);
+    const linesSince = previousIsAncestor ? await linesChanged(cwd, previous!.head, 'HEAD', exec) : 0;
+    const sinceDiff = previousIsAncestor ? (await exec('git', ['diff', `${previous!.head}..HEAD`], { cwd, timeoutMs: GH_TIMEOUT_MS })).stdout : '';
+    const fullBecause = (names: ReviewerName[]): string | undefined => {
+        if (options.full) return 'full review requested';
+        if (!previous || !fs.existsSync(previous.verdict)) return `no earlier verdict on ${branch}`;
+        if (previous.head !== head && !previousIsAncestor) return `last reviewed commit ${previous.head.slice(0, 9)} is not an ancestor (rebase or amend)`;
+        if (mergedBase) return `HEAD merges ${base}`;
+        if (previous.reviewsKey !== reviews.key) return 'a human review changed';
+        if (previous.rulesHash !== rulesHashOf(names)) return 'prompt, rules or reviewers changed';
+        if (owesWhole) return 'the caps cut the last review short';
+        if (previous.chain >= MAX_DELTAS) return `${previous.chain} delta reviews since the last full one`;
+        if (linesSince > MAX_DELTA_LINES) return `delta over ${MAX_DELTA_LINES} lines`;
+        return previous.head === head ? 'same commit as the last verdict' : undefined;
+    };
+    const openBefore = previous ? store.readJson<OpenItem[]>(store.openPath(previous.verdict)) ?? [] : [];
+
+    // What one judge would be given: the shared input files and the reviewable diff. Every mode's cost row measures this.
+    const hunks = parseHunks(fullDiff);
+    const size = reviewable(hunks);
+    const shared = reviews.markdown.length + body.length + context.text.length + (options.hints?.trim() || 'none\n').length + (goalText?.length ?? 0) + (teamBlock?.length ?? 0);
+    const projectedSingle = shared + size.chars;
+    // The route, decided once, before any run: which parts, which model, how many judges and passes (routing.ts).
+    const route = chooseRoute(routing, {
+        hunks, humanReviews: reviews.count, rulesAndLessons: context.rules.length + context.lessons, goal: goalItems.length > 0, risky: context.risky,
+        required: settings.required.mode || settings.required.panel || orchestrator.required, migration: changedFiles.some(isMigration),
+        securityChecks: (options.checks ?? []).filter(c => /\bsecurity\b/i.test(c)).length, shared,
+        since: names => (fullBecause(names) ? undefined : { hunks: parseHunks(sinceDiff), carried: openBefore.length }),
+    }, { spent: store.spend(), caps, costs: store.costs(), baseline: orchestrate ? store.freezeBaseline(BASELINE_MIN_SINGLES) : store.baseline() });
+    const { passes, limit, parts: selected, plan: planNote } = route;
+    let tier = route.tier;
+    reviewers = route.judges;
+    if (route.escalation) modeRecord = { ...modeRecord, ...(!orchestrate && reviewers.length === 1 ? { ran: 'single' as const } : {}), escalation: route.escalation };
+    if (tier) modeRecord = { ...modeRecord, tier };
+    /** What happened to the route once it ran, for its line. */
+    const routed = (after: string) => {
+        if (modeRecord.route) modeRecord = { ...modeRecord, route: { ...modeRecord.route, after: [...(modeRecord.route.after ?? []), after] } };
+    };
+    const reviewerVersions = versionsOf(reviewers);
+    const rulesHash = rulesHashOf(reviewers);
+    const whyFull = fullBecause(reviewers);
+    const scope: 'full' | 'delta' = whyFull ? 'full' : 'delta';
+    // A delta on a review the caps cut short takes its place, so what that one still owes goes with it.
+    if (route.record) modeRecord = { ...modeRecord, route: { ...route.record, ...(scope === 'delta' && cutShort && !route.record.needs ? { needs: cutShort } : {}) } };
+    let why = whyFull ?? `since ${previous!.head.slice(0, 9)}`;
     // What the review says about the instructions and run_code, and which judges run code (those whose sandbox was verified).
     const caveats = [...instructionsCaveats(instructions), ...(githubRefused ? [`no pull request, description or human review was read: ${githubRefused}`] : []), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
     if (instructions) modeRecord = { ...modeRecord, instructions: { path: instructions.path, from: instructions.from, ...(instructions.hash ? { hash: instructions.hash } : {}), served: !!teamBlock } };
@@ -460,42 +517,18 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const ranCode = new Set<ReviewerName>();
     const runsCode = (name: ReviewerName) => runCode.on && !judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env);
 
-    // Full or delta.
-    const mergedBase = await mergesBaseIn(cwd, baseSha, exec);
-    let scope: 'full' | 'delta' = 'full';
-    let why: string;
-    if (options.full) why = 'full review requested';
-    else if (!previous || !fs.existsSync(previous.verdict)) why = `no earlier verdict on ${branch}`;
-    else if (previous.head !== head && !previousIsAncestor) why = `last reviewed commit ${previous.head.slice(0, 9)} is not an ancestor (rebase or amend)`;
-    else if (mergedBase) why = `HEAD merges ${base}`;
-    else if (previous.reviewsKey !== reviews.key) why = 'a human review changed';
-    else if (previous.rulesHash !== rulesHash) why = 'prompt, rules or reviewers changed';
-    else if (previous.chain >= MAX_DELTAS) why = `${previous.chain} delta reviews since the last full one`;
-    else if ((await linesChanged(cwd, previous.head, 'HEAD', exec)) > MAX_DELTA_LINES) why = `delta over ${MAX_DELTA_LINES} lines`;
-    else if (previous.head === head) why = 'same commit as the last verdict';
-    else {
-        scope = 'delta';
-        why = `since ${previous.head.slice(0, 9)}`;
-    }
     const previousVerdictText = scope === 'delta' ? fs.readFileSync(previous!.verdict, 'utf8') : '';
-    const fingerprint = sha([head, baseSha, scope, modeRecord.ran, context.key, inputsKey, reviewerVersions, previousVerdictText]);
+    const fingerprint = sha([head, baseSha, scope, modeRecord.ran, context.key, inputsKey, reviewerVersions, previousVerdictText, ...route.keys.taken]);
     const verdictFile = store.verdictPath(head, fingerprint);
     const openFile = store.openPath(verdictFile);
-    const previousOpen = scope === 'delta' ? store.readJson<OpenItem[]>(store.openPath(previous!.verdict)) ?? [] : undefined;
+    const previousOpen = scope === 'delta' ? openBefore : undefined;
 
     // Quotes checked as the judge gave them; a confirmed quote that holds a secret is kept, redacted, with the verdict.
     const confirming = confirmingVerifier(checkoutVerifier(cwd));
     const verify = confirming.verify;
     const reuseVerify = (stored: Verdict) => storedVerifier(checkoutVerifier(cwd), stored.redacted_quotes);
     const prior: PriorChecks = { approvals: reviews.approvals, inCheckout: checkoutSearch(cwd), changed: changedLinesOf(fullDiff), labels: reviews.labels };
-    // Cheap-model-first (reviewer/tiering.ts): decided before any run, from facts about the change only, for one judge.
-    let tier = reviewers.length === 1 && (modeRecord.ran === 'single' || modeRecord.ran === 'orchestrator')
-        ? chooseTier(settings.tiers, reviewers[0], {
-            required: settings.required.mode || settings.required.panel || orchestrator.required, humanReviews: reviews.count, carried: previousOpen?.length ?? 0,
-            migration: changedFiles.some(isMigration), securityChecks: (options.checks ?? []).filter(c => /\bsecurity\b/i.test(c)).length, goal: goalItems.length > 0, risky: context.risky,
-        }, store.costs(), store.baseline())
-        : undefined;
-    if (tier) modeRecord = { ...modeRecord, tier };
+    // Cheap-model-first (reviewer/tiering.ts): for one judge, until its answer is not a verdict.
     const cheapModel = () => (tier?.tier === 'cheap' && !tier.escalated ? tier.model : undefined);
     const modelFor = (name: ReviewerName) => (name === reviewers[0] ? cheapModel() : undefined) ?? settings.models[name] ?? (name === 'claude' ? settings.model : undefined);
     // The record of the review, written beside the verdict once and rebuilt from the same verdict on a cached read.
@@ -510,7 +543,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const res = result(accounted, verdict, reviewers, scope, why, cached, reviews, pr, modeRecord, settings.dismissals);
         const judges = (verdict.reviewers ?? []).map(r => ({ reviewer: r.reviewer, ...(installed.get(r.reviewer as ReviewerName)?.version ? { version: installed.get(r.reviewer as ReviewerName)!.version } : {}), ...(judgeModel(r.reviewer as ReviewerName) ? { model: judgeModel(r.reviewer as ReviewerName) } : {}), ...(typeof r.cost_usd === 'number' ? { cost_usd: r.cost_usd } : {}), ...(r.trace?.turns ? { turns: r.trace.turns } : {}), ...outsideOf(r.reviewer) }));
         const recordPath = store.recordPath(verdictFile);
-        const record = (cached && store.readJson<ReviewRecord>(recordPath)) || buildRecord({ head, base: baseSha, scope, verdict, accounted, judges, lessonsServed: context.lessons, humanReviews: reviews.count, blind: options.blind, instructions: modeRecord.instructions, caveats: modeRecord.caveats });
+        const record = (cached && store.readJson<ReviewRecord>(recordPath)) || buildRecord({ head, base: baseSha, scope, verdict, accounted, judges, lessonsServed: context.lessons, humanReviews: reviews.count, blind: options.blind, instructions: modeRecord.instructions, caveats: modeRecord.caveats, ...(modeRecord.route ? { route: routeLine(modeRecord.route) } : {}) });
         if (!cached || !fs.existsSync(recordPath)) store.writeJson(recordPath, record);
         const applied = lessonsApplied(verdict.lessons ?? [], context.servedLessons);
         const goal = goalOn ? { goal: goalAnswers(verdict.goal ?? [], reuseVerify(verdict)) } : {};
@@ -521,19 +554,18 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         return withRecord(decide(verdict, previousOpen, reuseVerify(verdict), prior, dismissals), verdict, true);
     }
 
-    // What one judge would be given: the shared input files and the reviewable diff. Both modes' cost rows measure this.
-    const hunks = parseHunks(fullDiff);
-    const size = reviewable(hunks);
-    const shared = reviews.markdown.length + body.length + context.text.length + (options.hints?.trim() || 'none\n').length + (goalText?.length ?? 0) + (teamBlock?.length ?? 0);
-    const projectedSingle = shared + size.chars;
-
     // The same content, reviewed on another commit (a rebase, an amend, a cherry-pick, another branch): its verdict, once the
     // base under every file it cites is checked unchanged. Only a full review: a delta depends on the verdict before it.
-    const contentKey = scope === 'full' ? sha([inputsKey, modeRecord.ran, reviewerVersions, context.key, reviewableBlobs(fullDiff)]) : undefined;
-    const reused = contentKey && !options.force ? store.contentEntry(contentKey) : undefined;
+    const contentKeyOf = (names: ReviewerName[], keys: string[]) => sha([inputsKey, modeRecord.ran, versionsOf(names), context.key, reviewableBlobs(fullDiff), ...keys]);
+    const contentKey = scope === 'full' ? contentKeyOf(reviewers, route.keys.taken) : undefined;
+    // Where the caps cut this route short, a review that took all of it answers first; one cut short never answers for all of it.
+    const reused = contentKey && !options.force ? store.contentEntry(contentKeyOf(route.whole, route.keys.whole)) ?? store.contentEntry(contentKey) : undefined;
     if (reused && sameBlobs(reused.cited, await baseBlobs(git, baseSha, Object.keys(reused.cited)))) {
-        const verdict = store.readJson<Verdict>(reused.verdict);
+        const verdict = store.readJson<Verdict & { inputs?: { mode?: ModeRecord; reviewers?: ReviewerName[] } }>(reused.verdict);
         if (verdict) {
+            // The route that verdict took, and who judged it: the caps may not leave room for either now.
+            if (verdict.inputs?.mode?.route) modeRecord = { ...modeRecord, route: verdict.inputs.mode.route };
+            if (route.record?.needs && verdict.inputs?.reviewers) reviewers = verdict.inputs.reviewers;
             why = `same content as the verdict on ${reused.head.slice(0, 9)}`;
             const accounted = decide(verdict, undefined, reuseVerify(verdict), prior, dismissals);
             store.writeJson(verdictFile, { ...verdict, inputs: { head, base: baseSha, scope, why, mode: modeRecord, reviewers, versions: reviewerVersions, authors: [...authors], fingerprint, human_reviews: reviews.count, reviews_before: options.reviewsBefore ?? null, since: null, at: new Date().toISOString(), cache: 'content', from: reused.head, body_sha256: bodySha256 } });
@@ -541,41 +573,13 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             store.writeJson(store.decidedPath(verdictFile), accounted);
             // A reused verdict ran nothing: it credits the savings ledger with what one judge would have been given.
             if (modeRecord.asked === 'orchestrator' || (modeRecord.asked === 'single' && modeRecord.ran === 'single')) {
-                store.recordCost({ at: new Date().toISOString(), mode: modeRecord.asked === 'orchestrator' ? 'orchestrator' : 'single', lines: size.lines, projectedSingleChars: projectedSingle, ...(modeRecord.asked === 'orchestrator' ? { projectedChars: 0 } : {}), actualChars: 0, actualUsd: 0, runs: 0, cache: 'content' });
+                store.recordCost({ at: new Date().toISOString(), mode: modeRecord.asked === 'orchestrator' ? 'orchestrator' : 'single', lines: size.lines, projectedSingleChars: projectedSingle * route.judges.length, ...(modeRecord.asked === 'orchestrator' ? { projectedChars: 0 } : {}), actualChars: 0, actualUsd: 0, runs: 0, cache: 'content' });
             }
             if (branch !== 'HEAD') store.recordBranch(branch, { head, verdict: verdictFile, mode: scope, rulesHash, reviewsKey: reviews.key, inputsKey });
             return { ...withRecord(accounted, verdict, true), cache: 'content' as const };
         }
     }
-    // The orchestrator's plan: which specialists the change needs, hunk by hunk, as one combined pass. A change over the
-    // judge's limit is split by hunk only when the savings ledger covers the split's extra. Nothing to review: no pass.
-    const picked = orchestrate ? triage(hunks, { humanReviews: reviews.count, rulesAndLessons: context.rules.length + context.lessons, goal: goalItems.length > 0 }) : new Map<string, number[]>();
-    const selected = SPECIALISTS.map(s => s.id).filter(id => picked.has(id));
-    let passes: Pass[] = [];
-    let planNote: string | undefined;
-    // Every pass carries the team's instructions in full: they come out of what a pass's diff may take.
-    const limit = { judge: reviewers[0], chars: Math.max(1, passLimit(reviewers[0], settings.timeout_ms) - (teamBlock?.length ?? 0)) };
-    if (orchestrate) {
-        const baseline = store.freezeBaseline(BASELINE_MIN_SINGLES);
-        const plan = planPasses(hunks, picked, SPECIALISTS, limit.chars);
-        passes = plan.combined ? [plan.combined] : [];
-        if (plan.needsParts) planNote = `over the judge's limit; needs ${plan.needsParts} parts > ${MAX_PARTS}: one pass`;
-        if (plan.split) {
-            const book = ledger(store.costs(), baseline);
-            const needs = splitNeeds(plan.split.reduce((sum, pass) => sum + shared + pass.diff.length, 0), projectedSingle, book.unit, baseline);
-            const said = `ledger ${formatLedger(book.credit, book.unit)}, split needs ${formatLedger(needs, book.unit)}`;
-            if (book.credit > 0 && book.credit >= needs) {
-                passes = plan.split;
-                planNote = `over the judge's limit; ${said}: ${plan.split.length} parts`;
-            } else planNote = `over the judge's limit; ${said}: one pass`;
-        }
-        // The daily caps, before any judge starts: room for one run but not every part is one combined pass.
-        if (passes.length > 1 && overBudget(store.spend(), caps, passes.length) && !overBudget(store.spend(), caps, 1)) {
-            planNote = `the caps leave one run, not ${passes.length}: one pass`;
-            passes = [plan.combined!];
-        }
-    }
-    const over = orchestrate && passes.length === 0 ? undefined : overBudget(store.spend(), caps, orchestrate ? passes.length : reviewers.length);
+    const over = orchestrate && passes.length === 0 ? undefined : overBudget(store.spend(), caps, orchestrate ? passes.length * reviewers.length : reviewers.length);
     // A team that requires the reviewer, or the orchestrator, gets no quieter review when the caps are reached: unavailable.
     if (over) return none(settings.required.panel || settings.required.mode || orchestrator.required ? 'unavailable' : 'skipped', over, { reviewers, scope, why, pr: pr?.number });
 
@@ -602,11 +606,16 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // One row per fresh review, for the savings ledger: one judge asked for and run, or orchestrated with everything it ran.
     const recordReviewCost = () => {
         const orchestrated = modeRecord.asked === 'orchestrator';
-        if (!orchestrated && !(modeRecord.asked === 'single' && modeRecord.ran === 'single')) return;
+        // A tiered review by the one judge escalate: risk left is a row too: what tiering spends is what turns it off.
+        const single = modeRecord.ran === 'single' && (modeRecord.asked === 'single' || (!!tier && !!route.escalation));
+        if (!orchestrated && !single) return;
+        // Each judge the route asked would have been given the whole change. The tier answers for one judge's one pass: what
+        // a second judge or a split adds is not the cheap model's cost.
+        const { length: judges } = route.judges;
         store.recordCost({
-            at: new Date().toISOString(), mode: orchestrated ? 'orchestrator' : 'single', lines: size.lines, projectedSingleChars: projectedSingle,
-            ...(orchestrated ? { projectedChars: passes.reduce((sum, pass) => sum + shared + pass.diff.length, 0) } : {}),
-            actualChars: tally.chars, actualUsd: spentUsd(), runs: tally.runs, ...(tier ? { tier: tier.tier } : {}),
+            at: new Date().toISOString(), mode: orchestrated ? 'orchestrator' : 'single', lines: size.lines, projectedSingleChars: projectedSingle * judges,
+            ...(orchestrated ? { projectedChars: judges * passes.reduce((sum, pass) => sum + shared + pass.diff.length, 0) } : {}),
+            actualChars: tally.chars, actualUsd: spentUsd(), runs: tally.runs, ...(tier && passes.length <= 1 ? { tier: tier.tier } : {}),
         });
     };
     // One judge run, by CLI or by API: the same prompt, the same cost accounting, the same trace.
@@ -707,7 +716,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         if (scope === 'delta') {
             const previousOpenFile = file('previous-open.json', JSON.stringify(previousOpen, null, 2));
             const commitsFile = file('delta-commits.txt', await git(['log', '--format=%h %s', `${previous!.head}..HEAD`]));
-            deltaDiff = (await exec('git', ['diff', `${previous!.head}..HEAD`], { cwd, timeoutMs: GH_TIMEOUT_MS })).stdout;
+            deltaDiff = sinceDiff;
             const deltaDiffFile = file('delta.diff', deltaDiff);
             // Human points the previous verdict resolved, whose files the new commits leave alone, are not judged again.
             const settled = (store.readJson<Verdict>(previous!.verdict)?.prior_points ?? []).filter(p => p.resolved && !evidenceTouched(p.evidence, sincePrevious));
@@ -732,9 +741,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const rendered = renderPrompt({ repoRoot, branch, head: head.slice(0, 9), base, baseSha, mode: scope, reviewsFile, humanCount: reviews.count, prBodyFile, diffstatFile, diffFile, hintsFile, contextFile, deltaBlock: delta, mergeBlock: merge, ...asked, ...(unitsFile ? { coverageBlock: coverageStep(unitsFile) } : {}), reviewPoints: reviewPointsOn, ...(options.trustedRef ? { rulesAtBase: true } : {}) });
         const prompt = teamBlock ? beforeAnswerFormat(rendered, teamBlock) : rendered;
         progress(`Rigour reviewer: reviewing ${head.slice(0, 9)} against ${base} (${scope}: ${why}; ${reviews.count} human review(s), written by ${[...authors].join(', ') || 'a person'}) with ${reviewers.join(', ')}`);
+        if (route.record) progress(`Rigour reviewer: route: ${route.record.line}`);
         const started = Date.now();
         const ticker = setInterval(() => progress(`Rigour reviewer: still working (${Math.round((Date.now() - started) / 60_000)} min)`), PROGRESS_EVERY_MS);
         let parts: Verdict[] | undefined;
+        // The same verdicts by judge, one or more each: what a panel compares.
+        let byJudge: Array<{ judge: ReviewerName; parts: Verdict[] }> = [];
         try {
             // The single-judge fallback runs once: no retry, no spare judge.
             let once = false;
@@ -743,16 +755,19 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 parts = [];
                 modeRecord = { ...modeRecord, specialists: { selected: [], returned: [], missing: [], passes: [], limit, none: 'nothing for the model reviewer to review' } };
             } else if (orchestrate) {
-                const judge = reviewers[0];
                 const ran: NonNullable<ModeRecord['specialists']>['passes'] = [];
+                const several = reviewers.length > 1;
+                const planned = passes.length * reviewers.length;
                 let everyPass = true;
-                const passShare = shareOfCap(passes.length); // the passes run at once: each its share, decided before any starts
+                const passShare = shareOfCap(planned); // the passes run at once: each its share, decided before any starts
                 if (tooSmall(passShare)) {
                     recordReviewCost();
-                    return none('unavailable', `the cost caps leave less than $${MIN_RUN_USD.toFixed(2)} for each of ${passes.length} passes (${capsLeftNote()})`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: modeRecord });
+                    return none('unavailable', `the cost caps leave less than $${MIN_RUN_USD.toFixed(2)} for each of ${planned} passes (${capsLeftNote()})`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: modeRecord });
                 }
+                const failures = new Map<ReviewerName, string>();
+                const slices = passes.map((pass, i) => ({ ...pass, file: file(`part-${i + 1}.diff`, pass.diff) }));
                 // A pass stopped at its share is not asked again: it is a part not reviewed, like one that gave no answer.
-                const run = await runPasses(judge, passes.map((pass, i) => ({ ...pass, file: file(`part-${i + 1}.diff`, pass.diff) })), async pass => {
+                const askPass = async (judge: ReviewerName, pass: Pass & { file: string }) => {
                     const assigned = pass.specialists.map(id => SPECIALISTS.find(s => s.id === id)!);
                     const passPrompt = `${prompt}${focusBlock(assigned, pass.file, reviewSteps(asked), !!teamBlock)}`;
                     everyPass &&= !teamBlock || passPrompt.includes(teamBlock);
@@ -764,37 +779,49 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     const verdict = stoppedByCap(judge, answer, passShare) ?? (empty ? { error: `${judge} (${pass.specialists.join(', ')}): ${empty}` } : hinted(judge, result, result.exitCode === 0 || answer.text.trim()
                         ? parseVerdict(answer.text, needsPriorPoints && pass.specialists.includes('prior-points'), judge, answer)
                         : { error: `${judge} (${pass.specialists.join(', ')}): no answer (exit ${result.exitCode})${insideAgentNote()}` }));
+                    if ('error' in verdict) failures.set(judge, verdict.error);
                     // Whether slicing held: a pass that read the full diff, or read, searched or printed a changed file outside its slice.
-                    const sliceFiles = new Set(pass.sliced.map(i => hunks[i].file));
+                    const sliceFiles = new Set(pass.sliced.map(i => route.hunks[i].file));
                     const outside = changedFiles.filter(f => !sliceFiles.has(f));
                     const trace = 'verdict' in verdict ? verdict.verdict.trace : undefined;
                     const beyond = trace ? trace.calls.some(c => {
                         const target = c.target.replace(/\\/g, '/');
                         return target.endsWith('/full.diff') || outside.some(f => names(target, f));
                     }) : null;
-                    ran.push({ specialists: pass.specialists, hunks: pass.hunks.length, chars: pass.diff.length, readBeyondSlice: beyond });
+                    ran.push({ specialists: pass.specialists, hunks: pass.hunks.length, chars: pass.diff.length, readBeyondSlice: beyond, ...(several ? { judge } : {}) });
                     return verdict;
-                });
-                const specialists = { selected, returned: run.returned, missing: run.missing, passes: ran, limit, ...(planNote ? { plan: planNote } : {}), ...(teamBlock ? { instructionsEveryPass: everyPass } : {}) };
-                if (orchestrator.required && run.missing.length) {
+                };
+                const runs = await Promise.all(reviewers.map(async judge => ({ judge, run: await runPasses(judge, slices, pass => askPass(judge, pass)) })));
+                const { standing, returned, missing, back, lost, gaps } = judgesTogether(runs, failures);
+                const specialists = { selected, returned, missing, passes: ran, limit, ...(planNote ? { plan: planNote } : {}), ...(teamBlock ? { instructionsEveryPass: everyPass } : {}) };
+                if (orchestrator.required && (missing.length || !standing.length)) {
                     // A required orchestrator reviews every part or gives no verdict: a partial review, or one judge instead, is a quieter one.
                     recordReviewCost();
-                    const fallback = `${run.returned.length} of ${passes.length} passes returned`;
-                    return none('unavailable', `${fallback}, and rigour.yml requires the orchestrator: every part or no verdict (not reviewed: ${run.missing.join('; ')})`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: { ...modeRecord, specialists: { ...specialists, fallback } } });
+                    return none('unavailable', `${back}, and rigour.yml requires the orchestrator: every part or no verdict (not reviewed: ${missing.join('; ')})`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: { ...modeRecord, specialists: { ...specialists, fallback: back } } });
                 }
-                if (run.stands) {
-                    parts = run.parts;
-                    modeRecord = { ...modeRecord, specialists, ...(run.missing.length ? { degraded: `${modeRecord.degraded ? `${modeRecord.degraded}; ` : ''}not reviewed: ${run.missing.join('; ')} (no verdict)` } : {}) };
+                if (standing.length) {
+                    parts = standing.flatMap(({ run }) => run.parts);
+                    byJudge = standing.map(({ judge, run }) => ({ judge, parts: run.parts }));
+                    modeRecord = { ...modeRecord, specialists, ...(gaps.length ? { degraded: [modeRecord.degraded, ...gaps].filter(Boolean).join('; ') } : {}) };
+                    if (missing.length) routed(`not reviewed: ${missing.join('; ')}`);
+                    if (lost.length) routed(`no verdict from ${lost.join(' and ')}`);
+                    reviewers = standing.map(({ judge }) => judge);
                 } else {
                     // Fewer than half of the passes came back: one judge instead, once, only if the caps still allow a run; it counts too.
                     const short = noRoomForOneMore();
-                    const fallback = `${run.returned.length} of ${passes.length} passes returned`;
                     if (short) {
                         recordReviewCost();
-                        return none('unavailable', `${fallback}, and the caps leave no run for one judge: ${short}`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: { ...modeRecord, specialists: { ...specialists, fallback } } });
+                        return none('unavailable', `${back}, and the caps leave no run for one judge: ${short}`, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd(), mode: { ...modeRecord, specialists: { ...specialists, fallback: back } } });
                     }
-                    progress(`Rigour reviewer: ${fallback}; one judge reviews instead`);
-                    modeRecord = { ...modeRecord, ran: 'single', specialists: { ...specialists, fallback } };
+                    progress(`Rigour reviewer: ${back}; one judge reviews instead`);
+                    modeRecord = { ...modeRecord, ran: 'single', specialists: { ...specialists, fallback: back } };
+                    // No verdict from the cheap model is its one escalation, here as for one judge's answer.
+                    if (cheapModel()) {
+                        tier = { ...tier!, escalated: 'no valid verdict from the cheap model: one judge on the team\'s model' };
+                        modeRecord = { ...modeRecord, tier };
+                    }
+                    routed(`one judge for the whole change${tier?.escalated ? " on the team's model" : ''} (${back})`);
+                    reviewers = reviewers.slice(0, 1);
                     once = true;
                 }
             }
@@ -831,6 +858,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                         if (cheapModel()) {
                             tier = { ...tier!, escalated: 'no valid verdict from the cheap model: retried on the team\'s model' };
                             modeRecord = { ...modeRecord, tier };
+                            routed("asked again on the team's model (no valid verdict from the cheap one)");
                         }
                         current = await ask();
                     }
@@ -872,6 +900,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     return none('unavailable', failed.error, { reviewers, scope, why, pr: pr?.number, spentUsd: spentUsd() });
                 }
                 parts = answers.map(a => (a as { verdict: Verdict }).verdict);
+                byJudge = parts.map((part, i) => ({ judge: reviewers[i], parts: [part] }));
             }
             for (const part of parts) {
                 if (part.trace) labelReads(part.trace, work, changedFiles);
@@ -917,14 +946,18 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             if (stoppedByCap(name, answer, share)) return { noCall: capStop ?? `no call: ${name} stopped at its share of the cost cap ($${(answer.costUsd ?? 0).toFixed(2)} spent of its $${(share ?? 0).toFixed(2)} share)` };
             return parseAnswers(answer.text);
         };
-        if (modeRecord.ran === 'panel' && parts.length > 1) {
-            // Each judge's own blocking items, unmerged: the panel groups them into findings and decides each one.
-            const judgeItems = parts.map(part => account({ ...part, prior_points: [], carried: [], resolved_previous: [] }, undefined, verify).open);
+        // Two judges or more decide as a panel where one was asked for, each on the whole change or on its orchestrated parts.
+        const panelled = settings.panel && byJudge.length > 1;
+        if (panelled) {
+            // Each judge's own blocking items, unmerged: the panel groups them into findings and decides each one. Held to the
+            // touched lines as a single judge's are: what the code already had is a note, and judges agreeing is no reason to block on it.
+            const aboutTheChange = prior.changed ? { ...NO_PRIOR_CHECKS, changed: prior.changed } : undefined;
+            const judgeItems = byJudge.map(({ parts }) => account({ ...(parts.length === 1 ? parts[0] : mergeVerdicts(parts)), prior_points: [], carried: [], resolved_previous: [] }, undefined, verify, aboutTheChange).open);
             let reserved = 0;
             // The judges cross-examine at once: each its equal share, fixed before any starts, so which starts first decides nothing.
-            const crossShare = shareOfCap(parts.length);
+            const crossShare = shareOfCap(byJudge.length);
             const items = await runPanel({
-                judges: parts.map(part => part.reviewer!),
+                judges: byJudge.map(({ judge }) => judge),
                 items: judgeItems,
                 // Only what judges actually disagreed on: a finding parked by the item cap was never asked.
                 previousDisputed,
@@ -949,7 +982,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             });
             verdict = { ...verdict, panel: { judgeItemIds: judgeItems.flat().map(item => item.id), items }, reviewers: [...(verdict.reviewers ?? []), ...cross] };
         }
-        if (settings.second_look && modeRecord.ran !== 'panel' && parts.length) {
+        if (settings.second_look && !panelled && parts.length) {
             // Only what this review would newly block on: not a human's point, and not an item an earlier round left open.
             const earlier = new Set((previousOpen ?? []).map(item => item.id));
             const blocking = decide(verdict, previousOpen, verify, prior, dismissals).open.filter(item => item.kind === 'finding' && !earlier.has(item.id));
@@ -997,10 +1030,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
 /** The accounting a verdict leads to: with a panel, only what it confirmed blocks; a finding the team dismissed never blocks. */
 function decide(verdict: Verdict, previousOpen: OpenItem[] | undefined, verify: (file: string, line: number | undefined) => boolean, prior: PriorChecks, dismissals: ReviewDismissal[]): Decided {
     const accounted = account(verdict, previousOpen, verify, prior);
-    // An item an earlier round confirmed stays open until it is resolved with evidence, whatever this panel says of it.
-    const earlier = new Set((previousOpen ?? []).map(item => item.id));
     const decided = verdict.panel
-        ? applyPanel(accounted, new Set(verdict.panel.judgeItemIds.filter(id => !earlier.has(id))), verdict.panel.items.filter(d => !earlier.has(d.item.id)))
+        ? applyPanel(accounted, new Set(verdict.panel.judgeItemIds), verdict.panel.items, { earlier: new Set((previousOpen ?? []).map(item => item.id)), dismissed: item => !!dismissedAs(item, dismissals) })
         : { ...accounted, disputed: [], dropped: [] };
     return redismiss({ ...decided, dismissed: [] }, dismissals);
 }
@@ -1025,15 +1056,6 @@ type Decided = Accounting & { disputed: OpenItem[]; dropped: OpenItem[]; dismiss
 export async function reviewerCapReached(cwd: string, config: Config, exec: Exec = defaultExec): Promise<string | undefined> {
     const store = await VerdictStore.open(cwd, exec);
     return store ? overBudget(store.spend(), capOrigin(resolveReviewer(config), cwd), 1) : undefined;
-}
-
-/** Whether a risk-escalated review adds judges: a human review exists, or the router finds a risky changed function. */
-function escalationFor(humanReviews: number, risky: number | undefined): { escalate: boolean; why: string } {
-    if (humanReviews > 0) return { escalate: true, why: `${humanReviews} human review(s) to check` };
-    if (risky === undefined) return { escalate: true, why: 'the risk router could not score this change, so every judge reviews it' };
-    return risky > 0
-        ? { escalate: true, why: `${risky} risky changed function(s)` }
-        : { escalate: false, why: 'no risky changed function and no human review: one judge (review.reviewer.escalate: risk)' };
 }
 
 /** What was asked and where the choice came from, before anything has run. */
