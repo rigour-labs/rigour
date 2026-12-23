@@ -52,6 +52,7 @@ Newest first. Releases without a page here (7.0.3 to 7.3.1, 7.4.0, 7.4.3, 7.4.4,
 
 | Version | What changed |
 | --- | --- |
+| [7.6.1](./releases/7.6.1.md) | The reviewer's panel, orchestrator and second look are gone (upgrade notes), team lessons reach reviews on GitHub |
 | [7.6.0](./releases/7.6.0.md) | Useful brief on a new repository, learned rules advise by default, report-only still refuses credentials (upgrade notes) |
 | [7.4.2](./releases/7.4.2.md) | The reviewer no longer loads a reviewed repository's Claude Code settings; cost caps that hold |
 | [7.4.1](./releases/7.4.1.md) | Offline CI and a company's GitHub server |
