@@ -3,9 +3,8 @@
  * files in it say the same thing for the team, but an agent can write those. A decision found only in the working tree
  * counts once it is on the base the change is measured against, or when this record says a person made it here.
  */
-import { branchBase } from '../gates/logic-drift-git-base.js';
 import { changePersonFile, personDir, readPersonFile } from '../person/person-dir.js';
-import { readStateFile } from '../review/trusted-state.js';
+import { teamBase, teamText } from '../person/team-base.js';
 
 const FILE = 'rule-decisions.json';
 
@@ -29,19 +28,19 @@ export function readPersonState(cwd: string): PersonState {
 
 export const updatePersonState = (cwd: string, change: (state: PersonState) => void): void => changePersonFile(cwd, FILE, () => readPersonState(cwd), change);
 
-/** A repository file as the change's base has it (HEAD on the main branch or without one); null when it is not there. */
-export function atBase(cwd: string, rel: string): string | null {
-    return readStateFile(cwd, rel, baseRef(cwd));
-}
+/** A repository file as the change's base has it; null when it is not there. */
+export const atBase = (cwd: string, rel: string): string | null => teamText(cwd, rel) ?? null;
 
-export const baseRef = (cwd: string): string => branchBase(cwd)?.base ?? 'HEAD';
+export const baseRef = (cwd: string): string => teamBase(cwd) ?? 'HEAD';
 
 /**
  * The agent this process runs under, by the variable each sets for the commands it starts; undefined for a person's own
- * shell. An editor's terminal is a person's: Cursor's sets CURSOR_TRACE_ID for both, so that one decides nothing here.
+ * shell. An editor's terminal is a person's: Cursor's sets CURSOR_TRACE_ID for both, so that one decides nothing here,
+ * and Claude Code's editor extensions set CLAUDECODE there too, so with a terminal to answer at (`tty`) only
+ * CLAUDE_CODE_CHILD_SESSION, which a tool call's shell alone carries, says it is the agent's.
  */
-export function agentRunning(env: NodeJS.ProcessEnv = process.env): string | undefined {
-    if (env.CLAUDECODE === '1') return 'Claude Code';
+export function agentRunning(env: NodeJS.ProcessEnv = process.env, tty = !!process.stdin.isTTY): string | undefined {
+    if (env.CLAUDE_CODE_CHILD_SESSION === '1' || (env.CLAUDECODE === '1' && !tty)) return 'Claude Code';
     if (env.CURSOR_AGENT) return 'Cursor';
     if (env.CODEX_SANDBOX || env.CODEX_SANDBOX_NETWORK_DISABLED) return 'Codex';
     if (env.GEMINI_CLI) return 'Gemini CLI';

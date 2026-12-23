@@ -27,7 +27,8 @@ export const LOCAL_STATE_ENTRIES = [
     'context-scopes.jsonl', 'context-session.json', 'deep-runs.jsonl', 'dependency-graph.json',
     'deprecated-dependencies.json', 'dlp-feedback.json', 'dlp-last-block.json', 'events.jsonl',
     'execution-receipts.jsonl', 'firewall-decisions.jsonl', 'handoffs.jsonl', 'import-graph.json', 'index-status.json',
-    'last-scan.json', 'mcp-settings.json', 'memory.json', 'model-usage.jsonl', 'patterns.json',
+    'last-scan.json', 'mcp-settings.json', 'memory.json', 'model-usage.jsonl', 'patterns.changes.jsonl', 'patterns.json',
+    'patterns.lookup.json', 'patterns.vectors.json',
     'reported-findings.json', 'review-ledger.jsonl', 'rigour.db', 'scan-cache.json', 'score-history.jsonl',
     'security-cache.json', 'state.json', 'stories.jsonl', 'transaction-current.json', 'transactions', 'worktrees',
 ] as const;
@@ -66,6 +67,10 @@ export function gitPlace(cwd: string): GitPlace | undefined {
         dir = parent;
     }
 }
+
+/** The top of the checkout holding `cwd`, and its own git directory (a linked worktree has its own), read from the filesystem; undefined outside a repository. */
+export const checkoutTop = (cwd: string): string | undefined => gitPlace(cwd)?.top;
+export const checkoutGitDir = (cwd: string): string | undefined => gitPlace(cwd)?.gitDir;
 
 /**
  * The folder for this checkout's machine-local state: `<git dir>/rigour/`, or `<git dir>/rigour/in/<path>/` when `cwd`

@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseStdinFiles } from './hooks.js';
+import { parseStdinFiles } from './hooks-payload.js';
 
 /** The built CLI, as the agent's hooks run it. */
 const bin = path.resolve(__dirname, '../../dist/bin.js');

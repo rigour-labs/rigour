@@ -5,10 +5,13 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { getDefaultIndexPath, loadPatternIndex, PatternIndexer, savePatternIndex } from '../pattern-index/indexer.js';
-import type { PatternEntry, PatternIndex } from '../pattern-index/types.js';
+import { getDefaultIndexPath, readIndex, savePatternIndex } from '../pattern-index/index-store.js';
+import { PatternIndexer } from '../pattern-index/indexer.js';
+import type { PatternIndex } from '../pattern-index/types.js';
+import { vectorsPath } from '../pattern-index/vectors.js';
 import { assertOwnRepository } from '../utils/profile.js';
 import { linkedWorktrees, repositoryOf } from '../utils/worktrees.js';
+import { writeWhole } from '../utils/write-whole.js';
 import { updateDependencyGraph, type DependencyGraph } from './dependency-graph.js';
 
 const GRAPH = 'dependency-graph.json';
@@ -20,14 +23,14 @@ export async function seedIndex(cwd: string): Promise<boolean> {
     if (fs.existsSync(target)) return false;
     const from = newestIndex(cwd);
     if (!from || !assertOwnRepository(cwd)) return false;
-    const other = await loadPatternIndex(from);
+    const other = readIndex(from);
     if (!other?.files || !other.patterns) return false;
     const now = new Date().toISOString(); // before the files are read: one written meanwhile is read again next time
     const index = await new PatternIndexer(cwd, { useEmbeddings: false }).updateIndex(other);
-    keepVectors(index, other);
     // Every file was just read: by the other checkout's times, each file of a new worktree would look changed since.
     const files = index.files.map(file => ({ ...file, indexedAt: now }));
     await savePatternIndex({ ...index, files }, target);
+    keepVectors(from, target);
     await seedGraph(cwd, path.dirname(from), index, other);
     seedStatus(path.dirname(from), path.dirname(target));
     return true;
@@ -44,15 +47,13 @@ function newestIndex(cwd: string): string | undefined {
         .filter(file => written(file) > 0).sort((a, b) => written(b) - written(a))[0];
 }
 
-/** An entry of a file that differs keeps its vector when what the vector was made from still reads the same. */
-function keepVectors(index: PatternIndex, other: PatternIndex): void {
-    const said = (p: PatternEntry) => [p.id, p.name, p.signature, p.description, p.keywords].join('\u0000');
-    const missing = index.patterns.filter(p => !p.embedding?.length);
-    if (!missing.length) return;
-    const vectors = new Map(other.patterns.filter(p => p.embedding?.length).map(p => [said(p), p.embedding]));
-    for (const p of missing) {
-        const vector = vectors.get(said(p));
-        if (vector) p.embedding = vector;
+/** Each vector is kept by the text it was made from, so all of them serve here too; an index of an earlier version carried its own. */
+function keepVectors(from: string, to: string): void {
+    if (fs.existsSync(vectorsPath(to))) return;
+    try {
+        writeWhole(vectorsPath(to), fs.readFileSync(vectorsPath(from), 'utf8'));
+    } catch {
+        // none made there: search goes by words until they are made here
     }
 }
 
@@ -71,8 +72,8 @@ async function seedGraph(cwd: string, from: string, index: PatternIndex, other: 
 /** Whether search by meaning is on there: a person who switched it off meant the repository. */
 function seedStatus(from: string, to: string): void {
     try {
-        const { message: _then, ...status } = JSON.parse(fs.readFileSync(path.join(from, STATUS), 'utf8'));
-        fs.writeFileSync(path.join(to, STATUS), JSON.stringify({ ...status, updatedAt: new Date().toISOString() }, null, 2));
+        const { message: _then, embeddingSince: _there, ...status } = JSON.parse(fs.readFileSync(path.join(from, STATUS), 'utf8'));
+        writeWhole(path.join(to, STATUS), JSON.stringify({ ...status, updatedAt: new Date().toISOString() }, null, 2));
     } catch {
         // none there: the next edit writes one
     }

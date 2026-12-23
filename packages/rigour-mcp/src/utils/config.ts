@@ -8,9 +8,8 @@
  */
 import fs from "fs-extra";
 import path from "path";
-import yaml from "yaml";
 import { randomUUID } from "crypto";
-import { changeNotes, ConfigSchema, localStatePath, readMemoryStore, userMemoryEnabled, type MemoryStore } from "@rigour-labs/core";
+import { changeNotes, ConfigSchema, loadCountedConfig, localStatePath, readMemoryStore, userMemoryEnabled, type MemoryStore } from "@rigour-labs/core";
 import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // ─── Config Loading ───────────────────────────────────────────────
@@ -25,8 +24,8 @@ export async function loadConfig(cwd: string) {
         noteMissingConfig(cwd);
         return ConfigSchema.parse({});
     }
-    const configContent = await fs.readFile(configPath, "utf-8");
-    return ConfigSchema.parse(yaml.parse(configContent));
+    // As the hooks read it: a setting an agent loosened does not count (core counted-config.ts).
+    return loadCountedConfig(cwd).config;
 }
 
 const notedMissingConfig = new Set<string>();

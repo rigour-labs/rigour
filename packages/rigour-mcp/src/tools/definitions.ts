@@ -273,6 +273,7 @@ export const TOOL_DEFINITIONS = [
                 intent: { type: "string", description: "What the code is for (e.g., 'format dates', 'user authentication')." },
                 signature: { type: "string", description: "Optional. The signature you plan to write, e.g. '(items: T[], size: number) => T[][]'. Matches existing code by shape, not only by name." },
                 keywords: { type: "array", items: { type: "string" }, description: "Optional. Words for what it does, e.g. ['retry', 'backoff']." },
+                code: { type: "string", description: "Optional. Your draft: finds the same code under any name, even with variables renamed." },
                 file: { type: "string", description: "Target file path (relative to cwd) where the code will be written. Used to enforce protected path rules — writes to .github/, rigour.yml, etc. will be BLOCKED." },
             },
             required: ["cwd", "name"],

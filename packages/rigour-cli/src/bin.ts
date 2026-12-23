@@ -5,7 +5,7 @@
 import { writeFileSync } from 'fs';
 import { applyProfile, profileAmbiguity } from '@rigour-labs/core/profile';
 import { enabledHere } from './enabled-marker.js';
-import { hookTarget, refusesWithoutProfile } from './hook-target.js';
+import { hookTarget, readsPayload, refusesWithoutProfile } from './hook-target.js';
 
 // Git's pre-push hook through npx (hooks-git.ts) asks to be told that Rigour started: a failure after this is the
 // gate's, not npx's. Said once: nothing this process starts inherits the request.
@@ -16,6 +16,8 @@ if (started) {
 }
 
 const args = process.argv.slice(2);
+// Rigour's own reviewer runs an agent too, which may load the person's hooks: it is briefed and held by no one.
+if (process.env.RIGOUR_JUDGE && readsPayload(args)) process.exit(0);
 // Rigour's launcher (commands/launcher.ts) may have read a machine hook's payload already, to answer --if-enabled.
 const launched = (globalThis as { __RIGOUR_HOOK_STDIN__?: string }).__RIGOUR_HOOK_STDIN__;
 delete (globalThis as { __RIGOUR_HOOK_STDIN__?: string }).__RIGOUR_HOOK_STDIN__;

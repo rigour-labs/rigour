@@ -2,6 +2,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import type { PatternIndex } from '../pattern-index/types.js';
 import { localStatePath } from '../utils/local-state.js';
+import { writeWhole } from '../utils/write-whole.js';
 
 export interface DependencyGraph {
     version: 1;
@@ -36,7 +37,7 @@ function importsFrom(content: string): string[] {
     return [...imports];
 }
 
-export async function buildDependencyGraph(cwd: string, index: PatternIndex): Promise<DependencyGraph> {
+async function buildDependencyGraph(cwd: string, index: PatternIndex): Promise<DependencyGraph> {
     const files = new Set(index.files.map((file) => file.path.split(path.sep).join('/')));
     const edges: DependencyGraph['edges'] = [];
 
@@ -58,10 +59,21 @@ export async function buildDependencyGraph(cwd: string, index: PatternIndex): Pr
         nodes: [...files],
         edges,
     };
-    const graphPath = localStatePath(cwd, 'dependency-graph.json');
-    await fs.ensureDir(path.dirname(graphPath));
-    await fs.writeJson(graphPath, graph, { spaces: 2 });
+    writeWhole(localStatePath(cwd, 'dependency-graph.json'), JSON.stringify(graph));
     return graph;
+}
+
+/** The graph kept for the index, with the files read again since it was written; built where there is none. */
+export async function currentDependencyGraph(cwd: string, index: PatternIndex): Promise<DependencyGraph> {
+    let kept: DependencyGraph;
+    try {
+        kept = await fs.readJson(localStatePath(cwd, 'dependency-graph.json')) as DependencyGraph;
+    } catch {
+        return buildDependencyGraph(cwd, index);
+    }
+    const nodes = new Set(kept.nodes);
+    const again = index.files.filter(f => !nodes.has(f.path) || f.indexedAt > kept.generatedAt).map(f => f.path);
+    return again.length || nodes.size !== index.files.length ? updateDependencyGraph(cwd, index, kept, again) : kept;
 }
 
 export async function updateDependencyGraph(
@@ -91,7 +103,7 @@ export async function updateDependencyGraph(
         }
     }
     const graph: DependencyGraph = { version: 1, generatedAt: new Date().toISOString(), nodes: [...files], edges };
-    await fs.outputJson(localStatePath(cwd, 'dependency-graph.json'), graph, { spaces: 2 });
+    writeWhole(localStatePath(cwd, 'dependency-graph.json'), JSON.stringify(graph));
     return graph;
 }
 

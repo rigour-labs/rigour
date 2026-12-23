@@ -38,7 +38,8 @@ rigour learn-reviews --promote <id> --why "a retry once re-ran a week of jobs"
 ```
 
 `--list` shows the candidates and lessons so far, each with the id the other commands take. `--promote` makes a
-candidate a lesson, recorded as your decision. The other decisions:
+candidate a lesson, recorded as your decision: it asks at your terminal, and refuses an agent
+([What only a person decides](./PERSON_DECISIONS.md)). The other decisions:
 
 | Command | Use it when |
 | --- | --- |

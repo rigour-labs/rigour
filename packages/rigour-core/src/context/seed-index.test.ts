@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EMBEDDING_TEXT_VERSION } from '../pattern-index/embeddings.js';
 import { PatternIndexer, getDefaultIndexPath, loadPatternIndex, savePatternIndex } from '../pattern-index/indexer.js';
 import type { PatternIndex } from '../pattern-index/types.js';
 import { localStatePath } from '../utils/local-state.js';
@@ -33,7 +34,7 @@ beforeEach(async () => {
     git(repo, 'commit', '-qm', 'base');
     await ensureAutomaticIndex(repo, { backgroundSemantic: false });
     const index = await load(repo);
-    await savePatternIndex({ ...index, embeddingTextVersion: 1, patterns: index.patterns.map(p => ({ ...p, embedding: [0.5, 0.25] })) }, getDefaultIndexPath(repo));
+    await savePatternIndex({ ...index, embeddingTextVersion: EMBEDDING_TEXT_VERSION, patterns: index.patterns.map(p => ({ ...p, embedding: [0.5, 0.25] })) }, getDefaultIndexPath(repo));
     git(repo, 'worktree', 'add', '-q', '-b', 'side', linked);
 });
 afterEach(() => {
@@ -51,7 +52,7 @@ describe('the index of a new worktree', () => {
         expect(names(seeded)).toEqual(names(await new PatternIndexer(linked, { useEmbeddings: false }).buildIndex()));
         const vectors = Object.fromEntries(seeded.patterns.map(p => [p.name, p.embedding?.length ?? 0]));
         expect(vectors).toMatchObject({ formatMoney: 2, invoiceTotal: 2, parseMoney: 0, taxOf: 0 });
-        expect(seeded.embeddingTextVersion).toBe(1);
+        expect(seeded.embeddingTextVersion).toBe(EMBEDDING_TEXT_VERSION);
         expect(seeded.rootDir).toBe(linked);
         expect(await refreshAutomaticIndex(linked)).toBe(0);
         const graph = JSON.parse(fs.readFileSync(localStatePath(linked, 'dependency-graph.json'), 'utf8'));

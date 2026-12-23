@@ -4,13 +4,16 @@
  */
 import { type Decision, type DecisionKind } from './decisions.js';
 import { openQuestions, settleQuestion, type Question } from './questions.js';
+import { lessonFromCorrection } from '../review-learning/corrections.js';
 
 export type Given = Pick<Decision, 'answer' | 'by' | 'via' | 'note'>;
 
 /** What an answer changes, run before it is recorded: one that fails leaves the question open. Returns what it did, in a few words. */
 type Effect = (cwd: string, question: Question, given: Given) => string | undefined;
 
-const EFFECTS: Partial<Record<DecisionKind, Effect>> = {};
+const EFFECTS: Partial<Record<DecisionKind, Effect>> = {
+    lesson: (cwd, question, given) => (given.answer === 'yes' ? lessonFromCorrection(cwd, question, given.by) : undefined),
+};
 
 /** Carries out and records a person's answer; the caller has made sure a person gave it. */
 export function answerQuestion(cwd: string, id: string, given: Given): { question: Question; decision: Decision; did?: string } {

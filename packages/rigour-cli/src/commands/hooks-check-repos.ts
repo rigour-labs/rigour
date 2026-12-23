@@ -40,7 +40,7 @@ export interface RepoCheck { root: string; files: string[]; result: HookCheckerR
  * run under its own profile gives them, and none of the records (its findings, lessons, sync, baseline): those would
  * land in this profile's home. A credential found there still blocks.
  */
-export async function checkRepositories(cwd: string, files: string[], options: { timeout_ms: number; agentId?: string }): Promise<RepoCheck[]> {
+export async function checkRepositories(cwd: string, files: string[], options: { timeout_ms: number; agentId?: string; session?: string }): Promise<RepoCheck[]> {
     return Promise.all(groupFilesByRepo(cwd, files).map(async group => {
         const foreign = hookProfileConflict(group.root);
         const result = await runHookChecker({ cwd: group.root, files: group.files, ...options, ...(foreign ? { stateless: true } : {}) });

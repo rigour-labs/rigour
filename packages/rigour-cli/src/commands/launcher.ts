@@ -66,7 +66,7 @@ const git = (cwd, ...rest) => {
     return run.status === 0 ? run.stdout.trim() : '';
 };
 // A hook that reads the agent's payload on stdin (bin.ts reads it the same way).
-const payloadHook = args[0] === 'hooks' && ['brief', 'brief-file', 'stop', 'push', 'check'].includes(args[1])
+const payloadHook = args[0] === 'hooks' && ['run', 'brief', 'brief-file', 'stop', 'push', 'check'].includes(args[1])
     && !args.includes('--help') && !args.includes('-h')
     && !(args[1] === 'push' && args.includes('--git')) && !(args[1] === 'check' && !args.includes('--stdin'));
 let stdin;
@@ -76,7 +76,7 @@ if (args.includes('--if-enabled')) {
     dir = process.env.CLAUDE_PROJECT_DIR || '';
     if (!dir && payloadHook && !process.stdin.isTTY) {
         try { stdin = fs.readFileSync(0, 'utf8'); } catch { stdin = ''; }
-        try { const cwd = JSON.parse(stdin || '{}')?.cwd; if (typeof cwd === 'string') dir = cwd; } catch { /* not JSON: no cwd in it */ }
+        try { const said = JSON.parse(stdin || '{}') ?? {}; const cwd = said.cwd || (Array.isArray(said.workspace_roots) && said.workspace_roots[0]); if (typeof cwd === 'string') dir = cwd; } catch { /* not JSON: no cwd in it */ }
     }
     dir ||= process.cwd();
     const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');

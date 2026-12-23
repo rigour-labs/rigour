@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { loadSettings, saveSettings, getSettingsPath, updateProviderKey, removeProviderKey } from '@rigour-labs/core';
 import type { RigourSettings } from '@rigour-labs/core';
+import { notAPerson } from './rules-person.js';
 
 /**
  * `rigour settings` — manage ~/.rigour/settings.json
@@ -85,7 +86,21 @@ export function settingsRemoveKeyCommand(provider: string) {
     console.log(chalk.green(`  ✓ ${provider} API key removed`));
 }
 
+/** Settings of a person's own that let more through: their reviewer, and the checks a team may leave to each. */
+const LETS_THROUGH = /^(?:goal|outcomes|reviewer(?:\..+)?)$/;
+
+/** Says why a change that lets more through is not made by whoever runs this; false when it may go on. */
+function notTheirs(what: string): boolean {
+    const refused = notAPerson(what);
+    if (refused) {
+        console.error(chalk.red(refused));
+        process.exitCode = 1;
+    }
+    return !!refused;
+}
+
 export function settingsSetCommand(key: string, value: string) {
+    if (LETS_THROUGH.test(key) && value !== 'true' && notTheirs(`Setting ${key}`)) return;
     const settings = loadSettings();
 
     // Parse dot-notation keys: "deep.defaultProvider" -> settings.deep.defaultProvider
@@ -129,6 +144,7 @@ export function settingsGetCommand(key: string) {
 }
 
 export function settingsResetCommand() {
+    if (Object.keys(loadSettings()).some(key => LETS_THROUGH.test(key)) && notTheirs('Resetting your settings')) return;
     saveSettings({});
     console.log(chalk.green('  ✓ Settings reset to defaults'));
     console.log(chalk.dim(`    ${getSettingsPath()}`));

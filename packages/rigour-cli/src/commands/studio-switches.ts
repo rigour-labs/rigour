@@ -7,7 +7,8 @@ import fs from 'fs';
 import path from 'path';
 import { loadSettings, resolveSwitch, saveUserSwitch, SWITCHES, type ResolvedSwitch, type SwitchName, type TeamSwitch } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
-import { writeTeamSettings } from './studio-team-settings.js';
+import { mustBeAPersons } from './studio-rules.js';
+import { personsTeamSettings } from './studio-team-settings.js';
 
 export interface StudioSwitch {
     effective: ResolvedSwitch;
@@ -37,6 +38,7 @@ export async function loadStudioSwitch(cwd: string, name: SwitchName): Promise<S
 
 /** `{ user: true | false | null }` changes the person's own; `{ team: 'off' | 'on' | 'required' | null, create? }` the team's. */
 export async function saveStudioSwitch(cwd: string, name: SwitchName, body: unknown): Promise<StudioSwitch & { diff?: string }> {
+    mustBeAPersons();
     const payload = (body ?? {}) as { user?: unknown; team?: unknown; create?: unknown };
     if ('user' in payload === 'team' in payload) throw new Error('send either user (true, false or null) or team (off, on, required or null)');
     if ('user' in payload) {
@@ -44,6 +46,6 @@ export async function saveStudioSwitch(cwd: string, name: SwitchName, body: unkn
         return loadStudioSwitch(cwd, name);
     }
     if (payload.team !== null && payload.team !== 'off' && payload.team !== 'on' && payload.team !== 'required') throw new Error('team is off, on, required, or null for Rigour\'s default');
-    const diff = writeTeamSettings(cwd, [[SWITCHES[name].teamPath, payload.team]], payload.create === true);
+    const diff = personsTeamSettings(cwd, [[SWITCHES[name].teamPath, payload.team]], payload.create === true);
     return { ...(await loadStudioSwitch(cwd, name)), diff };
 }

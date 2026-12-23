@@ -90,9 +90,8 @@ mistake. Lessons are advice by default: they never block until you say so.
 
 ## Works with your tools
 
-- **Claude Code:** briefed automatically before the first edit to each file.
-- **Cursor and Codex:** get the same brief from Rigour's MCP tool. `rigour setup` registers it for Cursor, and Codex
-  takes [a few lines of config](docs/AGENTS.md#codex).
+- **Claude Code, Codex and Cursor:** briefed by themselves at the start of each task and before the first edit to each
+  file, and checked after it. Codex asks you to [trust the hooks](docs/AGENTS.md#codex) once.
 - **Everyone else:** git's pre-push hook covers every agent and your own terminal.
 
 ```bash

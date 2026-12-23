@@ -35,6 +35,7 @@ const worktree = (from: string, name: string) => {
 const KEY = '0123456789abcdef';
 
 beforeEach(() => {
+    vi.stubEnv('CI', 'true'); // the files as they are: whose decisions count is person/counted.test.ts's
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shared-files-')));
     repo = path.join(root, 'repo');
     fs.mkdirSync(repo);
@@ -45,6 +46,7 @@ beforeEach(() => {
     git(repo, 'commit', '-qm', 'base');
 });
 afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });

@@ -16,7 +16,7 @@ Introduce an **Agent Transaction Firewall** kernel in `@rigour-labs/core` (`src/
 
 1. **Capability broker** — one-use, short-lived capabilities; tool allowlists; secret leasing without exposing credentials to agents.
 2. **Typed command runner** — argv allowlist; no agent-facing `shell: true`.
-3. **Scope enforcement** — registered agent globs bind mediated writes (hooks + broker).
+3. **Scope enforcement** — registered agent globs bind mediated writes (broker and transactions; the edit hooks where an operator set the scopes, and elsewhere a claim another agent holds is only said).
 4. **Fail-closed arbitration** — timeout denies execution.
 5. **Transactions** — worktree START → verify → COMMIT | DISCARD.
 6. **Attestation** — HMAC-signed bundles; CI admission requires valid PASS attestation.

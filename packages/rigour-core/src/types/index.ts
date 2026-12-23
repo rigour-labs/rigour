@@ -297,7 +297,7 @@ export const GatesSchema = z.object({
     }).optional().default({}),
     /** A parameter the change adds as optional that only tests omit (review/optional-params.ts). */
     optional_params: z.object({ enabled: z.boolean().optional().default(true) }).optional().default({}),
-    /** A changed function whose body duplicates another in the files the change touched (review/duplicate-functions.ts). */
+    /** A function the change adds or edits whose body the repository already has (review/duplicate-functions.ts, review/repository-copies.ts). */
     duplicate_functions: z.object({ enabled: z.boolean().optional().default(true), /** Opt in: its findings block. By default they are notes (learned from one team's review history). */ block: z.boolean().optional().default(false) }).optional().default({}),
     /** Code files the change adds that nothing imports or runs (review/orphan-files.ts). */
     orphan_files: z.object({

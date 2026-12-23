@@ -1,6 +1,6 @@
 /**
- * The two decisions about a written rule that are a person's: accepting a break of it, and letting more through than its
- * wording does. Both ask at a terminal and refuse an agent: by the variable its shell carries, and by there being no
+ * What only a person decides (accepting a break of a written rule or letting more through than its wording does,
+ * dismissing a finding, settling a lesson, loosening a setting), asked at a terminal and refused to an agent: by the variable its shell carries, and by there being no
  * terminal to answer at, which is how agents run commands. Studio takes the same decisions from a person's browser.
  */
 import chalk from 'chalk';
@@ -10,9 +10,10 @@ import { decider } from './git-identity.js';
 
 /** Why this process may not decide for a person; undefined when a person is at it. */
 export function notAPerson(what: string, io: { env?: NodeJS.ProcessEnv; tty?: boolean } = {}): string | undefined {
-    const agent = agentRunning(io.env ?? process.env);
+    const tty = io.tty ?? (!!process.stdin.isTTY && !!process.stdout.isTTY);
+    const agent = agentRunning(io.env ?? process.env, tty);
     if (agent) return `${what} is a person's decision, and this shell is ${agent}'s. Tell the person: they can do it in their own terminal, or in Studio (rigour studio).`;
-    if (!(io.tty ?? (!!process.stdin.isTTY && !!process.stdout.isTTY))) return `${what} is a person's decision: run it in a terminal, where it asks, or use Studio (rigour studio).`;
+    if (!tty) return `${what} is a person's decision: run it in a terminal, where it asks, or use Studio (rigour studio).`;
     return undefined;
 }
 
@@ -24,6 +25,13 @@ export async function typed(question: string, word: string): Promise<boolean> {
     } finally {
         rl.close();
     }
+}
+
+/** Asks the person at this terminal to type `word`; why nothing was decided, or undefined once they did. */
+export async function decidedByAPerson(what: string, question: string, word: string): Promise<string | undefined> {
+    const refused = notAPerson(what);
+    if (refused) return refused;
+    return await typed(`\n${question}`, word) ? undefined : 'Nothing decided.';
 }
 
 /** A person accepts a broken rule. Returns why it was refused; undefined once it is recorded. */

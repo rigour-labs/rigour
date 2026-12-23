@@ -10,7 +10,7 @@ import { splitByChangedLines } from './changed-lines.js';
 import { anchorInChangedFunction, changedFunctionSpans } from './changed-function-spans.js';
 import { diffFromGit } from './git-diff.js';
 import { reviewChange, toReviewFinding } from './review.js';
-import { findingKey, legacyFindingKey } from './quiet.js';
+import { dismissFinding, findingKey, legacyFindingKey } from './quiet.js';
 import { reportedCheck } from './check-outcomes.js';
 
 /** These tests are about other checks; a new unreferenced fixture file is not their subject. */
@@ -358,6 +358,10 @@ describe('git-backed review', () => {
         git('add', '-A');
         git('commit', '-qm', 'pr');
 
+        // Written into the file, it is nobody's decision: only a person's counts, wherever the review runs.
+        const written = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
+        expect([written.status, written.dismissed]).toEqual(['FAIL', 0]);
+        dismissFinding(repo, key, 'trust me');
         const trusting = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
         expect([trusting.status, trusting.dismissed]).toEqual(['PASS', 1]);
         expect(trusting.controlFilesChanged).toEqual(['.rigour/dismissed.json']);
@@ -376,7 +380,7 @@ describe('git-backed review', () => {
         // What an earlier version printed and recorded: its message, line and all.
         const legacy = legacyFindingKey(finding);
         expect(legacy).not.toBe(findingKey(finding));
-        write('.rigour/dismissed.json', JSON.stringify({ version: 1, entries: [{ key: legacy, reason: 'signature is public', at: 'then' }] }));
+        dismissFinding(repo, legacy, 'signature is public');
 
         const upgraded = await reviewChange({ cwd: repo, config });
         expect([upgraded.status, upgraded.dismissed]).toEqual(['PASS', 1]);
