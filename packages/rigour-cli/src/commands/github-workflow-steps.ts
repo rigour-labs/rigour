@@ -204,6 +204,8 @@ const STATE_FILE = `${STATE_DIR}/review-state.json`;
 const STATE_KEY = 'rigour-review-state-${{ github.event.pull_request.number }}-';
 /** The branch the verdict is kept under. One name for every pull request: the cache key tells them apart. */
 const STATE_BRANCH = 'rigour-review';
+/** A saved cache never changes, so a run started again saves its own. */
+const RUN_ATTEMPT = '${{ github.run_attempt }}';
 export const PULL_REQUEST_HEAD = '${{ github.event.pull_request.head.sha }}';
 
 /**
@@ -218,11 +220,13 @@ export function restoreVerdict(): string[] {
         `        uses: ${CACHE_RESTORE}`,
         '        with:',
         `          path: ${STATE_DIR}`,
-        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}`,
+        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}-${RUN_ATTEMPT}`,
         `          restore-keys: ${STATE_KEY}`,
         ...rigourStep('Build on it', [], [
             `          git switch --quiet -C ${STATE_BRANCH}`,
-            `          ${RIGOUR_CLI} review-import --if-present "${STATE_FILE}" || echo "::notice::The last review could not be read: this one reads the whole change."`,
+            // A run asked for again is asked for a fresh look, never the answer it gave.
+            '          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then echo "Run again: this review reads the whole change."',
+            `          else ${RIGOUR_CLI} review-import --if-present "${STATE_FILE}" || echo "::notice::The last review could not be read: this one reads the whole change."; fi`,
         ]),
     ];
 }
@@ -234,7 +238,7 @@ export function saveVerdict(): string[] {
         `        uses: ${CACHE_SAVE}`,
         '        with:',
         `          path: ${STATE_DIR}`,
-        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}`,
+        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}-${RUN_ATTEMPT}`,
     ];
 }
 

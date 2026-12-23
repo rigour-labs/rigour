@@ -164,7 +164,7 @@ describe('the full reviewer on GitHub', () => {
         expect([restore, build, review, keep, save]).toEqual([restore, build, review, keep, save].sort((a, b) => a - b));
         expect(restore).toBeGreaterThan(0);
         // By pull request, and never where Rigour is installed: a later run would execute what this one saved.
-        for (const step of [advisory[restore], advisory[save]]) expect(step.with).toMatchObject({ path: '${{ runner.temp }}/rigour-state', key: 'rigour-review-state-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}' });
+        for (const step of [advisory[restore], advisory[save]]) expect(step.with).toMatchObject({ path: '${{ runner.temp }}/rigour-state', key: 'rigour-review-state-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}' });
         const enforcing = doc('review', { reviewer: claude, enforce: true }).jobs.judge;
         expect(JSON.stringify(enforcing)).not.toMatch(/actions\/cache|review-import|head\.sha/);
         // No reviewer, no verdict to keep: as before.
@@ -199,5 +199,79 @@ describe('the job that closes fixed comment threads', () => {
 
     it('cannot go with annotations, which have no threads', () => {
         expect(() => doc('review', { closeThreads: true, checkRun: true })).toThrow('nothing to close');
+    });
+});
+
+describe('a review someone asks for in a comment', () => {
+    const request = () => doc('request', { onRequest: true });
+    const step = () => stepOf(request().jobs.request, 'Run the review again');
+    /** GitHub, for one person's permission, one pull request and the runs on its commit. Every write is written down. */
+    function github({ permission = 'write', state = 'open', runs = [] as any[] } = {}): () => string[] {
+        const log = path.join(temp, 'writes.log');
+        fs.rmSync(log, { force: true });
+        fs.writeFileSync(path.join(temp, 'permission.json'), JSON.stringify({ permission }));
+        fs.writeFileSync(path.join(temp, 'pull.json'), JSON.stringify({ state, head: { sha: 'abc123' } }));
+        fs.writeFileSync(path.join(temp, 'runs.json'), JSON.stringify({ workflow_runs: runs }));
+        program(path.join(temp, 'bin', 'gh'), [
+            'args="$*"; case "$args" in *"-X POST"*) echo "$args" >> "' + log + '"; exit 0 ;; esac',
+            'case "$2" in */collaborators/dev-a/permission) f=permission ;; */pulls/7) f=pull ;; */workflows/rigour-review.yml/runs*head_sha=abc123*) f=runs ;; *) exit 1 ;; esac',
+            `jq -r "$4" "${temp}/$f.json"`,
+        ].join('\n'));
+        return () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
+    }
+    const ask = () => run(step(), { PR: '7', COMMENT: '55', ASKED_BY: 'dev-a' });
+    const review = (id: number, over: any = {}) => ({ id, status: 'completed', pull_requests: [{ number: 7 }], ...over });
+    const seen = 'api --silent -X POST repos/acme/app/issues/comments/55/reactions -f content=eyes';
+
+    it('is a workflow of its own, only when asked for, that reads nothing of the pull request and holds no secret', () => {
+        expect(githubWorkflows({ version: '7.1.0', defaultBranch: 'main' }).map(w => w.kind)).toEqual(['review', 'learn', 'outcomes']);
+        const { on, permissions, jobs } = request();
+        expect(on).toEqual({ issue_comment: { types: ['created'] } });
+        expect(permissions).toEqual({ actions: 'write', 'pull-requests': 'write' });
+        expect(jobs.request.steps).toHaveLength(1);
+        expect(JSON.stringify(jobs)).not.toMatch(/checkout|secrets\.|npm /);
+        expect(step().run).not.toContain('${{'); // nothing of the event is written into the script
+        expect(JSON.stringify(step().env)).not.toContain('comment.body');
+    });
+
+    it.runIf(posix)('runs the last review of this commit again, for someone who may write', () => {
+        const writes = github({ runs: [review(3, { pull_requests: [{ number: 9 }] }), review(2), review(1)] });
+        expect(ask()).toMatchObject({ status: 0, stdout: expect.stringContaining('Reviewing abc123 again (run 2)') });
+        expect(writes()).toEqual(['api --silent -X POST repos/acme/app/actions/runs/2/rerun', seen]);
+        const fork = github({ permission: 'admin', runs: [review(4, { pull_requests: [] })] }); // GitHub names none on a fork's
+        expect(ask().status).toBe(0);
+        expect(fork()[0]).toContain('/runs/4/rerun');
+    });
+
+    it.runIf(posix)('does nothing for anyone else, on a closed pull request, or beside a review still running', () => {
+        for (const permission of ['read', 'none', '']) {
+            const writes = github({ permission, runs: [review(1)] });
+            expect(ask()).toMatchObject({ status: 0, stdout: expect.stringContaining('::notice::Only someone who may write') });
+            expect(writes()).toEqual([]);
+        }
+        const closed = github({ state: 'closed', runs: [review(1)] });
+        expect(ask().stdout).toContain('is closed');
+        expect(closed()).toEqual([]);
+        const running = github({ runs: [review(1, { status: 'in_progress' })] });
+        expect(ask().stdout).toContain('already running');
+        expect(running()).toEqual([seen]);
+    });
+
+    it.runIf(posix)('says so when no review ever ran on the commit', () => {
+        const writes = github();
+        expect(ask()).toMatchObject({ status: 1, stdout: expect.stringContaining('::warning::No review has run on abc123') });
+        expect(writes()).toEqual([seen.replace('eyes', 'confused')]);
+    });
+
+    it.runIf(posix)('is a fresh look: a run started again reads the whole change, and saves its own verdict', () => {
+        const judge = doc('review', { reviewer: { judge: 'claude' } }).jobs.judge;
+        const calls = fakeRigour();
+        program(path.join(temp, 'bin', 'git'), 'exit 0');
+        expect(run(stepOf(judge, 'Build on it'), { GITHUB_RUN_ATTEMPT: '1' }).status).toBe(0);
+        expect(calls()).toContain('review-import --if-present');
+        const again = run(stepOf(judge, 'Build on it'), { GITHUB_RUN_ATTEMPT: '2' });
+        expect(again).toMatchObject({ status: 0, stdout: expect.stringContaining('reads the whole change') });
+        expect(calls().match(/review-import/g)).toHaveLength(1);
+        expect(stepOf(judge, 'Save it').with.key).toMatch(/-\$\{\{ github\.run_attempt \}\}$/);
     });
 });

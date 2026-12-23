@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { githubWorkflowChecks } from './github-workflow-checks.js';
+import { githubWorkflows } from './github-workflows.js';
 
 let cwd: string;
 beforeEach(() => {
@@ -25,6 +26,12 @@ describe('githubWorkflowChecks', () => {
     it('does not take a workflow that only installs the CLI, or runs another command, for the review', () => {
         write('other.yml', 'on: push\njobs:\n  r:\n    steps:\n      - run: npm install -g @rigour-labs/cli\n      - run: npx @rigour-labs/cli review-export\n');
         expect(states()[0]).toEqual(['pr', 'missing']);
+    });
+
+    it('does not take the workflow a comment starts, which names the review, for the review itself', () => {
+        const request = githubWorkflows({ version: '7.1.0', defaultBranch: 'main', onRequest: true }).find(w => w.kind === 'request')!;
+        write('rigour-request.yml', request.content);
+        expect(states()).toEqual([['pr', 'missing'], ['pr-learn', 'optional'], ['pr-outcomes', 'optional']]);
     });
 
     it('calls learning and the nightly sweep optional when absent, never a failure', () => {

@@ -18,9 +18,10 @@
  */
 import { isSafeBranchName } from './github-default-branch.js';
 import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
+import { requestWorkflow } from './github-workflow-request.js';
 import { CLAUDE_DIR, PULL_REQUEST_HEAD, RIGOUR_CLI, RIGOUR_NODE, USE_LESSONS, downloadReport, fetchLessons, installClaude, installRigour, restoreVerdict, rigourStep, saveVerdict, setupNode, setupSteps, uploadReport } from './github-workflow-steps.js';
 
-export type WorkflowKind = 'review' | 'learn' | 'outcomes';
+export type WorkflowKind = 'review' | 'learn' | 'outcomes' | 'request';
 /** The project's package manager, as its lockfile says (`yarn-berry`: a yarn.lock with `__metadata`). */
 export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'yarn-berry';
 
@@ -39,6 +40,8 @@ export interface WorkflowOptions {
     checkRun?: boolean;
     /** Add the job that closes Rigour's comment threads once their finding is gone. */
     closeThreads?: boolean;
+    /** Add the workflow that reviews again when someone who may write comments `/rigour review`. */
+    onRequest?: boolean;
     /** The project's dependency install, run before the review so typed checks can load (none: no step). */
     install?: PackageManager;
     /** Run the project's install scripts too (off by default): the pull request's own code then runs in the review job. */
@@ -55,6 +58,7 @@ const WORKFLOW_PATHS: Record<WorkflowKind, string> = {
     review: '.github/workflows/rigour-review.yml',
     learn: '.github/workflows/rigour-learn.yml',
     outcomes: '.github/workflows/rigour-outcomes.yml',
+    request: '.github/workflows/rigour-request.yml',
 };
 
 /** The first line of each generated file: how doctor and Studio recognise it even after a team edits the rest. */
@@ -87,6 +91,7 @@ export function githubWorkflows(options: WorkflowOptions): GeneratedWorkflow[] {
         { kind: 'review', path: WORKFLOW_PATHS.review, content: reviewWorkflow(options) },
         { kind: 'learn', path: WORKFLOW_PATHS.learn, content: learnWorkflow(options.version, about => header('learn', options.version, about), options.defaultBranch) },
         { kind: 'outcomes', path: WORKFLOW_PATHS.outcomes, content: outcomesWorkflow(options.version, about => header('outcomes', options.version, about)) },
+        ...(options.onRequest ? [{ kind: 'request' as const, path: WORKFLOW_PATHS.request, content: requestWorkflow(about => header('request', options.version, about), WORKFLOW_PATHS.review) }] : []),
     ];
 }
 
@@ -95,7 +100,7 @@ function header(kind: WorkflowKind, version: string, about: string[]): string[] 
         WORKFLOW_MARKER(kind),
         `# Written by \`rigour setup --github\` for @rigour-labs/cli ${version} (docs/CI.md).`,
         ...about.map(line => `# ${line}`),
-        '# Rigour is installed first, outside the checkout, and run by absolute path with the node it was installed with.',
+        ...(kind === 'request' ? [] : ['# Rigour is installed first, outside the checkout, and run by absolute path with the node it was installed with.']),
     ];
 }
 

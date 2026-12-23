@@ -18,13 +18,16 @@ export interface WorkflowCheck {
 
 const FIX = 'rigour setup --github';
 
-const RECOGNISE: Record<WorkflowKind, (text: string) => boolean> = {
+/** The three `rigour doctor` reports on; the workflow a comment starts (--on-request) is a team's own choice. */
+type CheckedKind = Exclude<WorkflowKind, 'request'>;
+
+const RECOGNISE: Record<CheckedKind, (text: string) => boolean> = {
     review: text => /rigour-labs\/rigour@|review-post|\brigour review\b(?!-)|@rigour-labs\/cli(?:@\S+)?\s+review\b(?!-)/.test(text),
     learn: text => /\blearn-reviews\b/.test(text) && (/types:[^\n]*\bclosed\b/.test(text) || /^\s*push:/m.test(text)),
     outcomes: text => /^\s*schedule:/m.test(text) && /\brigour outcomes\b/.test(text),
 };
 
-const CHECKS: Array<{ kind: WorkflowKind; id: string; name: string; missing: string; optional?: true }> = [
+const CHECKS: Array<{ kind: CheckedKind; id: string; name: string; missing: string; optional?: true }> = [
     { kind: 'review', id: 'pr', name: 'Reviews pull requests', missing: 'Not on this repository yet: one workflow file adds it' },
     { kind: 'learn', id: 'pr-learn', name: 'Learns when a pull request merges', missing: 'Not set up (optional): no workflow learns from merged pull requests', optional: true },
     { kind: 'outcomes', id: 'pr-outcomes', name: 'Sweeps outcomes nightly', missing: 'Not set up (optional): no scheduled workflow reads what happened after merges', optional: true },
@@ -41,10 +44,12 @@ function workflowFiles(cwd: string): Array<{ file: string; text: string }> {
 }
 
 /** The file that is this kind of workflow: one carrying its marker first, else one that runs what it runs. */
-function find(files: Array<{ file: string; text: string }>, kind: WorkflowKind): string | undefined {
-    const marked = files.find(f => f.text.split('\n', 1)[0].trim() === WORKFLOW_MARKER(kind));
+function find(files: Array<{ file: string; text: string }>, kind: CheckedKind): string | undefined {
+    const first = (f: { text: string }) => f.text.split('\n', 1)[0].trim();
+    const marked = files.find(f => first(f) === WORKFLOW_MARKER(kind));
     if (marked) return marked.file;
-    return files.find(f => RECOGNISE[kind](f.text))?.file;
+    // The one a comment starts names the review it starts, and is not it.
+    return files.find(f => first(f) !== WORKFLOW_MARKER('request') && RECOGNISE[kind](f.text))?.file;
 }
 
 export function githubWorkflowChecks(cwd: string): WorkflowCheck[] {

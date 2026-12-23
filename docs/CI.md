@@ -164,6 +164,7 @@ rigour setup --github --open-pr            # commit them on a branch off the def
 rigour setup --github --enforce            # the review fails the job on FAIL or ERROR (a required check)
 rigour setup --github --check-run          # findings as check run annotations instead of inline comments
 rigour setup --github --close-threads      # close a comment thread once its finding is gone (see below)
+rigour setup --github --on-request         # review again when someone comments /rigour review (see below)
 rigour setup --github --reviewer claude    # run the full reviewer on each pull request (see below)
 rigour setup --github --install-scripts    # let the project's install scripts run in the review job (see the warning below)
 ```
@@ -235,6 +236,7 @@ package manager has other settings that name programs. That is why the advisory 
 | --- | --- | --- | --- |
 | `rigour-review.yml` | every `pull_request` push | `contents: read`, `actions: read`, `pull-requests: write` (and `checks: write` with `--check-run`); with `--close-threads`, a second job with `contents: write` and `pull-requests: write` | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
 | `rigour-learn.yml` | each push to the default branch (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
+| `rigour-request.yml`, with `--on-request` | each new comment on an issue or pull request | `actions: write`, `pull-requests: write` | On `/rigour review` by someone who may write, [runs the review again](#ask-for-a-review-in-a-comment). |
 | `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
 Each has a concurrency group and a timeout: a new push cancels the old review, and the learn and nightly workflows
@@ -576,6 +578,19 @@ can also push, so the job that reads the pull request never gets it. Without it 
 stays open. `rigour setup --github --close-threads` adds a job of its own for it, which checks nothing out, takes
 nothing from the pull request, and runs `rigour review-post --close-threads`. A fork's pull request has a read-only
 token, so its threads stay open.
+
+### Ask for a review in a comment
+
+`rigour setup --github --on-request` adds `rigour-request.yml`. A pull request comment that starts with
+`/rigour review` then runs the last push's review again, and Rigour reacts to the comment with 👀. It is a fresh look:
+the reviewer reads the whole change, whatever the earlier review found, and the summary comment is edited in place.
+
+- **Who:** someone GitHub says may write to the repository. Anyone else's comment does nothing.
+- **What it can touch:** it only starts the review's run again (`actions: write`) and reacts (`pull-requests: write`).
+  A comment starts a workflow with the repository's secrets, on a fork's pull request too, so this one checks nothing
+  out, installs nothing and uses no secret. The review runs as it did the first time: a fork's still gets no secrets.
+- **When it cannot:** with no review on the pull request's last commit there is nothing to run again. It reacts with
+  😕 and its run fails, saying so. GitHub runs a workflow again for up to 30 days, at most 50 times.
 
 ### Results as a check run
 
