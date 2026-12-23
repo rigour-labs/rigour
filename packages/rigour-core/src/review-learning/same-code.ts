@@ -91,6 +91,20 @@ function commentEnd(text: string, at: number, family: Family): number | undefine
     return end === -1 ? text.length : end;
 }
 
+/** The token that starts at `at`, a string in its plain form. `before`: the one before it, which tells a regex from a division. */
+function tokenAt(text: string, at: number, family: Family, before: string): { token: string; end: number } {
+    const ch = text[at];
+    if (family.quotes.includes(ch)) {
+        const quote = family === PYTHON && text.startsWith(ch.repeat(3), at) ? ch.repeat(3) : ch;
+        const end = stringEnd(text, at, quote);
+        return { token: plainString(text.slice(at, end), quote), end };
+    }
+    let end = at + 1;
+    if (/[\w$]/.test(ch)) end = at + /^[\w$]+/.exec(text.slice(at, at + 400))![0].length;
+    else if (family.js && ch === '/' && BEFORE_REGEX.test(before)) end = regexEnd(text, at);
+    return { token: text.slice(at, end), end };
+}
+
 function tokens(text: string, family: Family): string[] {
     const out: string[] = [];
     const indents = [0];
@@ -105,19 +119,7 @@ function tokens(text: string, family: Family): string[] {
         if (comment !== undefined) { i = comment; continue; }
         if (family.indent && fresh && depth === 0) out.push(indentOf(indents, i - lineStart));
         fresh = false;
-        let end = i + 1;
-        let token = ch;
-        const quote = family.quotes.includes(ch) ? (family === PYTHON && text.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch) : '';
-        if (quote) {
-            end = stringEnd(text, i, quote);
-            token = plainString(text.slice(i, end), quote);
-        } else if (/[\w$]/.test(ch)) {
-            end = i + /^[\w$]+/.exec(text.slice(i, i + 400))![0].length;
-            token = text.slice(i, end);
-        } else if (family.js && ch === '/' && BEFORE_REGEX.test(out.at(-1) ?? '(')) {
-            end = regexEnd(text, i);
-            token = text.slice(i, end);
-        }
+        const { token, end } = tokenAt(text, i, family, out.at(-1) ?? '(');
         if ('([{'.includes(ch)) depth++;
         else if (CLOSERS.has(ch)) depth = Math.max(0, depth - 1);
         out.push(token);
