@@ -94,7 +94,7 @@ describe('rigour hooks push', () => {
         setReportOnlyHere(repo, false);
         write('rigour.yml', 'version: 1\ngates:\n  unused_exports:\n    block: true\nhooks:\n  report_only: true\n'); // the team's switch
         expect((await push()).exitCode).toBe(0);
-    }, 60_000); // three pushes, each a whole gate run
+    }, 120_000); // three pushes, each a whole gate run: a slow Windows runner has needed 62 s
 
     it("never lets a person's report-only lower a team that requires blocking", async () => {
         write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');
