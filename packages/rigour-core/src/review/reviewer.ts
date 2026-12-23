@@ -301,12 +301,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         return { outcome, items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], dismissed: [], reason, reviewers: [], cached: false, ...extra, mode: uncounted ? { ...mode, caveats: [...(mode.caveats ?? []), uncounted] } : mode };
     };
     if (!head || !baseSha) return none('unavailable', `not a repository, or ${base} is unknown`);
-    // A backtest replays old commits under today's settings: what a commit's own rigour.yml set is not this run's.
-    const removed = trigger === 'backtest' ? { notes: [] } : removedSettings(repoRoot, options.trustedRef);
-    if (removed.required) return none('unavailable', removed.required);
     const store = await VerdictStore.open(cwd, exec);
     if (!store) return none('unavailable', 'no git directory to keep verdicts in');
     attempts = store;
+    // A backtest replays old commits under today's settings: what a commit's own rigour.yml set is not this run's.
+    const removed = trigger === 'backtest' ? { notes: [] } : removedSettings(repoRoot, options.trustedRef);
+    if (removed.required) return none('unavailable', removed.required);
 
     const candidates = settings.reviewers.filter(isReviewerName);
     const installed = new Map<ReviewerName, Installed>();

@@ -105,8 +105,8 @@ A judge from another vendor matters because two runs of the same model share bli
 picks one judge per vendor, in the order of `reviewers`, so three judges need three vendors
 installed. With fewer than asked, the review runs with what there is and **says so**: the verdict
 records what was asked, what ran and why. A team can require its mode (`mode_required: true`), and then a review
-without enough vendors is *unavailable*, which blocks like any review that could not run, instead
-of quietly running with one judge.
+without enough vendors is *unavailable*, instead of quietly running with one judge. That fails `rigour review --reviewer`
+and the pull request check, as any review that could not run does; a push says so and goes ahead.
 
 ### What each judge can see
 
@@ -626,7 +626,7 @@ today's reported spend reaches it. A Claude Code run is counted at Rigour's own 
 input, cache reads and writes, output) when Rigour knows the model's price, gateway ids such as OpenRouter's
 `anthropic/claude-haiku-5.5` included: Claude Code prices a model id it does not know at another model's rates, which
 can be many times the bill. For a model Rigour has no price for, Claude Code's own figure is kept. Past a cap, a review is skipped and says why; where the team
-requires the reviewer, it is unavailable instead, which blocks like any review that could not run.
+requires the reviewer, it is unavailable instead, which fails the review like any that could not run.
 At a push, the agent is told so, and no background review starts. The daily cost cap's reason says what the cap is,
 where it comes from (Rigour's default, `rigour.yml`, or your own lower cap) and how to change it ("the model review of
 1a2b3c4d5 was skipped: the daily cost cap is reached: $10.40 of $10.00 reported today in this repository (review.reviewer.max_usd_per_day).
@@ -1056,7 +1056,7 @@ had shown a gain that held. A `rigour.yml` that still has `panel`, `panel_max_it
 | You had | What happens now | Set instead |
 | --- | --- | --- |
 | `panel: on` | The `mode` you have, one judge by default. | `mode: full` for two judges. What either finds blocks, so expect more blocks than a panel gave. |
-| `panel: required` | **No verdict**, which blocks, until `rigour.yml` says how many judges it requires. | `mode: full` and `mode_required: true` |
+| `panel: required` | **No verdict** until `rigour.yml` says how many judges it requires: `rigour review --reviewer` and the pull request check fail. A push says the review could not run, and goes ahead. | `mode: full` and `mode_required: true` |
 | `orchestrator: on` or `required` | One judge reads the whole change in one run, however large. | Nothing |
 | `second_look: on` | A finding that would block is not looked at again. | Nothing |
 

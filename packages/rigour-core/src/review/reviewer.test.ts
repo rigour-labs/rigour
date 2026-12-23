@@ -835,6 +835,7 @@ describe('a setting the reviewer no longer has', () => {
         team('panel: required');
         const required = await runReviewer(repo, 'main', config, fakes(() => JSON.stringify(EMPTY), seen), () => undefined);
         expect(required).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('set `mode: full` and `mode_required: true`') });
+        expect((await reviewStatus(repo, 'feature'))?.attempt).toMatchObject({ outcome: 'unavailable', reason: required.reason }); // what status, Studio and MCP show
         expect(seen.prompts).toHaveLength(1);
         // A backtest replays commits whose own rigour.yml may say anything.
         expect((await runReviewer(repo, 'main', config, fakes(() => JSON.stringify(EMPTY), seen), () => undefined, { trigger: 'backtest' })).outcome).toBe('passed');
