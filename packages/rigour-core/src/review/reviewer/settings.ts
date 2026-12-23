@@ -42,6 +42,8 @@ export interface ResolvedReviewer {
     escalate: 'always' | 'risk';
     /** One more run tries to disprove what would block, when there is no panel (second-look.ts). */
     second_look: boolean;
+    /** Whether the judges' own record here may reorder them (judge-record.ts): the team's, never a person's. */
+    judge_order: 'listed' | 'record';
     cross_models: Record<string, string>;
     /** The cheap model per reviewer name for cheap-model-first tiering; empty when it is off (team only). */
     tiers: Record<string, string>;
@@ -70,7 +72,7 @@ const RANK: Record<Mode, number> = { single: 0, cross: 1, full: 2 };
 const NEAR: Record<Source, number> = { flag: 0, env: 1, user: 2, team: 3 };
 
 export function resolveReviewer(config: Config, choice: RunChoice = {}, user: UserReviewerSettings | undefined = loadSettings().reviewer, env: NodeJS.ProcessEnv = process.env): ResolvedReviewer {
-    const team = config.review?.reviewer ?? { enabled: false, on_push: 'background' as const, reviewers: ['claude'], mode: 'single' as const, models: {}, timeout_ms: 15 * 60_000, panel: 'off' as const, mode_required: false, panel_max_items: 20, dismissals: false, orchestrator: 'off' as const, judges: 2 as const, escalate: 'always' as const, cross_models: {}, second_look: 'off' as const, tiers: { cheap: {} }, judge_env: {}, reasoning: {}, run_code: 'off' as const, run_code_max_mb: 2048 };
+    const team = config.review?.reviewer ?? { enabled: false, on_push: 'background' as const, reviewers: ['claude'], mode: 'single' as const, models: {}, timeout_ms: 15 * 60_000, panel: 'off' as const, mode_required: false, panel_max_items: 20, dismissals: false, orchestrator: 'off' as const, judges: 2 as const, escalate: 'always' as const, cross_models: {}, second_look: 'off' as const, judge_order: 'listed' as const, tiers: { cheap: {} }, judge_env: {}, reasoning: {}, run_code: 'off' as const, run_code_max_mb: 2048 };
     const refused: string[] = [];
     const envMode = parseMode(env.RIGOUR_REVIEWER_MODE);
     const envPanel = parseSwitch(env.RIGOUR_REVIEWER_PANEL);
@@ -131,6 +133,7 @@ export function resolveReviewer(config: Config, choice: RunChoice = {}, user: Us
         escalate: requiredEscalation(team, user, refused),
         cross_models: team.cross_models,
         second_look: team.second_look === 'on',
+        judge_order: team.judge_order ?? 'listed',
         tiers: team.tiers?.cheap ?? {},
         judge_env: team.judge_env ?? {},
         ...(team.instructions ? { instructions: team.instructions } : {}),

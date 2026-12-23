@@ -165,6 +165,6 @@ function currentBranch(cwd: string): string {
 /** How the judges ran besides the mode: the team's instructions served, and what was not (instructions, run_code). */
 function printJudgeSetup(mode: NonNullable<ReviewerResult['mode']>): void {
     for (const line of mode.caveats ?? []) console.log(chalk.yellow(`  ${line}`));
-    if (mode.secondLook) console.log(chalk.dim(`  second look: ${mode.secondLook.asked} finding(s) that would block looked at again, ${mode.secondLook.disproved} disproved${mode.secondLook.disproved ? ' (shown as disputed: --notes)' : ''}${mode.secondLook.notAsked ? `; not every one: ${mode.secondLook.notAsked}` : ''}`));
+    if (mode.secondLook) console.log(chalk.dim(`  second look${mode.secondLook.by ? ` by ${mode.secondLook.by}` : ''}: ${mode.secondLook.asked} finding(s) that would block looked at again, ${mode.secondLook.disproved} disproved${mode.secondLook.disproved ? ' (shown as disputed: --notes)' : ''}${mode.secondLook.notAsked ? `; not every one: ${mode.secondLook.notAsked}` : ''}`));
     if (mode.instructions?.served) console.log(chalk.dim(`  team review instructions: ${mode.instructions.path} (from ${mode.instructions.from}${mode.instructions.hash ? `, sha256 ${mode.instructions.hash}` : ''})`));
 }

@@ -42,6 +42,7 @@ import { chooseRoute, roomFor, routeLine, ROUTES_KEY, routesTogether, type Route
 import { isMigration, parseHunks, reviewable, skipped, touchesData, type Pass } from './reviewer/triage.js';
 import type { TierDecision } from './reviewer/tiering.js';
 import { PANEL_KEY, type Answer } from './reviewer/panel.js';
+import { baseName, checksOf, limitedJudges, rankJudges, untilText, usageLimit } from './reviewer/judge-record.js';
 import { SECOND_LOOK_KEY, secondLook, secondLookPrompt, type SecondLook } from './reviewer/second-look.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
 import { resolveSwitch } from '../switches.js';
@@ -351,7 +352,16 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const vendorOf = (name: ReviewerName) => (name === 'api' ? apiVendor(settings.api) : ADAPTERS[name].vendor);
     const authors = vendorsOf(await git(['log', '--format=%(trailers:key=Co-Authored-By,valueonly)%(trailers:key=Co-authored-by,valueonly)', `${baseSha}..HEAD`]));
     const mode: ReviewMode = settings.mode;
-    let reviewers = selectReviewers(candidates, mode, authors, new Set(installed.keys()), settings.judges, vendorOf);
+    // The team's model for a judge, when Rigour knows it.
+    const teamModel = (name: ReviewerName) => settings.models[name] ?? (name === 'claude' ? settings.model : name === 'api' ? settings.api?.model : undefined);
+    const select = (listed: ReviewerName[]) => selectReviewers(listed, mode, authors, new Set(installed.keys()), settings.judges, vendorOf);
+    // The listed order, or the one the judges' record here puts them in (judge-record.ts).
+    const runnable = candidates.filter(name => installed.has(name));
+    const ranked = settings.judge_order === 'record' && runnable.length > 1 ? rankJudges(runnable, store.judgeEntries(), teamModel) : { order: runnable, moved: new Map<ReviewerName, string>() };
+    let reviewers = select(ranked.order);
+    // Said only where it changed who reviews, or who goes first.
+    const passedOver = select(runnable).filter((name, i) => reviewers[i] !== name && ranked.moved.has(name));
+    const orderNote = passedOver.length ? [`${reviewers.join(' and ')} ${reviewers.length > 1 ? 'review' : 'reviews'} first, not the order listed: ${passedOver.map(name => ranked.moved.get(name)).join('; ')} (review.reviewer.judge_order: record)`] : [];
     if (skipped.length) modeRecord = { ...modeRecord, skipped };
     if (reviewers.length === 0) {
         const why = skipped.length ? skipped.join('; ') : `no reviewer installed: ${candidates.map(n => ADAPTERS[n].binary).join(', ') || 'review.reviewer.reviewers is empty'}`;
@@ -412,12 +422,12 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // How the switches route this change (routing.ts); a team's floor on the reviewer keeps the cheap model out (tiering.ts).
     const routing: RouteSettings = {
         judges: reviewers, mode: settings.mode, full: !!options.full, orchestrate, escalate: settings.escalate, cheap: settings.tiers,
-        modelOf: name => settings.models[name] ?? (name === 'claude' ? settings.model : name === 'api' ? settings.api?.model : undefined),
+        modelOf: teamModel,
         // Every pass carries the team's instructions in full: they come out of what a pass's diff may take.
         limitOf: name => Math.max(1, passLimit(name, settings.timeout_ms) - (teamBlock?.length ?? 0)),
     };
     // In the fingerprint only when set: with these off, every key is what it was before they existed.
-    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.panel ? [PANEL_KEY] : []), ...(settings.second_look ? [SECOND_LOOK_KEY] : []),
+    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.panel ? [PANEL_KEY] : []), ...(settings.second_look ? [SECOND_LOOK_KEY] : []), ...(settings.judge_order === 'record' ? ['judge_order record'] : []),
         // A verdict from the cheap model, or from another plan, never answers once the switches that chose it change.
         ...(Object.keys(settings.tiers).length ? [`tiers ${JSON.stringify(settings.tiers)}`] : []), ...(routesTogether(routing) ? [ROUTES_KEY] : [])];
     // The goal the description declares, for step 12: only what a model must judge (goal/goal.ts proves the rest), only with the goal check on.
@@ -511,7 +521,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     if (route.record) modeRecord = { ...modeRecord, route: { ...route.record, ...(scope === 'delta' && cutShort && !route.record.needs ? { needs: cutShort } : {}) } };
     let why = whyFull ?? `since ${previous!.head.slice(0, 9)}`;
     // What the review says about the instructions and run_code, and which judges run code (those whose sandbox was verified).
-    const caveats = [...instructionsCaveats(instructions), ...(githubRefused ? [`no pull request, description or human review was read: ${githubRefused}`] : []), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
+    const caveats = [...orderNote, ...instructionsCaveats(instructions), ...(githubRefused ? [`no pull request, description or human review was read: ${githubRefused}`] : []), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
     if (instructions) modeRecord = { ...modeRecord, instructions: { path: instructions.path, from: instructions.from, ...(instructions.hash ? { hash: instructions.hash } : {}), served: !!teamBlock } };
     if (caveats.length) modeRecord = { ...modeRecord, caveats };
     const ranCode = new Set<ReviewerName>();
@@ -642,16 +652,29 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const today = store.spend();
         return capStop ?? overBudget({ runs: today.runs + inFlightRuns, usd: today.usd + inFlightUsd }, caps, 1, tally.usd + inFlightUsd);
     };
+    // The judges whose plan is out of room, as earlier runs here and this review's own report it, and those that refused a run now.
+    const limited = limitedJudges(store.judgeEntries());
+    const refusedRun = new Map<ReviewerName, string>();
+    const noteLimit = (name: ReviewerName, run: { stdout: string; exitCode: number }) => {
+        const limit = usageLimit(name, run.stdout);
+        if (limit?.reached) refusedRun.set(name, `its plan's usage limit is reached until ${untilText(limit.until)}`);
+        if (limit ? limited.get(name) === limit.until : !limited.has(name) || run.exitCode !== 0) return;
+        store.recordJudges([{ at: new Date().toISOString(), judge: name, until: limit?.until ?? null }]);
+        if (limit) limited.set(name, limit.until);
+        else limited.delete(name);
+    };
     const runJudge = async (name: ReviewerName, prompt: string, model: string | undefined, budget = shareOfCap()) => {
         const capped = budget !== undefined ? { budgetUsd: budget } : {};
         inFlightUsd += budget ?? 0;
         inFlightRuns++;
         try {
-            return await (name === 'api'
+            const run = await (name === 'api'
                 ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
                 : runsCode(name) ? codeRun(name, prompt, model, budget)
                     // A read-only judge's own isolation (#366: codex's model settings passed back as overrides) and its budget (#369).
                     : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...readOnlyConfig(name, isolation.get(name)?.env), ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) }));
+            noteLimit(name, run);
+            return run;
         } finally {
             inFlightUsd -= budget ?? 0;
             inFlightRuns--;
@@ -850,6 +873,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     // No verdict, whether a malformed answer or a run that died, is a slip, not a decision: asked once more, inside
                     // the per-review and the daily caps, with what the runs still going may spend counted.
                     const slipped = !current.verdict || 'error' in current.verdict;
+                    // A plan at its limit refuses the second run too: the next judge gets the change instead.
+                    if (slipped && refusedRun.has(name)) return { error: `${name}: ${refusedRun.get(name)}` };
                     const noRetry = !once && slipped ? noRoomForOneMore() : undefined;
                     if (noRetry) return hinted(name, current.run, { error: `${name}: no valid verdict, and not asked again: ${noRetry}` });
                     if (!once && slipped) {
@@ -865,7 +890,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     return current.verdict ?? hinted(name, current.run, { error: `${name}: no answer (exit ${current.run.exitCode}): ${current.run.stderr.trim().slice(-200)}${insideAgentNote()}` });
                 }));
                 // A judge that gives nothing is replaced by the next one installed, so the boundary stays up: a review ends unavailable only when every judge failed.
-                const spare = candidates.filter(c => installed.has(c) && !reviewers.includes(c));
+                const spare = ranked.order.filter(c => !reviewers.includes(c));
                 for (let i = 0; i < answers.length; i++) {
                     let answer = answers[i];
                     while (!once && 'error' in answer && spare.length) {
@@ -877,8 +902,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                             break;
                         }
                         const next = spare.shift()!;
-                        // A hint on the judge it replaces (a refused key) stays on the record, whatever the next judge answers.
-                        const hint = hintIn(answer.error);
+                        // Why the judge it replaces gave none, where its own output says (a refused key, a plan at its limit), stays on the record, whatever the next judge answers.
+                        const hint = hintIn(answer.error) ?? refusedRun.get(reviewers[i]);
                         const earlier = hint ? ` (${reviewers[i]}: ${hint})` : '';
                         progress(`Rigour reviewer: ${reviewers[i]} gave no verdict (${answer.error}); ${next} judges instead`);
                         modeRecord = { ...modeRecord, degraded: `${modeRecord.degraded ? `${modeRecord.degraded}; ` : ''}${reviewers[i]} gave no verdict, ${next} judged instead${earlier}` };
@@ -948,6 +973,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         };
         // Two judges or more decide as a panel where one was asked for, each on the whole change or on its orchestrated parts.
         const panelled = settings.panel && byJudge.length > 1;
+        // The model a judge's findings came from: what its record is kept for.
+        const ranOn = (name: ReviewerName) => (name === reviewers[0] ? cheapModel() : undefined) ?? teamModel(name);
         if (panelled) {
             // Each judge's own blocking items, unmerged: the panel groups them into findings and decides each one. Held to the
             // touched lines as a single judge's are: what the code already had is a note, and judges agreeing is no reason to block on it.
@@ -981,20 +1008,28 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 },
             });
             verdict = { ...verdict, panel: { judgeItemIds: judgeItems.flat().map(item => item.id), items }, reviewers: [...(verdict.reviewers ?? []), ...cross] };
+            store.recordJudges(checksOf(items, vendorOf, ranOn));
         }
         if (settings.second_look && !panelled && parts.length) {
             // Only what this review would newly block on: not a human's point, and not an item an earlier round left open.
             const earlier = new Set((previousOpen ?? []).map(item => item.id));
             const blocking = decide(verdict, previousOpen, verify, prior, dismissals).open.filter(item => item.kind === 'finding' && !earlier.has(item.id));
             if (blocking.length) {
-                const name = reviewers[0];
-                // The team's model, never the cheap tier's: a look that can lift a block is not the place to save.
-                const model = settings.cross_models[name] ?? settings.models[name] ?? (name === 'claude' ? settings.model : undefined);
-                const look = await secondLook({
-                    judge: name, items: blocking, previousDisputed, touched, maxItems: settings.panel_max_items, evidenced, capped: noRoomForOneMore,
-                    ask: asked => examine(name, secondLookPrompt(repoRoot, head.slice(0, 9), diffFile, asked), model, shareOfCap(), 'second look', `${name} looked again at ${asked.length} finding(s) that would block`),
-                });
+                // Another vendor's judge looks, when one is listed, installed and has room on its plan: a judge tends to agree
+                // with itself. Else a fresh run of the one that reviewed.
+                const raised = new Set(blocking.map(item => vendorOf(item.reviewer ? baseName(item.reviewer) : reviewers[0])));
+                const by = ranked.order.find(name => !raised.has(vendorOf(name)) && !limited.has(name)) ?? reviewers[0];
+                const ask = (name: ReviewerName) => async (asked: OpenItem[]) => {
+                    // The team's model, never the cheap tier's: a look that can lift a block is not the place to save.
+                    const model = settings.cross_models[name] ?? settings.models[name] ?? (name === 'claude' ? settings.model : undefined);
+                    return examine(name, secondLookPrompt(repoRoot, head.slice(0, 9), diffFile, asked), model, shareOfCap(), 'second look', `${name} looked again at ${asked.length} finding(s) that would block`);
+                };
+                const lookWith = (name: ReviewerName) => secondLook({ judge: reviewers[0], by: name, items: blocking, previousDisputed, touched, maxItems: settings.panel_max_items, evidenced, capped: noRoomForOneMore, ask: ask(name) });
+                let look = await lookWith(by);
+                // It said nothing usable (not signed in, at its limit): the judge that reviewed looks, as without another one.
+                if (by !== reviewers[0] && look.silent && !noRoomForOneMore()) look = await lookWith(reviewers[0]);
                 verdict = { ...verdict, panel: { judgeItemIds: blocking.map(item => item.id), items: look.decided }, reviewers: [...(verdict.reviewers ?? []), ...cross] };
+                store.recordJudges(checksOf(look.decided, vendorOf, ranOn));
                 modeRecord = { ...modeRecord, secondLook: look.record };
             }
         }

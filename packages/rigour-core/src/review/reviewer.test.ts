@@ -1539,6 +1539,36 @@ describe('a second look at what would block', () => {
         expect(orchestrated.result).toMatchObject({ outcome: 'passed', mode: { ran: 'orchestrator', secondLook: { asked: 1, disproved: 1 } } });
     });
 
+    it("asks another vendor's judge when one is listed and installed, and keeps what it said of the first", async () => {
+        const two = looking({ reviewers: ['claude', 'cursor'] });
+        const { result, seen } = await run(two, [LOCK, COPY], { [LOCK.issue]: refuted, [COPY.issue]: { call: 'confirm', evidence: 'src/job.ts:2', quote: 'return 1;' } });
+        expect(seen.ran.map(command => path.basename(command).replace(/\.(cmd|exe)$/, ''))).toEqual(['claude', 'cursor-agent']);
+        expect(result.items.map(i => i.issue)).toEqual([COPY.issue]);
+        expect(result.mode?.secondLook).toEqual({ asked: 2, disproved: 1, by: 'cursor' });
+        expect(result.record?.judges.map(j => j.reviewer)).toEqual(['claude', 'cursor second look']);
+        const entries = (await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries();
+        expect(entries).toEqual([expect.objectContaining({ judge: 'claude', held: 1, disproved: 1 })]);
+        // Listed and not installed: the judge that reviewed looks again, and its word on itself is no record.
+        fs.rmSync(path.join(bins[0], process.platform === 'win32' ? 'cursor-agent.cmd' : 'cursor-agent'));
+        const alone = await run(two, [LOCK], { [LOCK.issue]: refuted });
+        expect(alone.result.mode?.secondLook).toEqual({ asked: 1, disproved: 1 });
+        expect((await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries()).toHaveLength(1);
+    });
+
+    it("falls back to the judge that reviewed when the other vendor's gives nothing usable", async () => {
+        const seen = seenNow();
+        const reply = (name: string) => {
+            const prompt = seen.prompts.at(-1)!;
+            if (!isLook(prompt)) return JSON.stringify({ ...EMPTY, findings: [LOCK] });
+            if (name === 'cursor') return { exitCode: 1, stdout: '', stderr: 'not signed in' };
+            const [{ id }] = JSON.parse(/Items:\n(\[[\s\S]*?\n\])/.exec(prompt)![1]);
+            return JSON.stringify({ answers: [{ id, ...refuted }] });
+        };
+        const result = await runReviewer(repo, 'main', looking({ reviewers: ['claude', 'cursor'] }), fakes(reply, seen, null), () => undefined, { force: true });
+        expect(seen.prompts.filter(isLook)).toHaveLength(2);
+        expect(result).toMatchObject({ outcome: 'passed', mode: { secondLook: { asked: 1, disproved: 1 } } });
+    });
+
     it('is kept with the verdict: the same commit asked again gives the same answer without a run', async () => {
         const first = await run(looking(), [LOCK], { [LOCK.issue]: refuted });
         expect(first.result.outcome).toBe('passed');
@@ -1546,6 +1576,48 @@ describe('a second look at what would block', () => {
         expect(again.seen.prompts).toEqual([]);
         expect(again.result).toMatchObject({ outcome: 'passed', cached: true });
         expect(again.result.disputed.map(i => i.issue)).toEqual([LOCK.issue]);
+    });
+});
+
+describe('the order of the judges', () => {
+    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
+    const LIMIT = { exitCode: 1, stdout: JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.round(Date.now() / 1000) + 7200, rateLimitType: 'five_hour' } }), stderr: '' };
+    const run = async (config: ReturnType<typeof listed>, claudeOut = false, options = {}) => {
+        const seen = seenNow();
+        const result = await runReviewer(repo, 'main', config, fakes(name => (claudeOut && name === 'claude' ? LIMIT : JSON.stringify(EMPTY)), seen, null), () => undefined, { force: true, ...options });
+        return { result, ran: seen.ran.map(command => (path.basename(command).startsWith('claude') ? 'claude' : 'cursor')) };
+    };
+    const store = async () => (await VerdictStore.open(repo, fakes(() => '', seenNow())))!;
+
+    it('gives the change to the next judge when the plan of the first is used up, without asking the first twice, and says why', async () => {
+        const { result, ran } = await run(listed(), true);
+        expect(ran).toEqual(['claude', 'cursor']);
+        expect(result).toMatchObject({ outcome: 'passed', reviewers: ['cursor'] });
+        expect(result.mode?.degraded).toMatch(/^claude gave no verdict, cursor judged instead \(claude: its plan's usage limit is reached until .* UTC\)$/);
+    });
+
+    it('by record, starts with a judge that has room until the other has again; as listed, tries the first one still', async () => {
+        await run(listed(), true);
+        expect((await run(listed())).ran).toEqual(['claude']);
+        await run(listed(), true);
+        const next = await run(listed({ judge_order: 'record' }));
+        expect(next.ran).toEqual(['cursor']);
+        expect(next.result.mode?.caveats?.[0]).toMatch(/^cursor reviews first, not the order listed: claude's plan has little or no room until .* UTC \(review.reviewer.judge_order: record\)$/);
+        // The only judge there is reviews, whatever its record.
+        expect((await run(listed({ judge_order: 'record', reviewers: ['claude'] }))).ran).toEqual(['claude']);
+        // That run answered: its plan has room again.
+        expect((await run(listed({ judge_order: 'record' }))).ran).toEqual(['claude']);
+    });
+
+    it("by record, puts a judge whose findings other vendors' judges disproved behind the others", async () => {
+        (await store()).recordJudges([{ at: new Date().toISOString(), judge: 'claude', held: 1, disproved: 9 }]);
+        const { result, ran } = await run(listed({ judge_order: 'record' }));
+        expect(ran).toEqual(['cursor']);
+        expect(result.mode?.caveats?.[0]).toContain("1 of 10 of claude's findings held up when another vendor's judge checked them");
+        const both = await run(listed({ judge_order: 'record', mode: 'full' }));
+        expect(both.result.reviewers).toEqual(['cursor', 'claude']);
+        // The same commit, asked again: the verdict it has, whoever the record would pick now.
+        expect((await run(listed({ judge_order: 'record', mode: 'full' }), false, { force: false })).result.cached).toBe(true);
     });
 });
 
