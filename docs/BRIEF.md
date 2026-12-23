@@ -114,6 +114,12 @@ even when the original is not exported, and the line says so.
 name, and once more with their parameters and local variables numbered. A body under 25 tokens is not compared: a
 getter or a one-line delegation is alike by nature.
 
+**What an edit costs.** The index is kept in the checkout's git directory (`.git/rigour/`). An edit adds what it
+changed to a small file beside `patterns.json`, whatever the size of the repository, and what the agent is about to write
+is compared with a short list made for that. `patterns.json` itself is written again, whole, once about 1 MB was added.
+The vectors of semantic search are in a file of their own, read only by a search. New code gets its vector in the
+background, from a process the next session's first briefing starts; until then it is found by its words alone.
+
 **A missing or old index.** Without an index (a fresh clone or worktree where `rigour setup` has not run since) the
 briefing says nothing about code, and an agent's first checked edit builds one. An index an earlier version of Rigour
 wrote is read again whole, once, by the first briefing or edit. Before a session's first briefing (`rigour brief` and
