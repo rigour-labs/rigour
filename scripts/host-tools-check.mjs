@@ -103,7 +103,7 @@ for (const name of names) {
     for (const runCode of ['off', 'on']) {
         seen = { tools: [], results: [] };
         fs.writeFileSync(log, '');
-        const config = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: [name], run_code: runCode } } });
+        const config = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: [name], run_code: runCode } } });
         const result = await runReviewer(repo, 'main', config, undefined, () => undefined, { trigger: 'review', force: true, blind: true, context: { mcp } });
         console.log(`${name}, run_code ${runCode}${result.mode?.ranCode?.length ? ' (ran code)' : ''}: ${result.outcome}${result.reason ? `, ${result.reason}` : ''}`);
         const offered = seen.tools.filter(tool => /prod__/.test(tool));

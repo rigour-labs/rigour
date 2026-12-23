@@ -1,6 +1,6 @@
 /**
- * The spending caps every model run Rigour starts is checked against, in one place: the reviewer's judges, retries,
- * follow-ups, the rule writer, and the deep review's cloud model.
+ * The spending caps every model run Rigour starts is checked against, in one place: the reviewer's judges and retries,
+ * the rule writer, and the deep review's cloud model.
  */
 import fs from 'fs';
 import path from 'path';

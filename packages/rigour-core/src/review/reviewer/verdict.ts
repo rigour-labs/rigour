@@ -13,7 +13,6 @@ import fs from 'fs';
 import path from 'path';
 import type { RunTrace, Spend, Tokens } from './adapters.js';
 import { agreement, textSimilarity } from './consensus.js';
-import type { Coverage, UnitCheck } from './coverage.js';
 import { mostImportantFirst } from './importance.js';
 
 export interface PriorPoint { point: string; review?: string; severity?: 'blocking' | 'should-fix' | 'non-blocking'; resolved: boolean; evidence?: string; checked_siblings?: string[]; reviewer?: string; file?: string; line?: number; quote?: string; absent?: string }
@@ -25,7 +24,7 @@ export interface Approval { login: string; at: string; commit?: string }
  * What an item is checked against besides its quote: who approved (a prior point), whether the checkout has what a
  * point calls missing, and which lines the change touched (a block must sit on one; unknown when absent).
  */
-export interface PriorChecks { approvals: Approval[]; inCheckout: (text: string) => string | undefined; changed?: ChangedLines; labels?: LabelledPoint[]; /** The most review points shown (review.max_review_points); Infinity shows every one. */ maxReviewPoints?: number; /** The changed units (coverage.ts): a review point inside one is about the change. */ units?: Array<{ file: string; start: number; end: number }> }
+export interface PriorChecks { approvals: Approval[]; inCheckout: (text: string) => string | undefined; changed?: ChangedLines; labels?: LabelledPoint[]; /** The most review points shown (review.max_review_points); Infinity shows every one. */ maxReviewPoints?: number; }
 
 /** A point under a severity heading the reviewer wrote ("Blocking", "Should fix", "Nits"): the reviewer's own label. */
 export interface LabelledPoint { login: string; at: string; severity: NonNullable<PriorPoint['severity']>; text: string }
@@ -90,10 +89,10 @@ export function changedLinesOf(diff: string): ChangedLines {
     return changed;
 }
 
-/** A line near one the change touched, or inside a changed unit (with the same window either side). */
+/** A line near one the change touched. */
 function inChange(file: string, line: number | undefined, prior: PriorChecks): boolean {
     if (line === undefined) return false;
-    return nearChanged(prior.changed!, file, line) || (prior.units ?? []).some(u => u.file === file && line >= u.start - CHANGED_WINDOW && line <= u.end + CHANGED_WINDOW);
+    return nearChanged(prior.changed!, file, line);
 }
 
 /** Whether a line of a file is within CHANGED_WINDOW lines of one the change touched. */
@@ -142,10 +141,6 @@ export interface Verdict {
     lessons?: LessonCheck[];
     rules?: RuleCheck[];
     goal?: GoalCheck[];
-    /** Every changed unit given to the reviewer, accounted for (coverage.ts); absent when coverage is off. */
-    functions?: UnitCheck[];
-    /** How much of the change the reviewer accounted for (coverage.ts). */
-    coverage?: Coverage;
     findings: Finding[];
     carried: string[];
     resolved_previous: Array<{ id: string; evidence: string }>;
@@ -251,7 +246,7 @@ const WORKING_NOTES = new Set<OpenItem['kind']>(['redundant', 'read', 'scan', 'm
 
 const SHAPE: Array<keyof Verdict> = ['prior_points', 'findings'];
 /** What a judge may leave out, as the short prompt has it do. */
-const LISTS: Array<keyof Verdict> = ['redundant', 'reads', 'scans', 'merge_impact', 'journey', 'siblings', 'claims', 'lessons', 'rules', 'goal', 'functions', 'carried', 'resolved_previous'];
+const LISTS: Array<keyof Verdict> = ['redundant', 'reads', 'scans', 'merge_impact', 'journey', 'siblings', 'claims', 'lessons', 'rules', 'goal', 'carried', 'resolved_previous'];
 
 /** The verdict in a reviewer's answer, or why it is not one. `needsPriorPoints`: a human review exists and none of its points is carried. */
 export function parseVerdict(text: string, needsPriorPoints: boolean, reviewer: string, spend: Spend): { verdict: Verdict } | { error: string } {
@@ -306,7 +301,6 @@ export function mergeVerdicts(parts: Verdict[]): Verdict {
         lessons: tagged(part => part.lessons ?? []),
         rules: tagged(part => part.rules ?? []),
         goal: tagged(part => part.goal ?? []),
-        functions: tagged(part => part.functions ?? []),
         findings: tagged(part => part.findings),
         carried: parts.flatMap(part => part.carried),
         resolved_previous: parts.length === 1 ? parts[0].resolved_previous : parts[0].resolved_previous.filter(x => parts.every(part => part.resolved_previous.some(y => y.id === x.id))),
@@ -496,7 +490,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
             if (seen.has(point.id)) continue;
             seen.add(point.id);
             if (!(!!point.file && !!point.quote?.trim() && verify(point.file, point.line, point.quote))) { keep(unverified, point); continue; }
-            // Only about code the change adds or changes: on a changed line, or inside a changed unit. Asked in the prompt,
+            // Only about code the change adds or changes: on a changed line, or one near it. Asked in the prompt,
             // enforced here; a point elsewhere is counted, not shown.
             if (prior.changed && !inChange(point.file!, point.line, prior)) {
                 reviewPointsOutside++;

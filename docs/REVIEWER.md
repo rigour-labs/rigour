@@ -139,7 +139,7 @@ rigour review --base origin/main --reviewer --json --context-file facts.md --rel
 - **`--related`** is a checkout of another repository, once per repository, for the contracts a change shares with it: who
   calls an API, what a response holds. Judges open those files as they need them. Nothing is written there.
 
-Every judge gets both in everything it is asked: the review, and a follow-up. Findings stay about the reviewed
+Every judge gets both. Findings stay about the reviewed
 repository: only code quoted from its checkout can block, and a quote from a related one never does. The same facts and the
 same clean commits reuse a stored verdict, and let a new push be reviewed by its new commits alone. New facts, another
 commit or a folder with changes in it mean the whole branch is reviewed again, since they can matter to any of it. A path that can't be read ends the review with
@@ -530,8 +530,7 @@ moves back for one of two reasons, and the review names it:
 
 No judge is dropped, and a judge that is the only one left reviews. Only the last 60 days count, per model, so a judge
 gets its place again. The other rules stand: `cross` still prefers a vendor that did not write the change, and `full` still
-needs two vendors. How big the change's risk is decides how many judges and which model, not who
-([one route per change](#one-route-per-change)). The record is `judges.jsonl` beside the verdicts
+needs two vendors. The record is `judges.jsonl` beside the verdicts
 in your git directory: counts, never code, and never synced, so a CI job that starts from a fresh clone has none.
 
 ## Who controls it
@@ -545,12 +544,12 @@ The nearest choice wins:
 
 | Setting | Who may set it |
 | --- | --- |
-| `enabled`, `mode`, `judges`, `escalate`, `reviewers`, `models`, `max_runs_per_day`, `max_usd_per_day` | The team in `rigour.yml`, and each person for their own runs |
+| `enabled`, `mode`, `judges`, `reviewers`, `models`, `max_runs_per_day`, `max_usd_per_day` | The team in `rigour.yml`, and each person for their own runs |
 | `mode_required`, `dismissals`, `on_push`, `timeout_ms`, `judge_order`, `prompt`, `model`, `judge_env` | The team only |
 
 Your own settings apply to your runs in every repository on your machine. The team can set a
 **floor** that no nearer choice goes below: `mode_required: true`. Under a
-floor, no one can turn the reviewer off, lower `judges` or set `escalate: risk`. A choice the floor
+floor, no one can turn the reviewer off or lower `judges`. A choice the floor
 refuses is reported, never silently ignored, and so is an environment value Rigour does not
 understand.
 
@@ -561,7 +560,6 @@ review:
     reviewers: [claude, codex, cursor]
     mode: full
     judges: 3          # 2 or 3, one per vendor
-    escalate: risk     # always | risk
 ```
 
 In Studio, **Setup** shows the reviewer's main settings as what runs, yours and the team's, with where the running
@@ -574,11 +572,6 @@ step, because it turns a personal install into the team's.
 
 - **The checks that cost nothing run first.** Judges get their results as settled facts and do
   not spend tokens on what a check already proves.
-- **`escalate: risk`** adds judges only where a second opinion can change the outcome: a change
-  with a risky function (the same router that scores changed functions for review), or one a
-  person has reviewed. Any other change gets one judge. The `--full` step before a human review
-  always gets every judge. The default is `always`, so an upgrade never changes how many judges
-  you get; switch to `risk` when the backtest shows it loses nothing. It adds judges only in `full` mode.
 - **A change with nothing to read asks no judge:** one made only of lockfiles, snapshots, source maps, minified bundles
   and files a generator marks as its own (`__generated__/`, `.generated.`, protobuf output) passes with no model run, and
   the review says so. A judge still reads it under `--full`, `--independent` or a required mode, when a person has reviewed
@@ -597,18 +590,6 @@ step, because it turns a personal install into the team's.
   days, the newest 500.
 - **A push nobody will read costs nothing:** before checking anything out, the background review
   asks whether the branch has an open, ready pull request; if not, it stops and says why.
-
-- **Cheap-model-first, experimental and off by default** (`review.reviewer.tiers.cheap: { claude: <model> }`).
-  Which model reviews a change is decided before any run, from facts about the change, never by a
-  model: a required floor, human reviews, open items carried from the last verdict, a migration, a
-  security finding from the checks, a declared goal, or a risky changed function gets the team's
-  model; anything else gets the cheap one. The only escalation after a run is an answer that is not
-  a valid verdict, retried on the team's model. What blocks is unchanged. Tiering turns itself off
-  when its last 20 reviews cost more, on average, than one judge would have, and the review record
-  and telemetry say so. That comparison is in characters given to the
-  model, which cannot see a cheap model's lower price, only the extra runs an escalation adds. Don't rely on it until a backtest on your own history shows what the cheap
-  model misses. Turning tiering on or off, or naming another cheap model, reviews the commit again: a
-  verdict from the cheap model never answers for the team's.
 
 **Caps**, per repository, on by default (a team raises them in `rigour.yml`):
 
@@ -633,7 +614,7 @@ where it comes from (Rigour's default, `rigour.yml`, or your own lower cap) and 
 The cap is $10.00, Rigour's default: rigour.yml does not set review.reviewer.max_usd_per_day. To change it, set
 review.reviewer.max_usd_per_day in rigour.yml; your own reviewer.max_usd_per_day (~/.rigour/settings.json) can only
 lower it.").
-One review stops at `max_usd_per_review`: it is checked before each judge, retry and follow-up
+One review stops at `max_usd_per_review`: it is checked before each judge and retry
 the review starts, and a review stopped there keeps what it had and says the cap is why ("no other judge asked: this
 review's cost cap is reached: $3.00 of $2.00…"). It also holds inside a run: a `claude` judge (Claude Code 2.1.285 or
 later) is started with `--max-budget-usd` set to what is left of the review's cap and of today's
@@ -647,7 +628,7 @@ and is not asked again.** One stopped at its share counts as a judge that gave n
 its share of the cost cap ($1.50 spent of its $1.00 share)"): the other judges' verdicts stand, another judge is asked
 if one is installed and the caps leave a run, and otherwise the review ends unavailable, as when any judge gives none. One stopped when the review's or today's cap is spent ends
 the review with that cap as the reason ("claude stopped at this review's cost cap: $0.16 spent of $0.15…"), and nothing
-else is asked. A retry of an answer that was not a verdict, a spare judge and a follow-up each start only when the
+else is asked. A retry of an answer that was not a verdict and a spare judge each start only when the
 per-review and daily caps leave room, the runs still going counted. A day with less than a cent left starts no run.
 The daily cap holds within one review: two reviews running at once in the same repository each see what the day
 has left when they check, so together they can pass it by what the other's runs spend. Raise `max_usd_per_review`
@@ -671,41 +652,6 @@ costing (a failed run and a retry included), and 0
 for a verdict reused from the cache. `cost_usd` is the verdict's judges only, kept for compatibility:
 read `spent_usd` for what a review cost. The terminal shows the same spent figure.
 
-## One route per change
-
-Two settings, each off by default, decide how a change is reviewed: `escalate: risk` (more judges on a risky change) and
-`tiers.cheap` (a cheaper model on a change with no risk signal). One decision, made before any run and never by a model,
-reads both with the facts of the change. Each setting alone does what [its own section](#what-it-costs-and-how-it-saves)
-says. With both on, and `mode: full`:
-
-| The change | Its route |
-| --- | --- |
-| No risk signal | one judge, on the cheap model |
-| Normal: a migration, a declared goal, a security finding or carried items, but no risky function or human review | one judge, on the team's model |
-| Risky: a risky changed function, a human review, or a change the router could not score | every judge, on the team's model |
-
-```yaml
-review:
-  reviewer:
-    enabled: true
-    reviewers: [claude, codex]
-    mode: full                 # the judges a risky change gets; with single or cross, always one
-    escalate: risk
-    tiers: { cheap: { claude: claude-haiku-4-5 } }
-```
-
-**Where you see it.** With either on, one line says the route and why: in the log as the review starts, in the
-output of `rigour review --reviewer` and `--status`, in the review record and in the pull request summary:
-
-```
-route: 2 judges on the team's model: 3 risky changed function(s)
-```
-
-What happened after that follows on the same line ("; then asked again on the team's model…"). `mode.route` in `--json` has
-a reason for each choice (`why.judges`, `why.model`).
-
-None of this is measured yet: compare `rigour backtest --reviewer` with the settings on and off before you rely on it.
-
 ## How it learns
 
 Each judge starts from what your team already knows, written to a file it reads:
@@ -719,21 +665,12 @@ to change though nothing goes wrong today: one job done in two places, a simpler
 cheaper path on the code's frequent path, a lock, copy or wait it does not need, an error or callback one branch
 forgets, an interface that is easy to call wrongly. Never a style or naming preference. Each comes with the code it
 is about (a quote Rigour finds at the line it names, or it is not shown), what to change, and the judge's confidence.
-Only points about code the change touches are shown: a changed line, or inside a changed unit; one about other code
+Only points about code the change touches are shown: a changed line or one near it; one about other code
 is counted as outside the change. At most five are shown (`review.max_review_points` sets another number), the most
 confident first, and the rest are counted: a review point is worth reading, not wading through. They never block, in the verdict, at the stop or at the push.
 
-**Every changed unit, accounted for (opt-in: `review.coverage: true`).** The judge gets the change's units: each changed function where the
-language parses (JavaScript, TypeScript), else each changed hunk named by the code around it (any language), at most
-25, riskiest and largest first. For every one it must say either which finding is about it, or what it checked and
-why it holds. A review with no findings is therefore "looked at each of these, and here is why each holds", never an
-empty answer. A unit the answer leaves out gets one follow-up run, inside the caps; one still left out is shown as
-**not reviewed**, never as passed: "Accounted for 7 of 8 changed units; not reviewed: conn.go :: Close." The count is
-in the review record, and in `--json` as `coverage`.
-
-Both are off by default. Measured on the same reviewed pull requests, they made each review cost 1.4 to 2.5 times
-more (the coverage pass alone $0.10 to $1.30 per review) and found nothing the reviewer missed without them. They stay
-available for a team that measures a gain on its own pull requests.
+They are off by default: measured on the same reviewed pull requests, they made each review cost more and found nothing
+the reviewer missed without them. They stay available for a team that measures a gain on its own pull requests.
 
 **Where the lessons come from: evidence, not who wrote it.** `rigour learn-reviews` reads the
 repository's merged pull requests. Every review point is a **candidate**, whoever wrote it: a person, an
@@ -1016,8 +953,7 @@ git email set in the checkout, the decision is refused. Each finding names its l
   and carried in `rigour review --json` under `reviewer.record`: what Rigour verified against the
   checkout (blocking items, should-fixes, the repository rules served and answered, the lessons served
   and found to apply, prior points open and resolved, how much was unverified or a note), the
-  [route the change took](#one-route-per-change), what it only
-  recorded as reported (human reviews seen), what people decided (dismissals), who judged (reviewer,
+  what it only recorded as reported (human reviews seen), what people decided (dismissals), who judged (reviewer,
   version, model, cost, turns), and an integrity hash over all of it, so a copy can be checked against
   the original. `rigour review-post` puts the record in the pull request's summary comment: blocks in
   full, up to five should-fixes, the counts and the hash.
@@ -1049,9 +985,10 @@ Nothing changes until you turn something on: the default is still one judge. The
 review after upgrading is a full review of the branch rather than a delta, because the reviewer's
 instructions changed; later pushes get deltas again.
 
-**The panel, the orchestrator and the second look were removed after 7.6.0.** They tuned how a model reviews, and none
-had shown a gain that held. A `rigour.yml` that still has `panel`, `panel_max_items`, `cross_models`, `orchestrator` or
-`second_look` loads as before. The review says which one does nothing when it was turned on, and so do
+**Six ways of tuning how a model reviews were removed after 7.6.0:** the panel, the orchestrator, the second look, judges
+added only on a risky change, the cheap model for a low-risk change, and the second run over changed units left out. None
+had shown a gain that held. A `rigour.yml` that still has `panel`, `panel_max_items`, `cross_models`, `orchestrator`,
+`second_look`, `escalate`, `tiers` or `review.coverage` loads as before. The review says which one does nothing when it was turned on, and so do
 `RIGOUR_REVIEWER_PANEL`, `RIGOUR_REVIEWER_ORCHESTRATOR`, `--panel` and `--orchestrator`.
 
 | You had | What happens now | Set instead |
@@ -1060,8 +997,11 @@ had shown a gain that held. A `rigour.yml` that still has `panel`, `panel_max_it
 | `panel: required` | **No verdict** until `rigour.yml` says how many judges it requires: `rigour review --reviewer` and the pull request check fail. A push says the review could not run, and goes ahead. | `mode: full` and `mode_required: true` |
 | `orchestrator: on` or `required` | One judge reads the whole change in one run, however large. | Nothing |
 | `second_look: on` | A finding that would block is not looked at again. | Nothing |
+| `escalate: risk` with `mode: full` | **Every review asks every judge**, so a low-risk change costs more than it did. | `mode: single` for one judge on every change |
+| `tiers.cheap` | Every review runs on your team's model, which may cost more. | A model under `models`, for every review |
+| `review.coverage: true` | One run, with no account of each changed unit. | Nothing |
 
-In `--json`, `disputed` and `dropped` are always empty and `panel` is always `null`.
+In `--json`, `disputed` and `dropped` are always empty, and `panel` and `coverage` are always `null`.
 
 ## Measure it before you rely on it
 
@@ -1076,5 +1016,5 @@ and your reviewers. The backtest measures it on yours.
 `rigour backtest --reviewer` replays reviewed pull requests with their reviews hidden. With two or
 more judges it also reports each judge's catches, what only that judge caught, how often each pair
 of judges agrees (Cohen's kappa: when it is high, they share blind spots and another judge adds
-little) and the cost per caught point. That is how you choose one, two or three judges, and
-whether `escalate: risk` loses anything. See [Backtest](./BACKTEST.md).
+little) and the cost per caught point. That is how you choose one, two or three
+judges. See [Backtest](./BACKTEST.md).

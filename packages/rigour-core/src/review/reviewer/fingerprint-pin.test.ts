@@ -34,7 +34,7 @@ afterEach(() => {
     for (const [name, value] of Object.entries(saved)) if (value !== undefined) process.env[name] = value;
 });
 
-const config = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], ...extra } } });
+const config = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'], ...extra } } });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 async function keysOf(extra: Record<string, unknown>): Promise<{ inputsKey?: string; rulesHash?: string; prompt: string }> {

@@ -8,7 +8,7 @@
 import chalk from 'chalk';
 import { execFileSync } from 'child_process';
 import path from 'path';
-import { branchBase, coverageLine, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, routeLine, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice, everyPoint, reviewerBlocks } from '@rigour-labs/core';
+import { branchBase, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice, everyPoint, reviewerBlocks } from '@rigour-labs/core';
 
 /** The base a branch review runs against: the one named, else where the branch left main. */
 export function reviewerBase(cwd: string, named: string | undefined): string | undefined {
@@ -69,7 +69,6 @@ export function printReviewer(result: ReviewerResult, given: { notes?: boolean }
     } else if (folded.length) {
         console.log(chalk.dim(`  Also seen, never blocking: ${folded.map(([n, what]) => `${n} ${what}${n === 1 || what.startsWith('more') || what === 'unverified' ? '' : 's'}`).join(', ')} (rigour review --reviewer --notes lists them)`));
     }
-    if (result.record?.coverage) console.log(chalk.dim(`  ${coverageLine(result.record.coverage)}`));
     if (result.rules?.checked) console.log(chalk.dim(`  repository rules answered: ${result.rules.checked} (${result.rules.broken} broken, ${result.rules.followed} followed, ${result.rules.notApplicable} not applicable)`));
     if (result.record && result.recordPath) console.log(chalk.dim(`  record: ${result.recordPath} (integrity ${result.record.integrity.slice(0, 16)})`));
     const cached = result.tokens?.cacheRead ? ` (${result.tokens.cacheRead.toLocaleString('en-US')} read from cache)` : '';
@@ -85,15 +84,8 @@ export function printReviewer(result: ReviewerResult, given: { notes?: boolean }
 function printMode(result: ReviewerResult): void {
     const mode = result.mode;
     if (!mode) return;
-    // The route says why one judge or all of them; a verdict from before routes has only the escalation.
-    const escalation = mode.route ? undefined : mode.escalation;
     if (mode.nothing) console.log(chalk.dim(`  no judge asked: ${mode.nothing}`));
-    else if (mode.asked !== mode.ran || mode.degraded || escalation) {
-        const why = [mode.degraded, escalation].filter(Boolean).join('; ');
-        console.log(chalk.yellow(`  ${mode.asked} asked (${mode.source}), ${mode.ran} ran${why ? `: ${why}` : ''}`));
-    }
-    // A skipped review took no route.
-    if (mode.route && result.outcome !== 'skipped' && !mode.nothing) console.log(chalk.dim(`  route: ${routeLine(mode.route)}`));
+    else if (mode.asked !== mode.ran || mode.degraded) console.log(chalk.yellow(`  ${mode.asked} asked (${mode.source}), ${mode.ran} ran${mode.degraded ? `: ${mode.degraded}` : ''}`));
     for (const line of mode.refused ?? []) console.log(chalk.yellow(`  ${line}`));
     printJudgeSetup(mode);
     for (const line of mode.skipped ?? []) console.log(chalk.yellow(`  ${line}`));
@@ -107,7 +99,8 @@ export function reviewerJson(result: ReviewerResult): Record<string, unknown> {
         ...(result.everything ? { points: everyPoint(result) } : {}),
         reason: result.reason ?? null,
         blind: !!result.blind,
-        coverage: result.coverage ?? null,
+        // Always null since it was removed; kept for a script that reads it.
+        coverage: null,
         reviewers: result.reviewers,
         // Each judge as the output names it: "codex (ran code in a throwaway copy)" when it ran code (review.reviewer.run_code).
         judged_by: result.reviewers.map(r => (result.mode?.ranCode?.includes(r) ? ranCodeLabel(r) : r)),
@@ -155,7 +148,7 @@ export async function printStatus(cwd: string, json: boolean): Promise<number> {
     if (status.last) {
         console.log(`  last verdict: ${status.last.head.slice(0, 9)}, ${status.last.mode === 'delta' ? 'new commits only' : 'whole branch'}, ${status.last.at}: ${status.last.open.length ? chalk.red(`${status.last.open.length} open item(s)`) : chalk.green('passed')}`);
         const ran = status.last.ran;
-        if (ran) console.log(chalk.dim(`  judges: ${ran.ran} ran (${ran.asked} asked, ${ran.source})${ran.degraded ? `: ${ran.degraded}` : ''}${ran.route ? `; route: ${routeLine(ran.route)}` : ran.escalation ? `; ${ran.escalation}` : ''}`));
+        if (ran) console.log(chalk.dim(`  judges: ${ran.ran} ran (${ran.asked} asked, ${ran.source})${ran.degraded ? `: ${ran.degraded}` : ''}`));
         for (const item of status.last.open) console.log(`  ${chalk.red('OPEN')}  ${itemLine(item)}`);
     } else if (!status.running && !status.attempt) console.log(chalk.dim('  no verdict yet: push with review.reviewer.enabled, or run `rigour review --reviewer`'));
     return status.last?.open.length ? 1 : 0;

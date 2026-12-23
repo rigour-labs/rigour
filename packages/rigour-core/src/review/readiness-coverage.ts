@@ -33,7 +33,7 @@ export function coverageRows(input: ReadinessInput): CoverageRow[] {
     const missing = reviewerMissing(input.reviewer, input.storedNotTrusted);
     return [
         ...checkRows(input),
-        ...unitRows(input, record),
+        ...unitRows(input),
         ...(record ? ruleRows(input, record) : [notChecked('team rules', 'team rules', missing)]),
         ...lessonRows(input, record, missing),
         ...(record ? pointRows(record) : [notChecked('human review points', 'human review points', missing)]),
@@ -92,16 +92,8 @@ function checkRow(check: string, status: string, review: ReadinessInput['review'
     return { ...row, state: 'noted', detail: 'notes only, never blocking' };
 }
 
-/** The changed functions: the model reviewer's coverage when it kept one, else the receipt of reviews before this one. */
-function unitRows({ receipt }: ReadinessInput, record: ReviewRecord | undefined): CoverageRow[] {
-    const coverage = record?.coverage;
-    if (coverage) {
-        return [
-            ...counted('changed units', 'reviewed by the model', 'verified', coverage.accounted ?? 0),
-            ...(coverage.not_reviewed ?? []).map((unit): CoverageRow => ({ category: 'changed units', item: unit, state: 'not verified', detail: 'not reviewed by the model' })),
-            ...counted('changed units', 'not offered to the model', 'not verified', coverage.not_offered ?? 0, 'past the limit'),
-        ];
-    }
+/** The changed functions, from the receipt of the reviews before this one. */
+function unitRows({ receipt }: ReadinessInput): CoverageRow[] {
     if (!receipt) return [{ category: 'changed units', item: 'changed functions', state: 'not verified', detail: 'no review recorded' }];
     const lowRisk = receipt.functions - receipt.reviewed - receipt.notCovered.length;
     return [

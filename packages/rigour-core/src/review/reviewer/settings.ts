@@ -4,8 +4,8 @@
  * settings (`reviewer` in the profile's settings.json, edited by hand or in Studio), and the team's
  * rigour.yml (its defaults when there is none). The team can set a floor no nearer layer goes
  * below: `mode_required`. A nearer layer that asks for less is refused, and
- * the refusal is reported, never silent. Under a floor, a person also cannot turn reviews off, lower
- * the judges or escalate on risk only.
+ * the refusal is reported, never silent. Under a floor, a person also cannot turn reviews off or lower
+ * the judges.
  */
 import { loadSettings, saveSettings, type UserReviewerSettings } from '../../settings.js';
 import type { Config } from '../../types/index.js';
@@ -37,13 +37,10 @@ export interface ResolvedReviewer {
     /** Whose daily cost cap applies: rigour.yml's (its value, or the default when it is silent) or the person's lower one. */
     usd_per_day_from?: 'team' | 'user';
     judges: 2 | 3;
-    escalate: 'always' | 'risk';
     /** Whether the judges' own record here may reorder them (judge-record.ts): the team's, never a person's. */
     judge_order: 'listed' | 'record';
     /** Which instructions a judge is given (prompt.ts): the team's, never a person's. */
     prompt: 'steps' | 'short';
-    /** The cheap model per reviewer name for cheap-model-first tiering; empty when it is off (team only). */
-    tiers: Record<string, string>;
     /** Reasoning effort per reviewer name (codex, api). */
     reasoning: Record<string, 'low' | 'medium' | 'high'>;
     /** The API judge, when the team configured one (review.reviewer.api). */
@@ -66,7 +63,7 @@ export interface ResolvedReviewer {
 
 const RANK: Record<Mode, number> = { single: 0, cross: 1, full: 2 };
 export function resolveReviewer(config: Config, choice: RunChoice = {}, user: UserReviewerSettings | undefined = loadSettings().reviewer, env: NodeJS.ProcessEnv = process.env): ResolvedReviewer {
-    const team = config.review?.reviewer ?? { enabled: false, on_push: 'background' as const, reviewers: ['claude'], mode: 'single' as const, models: {}, timeout_ms: 15 * 60_000, mode_required: false, dismissals: false, judges: 2 as const, escalate: 'always' as const, judge_order: 'listed' as const, tiers: { cheap: {} }, judge_env: {}, reasoning: {}, run_code: 'off' as const, run_code_max_mb: 2048 };
+    const team = config.review?.reviewer ?? { enabled: false, on_push: 'background' as const, reviewers: ['claude'], mode: 'single' as const, models: {}, timeout_ms: 15 * 60_000, mode_required: false, dismissals: false, judges: 2 as const, judge_order: 'listed' as const, judge_env: {}, reasoning: {}, run_code: 'off' as const, run_code_max_mb: 2048 };
     const refused: string[] = [];
     const envMode = parseMode(env.RIGOUR_REVIEWER_MODE);
     if (env.RIGOUR_REVIEWER_MODE && !envMode) refused.push(`RIGOUR_REVIEWER_MODE=${env.RIGOUR_REVIEWER_MODE} ignored: use single, cross or full`);
@@ -97,10 +94,8 @@ export function resolveReviewer(config: Config, choice: RunChoice = {}, user: Us
         ...(user?.max_usd_per_day !== undefined && (team.max_usd_per_day === undefined || user.max_usd_per_day < team.max_usd_per_day) ? { usd_per_day_from: 'user' as const } : team.max_usd_per_day !== undefined ? { usd_per_day_from: 'team' as const } : {}),
         ...cap('max_usd_per_review', team.max_usd_per_review, user?.max_usd_per_review, refused),
         judges: floor ? Math.max(team.judges, user?.judges ?? team.judges) as 2 | 3 : user?.judges ?? team.judges,
-        escalate: requiredEscalation(team, user, refused),
         judge_order: team.judge_order ?? 'listed',
         prompt: choice.prompt ?? team.prompt ?? 'steps',
-        tiers: team.tiers?.cheap ?? {},
         judge_env: team.judge_env ?? {},
         ...(team.instructions ? { instructions: team.instructions } : {}),
         run_code: team.run_code ?? 'off',
@@ -118,13 +113,6 @@ function cap(key: 'max_runs_per_day' | 'max_usd_per_day' | 'max_usd_per_review',
     if (user !== undefined && team !== undefined && user > team) refused.push(`${key} ${user} (user) refused: rigour.yml caps it at ${team}`);
     const value = team === undefined ? user : user === undefined ? team : Math.min(team, user);
     return value === undefined ? {} : { [key]: value };
-}
-
-/** A team that requires its mode wants it on every review: no user may escalate on risk only. */
-function requiredEscalation(team: { escalate: 'always' | 'risk'; mode_required: boolean }, user: UserReviewerSettings | undefined, refused: string[]): 'always' | 'risk' {
-    const required = team.mode_required;
-    if (required && user?.escalate === 'risk') refused.push('escalate risk (user) refused: rigour.yml requires every review to be full');
-    return required ? 'always' : user?.escalate ?? team.escalate;
 }
 
 function parseMode(value: string | undefined): Mode | undefined {
@@ -149,14 +137,13 @@ export function saveUserReviewer(patch: UserReviewerPatch): UserReviewerSettings
 }
 
 function patchProblem(patch: UserReviewerPatch): string | undefined {
-    const known = new Set(['enabled', 'mode', 'judges', 'escalate', 'reviewers', 'models', 'max_runs_per_day', 'max_usd_per_day', 'max_usd_per_review']);
+    const known = new Set(['enabled', 'mode', 'judges', 'reviewers', 'models', 'max_runs_per_day', 'max_usd_per_day', 'max_usd_per_review']);
     const unknown = Object.keys(patch).find(key => !known.has(key));
     if (unknown) return `not a reviewer setting a person can change: ${unknown}`;
     const ok = (value: unknown, test: (v: unknown) => boolean) => value === null || value === undefined || test(value);
     if (!ok(patch.enabled, v => typeof v === 'boolean')) return 'enabled is true or false';
     if (!ok(patch.mode, v => v === 'single' || v === 'cross' || v === 'full')) return 'mode is single, cross or full';
     if (!ok(patch.judges, v => v === 2 || v === 3)) return 'judges is 2 or 3';
-    if (!ok(patch.escalate, v => v === 'always' || v === 'risk')) return 'escalate is always or risk';
     if (!ok(patch.max_runs_per_day, v => Number.isInteger(v) && (v as number) > 0)) return 'max_runs_per_day is a whole number above 0';
     if (!ok(patch.max_usd_per_day, v => typeof v === 'number' && v > 0)) return 'max_usd_per_day is a number above 0';
     if (!ok(patch.max_usd_per_review, v => typeof v === 'number' && v > 0)) return 'max_usd_per_review is a number above 0';
