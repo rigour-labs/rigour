@@ -199,6 +199,6 @@ rigour backtest --reviewer -c rigour.always.yml --json > always.json
 
 ## What the number means
 
-The score is on your own history, not a benchmark: the reviewer's points are the standard, so the ledger says what your team's reviews would have been spared. It measures recall against points people made and false blocks on code they approved. It does not measure findings no one wrote down: a blocking finding that matches no point and no `must_not_flag` row is counted as unadjudicated and scored neither way.
+The score is on your own history, not a benchmark (for that, see [the public benchmark](./PUBLIC_BENCHMARK.md)): the reviewer's points are the standard, so the ledger says what your team's reviews would have been spared. It measures recall against points people made and false blocks on code they approved. It does not measure findings no one wrote down: a blocking finding that matches no point and no `must_not_flag` row is counted as unadjudicated and scored neither way.
 
 Keep the rounds of every reviewed pull request you care about, and judge a rule by its rows rather than by what it should catch.
