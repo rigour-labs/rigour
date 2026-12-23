@@ -287,10 +287,10 @@ export const PROMPT_VERSION = createHash('sha256').update(renderPrompt({
 })).digest('hex').slice(0, 12);
 
 /** What a judge is asked about: a finding another run raised. */
-type ExaminedItem = { id: string; class: string; file?: string; line?: number; issue: string; consequence?: string };
+export type ExaminedItem = { id: string; class: string; file?: string; line?: number; issue: string; consequence?: string };
 
-/** The rules every examination answers by, its items and its answer format. */
-function examination(items: ExaminedItem[]): string {
+/** The rules every examination answers by (a panel's, or the second look's), its items and its answer format. */
+export function examination(items: ExaminedItem[]): string {
     return `Name the file:line that shows it in "evidence", with why, and copy the code there
 exactly in "quote" (one to three lines). The quote is checked against the checkout: an answer whose
 quote is missing, or is not at that line, counts as unsure. When you cannot tell from the code,
@@ -311,19 +311,6 @@ the file, follow the callers and callees you need, and use the diff at ${diffFil
 
 For each item answer "confirm" when the code shows the problem is real, or "refute" when the code
 shows it is not. ${examination(items)}`;
-}
-
-/** The second look (second-look.ts): one run on the findings that would block, told to try to disprove each. */
-export function secondLookPrompt(repoRoot: string, head: string, diffFile: string, items: ExaminedItem[]): string {
-    return `A review of the branch at ${head} in ${repoRoot} raised the items below, and each one stops the
-merge. You did not write that review. Try to disprove each one against the code, read-only: open the
-file, follow the callers and callees, and look for what would make it wrong: a guard before it, a
-caller that never passes that input, a constraint or a type that rules it out, code the review
-misread. The diff is at ${diffFile}.
-
-For each item answer "refute" only when the code shows the problem cannot happen as described, or
-"confirm" when you followed it and it does. A problem that is unlikely, small or old is not refuted.
-${examination(items)}`;
 }
 
 /** Where every answer format starts: what a section added to a prompt goes before, so the format stays last. */

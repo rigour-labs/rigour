@@ -7,6 +7,7 @@
  * failed run or a cap that leaves no run changes nothing: the finding blocks as it did.
  */
 import { DISPUTED_BEFORE, runPanel, type PanelInput, type PanelItem } from './panel.js';
+import { examination, type ExaminedItem } from './prompt.js';
 import type { OpenItem } from './verdict.js';
 
 export interface SecondLookInput extends Pick<PanelInput, 'previousDisputed' | 'touched' | 'maxItems' | 'evidenced' | 'capped'> {
@@ -34,4 +35,17 @@ export async function secondLook({ judge, items, ask, ...rest }: SecondLookInput
     const asked = decided.filter(d => d.cross?.length);
     const notAsked = decided.find(d => !d.cross?.length && d.note && d.note !== DISPUTED_BEFORE)?.note;
     return { decided, record: { asked: asked.length, disproved: asked.filter(d => d.status === 'disputed').length, ...(notAsked ? { notAsked } : {}) } };
+}
+
+/** What the second look is asked: one run on the findings that would block, told to try to disprove each. */
+export function secondLookPrompt(repoRoot: string, head: string, diffFile: string, items: ExaminedItem[]): string {
+    return `A review of the branch at ${head} in ${repoRoot} raised the items below, and each one stops the
+merge. You did not write that review. Try to disprove each one against the code, read-only: open the
+file, follow the callers and callees, and look for what would make it wrong: a guard before it, a
+caller that never passes that input, a constraint or a type that rules it out, code the review
+misread. The diff is at ${diffFile}.
+
+For each item answer "refute" only when the code shows the problem cannot happen as described, or
+"confirm" when you followed it and it does. A problem that is unlikely, small or old is not refuted.
+${examination(items)}`;
 }
