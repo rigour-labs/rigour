@@ -495,7 +495,8 @@ step, because it turns a personal install into the team's.
   with a risky function (the same router that scores changed functions for review), or one a
   person has reviewed. Any other change gets one judge. The `--full` step before a human review
   always gets every judge. The default is `always`, so an upgrade never changes how many judges
-  you get; switch to `risk` when the backtest shows it loses nothing.
+  you get; switch to `risk` when the backtest shows it loses nothing. It adds judges only in `full` or
+  `panel` mode. With the orchestrator on too, see [one route per change](#one-route-per-change).
 - **Cross-examination is narrow:** only findings without a majority, one call per judge, capped
   by `panel_max_items`, and it can run on a cheaper model (`cross_models`).
 - **Nothing is paid for twice:** the same commit asked again with the same settings and reviews
@@ -522,7 +523,8 @@ step, because it turns a personal install into the team's.
   and telemetry say so. That comparison is in dollars once Rigour has frozen a dollar
   baseline from this repository's single reviews; before that it compares characters given to the
   model, which cannot see a cheap model's lower price, only the extra runs an escalation adds. Don't rely on it until a backtest on your own history shows what the cheap
-  model misses.
+  model misses. Turning tiering on or off, or naming another cheap model, reviews the commit again: a
+  verdict from the cheap model never answers for the team's.
 
 **Caps**, per repository, on by default (a team raises them in `rigour.yml`):
 
@@ -587,6 +589,64 @@ costing (a failed run, a retry, the orchestrator's fallback and cross-examinatio
 for a verdict reused from the cache. `cost_usd` is the verdict's judges only, kept for compatibility:
 read `spent_usd` for what a review cost. The terminal shows the same spent figure.
 
+## One route per change
+
+Three settings, each off by default, decide how a change is reviewed: `escalate: risk` (more judges on a risky change),
+`tiers.cheap` (a cheaper model on a change with no risk signal) and [`orchestrator`](#the-orchestrator) (only the parts
+of the review a change needs). One decision, made before any run and never by a model, reads all three with the facts of
+the change. Each setting alone does what its own section says. The orchestrator with either of the others on makes one
+plan. With all three on, and `mode: full`:
+
+| The change | Its route |
+| --- | --- |
+| Nothing for a model to review (lockfiles, generated files) | no run |
+| No risk signal | one judge, on the cheap model, does the picked parts in one pass |
+| Normal: a migration, a declared goal, a security finding or carried items, but no risky function or human review | the same on the team's model |
+| Risky: a risky changed function, a human review, or a change the router could not score | every judge does the same picked parts on the team's model; with `panel: on` they decide as a panel |
+| Too large for one run | the route above, split by hunk into at most three passes for each judge |
+
+```yaml
+review:
+  reviewer:
+    enabled: true
+    reviewers: [claude, codex]
+    mode: full                 # the judges a risky change gets; with single or cross, always one
+    escalate: risk
+    orchestrator: on
+    tiers: { cheap: { claude: claude-haiku-4-5 } }
+```
+
+With `second_look: on`, what would block is looked at again after any of these without a panel.
+
+- **A split is paid for by the review's own caps**, not by earlier savings, so the first large change is split too.
+  It runs when the day's runs leave one for every pass of every judge, and when each run's equal share of
+  `max_usd_per_review` (or of what the day has left, if less) pays at least for reading its part once at the model's list
+  price ($5 per million tokens for a model Rigour has no price for). That is the least a run costs, not what it will
+  cost: a run that reaches its share stops there, as any run does. A change that would need more than three passes is
+  one pass, and the route says so.
+- **When the caps leave less**, the second judge goes first, then the split: the whole change read by one judge comes
+  before a second opinion. The route says so ("the caps leave 2 run(s), not 6: one judge, one pass"). That verdict stands
+  while the caps stay short; asked again once they leave room, the change is reviewed in full.
+- **Judges with different limits** do the same passes, held to the smallest limit among them.
+- **A judge that gives nothing** (fewer than half of its passes came back) is not replaced: the others' verdicts stand, and
+  the review names the judge and why. A part counts as reviewed when a judge whose verdict stands returned it. With no
+  judge left, one judge reviews the whole change once, on the team's model. `orchestrator: required` still gives no verdict
+  when a part came back from no judge.
+- **A delta review** routes the new commits only, always in one pass.
+- **`--full`** asks every judge, each on the picked parts.
+
+**Where you see it.** With any of the three on, one line says the route and why: in the log as the review starts, in the
+output of `rigour review --reviewer` and `--status`, in the review record and in the pull request summary:
+
+```
+route: 2 judges on the team's model, 2 passes each (correctness, cleanup): 3 risky changed function(s); over the judge's limit: 2 parts
+```
+
+What happened after that follows on the same line ("; then no verdict from codex"). `mode.route` in `--json` has a reason
+for each choice (`why.judges`, `why.model`, `why.parts`, `why.split`).
+
+None of this is measured yet: compare `rigour backtest --reviewer` with the settings on and off before you rely on it.
+
 ## The orchestrator
 
 **Experimental, off by default.** One judge doing every step of a review spreads its attention thin.
@@ -635,7 +695,8 @@ lets it read, less the team's instructions when they are set. The windows are de
 measurements; every orchestrated review records the limit it used and the judge it came from.
 
 A split always costs more than one pass for that review, because each part re-reads the shared
-inputs. So a change over the limit is split only from **savings**:
+inputs. So with the orchestrator alone (neither `escalate: risk` nor a cheap tier on; with one of them, see
+[one route per change](#one-route-per-change)), a change over the limit is split only from **savings**:
 
 - **The savings ledger** sums, over the last 20 orchestrated reviews, what one judge would have
   been given minus what every run was given. It counts in dollars once Rigour has a baseline (the
@@ -658,7 +719,8 @@ writes the same row; those rows are what the baseline is frozen from.
   change runs as one combined pass.
 - At least half of the passes returned: the result stands, and the parts not reviewed are named.
 - Fewer than half: one judge reviews the change instead, **once**, with no retry and no spare
-  judge, if the caps allow a run; otherwise the review is unavailable.
+  judge, if the caps allow a run; otherwise the review is unavailable. With more than one judge on the
+  parts, [the judges that answered stand](#one-route-per-change) instead.
 - A team floor on the panel or the mode wins over the orchestrator, and the refusal is recorded.
 
 What blocks is unchanged: findings merge through the same accounting, quote check and touched-lines
@@ -939,7 +1001,8 @@ git email set in the checkout, the decision is refused. Each finding names its l
 - **The record of the review**, written beside the verdict (`<git common dir>/rigour-reviewer/*.record.json`)
   and carried in `rigour review --json` under `reviewer.record`: what Rigour verified against the
   checkout (blocking items, should-fixes, the repository rules served and answered, the lessons served
-  and found to apply, prior points open and resolved, how much was unverified or a note), what it only
+  and found to apply, prior points open and resolved, how much was unverified or a note), the
+  [route the change took](#one-route-per-change), what it only
   recorded as reported (human reviews seen), what people decided (dismissals), who judged (reviewer,
   version, model, cost, turns), and an integrity hash over all of it, so a copy can be checked against
   the original. `rigour review-post` puts the record in the pull request's summary comment: blocks in

@@ -21,6 +21,8 @@ export interface ReviewRecord {
     instructions?: { path: string; from: string; hash?: string; served: boolean };
     /** How the judges ran, when it is not the plain review: instructions not served or cut, run_code refused. */
     caveats?: string[];
+    /** The route the change took and why, in one line, with any of the routing switches on (routing.ts). */
+    route?: string;
     /** Checked by Rigour against the checkout. */
     verified: {
         blocking: OpenItem[];
@@ -63,6 +65,7 @@ export interface RecordInput {
     blind?: boolean;
     instructions?: ReviewRecord['instructions'];
     caveats?: string[];
+    route?: string;
 }
 
 export function buildRecord(input: RecordInput): ReviewRecord {
@@ -91,6 +94,7 @@ export function buildRecord(input: RecordInput): ReviewRecord {
         ...(input.blind ? { blind: true as const } : {}),
         ...(input.instructions ? { instructions: input.instructions } : {}),
         ...(input.caveats?.length ? { caveats: input.caveats } : {}),
+        ...(input.route ? { route: input.route } : {}),
         ...(input.verdict.coverage ? { coverage: { units: input.verdict.coverage.units, accounted: input.verdict.coverage.accounted, not_reviewed: input.verdict.coverage.notReviewed, not_offered: input.verdict.coverage.notOffered } } : {}),
     };
     return { ...body, integrity: integrityOf(body) };
@@ -152,6 +156,7 @@ function countLines(r: ReviewRecord): string[] {
 /** The team's instructions the judges were given, and how the judges ran when it is not the plain review. */
 function setupLines(r: ReviewRecord): string[] {
     return [
+        ...(r.route ? [`Route: ${r.route}.`] : []),
         ...(r.instructions?.served ? [`Team review instructions: \`${r.instructions.path}\` from ${r.instructions.from}${r.instructions.hash ? ` (sha256 ${r.instructions.hash})` : ''}.`] : []),
         ...(r.caveats ?? []).map(caveat => `- ${caveat}`),
     ];

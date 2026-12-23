@@ -12,7 +12,8 @@
  * Cost: a split always costs more than one pass for that review (each pass re-reads the shared inputs), so a split
  * spends only what the router already saved. The savings ledger is, over the last LEDGER_WINDOW orchestrated reviews,
  * what one judge would have been given minus what every run was given. A change over the judge's limit is split by
- * hunk only when the ledger covers the split's extra; an empty ledger (no history) never splits.
+ * hunk only when the ledger covers the split's extra; an empty ledger (no history) never splits. That holds with the
+ * orchestrator alone: with `escalate: risk` or a cheap tier on too, the review's own caps pay for a split (routing.ts).
  */
 import { createHash } from 'crypto';
 import type { ReviewerName } from './adapters.js';
@@ -95,6 +96,30 @@ export async function runPasses<P extends { specialists: string[] }>(judge: stri
     return { parts, returned, missing, stands: returned.length * 2 >= passes.length };
 }
 
+interface JudgeRun<J extends string> { judge: J; run: OrchestratedRun }
+
+/**
+ * What several judges' passes come to when each made all of them (routing.ts). A judge with fewer than half of its passes
+ * back gives no verdict, and the others' stand without it; a part is reviewed when a standing judge returned it. `gaps`
+ * says each thing that is missing, for the review to show. One judge is the same rule with nobody to stand in.
+ */
+export function judgesTogether<J extends string>(runs: Array<JudgeRun<J>>, failures: Map<J, string>): { standing: Array<JudgeRun<J>>; returned: string[]; missing: string[]; back: string; lost: J[]; gaps: string[] } {
+    const standing = runs.filter(({ run }) => run.stands);
+    const counted = standing.length ? standing : runs;
+    const labels = runs.length ? [...runs[0].run.returned, ...runs[0].run.missing] : [];
+    const returned = labels.filter(label => counted.some(({ run }) => run.returned.includes(label)));
+    const missing = labels.filter(label => !returned.includes(label));
+    const lost = runs.filter(({ run }) => !run.stands).map(({ judge }) => judge);
+    const by = standing.map(({ judge }) => judge).join(' and ');
+    const gaps = [
+        ...(missing.length ? [`not reviewed: ${missing.join('; ')} (no verdict)`] : []),
+        ...lost.map(judge => `${judge} gave no verdict (${failures.get(judge)}); ${by} judged without it`),
+        ...standing.map(({ judge, run }) => ({ judge, short: run.missing.filter(label => returned.includes(label)) })).filter(({ short }) => short.length)
+            .map(({ judge, short }) => `${judge} did not return ${short.join('; ')}`),
+    ];
+    return { standing, returned, missing, back: `${runs.reduce((sum, { run }) => sum + run.returned.length, 0)} of ${runs.length * labels.length} passes returned`, lost, gaps };
+}
+
 /** How many recent orchestrated reviews the savings ledger sums: older savings never fund a split. */
 const LEDGER_WINDOW = 20;
 /** Single reviews the frozen baseline needs before it prices a character in dollars; with fewer, the ledger counts characters. */
@@ -129,7 +154,7 @@ export function formatLedger(amount: number, unit: Ledger['unit']): string {
  * may pick; a pass is held to half of it, so the prompt, the reads and the answer fit beside the diff.
  */
 const CONTEXT_TOKENS: Record<ReviewerName, number> = { claude: 200_000, codex: 200_000, cursor: 200_000, api: 128_000 };
-const CHARS_PER_TOKEN = 4;
+export const CHARS_PER_TOKEN = 4;
 const DIFF_SHARE_OF_CONTEXT = 0.5;
 /** Diff a judge can read and reason over per second of its timeout: past this, the run times out before it answers. */
 const DIFF_CHARS_PER_SECOND = 500;

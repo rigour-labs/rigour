@@ -7,7 +7,7 @@
  */
 import chalk from 'chalk';
 import { execFileSync } from 'child_process';
-import { branchBase, coverageLine, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice } from '@rigour-labs/core';
+import { branchBase, coverageLine, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, routeLine, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice } from '@rigour-labs/core';
 
 /** The base a branch review runs against: the one named, else where the branch left main. */
 export function reviewerBase(cwd: string, named: string | undefined): string | undefined {
@@ -81,10 +81,14 @@ export function printReviewer(result: ReviewerResult, options: { notes?: boolean
 function printMode(result: ReviewerResult): void {
     const mode = result.mode;
     if (!mode) return;
-    if (mode.asked !== mode.ran || mode.degraded || mode.escalation) {
-        const why = [mode.degraded, mode.escalation, mode.specialists?.fallback].filter(Boolean).join('; ');
+    // The route says why one judge or all of them; a verdict from before routes has only the escalation.
+    const escalation = mode.route ? undefined : mode.escalation;
+    if (mode.asked !== mode.ran || mode.degraded || escalation) {
+        const why = [mode.degraded, escalation, mode.specialists?.fallback].filter(Boolean).join('; ');
         console.log(chalk.yellow(`  ${mode.asked} asked (${mode.source}), ${mode.ran} ran${why ? `: ${why}` : ''}`));
     }
+    // A skipped review took no route.
+    if (mode.route && result.outcome !== 'skipped') console.log(chalk.dim(`  route: ${routeLine(mode.route)}`));
     for (const line of mode.refused ?? []) console.log(chalk.yellow(`  ${line}`));
     printJudgeSetup(mode);
     for (const line of mode.skipped ?? []) console.log(chalk.yellow(`  ${line}`));
@@ -142,7 +146,7 @@ export async function printStatus(cwd: string, json: boolean): Promise<number> {
     if (status.last) {
         console.log(`  last verdict: ${status.last.head.slice(0, 9)}, ${status.last.mode === 'delta' ? 'new commits only' : 'whole branch'}, ${status.last.at}: ${status.last.open.length ? chalk.red(`${status.last.open.length} open item(s)`) : chalk.green('passed')}`);
         const ran = status.last.ran;
-        if (ran) console.log(chalk.dim(`  judges: ${ran.ran} ran (${ran.asked} asked, ${ran.source})${ran.degraded ? `: ${ran.degraded}` : ''}${ran.escalation ? `; ${ran.escalation}` : ''}`));
+        if (ran) console.log(chalk.dim(`  judges: ${ran.ran} ran (${ran.asked} asked, ${ran.source})${ran.degraded ? `: ${ran.degraded}` : ''}${ran.route ? `; route: ${routeLine(ran.route)}` : ran.escalation ? `; ${ran.escalation}` : ''}`));
         for (const item of status.last.open) console.log(`  ${chalk.red('OPEN')}  ${itemLine(item)}`);
         for (const item of status.last.disputed) console.log(chalk.yellow(`  disputed, never blocks  ${itemLine(item)}`));
     } else if (!status.running && !status.attempt) console.log(chalk.dim('  no verdict yet: push with review.reviewer.enabled, or run `rigour review --reviewer`'));

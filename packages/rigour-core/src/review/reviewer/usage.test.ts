@@ -23,5 +23,10 @@ describe('reviewer usage telemetry', () => {
         expect(reviewerUsage({ ...result, cached: true, cache: 'content' }, 'review')).toMatchObject({ cached: true, cache: 'content' });
         expect(reviewerUsage({ ...result, mode: { ...result.mode!, tier: { tier: 'strong', why: 'x', disabled: 'y' } } }, 'review')).toMatchObject({ tier: 'strong', tier_disabled: true, tier_escalated: false });
         expect(JSON.stringify(usage)).not.toMatch(/correctness|ledger/);
+        // Two judges of one pass each split nothing, and one judge is one judge with the orchestrator too.
+        const route = { judges: 2, passes: 1, why: { judges: 'x' }, line: 'secret-path' };
+        const both = { ...result.mode!, escalation: 'x', route };
+        expect(reviewerUsage({ ...result, mode: both }, 'review')).toMatchObject({ passes: 2, split: false, escalation: 'all-judges' });
+        expect(JSON.stringify(reviewerUsage({ ...result, mode: { ...both, route: { ...route, judges: 1 } } }, 'review'))).toMatch(/one-judge(?!.*secret-path)/);
     });
 });

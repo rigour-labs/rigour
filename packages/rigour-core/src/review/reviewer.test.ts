@@ -902,6 +902,193 @@ describe('the orchestrator', () => {
     });
 });
 
+describe('the routing switches together', () => {
+    const LONE = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', input: 'two runs', consequence: 'two emails', quote: 'return 1;', severity: 'blocking' };
+    const isPass = (prompt: string) => prompt.includes('Your part of the diff is in');
+    const sliceOf = (prompt: string) => /Your part of the diff is in\n(\S+)/.exec(prompt)?.[1]?.split(/[\\/]/).pop();
+    /** Every switch on, two vendors, and a one-minute timeout, so a claude or cursor pass takes 30,000 characters. */
+    const routed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: {
+        enabled: true, reviewers: ['claude', 'cursor'], mode: 'full', orchestrator: 'on', escalate: 'risk', tiers: { cheap: { claude: 'claude-haiku-4-5' } }, timeout_ms: 60_000, max_usd_per_day: 1000, max_usd_per_review: 100, ...extra } } });
+    const store = async () => (await VerdictStore.open(repo, fakes(() => '', seenNow())))!;
+    const big = (files = 24) => {
+        for (let f = 0; f < files; f++) fs.writeFileSync(path.join(repo, `src/load${f}.ts`), `${Array.from({ length: 60 }, (_, i) => `export const load${f}x${i} = 'a constant of file ${f}, line ${i}';`).join('\n')}\n`);
+        git('add', '-A');
+        git('commit', '-qm', 'big');
+    };
+    type Reply = ReturnType<Parameters<typeof fakes>[0]>;
+    const run = async (config: ReturnType<typeof routed>, { reply = () => JSON.stringify(EMPTY), pr = null, ...options }: { reply?: (name: string, prompt: string) => Reply; pr?: typeof PR | null; force?: boolean } = {}) => {
+        const seen = seenNow();
+        const said: string[] = [];
+        const result = await runReviewer(repo, 'main', config, fakes(name => reply(name, seen.prompts.at(-1)!), seen, pr), message => said.push(message), options);
+        const judges = seen.ran.map(command => (path.basename(command).startsWith('claude') ? 'claude' : 'cursor'));
+        return { result, seen, said, judges, models: (seen.args ?? []).map(args => (args.includes('--model') ? args[args.indexOf('--model') + 1] : undefined)) };
+    };
+
+    it('reviews a change with no risk signal with one judge, on the cheap model, in one pass, and says so before and after', async () => {
+        const { result, seen, said, judges, models } = await run(routed());
+        expect(judges).toEqual(['claude']);
+        expect(models).toEqual(['claude-haiku-4-5']);
+        expect(isPass(seen.prompts[0])).toBe(true);
+        const line = 'one judge on the cheap model (claude-haiku-4-5), one pass (correctness, cleanup): no risk signal';
+        expect(said).toContain(`Rigour reviewer: route: ${line}`);
+        expect(result.mode).toMatchObject({ asked: 'orchestrator', ran: 'orchestrator', route: { judges: 1, passes: 1, model: 'cheap', line } });
+        expect(result.record?.route).toBe(line);
+        expect(recordIntact(result.record!)).toBe(true);
+        expect(recordLines(result.record!)).toContain(`Route: ${line}.`);
+        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'orchestrator', runs: 1, tier: 'cheap' });
+    });
+
+    it("gives a risky change a second judge on the same parts, on the team's model, and merges what they find", async () => {
+        const { result, seen, judges, models } = await run(routed(), { pr: PR, reply: () => JSON.stringify({ ...EMPTY, findings: [LONE] }) });
+        expect(judges.sort()).toEqual(['claude', 'cursor']);
+        expect(seen.prompts.every(isPass)).toBe(true);
+        expect(models).not.toContain('claude-haiku-4-5');
+        expect(result.reviewers).toEqual(['claude', 'cursor']);
+        expect(result.mode?.route?.line).toBe("2 judges on the team's model, one pass each (prior-points, correctness, cleanup): 1 human review(s) to check");
+        expect(result.mode?.specialists?.passes.map(p => p.judge).sort()).toEqual(['claude', 'cursor']);
+        expect(result.mode?.specialists?.returned).toHaveLength(1);
+        expect(result.items).toHaveLength(1);
+        const row = (await store()).costs().at(-1)!;
+        expect(row).toMatchObject({ mode: 'orchestrator', runs: 2 });
+        expect(row.tier).toBeUndefined(); // a second judge is not the cheap model's cost
+    });
+
+    it('decides as a panel where one is asked for: a finding the other judge disproves does not block', async () => {
+        const reply = (name: string, prompt: string) => {
+            if (!prompt.includes('The other\nreviewer raised')) return JSON.stringify({ ...EMPTY, findings: name === 'cursor' ? [LONE] : [] });
+            const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
+            return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: 'src/job.ts:2 the caller holds the lock', quote: 'return 1;' })) });
+        };
+        const { result, judges } = await run(routed({ panel: 'on', second_look: 'on' }), { pr: PR, reply });
+        expect(judges.slice(0, 2).sort()).toEqual(['claude', 'cursor']);
+        expect(judges.slice(2)).toEqual(['claude']); // the one cross-examination, and no second look beside it
+        expect(result.outcome).toBe('passed');
+        expect(result.disputed.map(i => i.issue)).toEqual([LONE.issue]);
+        expect(result.panel?.[0]).toMatchObject({ judges: ['cursor'], calls: { cursor: 'raised', claude: 'refute' } });
+    });
+
+    it("splits a change too large for one run for a user with no history, and gives the passes no more than the review's cap together", async () => {
+        big();
+        expect((await store()).costs()).toEqual([]);
+        const { result, seen } = await run(routed({ max_usd_per_review: 2 }));
+        const passes = result.mode!.route!.passes;
+        expect(passes).toBeGreaterThan(1);
+        expect(new Set(seen.prompts.map(sliceOf)).size).toBe(passes);
+        for (const pass of result.mode!.specialists!.passes) expect(pass.chars).toBeLessThanOrEqual(passLimit('claude', 60_000));
+        const budgets = (seen.args ?? []).filter(args => args.includes('--max-budget-usd')).map(args => Number(args[args.indexOf('--max-budget-usd') + 1]));
+        expect(budgets.length).toBeGreaterThan(1);
+        expect(budgets.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(2);
+        expect(result.record?.route).toContain(`over the judge's limit: ${passes} parts`);
+        // The orchestrator alone still waits for savings.
+        const alone = await run(routed({ escalate: 'always', tiers: {} }), { force: true });
+        expect(alone.seen.prompts).toHaveLength(1);
+        expect(alone.result.mode?.specialists?.plan).toMatch(/ledger .*: one pass$/);
+    });
+
+    it('stands on the judge that answered when the other gives nothing, and says so', async () => {
+        const down = (name: string) => (name === 'cursor' ? { exitCode: 1, stdout: '', stderr: 'crashed' } : JSON.stringify({ ...EMPTY, findings: [LONE] }));
+        const { result, seen } = await run(routed({ panel: 'on' }), { pr: PR, reply: down });
+        expect(seen.prompts).toHaveLength(2); // no retry, no other judge
+        expect(result.outcome).toBe('findings'); // one judge left is no panel: what it found blocks
+        expect(result.reviewers).toEqual(['claude']);
+        expect(result.mode?.degraded).toMatch(/cursor gave no verdict \(.*no answer \(exit 1\).*\); claude judged without it/);
+        expect(result.record?.route).toMatch(/; then no verdict from cursor$/);
+    });
+
+    it("asks one judge for the whole change when no judge answers its parts, on the team's model where the cheap one failed", async () => {
+        const failing = (_: string, prompt: string) => (isPass(prompt) ? 'no verdict here' : JSON.stringify(EMPTY));
+        const quiet = await run(routed(), { reply: failing });
+        expect(quiet.models).toEqual(['claude-haiku-4-5', undefined]);
+        expect(quiet.result).toMatchObject({ outcome: 'passed', mode: { ran: 'single', tier: { escalated: expect.stringContaining('no valid verdict from the cheap model') } } });
+        expect(quiet.result.record?.route).toContain("; then one judge for the whole change on the team's model (0 of 1 passes returned)");
+        const risky = await run(routed(), { pr: PR, reply: failing, force: true });
+        expect(risky.judges.slice(0, 2).sort()).toEqual(['claude', 'cursor']);
+        expect(risky.judges.slice(2)).toEqual(['claude']); // once, not once per judge
+        expect(risky.result.mode?.specialists?.fallback).toBe('0 of 2 passes returned');
+    });
+
+    it('under a required orchestrator, a part no judge returned is no verdict, and one judge down is not', async () => {
+        const required = routed({ orchestrator: 'required' });
+        const oneDown = await run(required, { pr: PR, reply: name => (name === 'claude' ? { exitCode: 1, stdout: '', stderr: 'crashed' } : JSON.stringify(EMPTY)) });
+        expect(oneDown.result.outcome).toBe('passed');
+        expect(oneDown.result.reviewers).toEqual(['cursor']);
+        const bothDown = await run(required, { pr: PR, reply: () => ({ exitCode: 1, stdout: '', stderr: 'crashed' }), force: true });
+        expect(bothDown.result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('0 of 2 passes returned, and rigour.yml requires the orchestrator') });
+        expect(bothDown.seen.prompts).toHaveLength(2);
+    });
+
+    it('keeps a review the caps cut short only until they leave room for all of it', async () => {
+        big();
+        const cut = await run(routed({ max_runs_per_day: 1 }));
+        expect(cut.seen.prompts).toHaveLength(1);
+        expect(cut.result.record?.route).toMatch(/the caps leave 1 run\(s\), not \d: one judge, one pass$/);
+        const again = await run(routed({ max_runs_per_day: 1 }));
+        expect(again.seen.prompts).toEqual([]);
+        expect(again.result).toMatchObject({ cached: true, mode: { route: { needs: { runs: expect.any(Number) } } } });
+        const room = await run(routed({ max_runs_per_day: 40 }));
+        expect(room.result.cached).toBe(false);
+        expect(room.seen.prompts.length).toBeGreaterThan(1);
+        expect(room.result.mode?.route?.needs).toBeUndefined();
+        expect((await run(routed({ max_runs_per_day: 40 }))).seen.prompts).toEqual([]); // and that one is the answer from then on
+    });
+
+    it("never answers for another commit's same content from a review the caps cut short", async () => {
+        big();
+        await run(routed({ max_usd_per_review: 0.02 }));
+        git('commit', '-q', '--amend', '-m', 'big, still short');
+        expect((await run(routed({ max_usd_per_review: 0.02 }))).result).toMatchObject({ cache: 'content' }); // as short as the first: not paid for again
+        git('commit', '-q', '--amend', '-m', 'big, reworded');
+        const whole = await run(routed());
+        expect(whole.seen.prompts.length).toBeGreaterThan(1);
+        git('commit', '-q', '--amend', '-m', 'big, reworded again');
+        const spent = (await store()).spend().runs;
+        const reused = await run(routed({ max_runs_per_day: spent + 1 })); // the caps would cut a new one
+        expect(reused.seen.prompts).toEqual([]);
+        expect(reused.result).toMatchObject({ cache: 'content' });
+        expect(reused.result.mode?.route?.passes).toBe(whole.result.mode?.route?.passes);
+        expect(reused.result.reviewers).toEqual(whole.result.reviewers);
+    });
+
+    it('never answers with a verdict from the cheap model once tiering is off, or on another model', async () => {
+        const single = (cheap: Record<string, string>) => routed({ orchestrator: 'off', mode: 'single', escalate: 'always', tiers: { cheap } });
+        expect((await run(single({ claude: 'claude-haiku-4-5' }))).models).toEqual(['claude-haiku-4-5']);
+        expect((await run(single({ claude: 'claude-haiku-4-5' }))).models).toEqual([]);
+        expect((await run(single({ claude: 'claude-haiku-5-5' }))).models).toEqual(['claude-haiku-5-5']);
+        expect((await run(single({}))).models).toEqual([undefined]);
+    });
+
+    it('reviews only the new commits, in one pass, after a split', async () => {
+        big();
+        await run(routed());
+        fs.writeFileSync(path.join(repo, 'src/late.ts'), 'export const late = 1;\n');
+        git('add', '-A');
+        git('commit', '-qm', 'late');
+        let slice = '';
+        const next = await run(routed(), { reply: (_, prompt) => {
+            slice = fs.readFileSync(/Your part of the diff is in\n(\S+)/.exec(prompt)![1], 'utf8');
+            return JSON.stringify(EMPTY);
+        } });
+        expect(next.result.scope).toBe('delta');
+        expect(next.seen.prompts).toHaveLength(1);
+        expect(slice).toContain('src/late.ts');
+        expect(slice).not.toContain('src/load0.ts');
+    });
+
+    it('counts a tiered review by the one judge escalate: risk left, so tiering can still turn itself off', async () => {
+        const { result, models } = await run(routed({ orchestrator: 'off' }));
+        expect(models).toEqual(['claude-haiku-4-5']);
+        expect(result.mode).toMatchObject({ asked: 'full', ran: 'single', route: { line: 'one judge on the cheap model (claude-haiku-4-5): no risk signal' } });
+        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'single', runs: 1, tier: 'cheap' });
+    });
+
+    it('says nothing of a route with every switch off', async () => {
+        const { result, said } = await run(routed({ orchestrator: 'off', escalate: 'always', tiers: {}, mode: 'single' }));
+        expect(result.mode?.route).toBeUndefined();
+        expect(result.record).not.toHaveProperty('route');
+        expect(said.join('\n')).not.toContain('route:');
+    });
+});
+
 describe('the content cache', () => {
     it('reuses a verdict for the same content on another commit, and reviews again when the base under a file it cites moved', async () => {
         // The judge cites a.ts (on the base, not in the change) and src/job.ts (the change).

@@ -15,7 +15,7 @@ export function reviewerUsage(result: ReviewerResult, trigger: string): Record<s
         ran: mode?.ran,
         source: mode?.source,
         degraded: !!mode?.degraded,
-        escalation: mode?.escalation ? (mode.ran === 'single' ? 'one-judge' : 'all-judges') : undefined,
+        escalation: mode?.escalation ? (mode.ran === 'single' || (mode.ran === 'orchestrator' && mode.route?.judges === 1) ? 'one-judge' : 'all-judges') : undefined,
         refused: mode?.refused?.length ?? 0,
         judges: result.reviewers.length,
         cached: result.cached,
@@ -28,17 +28,17 @@ export function reviewerUsage(result: ReviewerResult, trigger: string): Record<s
         dismissed: result.dismissed.length,
         runs: result.runs,
         cost_bucket: costBucket(result.costUsd),
-        ...orchestrated(mode?.specialists),
+        ...orchestrated(mode?.specialists, mode?.route?.passes),
     };
 }
 
 /** With the orchestrator: how many parts triage picked, how many passes ran, whether it split, fell back or had nothing to review, and how many passes read beyond their slice. */
-function orchestrated(specialists: NonNullable<ReviewerResult['mode']>['specialists']): Record<string, unknown> {
+function orchestrated(specialists: NonNullable<ReviewerResult['mode']>['specialists'], each = specialists?.passes.length ?? 0): Record<string, unknown> {
     if (!specialists) return {};
     return {
         parts: specialists.selected.length,
         passes: specialists.passes.length,
-        split: specialists.passes.length > 1,
+        split: each > 1, // the passes of one judge: two judges of one pass each split nothing
         fallback: !!specialists.fallback,
         nothing_to_review: !!specialists.none,
         beyond_slice: specialists.passes.filter(p => p.readBeyondSlice === true).length,
