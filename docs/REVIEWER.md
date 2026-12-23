@@ -572,7 +572,8 @@ With `second_look: on`, what would block is looked at again after any of these w
   It runs when the day's runs leave one for every pass of every judge, and when each run's equal share of
   `max_usd_per_review` (or of what the day has left, if less) pays at least for reading its part once at the model's list
   price ($5 per million tokens for a model Rigour has no price for). That is the least a run costs, not what it will
-  cost: a run that reaches its share stops there, as any run does.
+  cost: a run that reaches its share stops there, as any run does. A change that would need more than three passes is
+  one pass, and the route says so.
 - **When the caps leave less**, the second judge goes first, then the split: the whole change read by one judge comes
   before a second opinion. The route says so ("the caps leave 2 run(s), not 6: one judge, one pass"). That verdict stands
   while the caps stay short; asked again once they leave room, the change is reviewed in full.
