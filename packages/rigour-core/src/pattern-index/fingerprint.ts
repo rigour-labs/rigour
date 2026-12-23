@@ -20,6 +20,9 @@ const INTERPOLATION: Partial<Record<Lang, RegExp>> = {
     js: /\$\{[^}]*\}/g, kotlin: /\$\{[^}]*\}|\$\w+/g, ruby: /#\{[^}]*\}/g, php: /\$\w+/g, python: /\{[^{}]*\}/g, csharp: /\{[^{}]*\}/g,
 };
 
+/** Which strings hold code at all: `'${total}'` is six characters in JavaScript, and only a template puts the total there. */
+const HOLDS_CODE: Partial<Record<Lang, RegExp>> = { js: /^`/, kotlin: /^"/, ruby: /^"/, php: /^"/, python: /^[a-z]*f/i, csharp: /^@?\$/ };
+
 export interface BodyOf {
     name: string;
     params: string[];
@@ -40,8 +43,9 @@ export function fingerprint(tokens: Token[], of: BodyOf): { bodyHash?: string; s
         return known;
     };
     const head = of.params.map(numbered);
-    const words = code.map((t, i) => (t.text === of.name && !own.has(t.text) && callsItself(code, i) ? '@self' : plain(t)));
     const interpolation = INTERPOLATION[of.lang];
+    const live = (t: Token) => !!interpolation && t.kind === 'string' && !!HOLDS_CODE[of.lang]?.test(t.text) && t.text.search(interpolation) >= 0;
+    const words = code.map((t, i) => (t.text === of.name && !own.has(t.text) && callsItself(code, i) ? '@self' : live(t) ? `code:${plain(t)}` : plain(t)));
     const brackets: string[] = [];
     const shape = code.map((t, i) => {
         if (t.kind === 'punct') track(brackets, t.text);
@@ -49,7 +53,7 @@ export function fingerprint(tokens: Token[], of: BodyOf): { bodyHash?: string; s
             // `{ userId }` is the field and the variable in one word: two bodies that fill different fields are not copies.
             return of.lang === 'js' && isShorthand(code, i, brackets) ? `${t.text}:${numbered(t.text)}` : numbered(t.text);
         }
-        if (t.kind === 'string' && interpolation) return words[i].replace(interpolation, held => held.replace(of.lang === 'php' ? /\$\w+/g : /\w+/g, w => (locals.has(w) ? numbered(w) : w)));
+        if (interpolation && live(t)) return words[i].replace(interpolation, held => held.replace(of.lang === 'php' ? /\$\w+/g : /\w+/g, w => (locals.has(w) ? numbered(w) : w)));
         return words[i];
     });
     return { bodyHash: hash([of.params, words]), shapeHash: hash([head, shape]) };

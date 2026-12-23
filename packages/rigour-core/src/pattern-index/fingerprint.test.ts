@@ -39,6 +39,24 @@ describe('what a body is, apart from how it is written', () => {
         expect(hashes('a.ts', cut('this.first')).shapeHash).not.toBe(hashes('a.ts', cut('this.first').replaceAll('trim', 'strip')).shapeHash);
     });
 
+    it.each([
+        ['a.ts', "'${sum}'", '`${sum}`'],
+        ['a.php', "'$sum'", '"$sum"'],
+        ['a.rb', "'#{sum}'", '"#{sum}"'],
+        ['a.py', "'{sum}'", "f'{sum}'"],
+    ])('in %s, a string that only looks like code is not the one that is', (file, words, code) => {
+        const body: Record<string, string> = {
+            'a.ts': 'function count(rows) { let sum = 0; for (const row of rows) { sum += row.price * row.count; } log(sum); return S; }',
+            'a.php': '<?php function f($rows) { $sum = 0; foreach ($rows as $row) { $sum += $row->price * $row->count; } save($sum); return S; }',
+            'a.rb': 'def count(rows)\n  sum = 0\n  rows.each { |row| sum += row.price * row.count }\n  save(sum, at: now)\n  puts S\nend\n',
+            'a.py': 'def count(rows):\n    sum = 0\n    for row in rows:\n        sum += row.price * row.count\n    save(sum, now)\n    return S\n',
+        };
+        const [said, held] = [words, code].map(text => hashes(file, body[file].replace('S', () => text)));
+        expect(said.bodyHash).toBeDefined();
+        expect(said.bodyHash).not.toBe(held.bodyHash);
+        expect(said.shapeHash).not.toBe(held.shapeHash);
+    });
+
     it('a body too small to mean anything has none', () => {
         for (const small of ['function get() { return this.value; }', 'function add(a, b) { return api.add(a, b, { retry: true }); }', 'function noop() {}']) {
             expect(hashes('a.js', small), small).toEqual({ bodyHash: undefined, shapeHash: undefined });
