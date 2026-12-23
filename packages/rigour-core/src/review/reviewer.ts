@@ -997,10 +997,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
 /** The accounting a verdict leads to: with a panel, only what it confirmed blocks; a finding the team dismissed never blocks. */
 function decide(verdict: Verdict, previousOpen: OpenItem[] | undefined, verify: (file: string, line: number | undefined) => boolean, prior: PriorChecks, dismissals: ReviewDismissal[]): Decided {
     const accounted = account(verdict, previousOpen, verify, prior);
-    // An item an earlier round confirmed stays open until it is resolved with evidence, whatever this panel says of it.
-    const earlier = new Set((previousOpen ?? []).map(item => item.id));
     const decided = verdict.panel
-        ? applyPanel(accounted, new Set(verdict.panel.judgeItemIds.filter(id => !earlier.has(id))), verdict.panel.items.filter(d => !earlier.has(d.item.id)))
+        ? applyPanel(accounted, new Set(verdict.panel.judgeItemIds), verdict.panel.items, { earlier: new Set((previousOpen ?? []).map(item => item.id)), dismissed: item => !!dismissedAs(item, dismissals) })
         : { ...accounted, disputed: [], dropped: [] };
     return redismiss({ ...decided, dismissed: [] }, dismissals);
 }

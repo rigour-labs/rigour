@@ -31,8 +31,8 @@ export function judgedFrom(result: ReviewerResult): JudgeRun | undefined {
     if (result.panel) {
         for (const d of result.panel) {
             for (const judge of d.judges) {
-                const own = d.members?.find(m => m.judge === judge)?.item ?? d.item;
-                raised.push({ judge, file: own.file ?? '', line: own.line, text: [own.issue, own.consequence, own.evidence].filter(Boolean).join(' ') });
+                // Every item of the judge's own: a group may hold two of them (reviewer/same-cause.ts).
+                for (const own of d.members?.filter(m => m.judge === judge).map(m => m.item) ?? [d.item]) raised.push({ judge, file: own.file ?? '', line: own.line, text: [own.issue, own.consequence, own.evidence].filter(Boolean).join(' ') });
             }
         }
     } else {

@@ -119,7 +119,9 @@ function canonical(value: unknown): string {
 
 /** The record as a pull request summary shows it: blocks in full, a few should-fixes, the counts, the judges, the hash. */
 export function recordLines(r: ReviewRecord, shouldFixShown = 5): string[] {
-    const where = (i: OpenItem) => `${i.file ? `\`${i.file}${i.line ? `:${i.line}` : ''}\` ` : ''}${i.issue}${i.locations?.length ? ` (also ${i.locations.map(l => `\`${l.file}${l.line ? `:${l.line}` : ''}\``).join(', ')})` : ''}`;
+    // A place the judges showed to share the cause comes with what was found there; the same point elsewhere is its place alone.
+    const also = (l: NonNullable<OpenItem['locations']>[number]) => `\`${l.file}${l.line ? `:${l.line}` : ''}\`${l.issue ? ` ${l.issue}` : ''}`;
+    const where = (i: OpenItem) => `${i.file ? `\`${i.file}${i.line ? `:${i.line}` : ''}\` ` : ''}${i.issue}${i.locations?.length ? ` (also ${i.locations.map(also).join(i.locations.some(l => l.issue) ? '; ' : ', ')})` : ''}`;
     const v = r.verified;
     const lines = [`**Review record** · ${v.blocking.length} blocking · ${v.should_fix.length} should-fix · rules ${v.rules.followed} followed, ${v.rules.broken} broken, ${v.rules.not_applicable} not applicable of ${v.rules.served} · lessons ${v.lessons.applied} of ${v.lessons.served} apply · prior points ${v.prior_points.open} open, ${v.prior_points.resolved} resolved${v.prior_points.labelled !== undefined ? `, ${v.prior_points.labelled} by the review's own label (${v.prior_points.relabelled} relabelled)` : ''}`];
     for (const i of v.blocking) lines.push(`- **Blocking** ${where(i)}`);

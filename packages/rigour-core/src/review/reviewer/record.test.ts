@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildRecord, recordIntact, recordLines, type RecordInput } from './record.js';
-import type { OpenItem, Verdict } from './verdict.js';
+import { itemLine, type OpenItem, type Verdict } from './verdict.js';
 
 const item = (over: Partial<OpenItem>): OpenItem => ({ id: 'i1', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', quote: 'return 1;', ...over });
 const input = (): RecordInput => ({
@@ -32,6 +32,19 @@ describe('the review record', () => {
         expect(lines).toContain('- Should fix: `src/job.ts:2` could log the id');
         expect(lines.at(-2)).toBe('Also seen, never blocking: 2 working notes, 1 unverified, 1 dismissed.');
         expect(lines.at(-1)).toMatch(/^Judged by claude 2\.1\.0 \(opus\) \$1\.25 on `abcdef012` against `012345678` \(full\); 2 human review\(s\) seen\. Integrity `[0-9a-f]{16}`\.$/);
+    });
+
+    it('shows a grouped finding once, with the place and words of each finding that shares its cause; the same point elsewhere is a place', () => {
+        const grouped = input();
+        grouped.accounted.open = [item({ locations: [{ file: 'src/send.ts', line: 41, issue: 'the mail goes out twice', id: 'x' }] }), item({ id: 'i2', locations: [{ file: 'src/b.ts', line: 3 }, { file: 'src/c.ts' }] })];
+        const record = buildRecord(grouped);
+        expect(record.verified.blocking).toHaveLength(2);
+        expect(recordIntact(record)).toBe(true);
+        const lines = recordLines(record);
+        expect(lines).toContain('- **Blocking** `src/job.ts:2` returns before the lock (also `src/send.ts:41` the mail goes out twice)');
+        expect(lines).toContain('- **Blocking** `src/job.ts:2` returns before the lock (also `src/b.ts:3`, `src/c.ts`)');
+        expect(itemLine(record.verified.blocking[0])).toContain('\n      same cause: src/send.ts:41 the mail goes out twice');
+        expect(itemLine(record.verified.blocking[1])).toContain('\n      also at src/b.ts:3, src/c.ts');
     });
 
     it("counts the prior points that took the review's own severity label, and only when the reviews carry labels", () => {

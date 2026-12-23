@@ -316,7 +316,21 @@ export const PROMPT_VERSION = createHash('sha256').update(renderPrompt({
 })).digest('hex').slice(0, 12);
 
 /** What a judge is asked about: a finding another run raised. */
-export type ExaminedItem = { id: string; class: string; file?: string; line?: number; issue: string; consequence?: string };
+type ExaminedFinding = { id: string; class: string; file?: string; line?: number; issue: string; consequence?: string; quote?: string };
+/** `may_share_cause_with`: other findings of the review the panel wonders about (same-cause.ts); the second look has none. */
+export type ExaminedItem = ExaminedFinding & { may_share_cause_with?: ExaminedFinding[] };
+
+/** Asked only when some item lists another finding: whether they are one bug, with the code that shows it. */
+const SAME_CAUSE = `Some items list other findings of this review under "may_share_cause_with". Say whether the item and
+the other finding are one bug: a single change to the code would fix both. The same bug is often seen
+from two files, the code that is wrong and a caller it breaks. Two bugs on one line, or the same
+mistake made in two places, are not one bug. Where they are, add to that item's answer
+"same_cause":[{"id":"<the other finding>","evidence":"file:line ...","quote":"<the code to change, copied exactly>"}]
+The quote is checked like the other, and must be in a file one of the two findings is in or name code
+both name. When you cannot show it, leave "same_cause" out: they are then two findings. You are
+asked only whether they share a cause, so still judge each item by itself.
+
+`;
 
 /** The rules every examination answers by (a panel's, or the second look's), its items and its answer format. */
 export function examination(items: ExaminedItem[]): string {
@@ -325,7 +339,7 @@ exactly in "quote" (one to three lines). The quote is checked against the checko
 quote is missing, or is not at that line, counts as unsure. When you cannot tell from the code,
 answer "unsure". Do not raise new items.
 
-Items:
+${items.some(item => item.may_share_cause_with?.length) ? SAME_CAUSE : ''}Items:
 ${JSON.stringify(items, null, 2)}
 
 Your final message must be ONLY this JSON, starting with { and ending with }:

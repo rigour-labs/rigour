@@ -58,7 +58,11 @@ type LedgerMatch = z.infer<typeof Match>;
 export const LEDGER_PATH = '.rigour/backtest.json';
 
 /** A finding as the score sees it, from a gate or the reviewer. */
-export interface BacktestItem { gate: string; file: string; line: number | undefined; text: string; blocking: boolean }
+export interface BacktestItem {
+    gate: string; file: string; line: number | undefined; text: string; blocking: boolean;
+    /** Findings a panel's judges grouped under this one: a point any of them makes is caught, and it is one block. */
+    also?: Array<{ file: string; line: number | undefined; text: string }>;
+}
 
 export interface PointOutcome extends Pick<LedgerPoint, 'id' | 'point'> {
     caught: boolean;
@@ -214,6 +218,10 @@ export function score(round: LedgerRound, head: string, items: BacktestItem[], d
 
 /** The file pattern must match, then either the line window holds the finding's line or the text pattern matches its text. */
 export function matches(row: LedgerMatch, item: BacktestItem): boolean {
+    return [item, ...(item.also ?? [])].some(found => matchesOne(row, found));
+}
+
+function matchesOne(row: LedgerMatch, item: Pick<BacktestItem, 'file' | 'line' | 'text'>): boolean {
     if (!new RegExp(row.file, 'i').test(item.file)) return false;
     const inWindow = !!row.lines && item.line !== undefined && item.line >= row.lines[0] && item.line <= row.lines[1];
     const inText = row.text !== undefined && new RegExp(row.text, 'i').test(item.text);
@@ -269,7 +277,10 @@ async function collectItems(worktree: string, round: LedgerRound, config: Config
     if (result.outcome === 'unavailable' || result.outcome === 'skipped') return { items, reviewerError: result.reason ?? result.outcome };
     const judgesNotIsolated = notIsolated(result.record, judgeHome, judges.notIsolated);
     // The reviewer behind each catch is part of the score, so the gate is `reviewer:<name>`.
-    const asReviewerItem = (item: OpenItem, blocking: boolean): BacktestItem => ({ gate: `reviewer:${item.reviewer ?? result.reviewers[0]}`, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' '), blocking });
+    const asReviewerItem = (item: OpenItem, blocking: boolean): BacktestItem => {
+        const also = (item.locations ?? []).filter(l => l.issue).map(l => ({ file: l.file, line: l.line, text: l.issue! }));
+        return { gate: `reviewer:${item.reviewer ?? result.reviewers[0]}`, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' '), blocking, ...(also.length ? { also } : {}) };
+    };
     items.push(...result.items.map(i => asReviewerItem(i, true)), ...[...result.advisory, ...result.unverified, ...result.notes, ...result.disputed].map(i => asReviewerItem(i, false)));
     const judged = judgedFrom(result);
     return { items, judgesNotIsolated, ...(judged ? { judged } : {}), ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}) };

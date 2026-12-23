@@ -16,7 +16,7 @@ const git = (cwd: string, args: string[]) => {
     }
 };
 
-const brief = (item: OpenItem) => ({ id: item.id, class: item.class, file: item.file ?? null, line: item.line ?? null, issue: item.issue, consequence: item.consequence ?? null, evidence: item.evidence ?? null, judges: item.reviewer ?? null });
+const brief = (item: OpenItem) => ({ id: item.id, class: item.class, file: item.file ?? null, line: item.line ?? null, issue: item.issue, ...(item.locations?.length ? { also: item.locations } : {}), consequence: item.consequence ?? null, evidence: item.evidence ?? null, judges: item.reviewer ?? null });
 
 export async function handleReviewerVerdict(cwd: string): Promise<ToolResult> {
     const branch = git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);

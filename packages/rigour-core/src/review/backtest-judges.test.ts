@@ -21,6 +21,9 @@ describe('measuring each judge', () => {
             { judge: 'claude', file: 'src/job.ts', line: 2, text: 'returns before the lock' },
             { judge: 'codex', file: 'src/job.ts', line: 3, text: 'lock taken late' },
         ] });
+        // Two of one judge's own under one cause: both are what it raised.
+        const twice = judgedFrom({ ...base, runs: 3, panel: [{ item: lock, judges: ['claude', 'codex'], calls: {}, status: 'confirmed', members: [{ judge: 'claude', item: lock }, { judge: 'codex', item: lock }, { judge: 'codex', item: { ...lock, id: 'c', file: 'src/run.ts' } }] }] });
+        expect(twice?.raised.map(r => [r.judge, r.file])).toEqual([['claude', 'src/job.ts'], ['codex', 'src/job.ts'], ['codex', 'src/run.ts']]);
         expect(judgedFrom({ ...base, reviewers: ['claude'] })).toBeUndefined();
     });
 

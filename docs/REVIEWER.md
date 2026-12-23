@@ -12,8 +12,8 @@ for your own runs. Start with one judge; add more when the backtest says they ea
 | --- | --- |
 | Judge | One run of one agent CLI reviewing the change. |
 | Vendor | Who makes the model behind a judge: Anthropic (`claude`), OpenAI (`codex`), Cursor (`cursor`), or, for the `api` judge, the maker of the model you name. Judges from different vendors have different blind spots. |
-| Panel | Two or three judges from different vendors whose findings are matched, and whose disagreements are settled by evidence. |
-| Cross-examination | The one follow-up question a judge is asked about findings it did not raise: confirm or refute, quoting the code at its `file:line`. |
+| Panel | Two or three judges from different vendors who say which of their findings are one, and whose disagreements are settled by evidence. |
+| Cross-examination | The one follow-up question a judge is asked about findings it did not raise: confirm or refute, quoting the code at its `file:line`, and say which share a cause. |
 | Floor | A setting in `rigour.yml` that no person's choice may go below. |
 
 ## What each judge checks
@@ -100,7 +100,7 @@ from being blocked:
 | --- | --- | --- |
 | `single` (default) | one | Most changes. Cheapest. |
 | `cross` | one, from a vendor that did not write the code | When an agent wrote the change: its own model reviewing itself shares its blind spots. |
-| `full` | one per vendor, up to `judges` (2 or 3) | The step before asking a person to review. Findings are merged. |
+| `full` | one per vendor, up to `judges` (2 or 3) | The step before asking a person to review. Findings are merged ([how](#two-judges-without-a-panel)). |
 | `full` + `panel` | one per vendor, up to `judges` (2 or 3) | When noise matters as much as recall: only what most judges agree on blocks. |
 
 A judge from another vendor matters because two runs of the same model share blind spots. Rigour
@@ -352,17 +352,16 @@ minutes. Set `reasoning` lower for a slow judge, and measure before you rely on 
 The panel never trusts one model's word, and it does not pay to ask every question twice.
 
 1. **Every judge reviews blind**, in parallel, from the same inputs.
-2. **Their findings are matched.** Two findings are the same when they name the same file and are
-   close in wording, line and class. The matching is an optimal one-to-one assignment (the
-   Hungarian algorithm), not first come first served, so two different bugs on adjacent lines stay
-   two and one bug cited at different lines stays one. When one judge names two things another
-   judge wrote as one finding, they are grouped together.
+2. **What they plainly wrote alike is one finding.** Without a model that is only this: the same file, within five
+   lines, quoting the same code, with at least half their words in common, and neither naming code the other does not.
+   The matching is an optimal one-to-one assignment (the Hungarian algorithm), not first come first served.
 3. **A finding most judges raised is confirmed.** No more model calls.
 4. **Everything else is cross-examined, once.** Each judge gets one batched question about the
    findings it did not raise: confirm or refute, with the code that shows it quoted at its `file:line`.
    The quote is checked against your checkout as a finding's is: an answer without one, or whose quote
    is not there, counts as unsure. A finding had to quote its code; so does throwing it out.
-5. **The majority decides.** Confirmed: a strict majority raised it or confirmed it with evidence.
+5. **The judges say which findings share a cause**, in that same call: see [below](#one-cause-one-finding).
+6. **The majority decides.** Confirmed: a strict majority raised it or confirmed it with evidence.
    Dropped: more judges refuted it with evidence than supported it, and every judge answered, none
    unsure. Disputed: everything else, one judge against one included: with two judges a finding is
    never thrown out on the other's word, only kept from blocking.
@@ -380,6 +379,57 @@ passes a change.
 Every finding keeps who raised it, each judge's call, the cross-examination and its class, so the
 panel can later be re-scored against what your reviewers actually found without running anyone
 again.
+
+### One cause, one finding
+
+Two judges often see one bug from two files: the function that is wrong, and a caller it breaks. And two bugs can sit on
+one line. Wording cannot tell these apart, so it decides neither. A score only picks what is worth asking: beside each
+finding in the cross-examination, up to three findings of other judges that may share its cause (any within five lines
+in the same file; elsewhere, findings in like words, or that use the same name in somewhat like words). The judge says
+which are one bug, where a single change to the code would fix both. Its word is held to the same evidence as the rest:
+
+- It quotes the code of the shared cause at its `file:line`. The quote must be in your checkout, and in a file one of the
+  two findings is in, or name code both of them name. A quote that is not there, a finding it was not asked about or an
+  answer in another shape changes nothing. Neither does the word of a judge that refuted one of the two.
+- **A strict majority of the judges must say it**: both of two, two of three. One judge calling a finding a duplicate
+  changes nothing, so two findings on one line stay two unless the judges say they are one. Two findings are never
+  joined through a third when the judges were asked about those two and did not call them one.
+- **Nothing is taken away.** The strongest finding is shown (confirmed before disputed, then the one more judges
+  support), and the others stay on it with their file, line and words: `same cause: src/send.ts:41 …` in the terminal,
+  `(also …)` in the record's lines and the pull request summary, `also` in the MCP verdict, `locations` in the JSON, and
+  each as it was decided on its own under `panel[].grouped`. It is one block, one item in the record's count. Studio's
+  Review page shows the strongest only.
+- **Each judge counts once.** A judge that raised either finding raised the group; one that confirmed one and refuted
+  the other is unsure.
+- A finding the team dismissed never carries off another one grouped with it: the one nobody dismissed is shown.
+  Dismissing a group dismisses the findings shown on it.
+
+This adds no run of its own: it is part of the one call each judge makes about findings it did not raise. But two
+findings that wording used to match, and so confirm unasked, are now two until a judge is asked. A review whose only
+findings were such a pair now makes that call, inside the same caps; where a cap leaves no run, both are shown as
+disputed.
+
+How the rules do on 29 made-up pairs of findings, labelled by hand, in 11 languages
+(`packages/rigour-core/src/review/reviewer/__tests__/finding-pairs.ts`):
+
+| Rule | 15 pairs with one cause | 14 pairs of two bugs |
+| --- | --- | --- |
+| The earlier score, which made two findings one by itself | 4 matched | 9 wrongly made one |
+| What is one finding without asking a judge, now | 3 matched | 0 made one |
+| What the judges are asked about, now | 13 suggested | 11 suggested, for the judges to keep apart |
+
+The set is small and written with the rule, so it shows which shapes each rule handles, not how often they occur. Not
+suggested: a cause whose two findings share too few words and no name of code. They stay two. How well real judges answer the
+question is not measured yet.
+
+### Two judges without a panel
+
+With `mode: full` and no panel nobody is asked, so Rigour folds two judges' findings only where that is safe: in one
+file, only what they plainly wrote alike (step 2 above); in two files, the same class with at least 60% of their words in
+common, shown with every place. On the pairs above that folds 3 of 15 with one cause and none of the 14 others, where
+like words alone folded 4 of those. What it cannot tell without a model: one cause in other words, or seen from two
+files, is shown as two findings, and both block. The panel is what settles that. One judge's own findings are folded as
+before.
 
 ## A second look, without a panel
 

@@ -23,6 +23,14 @@ describe('a ledger point matches a finding', () => {
         expect(caught({ file: 'invoices', lines: [30, 50] }, item({ line: undefined }))).toBe(false); // a lineless finding cannot be placed in a window
     });
 
+    it('by any finding a panel grouped under the one shown, which stays one block', () => {
+        const grouped = item({ also: [{ file: 'src/mail/send.ts', line: 41, text: 'the mail goes out twice' }] });
+        expect(caught({ file: 'mail/send', lines: [40, 42] }, grouped)).toBe(true);
+        expect(caught({ file: 'mail/send', text: 'isRefund' }, grouped)).toBe(false); // the words of the one, not in the file of the other
+        const approved = score({ id: 'r', commit: 'abcdef0', base: 'main', approved: true, points: [], must_not_flag: [] } as LedgerRound, 'h', [grouped], 0, undefined);
+        expect(approved.falseBlocks).toHaveLength(1);
+    });
+
     it('rejects rows that can match nothing before any round runs', () => {
         const ledger: Ledger = { rounds: [{ id: 'r1', commit: 'abcdef0', base: 'main', points: [
             { id: 'A', point: 'p', file: 'x', lines: [1, 2] },

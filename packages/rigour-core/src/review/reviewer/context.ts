@@ -53,6 +53,10 @@ function dismissReviewItem(cwd: string, item: OpenItem, reason: string, by: stri
     const entries = readReviewDismissals(cwd);
     if (entries.some(e => e.id === item.id)) return true;
     entries.push({ id: item.id, ...(item.file ? { file: item.file } : {}), ...(item.line ? { line: item.line } : {}), class: item.class, issue: item.issue, reason, at, ...(by ? { by } : {}) });
+    // The findings the judges grouped under it (same-cause.ts) were shown with it: dismissed with it, or one would block next time.
+    for (const { id, file, line, issue } of item.locations ?? []) {
+        if (id && issue && !entries.some(e => e.id === id)) entries.push({ id, file, ...(line ? { line } : {}), class: item.class, issue, reason, at, ...(by ? { by } : {}) });
+    }
     sharedStateDir(cwd);
     fs.writeFileSync(path.join(cwd, REVIEW_DISMISSALS), JSON.stringify({ entries }, null, 2));
     return true;

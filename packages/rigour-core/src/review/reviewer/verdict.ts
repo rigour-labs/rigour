@@ -13,7 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import type { RunTrace, Spend, Tokens } from './adapters.js';
 import type { PanelItem } from './panel.js';
-import { textSimilarity } from './consensus.js';
+import { agreement, textSimilarity } from './consensus.js';
 import type { Coverage, UnitCheck } from './coverage.js';
 
 export interface PriorPoint { point: string; review?: string; severity?: 'blocking' | 'should-fix' | 'non-blocking'; resolved: boolean; evidence?: string; checked_siblings?: string[]; reviewer?: string; file?: string; line?: number; quote?: string; absent?: string }
@@ -176,7 +176,8 @@ export interface OpenItem {
     /** In delta mode, how the item reached this verdict. */
     status?: 'carried' | 'not accounted for';
     /** The same point made elsewhere: one item per root cause, every place it was found. */
-    locations?: Array<{ file: string; line?: number }>;
+    /** `issue` and `id`: another finding the judges showed to share this one's cause (same-cause.ts), in its own words. */
+    locations?: Array<{ file: string; line?: number; issue?: string; id?: string }>;
     /** A review point: what to change, and how sure the judge is (0 to 1). */
     suggestion?: string;
     confidence?: number;
@@ -528,6 +529,11 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
             } else if (!seen.has(item.id)) {
                 seen.add(item.id);
                 open.push({ ...item, status: verdict.carried.includes(item.id) ? 'carried' : 'not accounted for' });
+            } else {
+                // Raised again in the same words: the findings the judges grouped under it stay on it, never lost on the way.
+                const again = open.find(o => o.id === item.id);
+                const grouped = (item.locations ?? []).filter(l => l.issue);
+                if (again && grouped.length) again.locations = [...(again.locations ?? []), ...grouped];
             }
         }
     }
@@ -543,6 +549,8 @@ const SAME_LINES = 3;
 /**
  * The same point found in several places is one item carrying every location, so a person reads one
  * line, not one per file. Blocking is unchanged: the item blocks until every location is fixed.
+ * Two judges' findings in one file are one only where they plainly wrote the same (consensus.ts agreement): like words
+ * alone would hide a bug only one of them saw behind another, and without a panel no judge is asked.
  */
 function onePerRootCause(items: OpenItem[]): OpenItem[] {
     const kept: OpenItem[] = [];
@@ -554,6 +562,7 @@ function onePerRootCause(items: OpenItem[]): OpenItem[] {
         const nearby = (k: OpenItem) => !!k.file && k.file === item.file && k.line !== undefined && item.line !== undefined && Math.abs(k.line - item.line) <= SAME_LINES;
         const same = item.kind === 'prior' ? undefined : kept.find(k => k.kind === 'prior'
             ? nearby(k) && textSimilarity(k, item) >= SAME_PLACE
+            : twoJudges(k, item) && k.file === item.file ? agreement(k, item) > 0
             : (k.class === item.class && textSimilarity(k, item) >= SAME_POINT) || (nearby(k) && textSimilarity(k, item) >= SAME_PLACE));
         if (!same) {
             kept.push(item);
@@ -563,6 +572,13 @@ function onePerRootCause(items: OpenItem[]): OpenItem[] {
         if (item.file) (same.locations ??= []).push({ file: item.file, ...(item.line ? { line: item.line } : {}) });
     }
     return kept;
+}
+
+/** Findings of two judges, none of whom raised both; the passes of one judge (`claude:correctness`) are that judge. */
+function twoJudges(a: OpenItem, b: OpenItem): boolean {
+    if (a.kind !== 'finding' || b.kind !== 'finding' || !a.reviewer || !b.reviewer) return false;
+    const [x, y] = [a, b].map(i => i.reviewer!.split('+').map(name => name.split(':')[0]));
+    return !x.some(judge => y.includes(judge));
 }
 
 /** Who found an item, each once: `claude:correctness+claude:cleanup`, as the panel tags `claude+codex`. */
@@ -575,7 +591,9 @@ export function itemLine(item: OpenItem): string {
     const where = item.file ? ` ${item.file}${item.line ? `:${item.line}` : ''}` : '';
     const by = item.reviewer ? ` (${item.reviewer})` : '';
     const status = item.status ? `, ${item.status}` : '';
-    const also = item.locations?.length ? `\n      also at ${item.locations.map(l => `${l.file}${l.line ? `:${l.line}` : ''}`).join(', ')}` : '';
+    const place = (l: { file: string; line?: number }) => `${l.file}${l.line ? `:${l.line}` : ''}`;
+    const places = (item.locations ?? []).filter(l => !l.issue);
+    const also = `${places.length ? `\n      also at ${places.map(place).join(', ')}` : ''}${(item.locations ?? []).filter(l => l.issue).map(l => `\n      same cause: ${place(l)} ${l.issue}`).join('')}`;
     return `[${item.class}${status}]${by}${where} ${item.issue}${also}${item.input ? `\n      input: ${item.input}` : ''}${item.consequence ? `\n      consequence: ${item.consequence}` : ''}${item.quote ? `\n      code: ${item.quote.trim().split('\n')[0].slice(0, 160)}` : ''}${item.evidence ? `\n      ${item.evidence}` : ''}`;
 }
 
