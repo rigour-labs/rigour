@@ -4,7 +4,8 @@ on:
   push:
     branches: [ main, next, dev ]
   pull_request:
-    branches: [ main, next, dev ]
+    # release/** gathers the pieces of one release: checked here, and never published from (see the release job).
+    branches: [ main, next, dev, 'release/**' ]
 
 permissions:
   contents: write
