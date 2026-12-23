@@ -41,6 +41,8 @@ export interface Journey {
     sharedBy?: string;
     /** Taken back by what happened after later merges; a person may promote it again. */
     takenBack?: { detail: string; prs: number[]; at: string };
+    /** People overruled it in a pull request thread: a lesson they keep overruling, or a finding of Rigour's. */
+    overruled?: { by: string; detail: string; pr: number; approved: boolean; isLesson: boolean };
     /** A later fix changed the point's own lines: evidence for a person to promote or dismiss. */
     suggested?: { detail: string; pr: number; at: string };
     /** Back to a candidate when outcomes stopped promoting, with the evidence that had promoted it. */
@@ -184,6 +186,18 @@ const ReviewEvidence: React.FC<LessonCardProps> = ({ lesson, onDecideReview }) =
                 </div>
             </div>
         )}
+        {lesson.overruled && (
+            <div className="mem-sub">
+                <div><Chip tone="warn">{lesson.overruled.isLesson ? 'overruled' : 'not a problem here?'}</Chip> <span className="ui-meta">{lesson.overruled.by} {lesson.overruled.approved ? 'approved overruling it' : 'overruled it'} on PR #{lesson.overruled.pr}: “{lesson.overruled.detail}”</span></div>
+                <div className="ui-list-foot">
+                    <span className="ui-meta">{lesson.overruled.isLesson ? 'People keep overruling this lesson. Keep telling agents anyway?' : 'Rigour raised this. Drop it if they are right: the judges are told not to raise it again.'}</span>
+                    <div className="ui-actions">
+                        <button className="st-btn primary" onClick={() => onDecideReview?.(lesson.id, 'rejected')} type="button">Drop</button>
+                        <button className="st-btn" onClick={() => onDecideReview?.(lesson.id, lesson.overruled?.isLesson ? 'accepted' : 'dismissed')} type="button">{lesson.overruled.isLesson ? 'Keep it' : 'Dismiss'}</button>
+                    </div>
+                </div>
+            </div>
+        )}
         {lesson.reclassified && (
             <div className="mem-sub">
                 <div><Chip tone="warn">back to candidate</Chip> <span className="ui-meta">{lesson.reclassified.detail}</span></div>
@@ -223,7 +237,7 @@ const ReviewEvidence: React.FC<LessonCardProps> = ({ lesson, onDecideReview }) =
 );
 
 /** A plain candidate a person decides on its row (evidence that asks again has its own buttons above). */
-const awaitsDecision = (lesson: Journey) => lesson.canDecide && !lesson.takenBack && !lesson.suggested && !lesson.reclassified;
+const awaitsDecision = (lesson: Journey) => lesson.canDecide && !lesson.takenBack && !lesson.suggested && !lesson.reclassified && !lesson.overruled;
 
 /** What the buttons on a lesson's row decide, said on its own line above them; undefined when the buttons say enough. */
 function actionHint({ lesson, quietNoShare }: LessonCardProps): string | undefined {

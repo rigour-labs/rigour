@@ -99,9 +99,10 @@ const EVIDENCE_WORDS: Record<string, string> = {
     'took-back': 'took back the decision', norule: 'no rule found in it', followup: 'a later fix touched its file', lines: 'a later fix changed its lines',
     dismissed: 'set that evidence aside', against: 'a later PR repeated it and settled clean', demoted: 'evidence took it back',
     reclassified: 'back to a candidate', compiled: 'decided its compiled check', reworded: 'took the corrected wording', scoped: 'set how far it reaches',
+    overruled: 'overruled the finding in the pull request', 'reply-approved': 'approved overruling it',
 };
 /** Kinds a person (or a teammate) did, so the author is named; the rest are evidence Rigour read. */
-const BY_PERSON = new Set(['point', 'correction', 'accepted', 'rejected', 'not-a-rule', 'took-back', 'dismissed', 'compiled', 'reworded', 'scoped']);
+const BY_PERSON = new Set(['point', 'correction', 'accepted', 'rejected', 'not-a-rule', 'took-back', 'dismissed', 'compiled', 'reworded', 'scoped', 'overruled', 'reply-approved']);
 
 /** The pull request the evidence came from; a person's edit to an agent's code is recorded with no pull request (pr 0). */
 function whereFrom(item: EvidenceItem): string {

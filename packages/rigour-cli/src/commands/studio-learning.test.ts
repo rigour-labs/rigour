@@ -131,6 +131,20 @@ describe('a review lesson evidence took back', () => {
         expect(journey.canDecide).toBe(false);
     });
 
+    it('asks about a finding overruled in a pull request thread, and a lesson people keep overruling', () => {
+        const overruled = (pr: number) => ({ kind: 'overruled' as const, pr, comment: `reply-${pr}`, author: 'dev-a', source: 'person' as const, detail: 'the job runs alone' });
+        const base = { file: 'src/job.ts', symbols: [], createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' };
+        const { lessons } = buildLearning({ now, lessons: [], stories: [], events: [], reviewLessons: [
+            { ...base, id: 'f1b2c3d4e5f6', text: 'Two jobs can both write.', finding: '0123456789abcdef', state: 'candidate', evidence: [{ kind: 'point', pr: 7, comment: 'finding-1', author: 'github-actions[bot]', source: 'bot' }, overruled(7)] },
+            { ...base, id: 'e1b2c3d4e5f6', text: 'Take the lock first.', state: 'verified', evidence: [{ kind: 'accepted', pr: 1, comment: 'a', author: 'lead@team' }, overruled(8), overruled(9)] },
+        ] });
+        expect(lessons.map(l => [l.id, l.canDecide, l.overruled])).toEqual([
+            ['f1b2c3d4e5f6', true, { by: 'dev-a', detail: 'the job runs alone', pr: 7, approved: false, isLesson: false }],
+            ['e1b2c3d4e5f6', true, { by: 'dev-a', detail: 'the job runs alone', pr: 9, approved: false, isLesson: true }],
+        ]);
+        expect(lessons[0].fromBots).toBeUndefined();
+    });
+
     it('records a decision from Studio with the person\'s git email, final, and refuses what is not a lesson or a decision', () => {
         const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-decide-'));
         try {

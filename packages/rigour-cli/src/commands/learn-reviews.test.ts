@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readCompiledChecks, readLessons } from '@rigour-labs/core';
 import { learnReviewsCommand } from './learn-reviews.js';
+import { commentBody } from './review-post.js';
 
 let repo: string;
 beforeEach(() => {
@@ -213,5 +214,45 @@ describe('rigour learn-reviews when GitHub refuses the token', () => {
         expect(printed).toContain('acme/guessed-name');
         expect(printed).not.toContain('expired-token');
         expect(out.mock.calls.flat().join('\n')).not.toContain('✔');
+    });
+});
+
+describe('rigour learn-reviews and replies to Rigour\'s comments', () => {
+    it('reads the reply the posted comment asks for, and lists the finding with the reason until a person decides', async () => {
+        execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
+        const body = commentBody({ id: 'x', gate: 'Check then act', severity: 'high', provenance: 'deep-analysis', message: 'Two requests can both insert, says @lead.', file: 'src/load.ts', line: 3, suggestion: 'Use a unique key.', key: '0123456789abcdef' });
+        const asked = /`(\/rigour not a bug because) …`/.exec(body)![1];
+        const when = '2026-09-30T10:00:00Z';
+        const comment = (id: number, login: string, text: string, over: object = {}) => ({ id, path: 'src/load.ts', original_line: 3, original_commit_id: 'abc', created_at: when, updated_at: when, author_association: 'MEMBER', user: { login, type: 'User' }, body: text, ...over });
+        const pages: Record<string, unknown> = {
+            '/pulls/7': { number: 7, merged_at: '2026-10-01T00:00:00Z', head: { sha: 'abc' }, user: { login: 'dev-a', type: 'User' } },
+            '/pulls/7/comments': [comment(1, 'github-actions[bot]', body, { user: { login: 'github-actions[bot]', type: 'Bot' } }), comment(2, 'dev-a', `${asked} the job runs alone`, { in_reply_to_id: 1 })],
+            '/pulls/7/commits': [], '/pulls/7/reviews': [],
+        };
+        vi.stubEnv('GITHUB_TOKEN', 'test-token');
+        vi.stubEnv('GITHUB_API_URL', '');
+        vi.stubGlobal('fetch', async (url: string) => { const page = pages[new URL(url).pathname.replace('/repos/acme/app', '')]; return { ok: !!page, status: page ? 200 : 404, json: async () => page }; });
+        const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await learnReviewsCommand(repo, { pr: '7' });
+            expect(out.mock.calls.flat().join('\n')).toContain("Replies to Rigour's comments: 1 finding(s) overruled with a reason; 0 approved by someone with write access.");
+            await learnReviewsCommand(repo, { list: true });
+        } finally {
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
+        const found = readLessons(repo).find(l => l.finding === '0123456789abcdef')!;
+        expect(found.text).toBe('Two requests can both insert, says @lead.');
+        expect(out.mock.calls.flat().join('\n')).toContain(`Rigour's own finding; dev-a overruled it on #7: "the job runs alone". If they are right: --reject ${found.id}`);
+    });
+
+    it('says when people keep overruling a lesson, and what to do about it', async () => {
+        const file = path.join(repo, '.rigour', 'review-lessons.json');
+        const store = JSON.parse(fs.readFileSync(file, 'utf8'));
+        for (const pr of [8, 9]) store.lessons[0].evidence.push({ kind: 'overruled', pr, comment: `reply-${pr}`, author: 'dev-a', source: 'person', detail: `ten rows at most in ${pr}` });
+        fs.writeFileSync(file, JSON.stringify(store));
+        const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await learnReviewsCommand(repo, { list: true });
+        expect(out.mock.calls.flat().join('\n')).toContain('people keep overruling it, look at it again (--promote L1 keeps it, --reject L1 drops it). Last, dev-a overruled it on #9: "ten rows at most in 9"');
     });
 });

@@ -45,6 +45,8 @@ export interface LessonJourney {
     suggested?: { detail: string; pr: number; at: string };
     /** Back to a candidate when outcomes stopped promoting: why, and the evidence that had promoted it, for a person to promote again or dismiss. */
     reclassified?: { detail: string; evidence: string[] };
+    /** People overruled it in a pull request thread (core review-replies.ts): the last reply, and whether it is a lesson they keep overruling or a finding of Rigour's. */
+    overruled?: { by: string; detail: string; pr: number; approved: boolean; isLesson: boolean };
     /** A corrected wording for a review lesson a person decided, waiting for them (core acceptSuggestedText). */
     suggestedText?: { text: string; why: string };
     /** How far a review lesson reaches (core scopeLesson): its file, its folder, or every change; `hasFile` false for a team standard. */
@@ -223,8 +225,9 @@ function learnedFromPoints(points: ReviewLesson['evidence']): string {
  * a candidate with a later fix on its lines (promote it, or dismiss the evidence), or any other candidate (promote it,
  * or reject it): a person confirming a review point is how it becomes a lesson.
  */
-function decisionFor(lesson: ReviewLesson): Pick<LessonJourney, 'canDecide' | 'takenBack' | 'suggested' | 'reclassified'> {
+function decisionFor(lesson: ReviewLesson): Pick<LessonJourney, 'canDecide' | 'takenBack' | 'suggested' | 'reclassified' | 'overruled'> {
     const last = pendingDecision(lesson);
+    if (last?.kind === 'overruled' || last?.kind === 'reply-approved') return { canDecide: true, overruled: { by: last.author, detail: last.detail ?? '', pr: last.pr, approved: last.kind === 'reply-approved', isLesson: !lesson.finding } };
     if (last?.kind === 'reclassified') return { canDecide: true, reclassified: { detail: last.detail ?? '', evidence: lesson.evidence.filter(e => e.kind === 'outcome' || e.kind === 'lines').map(e => e.detail ?? '').filter(Boolean) } };
     if (last?.kind === 'demoted') return { canDecide: true, takenBack: { detail: last.detail ?? '', prs: lesson.evidence.filter(e => e.kind === 'against').map(e => e.pr), at: last.at ?? '' } };
     if (last?.kind === 'lines') return { canDecide: true, suggested: { detail: last.detail ?? '', pr: last.pr, at: last.at ?? '' } };

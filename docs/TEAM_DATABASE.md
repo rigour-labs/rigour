@@ -146,6 +146,14 @@ A decision is sent only when all of these hold:
 
 A correction (a lesson learned from your own edit of what an agent wrote) is not sent: its text is the code you changed.
 
+**An approval in a pull request thread is not a team decision.** `/rigour approve` under one of Rigour's comments
+([how it learns](./REVIEWER.md#how-it-learns)) is checked against GitHub: write access to the repository. That is not
+the team's `sme` or `owner`, and the learning workflow that reads it signs in as a `member`. So in a repository the team
+database covers, the approval is only recorded as evidence, with who gave it and the reason. The finding stays a
+candidate, marked as approved in the thread in `rigour learn-reviews --list` and Studio, until an `sme` or `owner`
+decides on it (`--reject <id>`); their decision is sent like any other. Each clone reads the replies from GitHub itself
+(`rigour learn-reviews`). An approval recorded before the first sync is held from that sync on, and none is ever sent.
+
 For each decision, the database receives the lesson's id, the kind of decision, when it was made, your reason (at
 most 500 characters; a rewording's previous wording is left out), and:
 

@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ReviewLesson } from '../review-learning/lessons.js';
-import { readLessons } from '../review-learning/lessons.js';
+import { decideLesson, readLessons } from '../review-learning/lessons.js';
 import { readTeamDecisionCache } from '../review-learning/team-decisions.js';
 import { repositoryIdSync } from './repository-origin.js';
 import { decisionRows, previewReviewDecisions, syncReviewDecisions, type DecisionCache, type DecisionPool } from './team-review-decisions.js';
@@ -157,6 +157,23 @@ describe('the review decisions sync', () => {
         expect(readTeamDecisionCache(repo)?.sharing).toEqual({ shares: false, reason: "a member's decisions stay on this machine: an sme or owner shares them" });
         const old = fakes('sme', null);
         expect((await syncReviewDecisions(old.pool, old.cache, input())).held).toMatch(/init-schema/);
+    });
+
+    it('holds an approval given in a pull request thread for the sme or owner, and never sends it as anyone\'s decision', async () => {
+        const overruled: ReviewLesson = lesson({ id: 'b1b2c3d4e5f6', finding: '0123456789abcdef', state: 'rejected', evidence: [
+            { kind: 'point', pr: 7, comment: 'finding-1', author: 'github-actions[bot]', source: 'bot' },
+            { kind: 'overruled', pr: 7, comment: 'reply-2', author: 'dev-a', source: 'person', detail: 'the caller holds the lock', at: '2026-01-02T00:00:00Z' },
+            { kind: 'reply-approved', pr: 7, comment: 'reply-3', replyTo: 'reply-2', author: ME, source: 'person', detail: 'the caller holds the lock', at: '2026-01-03T00:00:00Z' },
+        ] });
+        fs.writeFileSync(path.join(repo, '.rigour', 'review-lessons.json'), JSON.stringify({ version: 1, lessons: [overruled] }));
+        const f = fakes('member'); // the learning workflow's own login
+        await syncReviewDecisions(f.pool, f.cache, input());
+        expect(readLessons(repo)[0]).toMatchObject({ state: 'candidate', evidence: [{}, {}, { kind: 'reply-approved', held: true }] });
+        const sme = fakes('sme');
+        expect(await syncReviewDecisions(sme.pool, sme.cache, input())).toMatchObject({ sent: 0 });
+        decideLesson(repo, 'b1b2c3d4e5f6', 'rejected', ME, 'agreed');
+        expect(await syncReviewDecisions(sme.pool, sme.cache, input())).toMatchObject({ sent: 1 });
+        expect(sme.remote.map(r => [r.lesson_id, r.kind, r.detail])).toEqual([['b1b2c3d4e5f6', 'rejected', 'agreed']]);
     });
 
     it('a teammate\'s later rejection wins over my earlier, already received acceptance; the store is never written', async () => {
