@@ -392,8 +392,9 @@ run of the same judge, only when a finding would block, and only about those fin
   a cap that leaves no run (the review says so).
 - It never adds a finding, and never lifts a point a person raised or an item an earlier round left open.
 
-It runs on the judge's `cross_models` model when you set one, else on the team's model, never on the cheap tier's. It
-counts toward the caps like any run. It works with one judge, with the orchestrator, and with `full` without a panel; with a
+The team's [review instructions](#the-teams-review-instructions) go with it, as they do with the review. It runs on
+the judge's `cross_models` model when you set one, else on the team's model, never on the cheap tier's. It counts
+toward the caps like any run. It works with one judge, with the orchestrator, and with `full` without a panel; with a
 panel on, the cross-examination already does this. How many wrong blocks it removes, and how many right ones, is not
 measured yet: compare `rigour backtest --reviewer` with it on and off before you rely on it.
 

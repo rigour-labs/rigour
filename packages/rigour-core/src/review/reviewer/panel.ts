@@ -10,8 +10,18 @@
  * cross-examination answers, each judge's own item and the class), so a probabilistic truth model
  * can be fitted to the ledger later without running anyone again.
  */
+import { createHash } from 'crypto';
 import { clusterItems, MATCH_THRESHOLD, order, similarity, statusOf, type Call, type PanelStatus } from './consensus.js';
+import { crossExamPrompt } from './prompt.js';
 import type { OpenItem } from './verdict.js';
+
+/** Raised by hand when how a panel decides changes (consensus.ts statusOf, or what makes an answer count). */
+const DECISION_VERSION = 2;
+/**
+ * What a panel's verdict rests on besides the review prompt: what a cross-examination asks and how its answers decide. In
+ * the verdict's keys only with a panel on, so a verdict an earlier version decided by other rules is reviewed again.
+ */
+export const PANEL_KEY = `panel ${DECISION_VERSION} ${createHash('sha256').update(crossExamPrompt('<repo>', '<head>', '<d>', [])).digest('hex').slice(0, 12)}`;
 
 export interface PanelItem {
     /** The item as its first raiser reported it. */

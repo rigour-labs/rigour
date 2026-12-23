@@ -6,7 +6,7 @@ import { ConfigSchema } from '../../types/index.js';
 import { runReviewer, type ReviewerResult } from '../reviewer.js';
 import { defaultExec } from './exec.js';
 import { instructionsCaveats, readInstructions } from './instructions.js';
-import { bigChange, gitIn, installFakeJudges, makeRepo, write, type FakeJudges } from './__tests__/judge-fakes.js';
+import { bigChange, EMPTY_VERDICT, gitIn, installFakeJudges, makeRepo, write, type FakeJudges } from './__tests__/judge-fakes.js';
 import { passLimit } from './orchestrator.js';
 import { VerdictStore } from './store.js';
 
@@ -128,5 +128,16 @@ describe("the team's review instructions with the orchestrator", () => {
         const block = passes[0].slice(passes[0].indexOf(SECTION), passes[0].indexOf('--- end team instructions ---') + '--- end team instructions ---'.length);
         expect(specialists.limit.chars).toBe(passLimit('claude', 60_000) - block.length);
         for (const pass of specialists.passes) expect(pass.chars).toBeLessThanOrEqual(specialists.limit.chars);
+    });
+});
+
+describe("the team's review instructions when a finding is looked at again", () => {
+    it('go to the second look too, before the answer format', async () => {
+        repo = makeRepo({}, { [RUBRIC]: 'We support Node 18: flag anything newer.\n' });
+        judges.behave({ answer: JSON.stringify({ ...EMPTY_VERDICT, findings: [{ class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'needs Node 22', input: 'Node 18', consequence: 'it crashes', quote: 'export function job() {' }] }) });
+        await review({ second_look: 'on' });
+        const look = prompts().find(prompt => prompt.includes('Try to disprove each one'))!;
+        expect(look).toContain('We support Node 18: flag anything newer.');
+        expect(look.indexOf('We support Node 18')).toBeLessThan(look.lastIndexOf('Your final message must be ONLY this JSON'));
     });
 });

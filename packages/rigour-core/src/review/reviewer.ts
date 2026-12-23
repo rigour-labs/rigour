@@ -40,8 +40,8 @@ import { changedUnits, coverageStep, followUpPrompt, unaccounted, unitLabel, uni
 import { BASELINE_MIN_SINGLES, focusBlock, formatLedger, ledger, passLimit, runPasses, SPECIALISTS, SPECIALISTS_KEY, splitNeeds } from './reviewer/orchestrator.js';
 import { isMigration, MAX_PARTS, parseHunks, planPasses, reviewable, skipped, touchesData, triage, type Pass } from './reviewer/triage.js';
 import { chooseTier, type TierDecision } from './reviewer/tiering.js';
-import type { Answer } from './reviewer/panel.js';
-import { secondLook, secondLookPrompt, type SecondLook } from './reviewer/second-look.js';
+import { PANEL_KEY, type Answer } from './reviewer/panel.js';
+import { SECOND_LOOK_KEY, secondLook, secondLookPrompt, type SecondLook } from './reviewer/second-look.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
 import { resolveSwitch } from '../switches.js';
 import { resolveReviewer, type ResolvedReviewer, type RunChoice, type Source } from './reviewer/settings.js';
@@ -404,8 +404,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const fromBase = baseRunCode(repoRoot, runCodeBase(repoRoot, head, baseSha, options.trustedRef), settings.run_code);
         return fromBase.refused ?? copySizeRefusal(repoRoot, head, fromBase.maxMb, orchestrate ? MAX_COPIES : 1);
     });
-    // In the fingerprint only when set: with both off, every key is what it was before these switches existed.
-    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.second_look ? ['second_look on'] : [])];
+    // In the fingerprint only when set: with these off, every key is what it was before they existed.
+    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.panel ? [PANEL_KEY] : []), ...(settings.second_look ? [SECOND_LOOK_KEY] : [])];
     // The goal the description declares, for step 12: only what a model must judge (goal/goal.ts proves the rest), only with the goal check on.
     const goalOn = resolveSwitch('goal', config, options.goal).enabled;
     const goalItems = goalOn ? modelGoalItems(parseGoal(body)) : [];
@@ -903,7 +903,9 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const cross: Array<{ reviewer: string; cost_usd?: number; tokens?: Tokens }> = [];
         const evidenced = (answer: Answer) => !!answer.quote?.trim() && evidenceNames(answer.evidence ?? '').some(([file, line]) => verify(file, line, answer.quote));
         const previousDisputed = ((scope === 'delta' ? store.readJson<Verdict>(previous!.verdict)?.panel?.items : undefined) ?? []).filter(d => d.status === 'disputed' && d.cross?.length).map(d => d.item);
-        const examine = async (name: ReviewerName, examPrompt: string, model: string | undefined, share: number | undefined, role: string, did: string): Promise<Answer[] | { noCall: string }> => {
+        const examine = async (name: ReviewerName, question: string, model: string | undefined, share: number | undefined, role: string, did: string): Promise<Answer[] | { noCall: string }> => {
+            // The team's rubric too, as the review had it: a finding made under it is not answered without it.
+            const examPrompt = teamBlock ? beforeAnswerFormat(question, teamBlock) : question;
             const run = await runJudge(name, examPrompt, model, share);
             const answer = answerOf(name, run.stdout, model);
             spent(answer.costUsd, examPrompt.length);

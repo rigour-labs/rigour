@@ -6,6 +6,7 @@
  * in the checkout where it says. It is then disputed (shown, never dropped). A confirmation, "unsure", no answer, a
  * failed run or a cap that leaves no run changes nothing: the finding blocks as it did.
  */
+import { createHash } from 'crypto';
 import { DISPUTED_BEFORE, runPanel, type PanelInput, type PanelItem } from './panel.js';
 import { examination, type ExaminedItem } from './prompt.js';
 import type { OpenItem } from './verdict.js';
@@ -49,3 +50,6 @@ For each item answer "refute" only when the code shows the problem cannot happen
 "confirm" when you followed it and it does. A problem that is unlikely, small or old is not refuted.
 ${examination(items)}`;
 }
+
+/** In the verdict's keys only with the second look on: what it asks, so a verdict decided by an older question is reviewed again. */
+export const SECOND_LOOK_KEY = `second_look ${createHash('sha256').update(secondLookPrompt('<repo>', '<head>', '<d>', [])).digest('hex').slice(0, 12)}`;
