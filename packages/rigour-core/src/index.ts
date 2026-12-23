@@ -31,6 +31,7 @@ export { splitByChangedLines, type ChangedLineSplit } from './review/changed-lin
 export { isControlFile, mergeBaseOf, readStateFile } from './review/trusted-state.js';
 export { dismissFinding, dismissedKeys, findingKey, isProven, mustFix, quietSplit, shownSeverity, DISMISSED_FILE } from './review/quiet.js';
 export { loadLedger, ledgerProblems, runBacktest, backtestPassed, formatBacktest, unadjudicatedTotal, LEDGER_PATH, type Ledger, type RoundResult } from './review/backtest.js';
+export { comparePrompts, formatPrompts } from './review/backtest-prompts.js';
 export { scaffoldLedger } from './review/backtest-init.js';
 export type { CiResult, FollowUp, PrOutcome } from './outcomes/outcome.js';
 export { localOutcomeMetrics, runOutcomes, type OutcomesRun } from './outcomes/run.js';
@@ -44,7 +45,7 @@ export { buildQualityReceipt, receiptReport, type QualityReceipt, type ReceiptGa
 export { runToolchain, type ToolResult, type ToolStatus } from './review/toolchain.js';
 export { dependenciesMissing, installCommandOf, packageManagerOf, scriptCommand, type PackageManager } from './utils/package-manager.js';
 export { branchFailures, mergeConflicts, staleReferences } from './review/branch-checks.js';
-export { runReviewer, reviewerCapReached, reviewerBlocks, itemLine, defaultExec, githubReader, githubToken, type ReviewerOptions, type ReviewerResult, type ReviewerOutcome, type OpenItem } from './review/reviewer.js';
+export { runReviewer, reviewerCapReached, reviewerBlocks, everyPoint, itemLine, defaultExec, githubReader, githubToken, type ReviewerOptions, type ReviewerResult, type ReviewerOutcome, type OpenItem } from './review/reviewer.js';
 export { startBackgroundReview, backgroundReview, reviewStatus, type ReviewStatus } from './review/reviewer/background.js';
 export { dismissReviewerFinding, REVIEW_DISMISSALS, reviewerInputs } from './review/reviewer/context.js';
 export { goalFailures, hasCheckableGoal, parseGoal, type DoneItem, type Goal } from './goal/goal.js';

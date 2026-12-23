@@ -18,6 +18,8 @@ export type Source = 'flag' | 'env' | 'user' | 'team';
 export interface RunChoice {
     mode?: Mode;
     panel?: boolean;
+    /** The prompt a backtest compares (`rigour backtest --compare-prompts`). */
+    prompt?: 'steps' | 'short';
 }
 
 export interface ResolvedReviewer {
@@ -44,6 +46,8 @@ export interface ResolvedReviewer {
     second_look: boolean;
     /** Whether the judges' own record here may reorder them (judge-record.ts): the team's, never a person's. */
     judge_order: 'listed' | 'record';
+    /** Which instructions a judge is given (prompt.ts): the team's, never a person's. */
+    prompt: 'steps' | 'short';
     cross_models: Record<string, string>;
     /** The cheap model per reviewer name for cheap-model-first tiering; empty when it is off (team only). */
     tiers: Record<string, string>;
@@ -134,6 +138,7 @@ export function resolveReviewer(config: Config, choice: RunChoice = {}, user: Us
         cross_models: team.cross_models,
         second_look: team.second_look === 'on',
         judge_order: team.judge_order ?? 'listed',
+        prompt: choice.prompt ?? team.prompt ?? 'steps',
         tiers: team.tiers?.cheap ?? {},
         judge_env: team.judge_env ?? {},
         ...(team.instructions ? { instructions: team.instructions } : {}),

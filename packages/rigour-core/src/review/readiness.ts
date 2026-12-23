@@ -74,7 +74,7 @@ function technicalReadiness(input: ReadinessInput, coverage: CoverageRow[]): Rea
 function blockingReasons({ review, reviewer }: ReadinessInput): string[] {
     const reasons: string[] = [];
     if (review.findings.length) reasons.push(plural(review.findings.length, 'blocking finding'));
-    if (reviewer?.outcome === 'findings') reasons.push(plural(reviewer.items.length, 'open reviewer item'));
+    if (reviewer?.outcome === 'findings' && !reviewer.everything) reasons.push(plural(reviewer.items.length, 'open reviewer item'));
     return reasons;
 }
 

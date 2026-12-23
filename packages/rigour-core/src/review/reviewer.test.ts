@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
-import { reviewerBlocks, runReviewer, type Exec, type ReviewerResult } from './reviewer.js';
+import { everyPoint, reviewerBlocks, runReviewer, type Exec, type ReviewerResult } from './reviewer.js';
 import { dismissReviewerFinding } from './reviewer/context.js';
 import { reviewStatus } from './reviewer/background.js';
 import { selectReviewers, vendorsOf } from './reviewer/adapters.js';
@@ -1192,6 +1192,48 @@ describe('the steps the reviewer is given', () => {
     });
 });
 
+describe('a review asked to find everything', () => {
+    const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock', input: 'two runs', quote: 'export function job() {', consequence: 'two emails' };
+    const points = Array.from({ length: 7 }, (_, n) => ({ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: `point ${n}`, quote: '    return 1;', confidence: n / 10 }));
+    const findings = [LOCK, { ...LOCK, severity: 'should', issue: 'a name that misleads' }, { ...LOCK, issue: 'not in the code', quote: 'return 99;' }, ...points];
+    const listed = (reviewer: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], max_usd_per_day: 1000, ...reviewer } } });
+    const run = async (options: object, reviewer: Record<string, unknown> = {}) => {
+        const seen = seenNow();
+        return { seen, result: await runReviewer(repo, 'main', listed(reviewer), fakes(() => JSON.stringify({ ...EMPTY, findings }), seen, null), () => undefined, options) };
+    };
+
+    it('reports every point with how sure Rigour is of it, and blocks nothing', async () => {
+        const { seen, result } = await run({ findEverything: true });
+        expect(seen.prompts[0]).toContain('Find everything.');
+        expect(seen.prompts[0]).toContain('Report every one, the most confident first');
+        expect(seen.prompts[0]).not.toContain('trade-offs you would not request');
+        const all = everyPoint(result);
+        expect(all.filter(p => p.tier === 'review')).toHaveLength(7);
+        expect(all.filter(p => p.tier !== 'review').map(p => [p.tier, p.issue])).toEqual([['blocking', LOCK.issue], ['should', 'a name that misleads'], ['unverified', 'not in the code']]);
+        expect(reviewerBlocks(result)).toBe(false);
+        // A review that blocks never answers from this one, nor this one from it.
+        const usual = await run({});
+        expect(usual.seen.prompts).toHaveLength(1);
+        expect(reviewerBlocks(usual.result)).toBe(true);
+    });
+
+    it('still fails with no verdict', async () => {
+        const result = await runReviewer(repo, 'main', listed(), fakes(() => 'no', seenNow(), null), () => undefined, { findEverything: true });
+        expect(reviewerBlocks(result)).toBe(true);
+    });
+
+    it('gives the short prompt where the team sets it, and the steps to an orchestrated review, which divides them', async () => {
+        const short = await run({}, { prompt: 'short' });
+        expect(short.seen.prompts[0]).toContain('working in whatever order you find best');
+        expect(short.seen.prompts[0]).not.toContain('Read trace.');
+        expect(short.result.mode?.prompt).toBe('short');
+        expect((await run({})).seen.prompts).toHaveLength(1); // another prompt, another verdict
+        const divided = await run({ orchestrator: true, force: true }, { prompt: 'short' });
+        expect(divided.seen.prompts[0]).toContain('Prior points.');
+        expect(divided.result.mode?.caveats?.join()).toContain('the orchestrator divides the steps');
+    });
+});
+
 describe('review points', () => {
     const pointing = (on: boolean) => ConfigSchema.parse({ version: 1, review: { coverage: false, review_points: on, reviewer: { enabled: true, reviewers: ['claude'] } } });
     const answer = JSON.stringify({ ...EMPTY, findings: [{ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: 'a constant behind a function call', quote: '    return 1;', suggestion: 'export the constant', confidence: 0.6, input: '', consequence: '' }] });
@@ -1203,6 +1245,17 @@ describe('review points', () => {
         expect(result.outcome).toBe('passed');
         expect(result.reviewPoints).toEqual([expect.objectContaining({ issue: 'a constant behind a function call', suggestion: 'export the constant' })]);
         expect(recordLines(result.record!).join('\n')).toContain('Review points, never blocking: 1.');
+    });
+
+    it('asks for and shows as many as the team sets', async () => {
+        const seen = seenNow();
+        const config = pointing(true);
+        config.review!.max_review_points = 2;
+        const three = JSON.stringify({ ...EMPTY, findings: [1, 2, 3].map(n => ({ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: `point ${n}`, quote: '    return 1;', confidence: n / 10 })) });
+        const result = await runReviewer(repo, 'main', config, fakes(() => three, seen, null), () => undefined, { force: true });
+        expect(seen.prompts[0]).toContain('Report at most 2, the most confident first');
+        expect(result.reviewPoints?.map(p => p.issue)).toEqual(['point 3', 'point 2']);
+        expect(result.reviewPointsHidden).toBe(1);
     });
 
     it('are off by default, with coverage: the judge is asked for neither', async () => {

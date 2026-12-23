@@ -440,10 +440,12 @@ export const ConfigSchema = z.object({
         /**
          * The model reviewer also raises review points: what a careful reviewer would ask to change though nothing goes
          * wrong today (one job done twice, a cheaper path, an unneeded lock, a forgotten branch). Never a block; at most
-         * five, the most confident first, each with a quote Rigour checks (review/reviewer/verdict.ts). Off by default,
+         * max_review_points, the most confident first, each with a quote Rigour checks (review/reviewer/verdict.ts). Off by default,
          * with coverage: the measured run found no gain in what the reviewer found for the cost.
          */
         review_points: z.boolean().optional().default(false),
+        /** The most review points one review asks for and shows; the rest are counted. `rigour review --find-everything` has no limit. */
+        max_review_points: z.number().int().min(1).max(100).optional().default(5),
         /**
          * Check the change against the goal its pull request's description declares (goal/goal.ts): a changed file
          * outside the declared Scope or inside Out of scope, a "Done when" item naming a file or symbol the change never
@@ -534,6 +536,11 @@ export const ConfigSchema = z.object({
              * with a judge moved back when its plan is out of room, or when other vendors' judges disproved more of its findings.
              */
             judge_order: z.enum(['listed', 'record']).optional().default('listed'),
+            /**
+             * What a judge is told (reviewer/prompt.ts). `steps`: the numbered steps. `short`: what to find and how to show
+             * it, the method left to the judge. `rigour backtest --compare-prompts` measures both on your own history.
+             */
+            prompt: z.enum(['steps', 'short']).optional().default('steps'),
             /**
              * Cheap-model-first (reviewer/tiering.ts), off unless set: a cheaper model per reviewer name for a change with no
              * risk signal. Experimental: not to be recommended until a backtest shows what the cheap model misses.

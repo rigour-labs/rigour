@@ -190,6 +190,37 @@ Sign in to a server yourself first: Rigour sends the headers you give and runs n
 the review with no verdict. A judge decides what to ask a tool, and it has read the change, so allow only servers you would
 trust with that code. `scripts/host-tools-check.mjs` checks the limits with the real Claude Code and Codex.
 
+### Find everything, and decide yourself what blocks
+
+```bash
+rigour review --base origin/main --reviewer --json --find-everything
+```
+
+For a host that makes its own decision. The judge is told to report every real point, however small, review points are on
+with no limit, and nothing the reviewer finds blocks: the exit code is about Rigour's own checks, and about a review that
+gave no verdict. The JSON adds one list, `reviewer.points`, the surest first. Each point has its file, line, quote, what goes
+wrong, and a `tier`:
+
+| `tier` | What Rigour knows about it |
+| --- | --- |
+| `blocking` | The quote is in the code, on lines this change touches. Rigour would block on it. |
+| `should`, `review` | The quote is in the code. A should-fix, or a point where nothing goes wrong today. |
+| `note` | A working note or an opinion, or about code this change didn't touch. |
+| `disputed` | Another look at it didn't agree. |
+| `unverified` | The quote isn't in the code. Most likely the judge's mistake. |
+| `dismissed` | Your team said before that it isn't a bug. |
+
+Only the command turns this on, never `rigour.yml`, since it takes the blocking away. A push still reviews as usual, and
+never reuses this verdict.
+
+### The short prompt
+
+A judge gets eleven numbered steps: earlier points, redundancy, every read traced, every retry followed. `review.reviewer.prompt: short`
+gives it the same inputs, the same rules for a finding and the same answer format in about a third of the words, and leaves
+the method to it. Which one finds more depends on the model and on your code, so `steps` stays the default until you
+[measure both on your own history](./BACKTEST.md#comparing-prompts). The [orchestrator](#the-orchestrator) divides the
+steps between judges, so it always uses them, and the review says so.
+
 ### The team's review instructions
 
 A judge works from Rigour's prompt. A team that reviews with its own rubric can serve it too:
@@ -606,7 +637,7 @@ The nearest choice wins:
 | Setting | Who may set it |
 | --- | --- |
 | `enabled`, `mode`, `panel` (on or off), `judges`, `escalate`, `reviewers`, `models`, `max_runs_per_day`, `max_usd_per_day`, `orchestrator` (on or off, see [the orchestrator](#the-orchestrator)) | The team in `rigour.yml`, and each person for their own runs |
-| `panel: required`, `orchestrator: required`, `mode_required`, `dismissals`, `on_push`, `timeout_ms`, `panel_max_items`, `cross_models`, `second_look`, `judge_order`, `model`, `judge_env` | The team only |
+| `panel: required`, `orchestrator: required`, `mode_required`, `dismissals`, `on_push`, `timeout_ms`, `panel_max_items`, `cross_models`, `second_look`, `judge_order`, `prompt`, `model`, `judge_env` | The team only |
 
 Your own settings apply to your runs in every repository on your machine. The team can set a
 **floor** that no nearer choice goes below: `panel: required` and `mode_required: true`. Under a
@@ -903,8 +934,8 @@ cheaper path on the code's frequent path, a lock, copy or wait it does not need,
 forgets, an interface that is easy to call wrongly. Never a style or naming preference. Each comes with the code it
 is about (a quote Rigour finds at the line it names, or it is not shown), what to change, and the judge's confidence.
 Only points about code the change touches are shown: a changed line, or inside a changed unit; one about other code
-is counted as outside the change. At most five are shown, the most confident first, and the rest are counted: a
-review point is worth reading, not wading through. They never block, in the verdict, at the stop or at the push.
+is counted as outside the change. At most five are shown (`review.max_review_points` sets another number), the most
+confident first, and the rest are counted: a review point is worth reading, not wading through. They never block, in the verdict, at the stop or at the push.
 
 **Every changed unit, accounted for (opt-in: `review.coverage: true`).** The judge gets the change's units: each changed function where the
 language parses (JavaScript, TypeScript), else each changed hunk named by the code around it (any language), at most
