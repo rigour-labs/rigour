@@ -185,7 +185,7 @@ export function checkRubyImports(
         const line = lines[i].trim();
 
         // Skip comments, and a path the program makes up as it runs
-        if (line.startsWith('#') || /^require(?:_relative)?\b.*#\{/.test(line)) continue;
+        if (line.startsWith('#') || /^require(?:_relative)?\s*\(?\s*"[^"]*#\{/.test(line)) continue;
 
         // require_relative 'path' — must resolve to a real file
         const relMatch = line.match(/require_relative\s+['"]([^'"]+)['"]/);

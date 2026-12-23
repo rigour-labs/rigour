@@ -13,9 +13,9 @@ type Language = 'java' | 'ruby' | 'csharp';
 
 /** How each language's imports are found, and the part of a name that says where it comes from. */
 const LANGUAGES: Record<Language, { grep: string; files: string[]; name: RegExp; root: (name: string) => string }> = {
-    java: { grep: '^import +(static +)?[A-Za-z_]', files: ['*.java', '*.kt', '*.kts'], name: /^import +(?:static +)?([\w.]+)/, root: name => name.split('.').slice(0, 3).join('.') },
-    ruby: { grep: '^ *require +[\'"][a-z]', files: ['*.rb'], name: /^ *require +['"]([^'"]+)['"]/, root: name => name.split('/')[0] },
-    csharp: { grep: '^ *(global +)?using +(static +)?[A-Za-z_][A-Za-z0-9_.]* *;', files: ['*.cs'], name: /^ *(?:global +)?using +(?:static +)?([\w.]+)/, root: name => name.split('.').slice(0, 2).join('.') },
+    java: { grep: '^[[:space:]]*import[[:space:]]', files: ['*.java', '*.kt', '*.kts'], name: /^\s*import\s+(?:static\s+)?([\w.]+)/, root: name => name.split('.').slice(0, 3).join('.') },
+    ruby: { grep: '^[[:space:]]*require[[:space:]]+[\'"]', files: ['*.rb'], name: /^\s*require\s+['"]([^'"]+)['"]/, root: name => name.split('/')[0] },
+    csharp: { grep: '^[[:space:]]*(global[[:space:]]+)?using[[:space:]]', files: ['*.cs'], name: /^\s*(?:global\s+)?using\s+(?:static\s+)?([\w.]+)\s*;/, root: name => name.split('.').slice(0, 2).join('.') },
 };
 
 /** Lines of the project's files, by `git grep`: nothing outside a repository. */
@@ -55,8 +55,8 @@ export class ProjectImports {
     declaresNamespace(name: string): boolean {
         if (!this.namespaces) {
             this.namespaces = new Set();
-            for (const { text } of grep(this.cwd, '^ *namespace +[A-Za-z_]', ['*.cs'])) {
-                const parts = (/^ *namespace +([\w.]+)/.exec(text)?.[1] ?? '').split('.');
+            for (const { text } of grep(this.cwd, '^[[:space:]]*namespace[[:space:]]', ['*.cs'])) {
+                const parts = (/^\s*namespace\s+([\w.]+)/.exec(text)?.[1] ?? '').split('.');
                 parts.forEach((_, i) => this.namespaces!.add(parts.slice(0, i + 1).join('.')));
             }
         }

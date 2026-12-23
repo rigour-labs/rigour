@@ -36,7 +36,7 @@ describe('imports a manifest does not explain', () => {
         expect(await check({
             'Shop.csproj': '<Project><ItemGroup><PackageReference Include="taglib-sharp" Version="1.0.0" /></ItemGroup></Project>',
             'Api/A.cs': `${use('Shop.Billing.Invoices', 'TagLib.Id3v2', 'Fake.Clients')}namespace Shop.Api;\nclass A {}\n`,
-            'Api/B.cs': `${use('TagLib.Id3v2')}namespace Shop.Api;\nclass B {}\n`,
+            'Api/B.cs': 'namespace Shop.Api\n{\n\tusing\tTagLib.Id3v2;\n\tclass B {}\n}\n',
             'src/Money.cs': 'namespace Shop.Billing.Invoices;\nclass Money {}\n',
         })).toEqual({ findings: [], notes: ['Fake.Clients'] });
     });
@@ -45,8 +45,8 @@ describe('imports a manifest does not explain', () => {
         expect(await check({
             Gemfile: "source 'https://rubygems.org'\ngem 'rack'\n",
             'shop-core/lib/shop/money.rb': "require 'concurrent/map'\n",
-            'shop-api/lib/shop/api.rb': "require 'shop/money'\nrequire 'concurrent/array'\nrequire 'fake_gem'\nrequire_relative 'missing'\nrequire_relative \"adapters/#{name}\"\n",
-        })).toEqual({ findings: ['missing'], notes: ['fake_gem'] });
+            'shop-api/lib/shop/api.rb': "require 'shop/money'\nrequire 'concurrent/array'\nrequire 'fake_gem'\nrequire_relative 'missing'\nrequire_relative \"adapters/#{name}\"\nrequire_relative 'gone' # not #{built} at run time\n",
+        })).toEqual({ findings: ['gone', 'missing'], notes: ['fake_gem'] });
     });
 
     it('Rust: a dependency declared for one platform is declared', async () => {
