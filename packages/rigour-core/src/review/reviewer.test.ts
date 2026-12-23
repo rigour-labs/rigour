@@ -2,9 +2,9 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
-import { reviewerBlocks, runReviewer, type Exec, type ReviewerResult } from './reviewer.js';
+import { everyPoint, reviewerBlocks, runReviewer, type Exec, type ReviewerResult } from './reviewer.js';
 import { dismissReviewerFinding } from './reviewer/context.js';
 import { reviewStatus } from './reviewer/background.js';
 import { selectReviewers, vendorsOf } from './reviewer/adapters.js';
@@ -1192,6 +1192,48 @@ describe('the steps the reviewer is given', () => {
     });
 });
 
+describe('a review asked to find everything', () => {
+    const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock', input: 'two runs', quote: 'export function job() {', consequence: 'two emails' };
+    const points = Array.from({ length: 7 }, (_, n) => ({ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: `point ${n}`, quote: '    return 1;', confidence: n / 10 }));
+    const findings = [LOCK, { ...LOCK, severity: 'should', issue: 'a name that misleads' }, { ...LOCK, issue: 'not in the code', quote: 'return 99;' }, ...points];
+    const listed = (reviewer: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], max_usd_per_day: 1000, ...reviewer } } });
+    const run = async (options: object, reviewer: Record<string, unknown> = {}) => {
+        const seen = seenNow();
+        return { seen, result: await runReviewer(repo, 'main', listed(reviewer), fakes(() => JSON.stringify({ ...EMPTY, findings }), seen, null), () => undefined, options) };
+    };
+
+    it('reports every point with how sure Rigour is of it, and blocks nothing', async () => {
+        const { seen, result } = await run({ findEverything: true });
+        expect(seen.prompts[0]).toContain('Find everything.');
+        expect(seen.prompts[0]).toContain('Report every one, the most confident first');
+        expect(seen.prompts[0]).not.toContain('trade-offs you would not request');
+        const all = everyPoint(result);
+        expect(all.filter(p => p.tier === 'review')).toHaveLength(7);
+        expect(all.filter(p => p.tier !== 'review').map(p => [p.tier, p.issue])).toEqual([['blocking', LOCK.issue], ['should', 'a name that misleads'], ['unverified', 'not in the code']]);
+        expect(reviewerBlocks(result)).toBe(false);
+        // A review that blocks never answers from this one, nor this one from it.
+        const usual = await run({});
+        expect(usual.seen.prompts).toHaveLength(1);
+        expect(reviewerBlocks(usual.result)).toBe(true);
+    });
+
+    it('still fails with no verdict', async () => {
+        const result = await runReviewer(repo, 'main', listed(), fakes(() => 'no', seenNow(), null), () => undefined, { findEverything: true });
+        expect(reviewerBlocks(result)).toBe(true);
+    });
+
+    it('gives the short prompt where the team sets it, and the steps to an orchestrated review, which divides them', async () => {
+        const short = await run({}, { prompt: 'short' });
+        expect(short.seen.prompts[0]).toContain('working in whatever order you find best');
+        expect(short.seen.prompts[0]).not.toContain('Read trace.');
+        expect(short.result.mode?.prompt).toBe('short');
+        expect((await run({})).seen.prompts).toHaveLength(1); // another prompt, another verdict
+        const divided = await run({ orchestrator: true, force: true }, { prompt: 'short' });
+        expect(divided.seen.prompts[0]).toContain('Prior points.');
+        expect(divided.result.mode?.caveats?.join()).toContain('the orchestrator divides the steps');
+    });
+});
+
 describe('review points', () => {
     const pointing = (on: boolean) => ConfigSchema.parse({ version: 1, review: { coverage: false, review_points: on, reviewer: { enabled: true, reviewers: ['claude'] } } });
     const answer = JSON.stringify({ ...EMPTY, findings: [{ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: 'a constant behind a function call', quote: '    return 1;', suggestion: 'export the constant', confidence: 0.6, input: '', consequence: '' }] });
@@ -1203,6 +1245,17 @@ describe('review points', () => {
         expect(result.outcome).toBe('passed');
         expect(result.reviewPoints).toEqual([expect.objectContaining({ issue: 'a constant behind a function call', suggestion: 'export the constant' })]);
         expect(recordLines(result.record!).join('\n')).toContain('Review points, never blocking: 1.');
+    });
+
+    it('asks for and shows as many as the team sets', async () => {
+        const seen = seenNow();
+        const config = pointing(true);
+        config.review!.max_review_points = 2;
+        const three = JSON.stringify({ ...EMPTY, findings: [1, 2, 3].map(n => ({ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: `point ${n}`, quote: '    return 1;', confidence: n / 10 })) });
+        const result = await runReviewer(repo, 'main', config, fakes(() => three, seen, null), () => undefined, { force: true });
+        expect(seen.prompts[0]).toContain('Report at most 2, the most confident first');
+        expect(result.reviewPoints?.map(p => p.issue)).toEqual(['point 3', 'point 2']);
+        expect(result.reviewPointsHidden).toBe(1);
     });
 
     it('are off by default, with coverage: the judge is asked for neither', async () => {
@@ -1539,6 +1592,43 @@ describe('a second look at what would block', () => {
         expect(orchestrated.result).toMatchObject({ outcome: 'passed', mode: { ran: 'orchestrator', secondLook: { asked: 1, disproved: 1 } } });
     });
 
+    it("asks another vendor's judge when one is listed and installed, and keeps what it said of the first", async () => {
+        const two = looking({ reviewers: ['claude', 'cursor'] });
+        const { result, seen } = await run(two, [LOCK, COPY], { [LOCK.issue]: refuted, [COPY.issue]: { call: 'confirm', evidence: 'src/job.ts:2', quote: 'return 1;' } });
+        expect(seen.ran.map(command => path.basename(command).replace(/\.(cmd|exe)$/, ''))).toEqual(['claude', 'cursor-agent']);
+        expect(result.items.map(i => i.issue)).toEqual([COPY.issue]);
+        expect(result.mode?.secondLook).toEqual({ asked: 2, disproved: 1, by: 'cursor' });
+        expect(result.record?.judges.map(j => j.reviewer)).toEqual(['claude', 'cursor second look']);
+        const entries = (await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries();
+        expect(entries).toEqual([expect.objectContaining({ judge: 'claude', held: 1, disproved: 1 })]);
+        // Listed and not installed: the judge that reviewed looks again, and its word on itself is no record.
+        fs.rmSync(path.join(bins[0], process.platform === 'win32' ? 'cursor-agent.cmd' : 'cursor-agent'));
+        const alone = await run(two, [LOCK], { [LOCK.issue]: refuted });
+        expect(alone.result.mode?.secondLook).toEqual({ asked: 1, disproved: 1 });
+        expect((await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries()).toHaveLength(1);
+    });
+
+    it('looks again at a finding two judges raised together, without a panel', async () => {
+        const { result, looks } = await run(looking({ reviewers: ['claude', 'cursor'], mode: 'full' }), [LOCK], { [LOCK.issue]: { call: 'confirm', evidence: 'src/job.ts:1', quote: 'export function job() {' } });
+        expect(looks).toHaveLength(1);
+        expect(result).toMatchObject({ outcome: 'findings', mode: { ran: 'full', secondLook: { asked: 1, disproved: 0 } } });
+        expect(result.items.map(i => i.reviewer)).toEqual(['claude+cursor']);
+    });
+
+    it("falls back to the judge that reviewed when the other vendor's gives nothing usable", async () => {
+        const seen = seenNow();
+        const reply = (name: string) => {
+            const prompt = seen.prompts.at(-1)!;
+            if (!isLook(prompt)) return JSON.stringify({ ...EMPTY, findings: [LOCK] });
+            if (name === 'cursor') return { exitCode: 1, stdout: '', stderr: 'not signed in' };
+            const [{ id }] = JSON.parse(/Items:\n(\[[\s\S]*?\n\])/.exec(prompt)![1]);
+            return JSON.stringify({ answers: [{ id, ...refuted }] });
+        };
+        const result = await runReviewer(repo, 'main', looking({ reviewers: ['claude', 'cursor'] }), fakes(reply, seen, null), () => undefined, { force: true });
+        expect(seen.prompts.filter(isLook)).toHaveLength(2);
+        expect(result).toMatchObject({ outcome: 'passed', mode: { secondLook: { asked: 1, disproved: 1 } } });
+    });
+
     it('is kept with the verdict: the same commit asked again gives the same answer without a run', async () => {
         const first = await run(looking(), [LOCK], { [LOCK.issue]: refuted });
         expect(first.result.outcome).toBe('passed');
@@ -1546,6 +1636,176 @@ describe('a second look at what would block', () => {
         expect(again.seen.prompts).toEqual([]);
         expect(again.result).toMatchObject({ outcome: 'passed', cached: true });
         expect(again.result.disputed.map(i => i.issue)).toEqual([LOCK.issue]);
+    });
+});
+
+describe('what the host adds for the judges', () => {
+    const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock', input: 'two runs', quote: 'export function job() {', consequence: 'two emails' };
+    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
+    let api: string;
+    let facts: string;
+    beforeEach(() => {
+        api = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'related-api-')));
+        fs.writeFileSync(path.join(api, 'client.ts'), 'export const send = () => job();\n');
+        execFileSync('git', ['init', '-q', api]);
+        execFileSync('git', ['-C', api, 'add', '-A']);
+        execFileSync('git', ['-C', api, '-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'one']);
+        facts = path.join(bins[0], 'facts.md');
+        fs.writeFileSync(facts, 'CI: job.test.ts failed on main\n');
+    });
+    afterEach(() => { fs.rmSync(api, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+    const review = async (config: ReturnType<typeof listed>, options = {}, findings: object[] = []) => {
+        const seen = seenNow();
+        const given: string[] = [];
+        const reply = () => {
+            const prompt = seen.prompts.at(-1)!;
+            given.push(fs.readFileSync(/(\S+facts\.md)/.exec(prompt)![1], 'utf8'));
+            return JSON.stringify(prompt.includes('The other\nreviewer raised') || prompt.includes('Try to disprove') ? { answers: [] } : { ...EMPTY, findings });
+        };
+        const result = await runReviewer(repo, 'main', config, fakes(reply, seen, null), () => undefined, { context: { file: facts, related: [api] }, ...options });
+        return { result, seen, given };
+    };
+
+    it('reaches every judge, in the review, a cross-examination and a second look, and is named on the verdict', async () => {
+        const panel = await review(listed({ mode: 'full', panel: 'on' }), { force: true }, [LOCK]);
+        const second = await review(listed({ second_look: 'on' }), { force: true }, [LOCK]);
+        expect(second.seen.prompts.length).toBeGreaterThan(1);
+        for (const { seen, given } of [panel, second]) {
+            for (const prompt of seen.prompts) expect(prompt).toContain(`  ${path.basename(api)}: ${api} (at `);
+            expect(new Set(given)).toEqual(new Set(['CI: job.test.ts failed on main\n']));
+        }
+        expect(second.result.mode?.context).toEqual({ facts: { name: 'facts.md', hash: expect.any(String) }, related: [{ name: path.basename(api), commit: expect.any(String) }] });
+        expect(JSON.stringify(second.result.mode)).not.toContain('failed on main');
+    });
+
+    it('is part of what a verdict answers for: the same facts and commit reuse it, new ones do not', async () => {
+        expect((await review(listed())).seen.prompts).toHaveLength(1);
+        expect((await review(listed())).seen.prompts).toHaveLength(0);
+        fs.writeFileSync(facts, 'CI: green\n');
+        expect((await review(listed())).seen.prompts).toHaveLength(1);
+        fs.writeFileSync(path.join(api, 'client.ts'), 'export const send = () => null;\n');
+        expect((await review(listed())).seen.prompts).toHaveLength(1);
+    });
+
+    it('reviews the whole branch again when it changes, and only the new commits when it does not', async () => {
+        const push = () => {
+            fs.appendFileSync(path.join(repo, 'src/job.ts'), '// more\n');
+            git('add', '-A');
+            git('commit', '-qm', 'more');
+        };
+        await review(listed());
+        push();
+        expect((await review(listed())).result.scope).toBe('delta');
+        push();
+        fs.writeFileSync(facts, 'CI: another job failed\n');
+        expect((await review(listed())).result).toMatchObject({ scope: 'full', why: "prompt, rules, reviewers or the host's context changed" });
+    });
+
+    it('reaches the follow-up about what an answer left out', async () => {
+        const { seen } = await review(ConfigSchema.parse({ version: 1, review: { coverage: true, reviewer: { enabled: true, reviewers: ['claude'], max_usd_per_day: 1000 } } }), { force: true });
+        expect(seen.prompts).toHaveLength(2);
+        expect(seen.prompts[1]).toContain(`${path.basename(api)}: ${api} (at `);
+    });
+
+    it('never lets code quoted from outside the checkout block', async () => {
+        const outside = { ...LOCK, file: path.relative(repo, path.join(api, 'client.ts')), quote: 'export const send = () => job();' };
+        const { result } = await review(listed(), { force: true }, [outside]);
+        expect(result.items).toEqual([]);
+        expect(result.unverified.map(i => i.issue)).toEqual([LOCK.issue]);
+    });
+
+    describe('tools on an MCP server', () => {
+        const server = (tools: object[]) => `import readline from 'node:readline';
+readline.createInterface({ input: process.stdin }).on('line', line => {
+    const { id, method, params } = JSON.parse(line);
+    const result = method === 'initialize' ? { protocolVersion: params.protocolVersion, capabilities: {} } : method === 'tools/list' ? { tools: ${JSON.stringify(tools)} } : { content: [{ type: 'text', text: '412 errors' }] };
+    if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+});`;
+        const mcp = (allow = ['errors']) => {
+            fs.writeFileSync(path.join(api, 'server.mjs'), server([{ name: 'errors', inputSchema: { type: 'object' } }]));
+            fs.writeFileSync(path.join(api, 'mcp.json'), JSON.stringify({ mcpServers: { prod: { command: process.execPath, args: [path.join(api, 'server.mjs')], env: { KEY: '${PROD_MCP_KEY}' }, allow } } }));
+            return { context: { mcp: path.join(api, 'mcp.json') } };
+        };
+        beforeEach(() => { vi.stubEnv('PROD_MCP_KEY', 'the-hosts-key'); });
+        afterEach(() => { vi.unstubAllEnvs(); });
+
+        it('are given to every judge that takes them, without the key of the server, and a call is on the record', async () => {
+            installFake(bins[0], 'codex');
+            const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
+            const answer = fakes(() => JSON.stringify(EMPTY), seen, null);
+            // Each judge calls the tool as its CLI does: at the address on its command line, with the key in its environment.
+            const calling: Exec = async (command, args, options) => {
+                const url = /http:\/\/127\.0\.0\.1:\d+\/mcp/.exec(args.join(' '))?.[0];
+                if (url) await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${options.env!.RIGOUR_JUDGE_TOOLS_TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'prod__errors', arguments: {} } }) });
+                return answer(command, args, options);
+            };
+            const result = await runReviewer(repo, 'main', listed({ reviewers: ['claude', 'codex', 'cursor'], mode: 'full', judges: 3 }), calling, () => undefined, mcp());
+            expect(result.mode?.context?.tools).toEqual({ given: ['prod/errors'], called: { 'prod/errors': 2 } });
+            expect(result.mode?.caveats).toEqual(expect.arrayContaining(['allowed, but their server does not say they only read: prod/errors', "cursor cannot be given the host's MCP tools, and judged without them"]));
+            for (const prompt of seen.prompts) expect(prompt).toContain('on your MCP server "host": prod/errors');
+            for (const unset of seen.unset!) expect(unset).toContain('PROD_MCP_KEY');
+            const [claude, codex] = ['claude', 'codex'].map(name => seen.args![seen.ran.findIndex(command => path.basename(command).startsWith(name))]);
+            expect(claude.slice(claude.indexOf('--allowedTools'))).toContain('mcp__host');
+            expect(JSON.parse(claude[claude.indexOf('--mcp-config') + 1]).mcpServers.host.headers).toEqual({ Authorization: 'Bearer ${RIGOUR_JUDGE_TOOLS_TOKEN}' });
+            expect(codex).toEqual(expect.arrayContaining(['mcp_servers.host.bearer_token_env_var="RIGOUR_JUDGE_TOOLS_TOKEN"', 'mcp_servers.host.required=true']));
+            expect(JSON.stringify([seen.args, seen.env])).not.toContain('the-hosts-key');
+        });
+
+        it('end the review, with no judge asked, when they cannot be served', async () => {
+            const seen = seenNow();
+            const result = await runReviewer(repo, 'main', listed(), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, mcp(['nope']));
+            expect(result).toMatchObject({ outcome: 'unavailable', reason: 'the MCP server prod has no tool nope' });
+            expect(seen.prompts).toEqual([]);
+        });
+    });
+
+    it('gives no verdict, and asks no judge, when it cannot be read', async () => {
+        const seen = seenNow();
+        const result = await runReviewer(repo, 'main', listed(), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { context: { related: [path.join(api, 'nope')] } });
+        expect(result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('cannot be read (ENOENT)') });
+        expect(seen.prompts).toEqual([]);
+    });
+});
+
+describe('the order of the judges', () => {
+    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
+    const LIMIT = { exitCode: 1, stdout: JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.round(Date.now() / 1000) + 7200, rateLimitType: 'five_hour' } }), stderr: '' };
+    const run = async (config: ReturnType<typeof listed>, claudeOut = false, options = {}) => {
+        const seen = seenNow();
+        const result = await runReviewer(repo, 'main', config, fakes(name => (claudeOut && name === 'claude' ? LIMIT : JSON.stringify(EMPTY)), seen, null), () => undefined, { force: true, ...options });
+        return { result, ran: seen.ran.map(command => (path.basename(command).startsWith('claude') ? 'claude' : 'cursor')) };
+    };
+    const store = async () => (await VerdictStore.open(repo, fakes(() => '', seenNow())))!;
+
+    it('gives the change to the next judge when the plan of the first is used up, without asking the first twice, and says why', async () => {
+        const { result, ran } = await run(listed(), true);
+        expect(ran).toEqual(['claude', 'cursor']);
+        expect(result).toMatchObject({ outcome: 'passed', reviewers: ['cursor'] });
+        expect(result.mode?.degraded).toMatch(/^claude gave no verdict, cursor judged instead \(claude: its plan's usage limit is reached until .* UTC\)$/);
+    });
+
+    it('by record, starts with a judge that has room until the other has again; as listed, tries the first one still', async () => {
+        await run(listed(), true);
+        expect((await run(listed())).ran).toEqual(['claude']);
+        await run(listed(), true);
+        const next = await run(listed({ judge_order: 'record' }));
+        expect(next.ran).toEqual(['cursor']);
+        expect(next.result.mode?.caveats?.[0]).toMatch(/^cursor reviews first, not the order listed: claude's plan has little or no room until .* UTC \(review.reviewer.judge_order: record\)$/);
+        // The only judge there is reviews, whatever its record.
+        expect((await run(listed({ judge_order: 'record', reviewers: ['claude'] }))).ran).toEqual(['claude']);
+        // That run answered: its plan has room again.
+        expect((await run(listed({ judge_order: 'record' }))).ran).toEqual(['claude']);
+    });
+
+    it("by record, puts a judge whose findings other vendors' judges disproved behind the others", async () => {
+        (await store()).recordJudges([{ at: new Date().toISOString(), judge: 'claude', held: 1, disproved: 9 }]);
+        const { result, ran } = await run(listed({ judge_order: 'record' }));
+        expect(ran).toEqual(['cursor']);
+        expect(result.mode?.caveats?.[0]).toContain("1 of 10 of claude's findings held up when another vendor's judge checked them");
+        const both = await run(listed({ judge_order: 'record', mode: 'full' }));
+        expect(both.result.reviewers).toEqual(['cursor', 'claude']);
+        // The same commit, asked again: the verdict it has, whoever the record would pick now.
+        expect((await run(listed({ judge_order: 'record', mode: 'full' }), false, { force: false })).result.cached).toBe(true);
     });
 });
 

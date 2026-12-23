@@ -11,6 +11,7 @@ import path from 'path';
 import { execa } from 'execa';
 import type { RunTrace } from './adapters.js';
 import { GIT_SUBCOMMANDS, gitCommandLine, gitEnvironment, gitRefusal } from './api-judge-git.js';
+import type { HostTools } from './host-tools.js';
 
 export type Reasoning = 'low' | 'medium' | 'high';
 
@@ -36,6 +37,8 @@ export interface ApiJudgeOptions {
     cache?: boolean;
     /** What the run may spend (review.reviewer.max_usd_per_review): it stops once the API's reported cost reaches it. */
     maxUsd?: number;
+    /** The host's tools (host-tools.ts), called in this process. */
+    hostTools?: Pick<HostTools, 'tools' | 'call'>;
 }
 
 export interface ApiJudgeRun { exitCode: number; stdout: string; stderr: string }
@@ -52,7 +55,7 @@ const MAX_INLINE_CHARS = 240_000;
 
 const TOOLS = [
     { type: 'function', function: { name: 'read_file', description: 'Read a file in the repository or the review inputs, or a line range of it.', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } } },
-    { type: 'function', function: { name: 'search', description: 'Search the tracked files for a regular expression (git grep -n), optionally under one path.', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] } } },
+    { type: 'function', function: { name: 'search', description: 'Search the tracked files for a regular expression (git grep -n), optionally under one path; give the path of a related repository to search that one.', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] } } },
     { type: 'function', function: { name: 'list_dir', description: 'List a directory in the repository or the review inputs.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
     { type: 'function', function: { name: 'git', description: `Run a read-only git command in the repository: ${GIT_SUBCOMMANDS.join(', ')}, with their common read options only (search the files with search).`, parameters: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] } } },
 ];
@@ -65,6 +68,7 @@ const overCap = (cap: number | undefined, cost: number | undefined) => cap !== u
 export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<ApiJudgeRun> {
     const fetchImpl = o.fetchImpl ?? fetch;
     const deadline = Date.now() + o.timeoutMs;
+    const tools = [...TOOLS, ...(o.hostTools?.tools ?? []).map(({ name, description, inputSchema }) => ({ type: 'function', function: { name, description, parameters: inputSchema } }))];
     const messages: any[] = [{ role: 'system', content: SYSTEM }, { role: 'user', content: withInputs(prompt, o.inputs ?? []) }];
     const usage: RunTrace['usage'] = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
     const calls: RunTrace['calls'] = [];
@@ -79,7 +83,7 @@ export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<A
         const send = () => fetchImpl(`${o.url.replace(/\/$/, '')}/chat/completions`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', authorization: `Bearer ${o.key}` },
-            body: JSON.stringify({ model: o.model, messages, tools: TOOLS, tool_choice: 'auto', max_tokens: MAX_OUTPUT_TOKENS, ...(o.reasoning ? { reasoning_effort: o.reasoning } : {}), ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }),
+            body: JSON.stringify({ model: o.model, messages, tools, tool_choice: 'auto', max_tokens: MAX_OUTPUT_TOKENS, ...(o.reasoning ? { reasoning_effort: o.reasoning } : {}), ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }),
             signal: controller.signal,
         });
         let response: Response;
@@ -189,8 +193,11 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
         if (pattern.includes('\0') || String(args.path ?? '').includes('\0')) return { tool: 'Grep', target: pattern, result: 'refused: a NUL character' };
         const under = args.path ? inside(String(args.path), o) : undefined;
         if (args.path && !under) return { tool: 'Grep', target: pattern, result: 'refused: outside the repository' };
-        const grep = gitCommandLine(['grep', '--no-textconv', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])]);
-        const run = await execa('git', grep, { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
+        // Outside the repository (a related one, the review inputs) git searches the files as they are: no index of them is assumed.
+        const elsewhere = under && !holds(o.cwd, under) ? o.roots.find(root => holds(root, under)) : undefined;
+        const from = elsewhere ?? o.cwd;
+        const grep = gitCommandLine(['grep', '--no-textconv', ...(elsewhere ? ['--no-index', '--exclude-standard'] : []), '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(fs.realpathSync(from), under) || '.'] : [])]);
+        const run = await execa('git', grep, { cwd: from, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Grep', target: pattern, result: clip(run.stdout || (run.exitCode === 1 ? '(no match)' : run.stderr)) };
     }
     if (name === 'git') {
@@ -200,6 +207,7 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
         const run = await execa('git', gitCommandLine(gitArgs), { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: clip(run.stdout || run.stderr) };
     }
+    if (o.hostTools?.tools.some(tool => tool.name === name)) return { tool: name, target: JSON.stringify(args).slice(0, 200), result: (await o.hostTools.call(name, args)).text };
     return { tool: name, target: '', result: `refused: no tool named ${name}` };
 }
 
@@ -212,14 +220,15 @@ function inside(p: string, o: ApiJudgeOptions): string | undefined {
     } catch {
         return undefined;
     }
-    for (const root of o.roots) {
-        let base: string;
-        try {
-            base = fs.realpathSync(root);
-        } catch {
-            continue;
-        }
-        if (real === base || real.startsWith(base + path.sep)) return real;
+    return o.roots.some(root => holds(root, real)) ? real : undefined;
+}
+
+/** Whether a real path is `root`, or lies under it. */
+function holds(root: string, real: string): boolean {
+    try {
+        const base = fs.realpathSync(root);
+        return real === base || real.startsWith(base + path.sep);
+    } catch {
+        return false;
     }
-    return undefined;
 }

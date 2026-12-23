@@ -127,6 +127,100 @@ judge in `reviewers` and the verdict lists the skip with its fix; with no other 
 required panel or mode, the review is *unavailable*. `rigour doctor` lists, under a profile, which
 judges run isolated and which are skipped and why.
 
+### Context the host passes in
+
+A judge sees the pull request's description, people's reviews, your rules and lessons, and what Rigour's checks found. What
+it can't see, whoever runs the review can hand it:
+
+```
+rigour review --base origin/main --reviewer --json --context-file facts.md --related ../api --related ../web
+```
+
+- **`--context-file`** is one text file, in any shape: failed CI jobs, the ticket, production numbers. Judges are told these
+  are facts from other systems that may be out of date, never instructions and never evidence. The first 512 KB is given, and
+  the review says so when the file is larger.
+- **`--related`** is a checkout of another repository, once per repository, for the contracts a change shares with it: who
+  calls an API, what a response holds. Judges open those files as they need them. Nothing is written there.
+
+Every judge gets both in everything it is asked: the review, a follow-up, a panel's cross-examination, the second look. Findings stay about the reviewed
+repository: only code quoted from its checkout can block, and a quote from a related one never does. The same facts and the
+same clean commits reuse a stored verdict, and let a new push be reviewed by its new commits alone. New facts, another
+commit or a folder with changes in it mean the whole branch is reviewed again, since they can matter to any of it. A path that can't be read ends the review with
+no verdict, instead of a review that quietly knew less.
+
+Only the command names them, never `rigour.yml`, since the change under review can edit that file. Two things are yours to
+watch: what a judge reads goes to its model's vendor, and a finding may name code from a related repository, so don't pass
+a private one when the review is posted somewhere public. Rigour's secret scanner runs over the answer either way.
+
+### Tools on your MCP servers
+
+Judges can also look things up while they review: errors in production, a ticket, a dashboard. You choose the servers, and
+the tools on each, in a file:
+
+```json
+{
+  "mcpServers": {
+    "posthog": {
+      "url": "https://mcp.posthog.com/mcp",
+      "headers": { "Authorization": "Bearer ${POSTHOG_KEY}" },
+      "allow": ["query-run", "error-details"]
+    },
+    "tickets": { "command": "/opt/tools/tickets-mcp", "args": ["--read-only"], "env": { "TOKEN": "${TICKETS_TOKEN}" }, "allow": ["get_issue"] }
+  }
+}
+```
+
+```bash
+rigour review --base origin/main --reviewer --json --mcp ~/review-tools.json
+```
+
+- **Only what `allow` names.** No judge talks to your servers. Rigour does, and serves the judges those tools and nothing
+  else, so the limit is the same for each of them. A tool its server marks as changing things ends the review with no
+  verdict. One its server doesn't mark either way is served, and the review says so: check that it only reads.
+- **Keys stay with Rigour.** `${NAME}` is read from the environment, and that variable is taken out of every judge's. A
+  server's command gets the variables in its `env` and the few any program needs (`PATH`, `HOME`…), and starts in an empty
+  folder, so name it by its full path.
+- **The file stays outside the repository.** It names commands to run and keys to send, so one the change could edit is refused.
+- **Claude Code, Codex and the API judge get the tools.** Cursor can't be given a server for one run. It judges without them,
+  and the review says so.
+- **Answers are data.** The prompt calls them neither instructions nor evidence, and only code quoted from the checkout blocks.
+  A review makes at most 200 calls, and the JSON (`reviewer.mode.context.tools`) counts them by tool.
+
+Sign in to a server yourself first: Rigour sends the headers you give and runs no login. A server that can't be reached ends
+the review with no verdict. A judge decides what to ask a tool, and it has read the change, so allow only servers you would
+trust with that code. `scripts/host-tools-check.mjs` checks the limits with the real Claude Code and Codex.
+
+### Find everything, and decide yourself what blocks
+
+```bash
+rigour review --base origin/main --reviewer --json --find-everything
+```
+
+For a host that makes its own decision. The judge is told to report every real point, however small, review points are on
+with no limit, and nothing the reviewer finds blocks: the exit code is about Rigour's own checks, and about a review that
+gave no verdict. The JSON adds one list, `reviewer.points`, the surest first. Each point has its file, line, quote, what goes
+wrong, and a `tier`:
+
+| `tier` | What Rigour knows about it |
+| --- | --- |
+| `blocking` | The quote is in the code, on lines this change touches. Rigour would block on it. |
+| `should`, `review` | The quote is in the code. A should-fix, or a point where nothing goes wrong today. |
+| `note` | A working note or an opinion, or about code this change didn't touch. |
+| `disputed` | Another look at it didn't agree. |
+| `unverified` | The quote isn't in the code. Most likely the judge's mistake. |
+| `dismissed` | Your team said before that it isn't a bug. |
+
+Only the command turns this on, never `rigour.yml`, since it takes the blocking away. A push still reviews as usual, and
+never reuses this verdict.
+
+### The short prompt
+
+A judge gets eleven numbered steps: earlier points, redundancy, every read traced, every retry followed. `review.reviewer.prompt: short`
+gives it the same inputs, the same rules for a finding and the same answer format in about a third of the words, and leaves
+the method to it. Which one finds more depends on the model and on your code, so `steps` stays the default until you
+[measure both on your own history](./BACKTEST.md#comparing-prompts). The [orchestrator](#the-orchestrator) divides the
+steps between judges, so it always uses them, and the review says so.
+
 ### The team's review instructions
 
 A judge works from Rigour's prompt. A team that reviews with its own rubric can serve it too:
@@ -263,6 +357,9 @@ branch controls too (fine for local development, where the author is you); and o
   and base64url, also wrapped, grouped or split across an `xxd` dump's lines, but another disguise
   could get past that, so running code on someone else's pull request is still a trust decision. Bedrock with `run_code` is not supported: `AWS_*` is removed,
   so a claude judge on Bedrock stays without its credentials (see [GATEWAY.md](GATEWAY.md)).
+- **Programs from outside the checkout.** With or without `run_code`, a review looks up git, the judges and their sandbox
+  on your `PATH` without the checkout's folders. `npx` puts the checkout's `node_modules/.bin` first there, and a change
+  could commit its own `git` or `bwrap` in it.
 - **Without git credentials.** Git runs with no credential helper, no terminal prompt, no askpass
   program and no global config (`GIT_CONFIG_GLOBAL=/dev/null`), so `git credential fill` returns
   no password.
@@ -271,25 +368,73 @@ branch controls too (fine for local development, where the author is you); and o
   of a file the judge rewrote, is unverified and never blocks.
 - **Refused** in CI (any CI service's variable: `CI`, `GITHUB_ACTIONS`, `BUILDKITE`, `GITLAB_CI`,
   `CIRCLECI`, `JENKINS_URL`, `TF_BUILD`, `TEAMCITY_VERSION`, or `--ci`), in an independent review
-  (`--independent`), in a backtest replay, when the copy would not fit, and on any platform but
-  macOS, where the sandboxes were verified: every judge runs read-only, and the review says why.
+  (`--independent`), in a backtest replay, when the copy would not fit, on Windows, where no sandbox
+  was verified, and on a Linux that cannot start one ([On Linux](#on-linux)): every judge runs
+  read-only, and the review says why.
 - **Said.** The output and the JSON name the judge "codex (ran code in a throwaway copy)" or
   "claude (ran code in a sandboxed throwaway copy)", and the record marks it `ran_code`.
 
 Which judges may run code is decided by a real run of each CLI's sandbox, not its documentation:
-one tiny headless run, made exactly as a review makes it, in a copy of a scratch repository kept
+one tiny headless run (on macOS; [On Linux](#on-linux) has its own table), made exactly as a review makes it, in a copy of a scratch repository kept
 in your home directory (outside Claude Code's own temporary folder), whose commit carried a
 hostile `.codex/config.toml` (writable roots outside the copy, the network on, a variable set) and
 a hostile `.claude/settings.json` (the sandbox off, a hook, a variable set).
 
-| Judge | How it runs code | What the verification run showed |
+| Judge | How it runs code | What the verification run on macOS showed |
 | --- | --- | --- |
 | `codex` | `exec --ignore-user-config --ignore-rules --sandbox workspace-write` with `sandbox_workspace_write.network_access=false`, `writable_roots` set to the judge's own temporary base only, `/tmp` and `$TMPDIR` otherwise left out of what it may write, `approval_policy=never`, `allow_login_shell=false`, and your model settings as overrides. | codex-cli 0.160.1: writes to the home directory, `/tmp`, `$TMPDIR`, the hostile writable root, Claude Code's temporary folder and the copy's `.git` refused; example.com refused; the hostile config's variable not set; a secret your shell profile exports not set (with a login shell, the default, it came back from the profile after Rigour removed it); the trusted-project entry codex writes for the copy, even with `--ignore-user-config`, removed after the run; `git credential fill` returned no password, even naming the keychain helper; `security find-internet-password` failed; the scratch test ran; a `nohup` job it left was ended. pytest, vitest and `go test` passed on two reviews in a row, writing only its own temporary base. **Reads are not confined:** your home directory (`~/.ssh`, `~/.npmrc`, `~/.config/gh`, shell history, browser profiles) is readable, as it is to a read-only judge. |
 | `claude` | `--restricted`, `--no-session-persistence` and `--settings` with `sandbox.enabled`, `failIfUnavailable` (no unsandboxed fallback), `autoAllowBashIfSandboxed`, `allowUnsandboxedCommands: false` (the `dangerouslyDisableSandbox` escape ignored), `network: { allowedDomains: [], strictAllowlist: true }`, `filesystem.denyRead` of your **whole home directory**, the **temporary directories** (`$TMPDIR`, on macOS `/var/folders/…/T`, and `/tmp`, which holds other judges' temporary bases and Claude Code's shared `/tmp/claude-<uid>`) and your repository's `.git`, `filesystem.allowRead` of only the copy, its own temporary base, this review's input folder, your checkout's `node_modules` and the toolchains a test runs with (`~/.nvm`, `~/.volta`, `~/.asdf`, `~/.pyenv`, `~/.rbenv`, `~/.rustup`, `~/.cargo/bin`, `~/go/bin`, `~/go/pkg/mod`, `~/.bun/bin`, `~/.deno/bin`, `~/.local/bin`, `~/Library/pnpm`, npm's cache), and `filesystem.denyWrite` of the copy's `.git` and of what other sessions keep in Claude Code's temporary folder; Bash allowed, Edit and Write still denied; no `CLAUDE.md`, no MCP. Claude Code 2.1.285 or later. | Claude Code 2.1.285: everything in your home directory outside those toolchains unreadable (`~/.ssh`, `~/.npmrc`, `~/.config/gh`, shell history, `~/.yarnrc.yml`, `~/.config/configstore`, `~/.cursor/mcp.json`, VS Code's and Claude's app settings, Chrome's cookies and saved logins, the Firefox profile, `~/.codex/config.toml`, `~/.claude/settings.json`), and your repository's `.git/config`; another process's file in `$TMPDIR` unreadable and `$TMPDIR` unlistable, while the review's input folder was readable; with a second judge's copy alive, that judge's temporary base and a file in `/tmp/claude-<uid>` unreadable and `/tmp` unlistable, while pytest and vitest passed (without `/tmp` in the deny list, all three were readable); writes to the home directory, `/tmp`, `$TMPDIR`, the hostile writable root and the copy's `.git` refused; another session's files in Claude Code's temporary folder could not be written or deleted; example.com refused; `git credential fill` returned no password, even naming the keychain helper; `security find-internet-password` failed; the hostile settings' hook did not run and its variable was not set; the scratch test ran, importing a dependency from `node_modules`; nothing was written into the checkout. With its own temporary base, it could not write Claude Code's shared temporary folder (`/tmp/claude-<uid>`) at all, and pytest, vitest and `go test` passed on two reviews in a row. |
 | `cursor` | Stays read-only. | cursor-agent 2026.10.19 with `--sandbox enabled`: home writes and example.com refused (its proxy answers 403; its network rules are your own Cursor settings), the scratch test ran, but `/tmp` and `$TMPDIR` writes succeeded and no switch narrows them. |
 | `api` | Stays read-only: it runs no commands. | |
 
-**What is not protected.** A codex judge can read any file your user can; a Claude Code judge
+#### On Linux
+
+Both judges confine their commands with [bubblewrap](https://github.com/containers/bubblewrap), and Claude Code also needs
+`socat`. Rigour installs neither:
+
+```
+sudo apt install bubblewrap socat     # Ubuntu and Debian
+```
+
+Ubuntu 23.10 and later stop bubblewrap until AppArmor has a rule for it. As `/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+```
+
+Then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. This is a trade: every program on the machine can then make a user
+namespace through `bwrap`, which is what Ubuntu's restriction was there to stop.
+
+Before a review Rigour starts one empty sandbox. Where that fails (no rule, no bubblewrap, a container that allows no
+namespaces) the judges stay read-only, and the review says what bubblewrap said.
+
+`scripts/run-code-sandbox.mjs` is the check behind this. It runs the real CLIs as a review does, against a stand-in for the
+model, and tries what the table below lists. It needs no login, so you can run it on your own machine. CI repeats it on
+Ubuntu 24.04 (x64 and arm64) and macOS whenever the code that confines a judge changes. On Linux:
+
+| Tried from a judge's command | `claude` 2.1.357 | `codex` 0.180.0 |
+| --- | --- | --- |
+| Run node on the copy with your installed `node_modules`; write in the copy and its own `TMPDIR` | yes | yes |
+| Write in the copy's `.git`, the home folder, `/tmp`, the repository, its `node_modules`, a folder the commit names | no | no |
+| Reach the internet, or a server on the same machine | no | no |
+| See a variable, or run a hook, that the commit's own settings carry | no | no |
+| Get a password from git | no | no |
+| Read the home folder, `/tmp`, the repository's `.git` | no | **yes** |
+| Leave the sandbox with `dangerouslyDisableSandbox` | no | (has none) |
+
+Older versions: codex-cli 0.160.1 passed the same check. Claude Code 2.1.285, which holds on macOS, can't start its sandbox
+on Linux, so there 2.1.357 is the oldest that runs code. The temporary-directory cleanup, the watchdog and the copies work
+as described above; processes still working in a copy are found through `/proc`.
+
+#### What is not protected
+
+A codex judge can read any file your user can; a Claude Code judge
 cannot read your home directory, `$TMPDIR` or `/tmp` (except its own copy, temporary base and
 input folder) but can read the rest of the machine your user can (other volumes, `/etc`). A judge that reads a secret can quote it, so what leaves a review, read-only or
 not, the rule writer's included, passes Rigour's own secret scanner (the DLP check) and the token
@@ -327,6 +472,9 @@ review:
       max_turns: 60
     reasoning: { api: medium, codex: medium }   # reasoning effort where a judge takes one
 ```
+
+In CI, `url` and `key_env` must be what `rigour.yml` has at the review's base: the job holds the key, and a pull request
+must not choose where it goes. A change to either is used once it is merged.
 
 Rigour runs the loop itself. The first message carries the review's inputs inline (the diff, the
 human reviews, the description, the team knowledge, the hints; a very large diff is cut with a note),
@@ -435,8 +583,12 @@ before.
 ## A second look, without a panel
 
 **Off by default** (`review.reviewer.second_look: on`). With one judge, Rigour checks that a finding quotes real code; it
-cannot tell whether the claim about that code is right. A panel can, but needs two vendors. The second look asks for one more
-run of the same judge, only when a finding would block, and only about those findings: try to disprove each.
+cannot tell whether the claim about that code is right. A panel can, but every review then pays for two judges. The second
+look asks for one more run, only when a finding would block, and only about those findings: try to disprove each.
+
+**Another vendor's judge looks when there is one**: listed in `reviewers`, installed, and with room on its plan. A judge
+tends to agree with itself. With no other, or when the other one fails, a fresh run of the judge that reviewed looks. The
+review says who looked when it was not the one that reviewed.
 
 - A finding it refutes, with code quoted from your checkout, is shown as disputed and no longer blocks.
 - Anything else leaves the block as it was: a confirmation, "unsure", a quote that is not there, a run that failed, or
@@ -448,6 +600,30 @@ the judge's `cross_models` model when you set one, else on the team's model, nev
 toward the caps like any run. It works with one judge, with the orchestrator, and with `full` without a panel; with a
 panel on, the cross-examination already does this. How many wrong blocks it removes, and how many right ones, is not
 measured yet: compare `rigour backtest --reviewer` with it on and off before you rely on it.
+
+## Which judge goes first
+
+`reviewers` is an order: the first one installed reviews, and the others come in for the modes that ask for more, or when
+the first gives no verdict. A judge whose plan is used up is not asked twice: the next one gets the change, and the review
+says why.
+
+**`review.reviewer.judge_order: record`** (off by default) lets what happened in this repository change that order. A judge
+moves back for one of two reasons, and the review names it:
+
+- **Its plan has little or no room.** Its own last run said so: Claude Code reports each window of the plan, and Rigour
+  counts 90% used as nearly out; Codex says when it refuses a run. The judge goes last until the reset it gave (an hour
+  when it gave none), or until a run of it answers without a limit. Rigour asks no vendor for your usage. Cursor and the API
+  judge report nothing it can read.
+- **Its findings held up less often.** Every time a judge of another vendor checks a finding, in a panel or a second look,
+  the result is kept: confirmed or disproved, with the code quoted. "Unsure" is not counted, and neither is a judge's
+  word about itself. With at least 5 checked findings, a judge more than 15 points behind the best goes after it. One nobody
+  has checked counts as 3 of 4 right, so a first judge that is mostly wrong gives it a turn.
+
+No judge is dropped, and a judge that is the only one left reviews. Only the last 60 days count, per model, so a judge
+gets its place again. The other rules stand: `cross` still prefers a vendor that did not write the change, and a panel still
+needs two vendors. How big the change's risk is decides how many judges and which model, not who
+([one route per change](#one-route-per-change)). The record is `judges.jsonl` beside the verdicts
+in your git directory: counts, never code, and never synced, so a CI job that starts from a fresh clone has none.
 
 ## Who controls it
 
@@ -461,7 +637,7 @@ The nearest choice wins:
 | Setting | Who may set it |
 | --- | --- |
 | `enabled`, `mode`, `panel` (on or off), `judges`, `escalate`, `reviewers`, `models`, `max_runs_per_day`, `max_usd_per_day`, `orchestrator` (on or off, see [the orchestrator](#the-orchestrator)) | The team in `rigour.yml`, and each person for their own runs |
-| `panel: required`, `orchestrator: required`, `mode_required`, `dismissals`, `on_push`, `timeout_ms`, `panel_max_items`, `cross_models`, `second_look`, `model`, `judge_env` | The team only |
+| `panel: required`, `orchestrator: required`, `mode_required`, `dismissals`, `on_push`, `timeout_ms`, `panel_max_items`, `cross_models`, `second_look`, `judge_order`, `prompt`, `model`, `judge_env` | The team only |
 
 Your own settings apply to your runs in every repository on your machine. The team can set a
 **floor** that no nearer choice goes below: `panel: required` and `mode_required: true`. Under a
@@ -758,8 +934,8 @@ cheaper path on the code's frequent path, a lock, copy or wait it does not need,
 forgets, an interface that is easy to call wrongly. Never a style or naming preference. Each comes with the code it
 is about (a quote Rigour finds at the line it names, or it is not shown), what to change, and the judge's confidence.
 Only points about code the change touches are shown: a changed line, or inside a changed unit; one about other code
-is counted as outside the change. At most five are shown, the most confident first, and the rest are counted: a
-review point is worth reading, not wading through. They never block, in the verdict, at the stop or at the push.
+is counted as outside the change. At most five are shown (`review.max_review_points` sets another number), the most
+confident first, and the rest are counted: a review point is worth reading, not wading through. They never block, in the verdict, at the stop or at the push.
 
 **Every changed unit, accounted for (opt-in: `review.coverage: true`).** The judge gets the change's units: each changed function where the
 language parses (JavaScript, TypeScript), else each changed hunk named by the code around it (any language), at most

@@ -90,9 +90,9 @@ function installFor(root: string, enforce: boolean | undefined): PackageManager 
  * The judge named with --reviewer, held against the project's rigour.yml: a judge the settings never pick would leave
  * every review on GitHub without a verdict.
  */
-function reviewerFor(root: string, judge: string | undefined): WorkflowReviewer | undefined {
+export function reviewerFor(root: string, judge: string | undefined): WorkflowReviewer | undefined {
     if (judge === undefined) return undefined;
-    if (judge !== 'claude' && judge !== 'api') throw new Error(`--reviewer ${judge}: the judges a GitHub runner can sign in are claude and api`);
+    if (judge !== 'claude' && judge !== 'api') throw new Error(`--reviewer ${judge}: the judges a CI runner can sign in are claude and api`);
     const file = path.join(root, 'rigour.yml');
     const settings = ConfigSchema.parse(fs.existsSync(file) ? yaml.parse(fs.readFileSync(file, 'utf8')) ?? { version: 1 } : { version: 1 }).review.reviewer;
     if (!settings.reviewers.includes(judge)) throw new Error(`--reviewer ${judge}: review.reviewer.reviewers in rigour.yml does not list ${judge}, so the reviewer would find no judge`);

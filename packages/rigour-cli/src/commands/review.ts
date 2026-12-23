@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns, leaveCheckoutOffPath } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -59,6 +59,10 @@ export interface ReviewOptions {
     single?: boolean;    // with --reviewer: one judge for this run
     panel?: boolean;     // with --reviewer: --panel / --no-panel for this run
     orchestrator?: boolean; // with --reviewer: --orchestrator / --no-orchestrator for this run
+    contextFile?: string; // with --reviewer: a file of facts for the judges (CI results, a ticket, production numbers)
+    related?: string[];  // with --reviewer: checkouts of related repositories the judges may read
+    mcp?: string;        // with --reviewer: a file naming MCP servers and the read-only tools the judges may call
+    findEverything?: boolean; // with --reviewer: every real point, none of them blocking
     blind?: boolean;     // with --reviewer: no pull request lookup, description or human reviews (RIGOUR_REVIEWER_BLIND=1 too)
     status?: boolean;    // what the background reviewer has done for this branch
     all?: boolean;       // every finding, not the first five
@@ -70,6 +74,7 @@ export interface ReviewOptions {
 
 export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
     const started = Date.now();
+    leaveCheckoutOffPath(cwd);
     if (options.status) process.exit(await printStatus(cwd, !!options.json));
     // A person reads the verdict, not each gate's progress; warnings and errors still show.
     if (!options.ci && !options.json && !options.githubSummary) Logger.setLevel(LogLevel.WARN);
@@ -83,6 +88,8 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         // An independent PR review trusts Rigour's settings as of the base, not as the PR left them.
         const trustedRef = options.independent && options.base ? mergeBaseOf(cwd, options.base) : undefined;
         if (trustedRef) trustLessonsAt(cwd, trustedRef);
+        if (options.findEverything && !options.reviewer) throw new UsageError('--find-everything is for the model reviewer: add --reviewer.');
+        if ((options.contextFile || options.related || options.mcp) && !options.reviewer) throw new UsageError('--context-file, --related and --mcp are for the model reviewer: add --reviewer.');
         const config = await loadConfig(cwd, options, trustedRef);
         const diff = await readDiff(cwd, options);
         const isDeep = !!options.deep || !!options.pro || !!options.max || !!options.apiKey;
@@ -109,7 +116,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         // The checkout's event log is its own agents' history: an independent review of it writes nothing there.
         if (options.base && !options.independent) recordPrCatches(cwd, result.findings);
         const receipt = receiptFor(cwd, await inScope(cwd, diff ?? changeDiff(cwd, source), options.files), config, !!options.independent);
-        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options) }) : undefined;
+        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options), contextFile: options.contextFile, related: options.related, mcp: options.mcp, findEverything: options.findEverything }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };

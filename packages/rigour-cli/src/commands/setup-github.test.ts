@@ -83,7 +83,7 @@ describe('rigour setup --github', () => {
         expect(await setup('api')).toBe(0);
         expect(review()).toContain('MODEL_KEY: ${{ secrets.MODEL_KEY }}');
         expect(await setup('codex')).toBe(2);
-        expect(said()).toContain('the judges a GitHub runner can sign in are claude and api');
+        expect(said()).toContain('the judges a CI runner can sign in are claude and api');
     });
 
     it('refuses a version that is not exact', async () => {

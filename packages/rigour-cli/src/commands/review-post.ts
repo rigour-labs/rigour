@@ -9,13 +9,13 @@
  */
 import { reviewerFindings, sourceOf, type ReportItem } from './review-post-reviewer.js';
 import { answered, closeFixed, closeAnswered, ownThreads, reportedAgain, SOURCE_MARKER } from './review-post-threads.js';
-import { testChangeLines } from './review-test-changes.js';
+import { GitHubForge, type Forge } from './review-post-forge.js';
+import { SUMMARY_MARKER, summaryBody } from './review-post-summary.js';
 import { withoutMentions } from './review-post-mentions.js';
-import { type TestComparison, readinessMarkdown, recordLines, githubApiOfflineRefusal, type Readiness, type ReviewRecord } from '@rigour-labs/core';
+import { type TestComparison, githubApiOfflineRefusal, type Readiness, type ReviewRecord } from '@rigour-labs/core';
 import crypto from 'crypto';
 import fs from 'fs';
 
-const SUMMARY_MARKER = '<!-- rigour:summary -->';
 const FINDING_MARKER = (key: string) => `<!-- rigour:finding:${key} -->`;
 const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low', 'info'];
 const PROVENANCE_ORDER = ['security', 'reviewer', 'deep-analysis', 'ai-drift', 'traditional', 'governance'];
@@ -78,8 +78,6 @@ export interface ReportReceipt {
     set_aside: number;
 }
 
-const RECEIPT_LISTED = 5;
-
 export interface PostTarget {
     token: string;
     repo: string;
@@ -124,9 +122,12 @@ export function findingKey(f: ReportFinding): string {
 }
 
 export async function postReview(report: ReviewReport, target: PostTarget, maxComments = 2, fetchImpl: Fetch = fetch as unknown as Fetch): Promise<PostResult> {
-    const api = new GitHub(target, fetchImpl);
-    const ours = (c: any) => c?.user?.login === (target.botLogin || DEFAULT_BOT_LOGIN);
-    const threads = ownThreads(await api.list(`/pulls/${target.pr}/comments`), ours);
+    return postTo(new GitHubForge(target, fetchImpl), report, maxComments);
+}
+
+/** The same on any forge: GitHub's pull requests, or GitLab's merge requests (review-post-gitlab.ts). */
+export async function postTo(forge: Forge, report: ReviewReport, maxComments = 2): Promise<PostResult> {
+    const threads = ownThreads(await forge.comments(), forge.ours);
     // One answered as gone is not "posted": the finding came back, and gets a comment of its own.
     const live = threads.filter(thread => !answered(thread));
     const posted = new Set(live.map(thread => thread.key));
@@ -134,32 +135,18 @@ export async function postReview(report: ReviewReport, target: PostTarget, maxCo
     // A finding commented on before its key left out the line carries that key too: it is not commented on twice. A
     // judge words the same finding anew on each push, so its comments are matched by place and words.
     const fresh = ranked.filter(f => !posted.has(findingKey(f)) && !(f.legacy_key && posted.has(f.legacy_key)) && !live.some(thread => reportedAgain(thread, f)));
-    const inlinePosted = await postInline(api, target, fresh.slice(0, Math.max(0, maxComments)));
-    const { fixed, closed } = await closeFixed(api, target, live, report);
-    const summary = withoutMentions(summaryBody(report, ranked.length, inlinePosted, ranked.length - fresh.length) + revisionLinks(report, target.repo));
-    const existing = (await api.list(`/issues/${target.pr}/comments`)).find(c => ours(c) && typeof c.body === 'string' && c.body.includes(SUMMARY_MARKER));
-    const summaryUpdated = existing
-        ? await api.send('PATCH', `/issues/comments/${existing.id}`, { body: summary })
-        : await api.send('POST', `/issues/${target.pr}/comments`, { body: summary });
+    const inlinePosted = await forge.inline(fresh.slice(0, Math.max(0, maxComments)));
+    const { fixed, closed } = await closeFixed(forge, live, report);
+    const summary = withoutMentions(summaryBody(report, ranked.length, inlinePosted, ranked.length - fresh.length, forge.rest) + forge.links(report));
+    const summaryUpdated = await forge.summary(summary);
     return { inline: inlinePosted, skippedAlreadyPosted: ranked.length - fresh.length, summaryUpdated, summary, fixed, closed };
 }
 
 /**
- * The comments as one review, so they notify once. GitHub refuses the whole review when one line is outside the diff
- * (a finding inside a changed function can be): then each goes alone, and only that one is lost to the summary.
+ * An inline comment: the whole body notifies nobody it names (review-post-mentions.ts). `learnsReplies`: `rigour
+ * learn-reviews` reads this forge, so a reply there is worth asking for.
  */
-async function postInline(api: GitHub, target: PostTarget, findings: ReportFinding[]): Promise<number> {
-    if (!findings.length) return 0;
-    const comments = findings.map(f => ({ path: f.file, line: f.anchor_line ?? f.line, side: 'RIGHT', body: commentBody(f) }));
-    if (await api.send('POST', `/pulls/${target.pr}/reviews`, { commit_id: target.sha, event: 'COMMENT', comments })) return comments.length;
-    if (comments.length === 1) return 0;
-    let posted = 0;
-    for (const comment of comments) if (await api.send('POST', `/pulls/${target.pr}/comments`, { commit_id: target.sha, ...comment })) posted++;
-    return posted;
-}
-
-/** An inline comment: the whole body notifies nobody it names (review-post-mentions.ts). */
-export function commentBody(f: ReportFinding): string {
+export function commentBody(f: ReportFinding, learnsReplies = true): string {
     const anchored = f.anchor_line !== undefined && f.line !== null && f.anchor_line !== f.line ? ` (root cause at line ${f.line})` : '';
     return withoutMentions([
         `**${f.severity.toUpperCase()}** · ${f.gate}${anchored}`,
@@ -169,80 +156,10 @@ export function commentBody(f: ReportFinding): string {
         ...(f.suggestion ? ['', `**Fix:** ${f.suggestion}`] : []),
         '',
         ...(f.dismissable === false ? [] : [`<sub>Not a bug? \`rigour dismiss ${findingKey(f)} --reason "…"\` and commit \`${sourceOf(f) === 'reviewer' ? '.rigour/dismissed-review-items.json' : '.rigour/dismissed.json'}\`: it never comes back.</sub>`]),
-        '<sub>Or reply `/rigour not a bug because …`: `rigour learn-reviews` keeps your reason for the team to approve.</sub>',
+        ...(learnsReplies ? ['<sub>Or reply `/rigour not a bug because …`: `rigour learn-reviews` keeps your reason for the team to approve.</sub>'] : []),
         SOURCE_MARKER(f),
         FINDING_MARKER(findingKey(f)),
     ].join('\n'));
-}
-
-/** The summary comment: file names, lessons and review items in it come from the pull request, so it notifies nobody either. */
-export function summaryBody(report: ReviewReport, total: number, inline: number, alreadyPosted: number): string {
-    const deep = report.deep;
-    const lines = [
-        SUMMARY_MARKER,
-        `### Rigour review: ${report.status}`,
-        '',
-        total === 0 ? 'No findings on the lines this PR changes.' : findingsLine(total, inline, alreadyPosted, report.check_run),
-    ];
-    const tests = testChangeLines(report.test_changes);
-    if (tests.length) lines.push('', '**Test changes (advisory)**', '', ...tests.map(line => '    ' + line));
-    if (report.readiness) lines.push('', ...readinessMarkdown(report.readiness));
-    if (report.context_findings?.length) lines.push('', `${report.context_findings.length} note(s) elsewhere in changed files (not blocking).`);
-    if (report.receipt && report.receipt.functions > 0) lines.push('', ...receiptLines(report.receipt));
-    if (report.reviewer?.record) lines.push('', ...recordLines(report.reviewer.record));
-    if (report.dismissed) lines.push('', `${report.dismissed} finding(s) on changed lines were dismissed as not a bug (.rigour/dismissed.json).`);
-    if (report.control_files_changed?.length) {
-        lines.push('', `⚠️ This PR edits Rigour's own settings: ${report.control_files_changed.map(f => `\`${f}\``).join(', ')}. Review them like code.`);
-    }
-    if (deep?.router) {
-        lines.push('', `Model review: ${deep.router.routed} of ${deep.router.functions} changed function(s) by risk`
-            + `${deep.router.already_reviewed ? `; ${deep.router.already_reviewed} already reviewed before the PR` : ''}.`);
-    }
-    if (deep?.model) lines.push(`Model: \`${deep.model}\`${typeof deep.cost_usd === 'number' ? ` · cost $${deep.cost_usd.toFixed(3)}` : ''}.`);
-    return withoutMentions(lines.join('\n'));
-}
-
-function findingsLine(total: number, inline: number, alreadyPosted: number, run: ReviewReport['check_run']): string {
-    if (!run) return `${total} finding(s) on changed lines; ${inline} posted inline now${alreadyPosted ? `, ${alreadyPosted} posted on an earlier push` : ''}. The rest are in the job summary.`;
-    if (run.error) return `${total} finding(s) on changed lines. The check run did not post (${run.error}).`;
-    const rest = total - run.annotated;
-    return `${total} finding(s) on changed lines, annotated on the check run **${run.name}**${rest > 0 ? ` (${run.annotated} annotated; ${rest} more not annotated)` : ''}.`;
-}
-
-/** Link to immutable revisions only for a clean checkout. A deleted test has only a base location. */
-function revisionLinks(report: ReviewReport, repo: string): string {
-    const revisions = report.test_changes?.revisions;
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !revisions) return '';
-    const links: string[] = [];
-    for (const [i, change] of (report.test_changes?.changes ?? []).slice(0, 12).entries()) {
-        for (const side of ['before', 'after'] as const) {
-            const location = change[side];
-            const sha = side === 'before' ? revisions.base : revisions.head;
-            if (!location || !sha || !/^[a-f0-9]{40,64}$/.test(sha)) continue;
-            const file = location.file.split('/').map(part => encodeURIComponent(part).replace(/[()]/g, c => c === '(' ? '%28' : '%29')).join('/');
-            links.push('[' + (i + 1) + ' ' + side + '](/' + repo + '/blob/' + sha + '/' + file + '#L' + location.line + ')');
-        }
-    }
-    return links.length ? '\n\nTest evidence · ' + links.join(' · ') : '';
-}
-
-/** What was known about the changed functions before any model looked: reviewed, changed since, low risk, not covered. */
-export function receiptLines(r: ReportReceipt): string[] {
-    const counts = [
-        `${r.functions} changed function${r.functions === 1 ? '' : 's'}`,
-        `${r.reviewed} reviewed before this PR`,
-        ...(r.changed_since_review ? [`${r.changed_since_review} changed after review`] : []),
-        `${r.low_risk} low risk`,
-        `**${r.not_covered.length} not covered**`,
-    ];
-    const lines = [`**Quality receipt:** ${counts.join(' · ')}`];
-    if (r.set_aside) lines.push(`${r.set_aside} review(s) recorded by agents were not counted: this check is independent.`);
-    for (const gap of r.not_covered.slice(0, RECEIPT_LISTED)) {
-        const why = gap.lesson ? `matches a team lesson: ${gap.lesson}` : gap.changed_since_review ? 'changed after its review' : 'risky, not reviewed';
-        lines.push(`- \`${gap.function}\` in \`${gap.file}:${gap.line}\`: ${why}`);
-    }
-    if (r.not_covered.length > RECEIPT_LISTED) lines.push(`- …and ${r.not_covered.length - RECEIPT_LISTED} more in the job summary.`);
-    return lines;
 }
 
 function orderOf(order: string[], value: string): number {
@@ -326,9 +243,12 @@ export function targetFromEnv(env: NodeJS.ProcessEnv = process.env): PostTarget 
  * `blocking`: with a check run, FAIL and ERROR conclude `failure` (a required check), not `neutral`.
  */
 export async function reviewPostCommand(options: { report?: string; maxComments?: string; as?: string; blocking?: boolean; closeThreads?: boolean }): Promise<void> {
+    // GitHub's own variables win: a GitHub job may carry GitLab's for another purpose, never the other way round.
+    const onGitLab = !!process.env.GITLAB_CI && !process.env.GITHUB_ACTIONS;
+    if (onGitLab && (options.closeThreads || (options.as && options.as !== 'comments'))) throw new Error('On GitLab review-post posts threads and closes them itself: leave out --close-threads and --as.');
     if (options.closeThreads) {
         const target = targetFromEnv();
-        const closed = await closeAnswered(new GitHub(target, fetch as unknown as Fetch), target, c => c?.user?.login === target.botLogin);
+        const closed = await closeAnswered(new GitHubForge(target, fetch as unknown as Fetch));
         console.log(`Closed ${closed} conversation(s) whose finding is gone.`);
         return;
     }
@@ -337,13 +257,20 @@ export async function reviewPostCommand(options: { report?: string; maxComments?
     const report = JSON.parse(fs.readFileSync(options.report, 'utf8')) as ReviewReport & { error?: unknown };
     // `rigour review --json` that could not start writes {"error": ...} and no verdict: say why, post nothing.
     if (!report.status) throw new Error(`The review did not run, so there is nothing to post: ${String(report.error ?? 'the report has no status')}`);
+    if (onGitLab) {
+        const { gitlabTarget, postToGitLab } = await import('./review-post-gitlab.js');
+        return said(await postToGitLab(report, gitlabTarget(), Number(options.maxComments ?? 2)));
+    }
     const target = targetFromEnv();
     // Loaded on demand: the check run module builds on this one.
     const run = options.as === 'check-run' ? await (await import('./review-check-run.js')).postCheckRun(report, target, fetch as unknown as Fetch, { blocking: options.blocking }) : undefined;
     if (run?.error) console.error(`Check run: ${run.error}`);
     const result = await postReview(run ? { ...report, check_run: run } : report, target, run ? 0 : Number(options.maxComments ?? 2));
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, result.summary.replace(SUMMARY_MARKER, '') + '\n');
-    const where = run ? `check run ${run.error ? 'with an error' : run.created ? 'created' : 'updated'} (${run.annotated} annotation(s))` : `${result.inline} inline comment(s)`;
+    said(result, run ? `check run ${run.error ? 'with an error' : run.created ? 'created' : 'updated'} (${run.annotated} annotation(s))` : undefined);
+}
+
+function said(result: PostResult, where = `${result.inline} inline comment(s)`): void {
     console.log(`Posted ${where}; summary ${result.summaryUpdated ? 'updated' : 'not updated'}.`);
-    if (result.fixed) console.log(`${result.fixed} earlier comment(s) answered: their finding is gone; ${result.closed} conversation(s) closed.${result.closed ? '' : ' Closing one needs `contents: write`: rigour setup --github --close-threads (docs/CI.md).'}`);
+    if (result.fixed) console.log(`${result.fixed} earlier comment(s) answered: their finding is gone; ${result.closed} conversation(s) closed.${result.closed || process.env.GITLAB_CI ? '' : ' Closing one needs `contents: write`: rigour setup --github --close-threads (docs/CI.md).'}`);
 }

@@ -306,6 +306,7 @@ export const UNIVERSAL_CONFIG: Config = {
         show_preexisting: false,
         coverage: false,
         review_points: false,
+        max_review_points: 5,
         goal: 'off',
         trusted_bots: [],
         reviewer: {
@@ -327,6 +328,8 @@ export const UNIVERSAL_CONFIG: Config = {
             escalate: 'always',
             cross_models: {},
             second_look: 'off',
+            judge_order: 'listed',
+            prompt: 'steps',
             tiers: { cheap: {} },
             judge_env: {},
             reasoning: {},

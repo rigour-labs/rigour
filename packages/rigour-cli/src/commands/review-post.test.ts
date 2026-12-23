@@ -1,6 +1,7 @@
 import { buildRecord, readiness, readinessJson, type ReviewResult } from '@rigour-labs/core';
 import { describe, expect, it, vi } from 'vitest';
-import { findingKey, postReview, rankFindings, receiptLines, summaryBody, type ReportFinding, type ReviewReport } from './review-post.js';
+import { findingKey, postReview, rankFindings, type ReportFinding, type ReportReceipt, type ReviewReport } from './review-post.js';
+import { summaryBody } from './review-post-summary.js';
 
 const target = { token: 't', repo: 'acme/app', pr: 7, sha: 'abc123' };
 const BOT = { login: 'github-actions[bot]' };
@@ -172,6 +173,12 @@ describe('postReview', () => {
         expect(state.issue[0].body).toContain('1 finding(s) on changed lines were dismissed');
         expect(state.issue[0].body).toContain('`.rigour/dismissed.json`');
     });
+
+    /** The receipt's lines in the summary. */
+    const receiptLines = (receipt: ReportReceipt) => {
+        const lines = summaryBody({ status: 'PASS', failures: [], receipt }, 0, 0, 0).split('\n');
+        return lines.slice(lines.findIndex(line => line.startsWith('**Quality receipt:**')));
+    };
 
     it('shows the quality receipt: what was reviewed before the PR and what was not', () => {
         const lines = receiptLines({

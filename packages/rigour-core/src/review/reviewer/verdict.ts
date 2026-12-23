@@ -25,12 +25,12 @@ export interface Approval { login: string; at: string; commit?: string }
  * What an item is checked against besides its quote: who approved (a prior point), whether the checkout has what a
  * point calls missing, and which lines the change touched (a block must sit on one; unknown when absent).
  */
-export interface PriorChecks { approvals: Approval[]; inCheckout: (text: string) => string | undefined; changed?: ChangedLines; labels?: LabelledPoint[]; /** The changed units (coverage.ts): a review point inside one is about the change. */ units?: Array<{ file: string; start: number; end: number }> }
+export interface PriorChecks { approvals: Approval[]; inCheckout: (text: string) => string | undefined; changed?: ChangedLines; labels?: LabelledPoint[]; /** The most review points shown (review.max_review_points); Infinity shows every one. */ maxReviewPoints?: number; /** The changed units (coverage.ts): a review point inside one is about the change. */ units?: Array<{ file: string; start: number; end: number }> }
 
 /** A point under a severity heading the reviewer wrote ("Blocking", "Should fix", "Nits"): the reviewer's own label. */
 export interface LabelledPoint { login: string; at: string; severity: NonNullable<PriorPoint['severity']>; text: string }
 
-/** The most review points one review shows: recall bought by volume is noise. The rest are counted. */
+/** The most review points one review shows, unless the team sets another number: recall bought by volume is noise. The rest are counted. */
 const REVIEW_POINTS_SHOWN = 5;
 
 /** How alike a judge's prior point and a labelled line of the review must read to take the reviewer's label. */
@@ -197,7 +197,9 @@ export function checkoutVerifier(cwd: string): Verify {
     return (file, line, quote) => {
         if (!files.has(file)) {
             try {
-                files.set(file, fs.readFileSync(path.join(cwd, file), 'utf8').split('\n'));
+                // A file outside the checkout (a related repository's, `../api/x.ts`) is no evidence about it, whatever it says.
+                const outside = path.relative(cwd, path.join(cwd, file)).split(path.sep)[0] === '..';
+                files.set(file, outside ? undefined : fs.readFileSync(path.join(cwd, file), 'utf8').split('\n'));
             } catch {
                 files.set(file, undefined);
             }
@@ -250,8 +252,9 @@ const ACCEPTED_SIMILARITY = 0.4;
 /** The reviewer's working steps: shown so a person can follow the reasoning, never a block on their own. */
 const WORKING_NOTES = new Set<OpenItem['kind']>(['redundant', 'read', 'scan', 'merge', 'journey', 'sibling', 'claim', 'lesson']);
 
-const SHAPE: Array<keyof Verdict> = ['prior_points', 'reads', 'findings'];
-const LISTS: Array<keyof Verdict> = ['redundant', 'scans', 'merge_impact', 'journey', 'siblings', 'claims', 'lessons', 'rules', 'goal', 'functions', 'carried', 'resolved_previous'];
+const SHAPE: Array<keyof Verdict> = ['prior_points', 'findings'];
+/** What a judge may leave out, as the short prompt has it do. */
+const LISTS: Array<keyof Verdict> = ['redundant', 'reads', 'scans', 'merge_impact', 'journey', 'siblings', 'claims', 'lessons', 'rules', 'goal', 'functions', 'carried', 'resolved_previous'];
 
 /** The verdict in a reviewer's answer, or why it is not one. `needsPriorPoints`: a human review exists and none of its points is carried. */
 export function parseVerdict(text: string, needsPriorPoints: boolean, reviewer: string, spend: Spend): { verdict: Verdict } | { error: string } {
@@ -346,7 +349,7 @@ export interface Accounting {
     notes: OpenItem[];
     /** Should-fixes the judge could show (a verified quote): worth a person's time, never a block. */
     advisory: OpenItem[];
-    /** Review points (class review) whose quote checks out: never a block, at most REVIEW_POINTS_SHOWN, most confident first. */
+    /** Review points (class review) whose quote checks out: never a block, at most review.max_review_points, most confident first. */
     reviewPoints?: OpenItem[];
     /** Review points past the cap: counted, not shown. */
     reviewPointsHidden?: number;
@@ -488,6 +491,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
     const stillOpen = new Set((previousOpen ?? []).map(item => item.id));
     const reviewPointItems: OpenItem[] = [];
     let reviewPointsOutside = 0;
+    const maxPoints = prior.maxReviewPoints ?? REVIEW_POINTS_SHOWN;
     for (const f of verdict.findings) {
         if (f.class === 'review') {
             // A review point is never a block: shown when its quote is the code at the line it names, else unverified.
@@ -497,7 +501,12 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
             if (!(!!point.file && !!point.quote?.trim() && verify(point.file, point.line, point.quote))) { keep(unverified, point); continue; }
             // Only about code the change adds or changes: on a changed line, or inside a changed unit. Asked in the prompt,
             // enforced here; a point elsewhere is counted, not shown.
-            if (prior.changed && !inChange(point.file!, point.line, prior)) { reviewPointsOutside++; continue; }
+            if (prior.changed && !inChange(point.file!, point.line, prior)) {
+                reviewPointsOutside++;
+                // Told to find everything: shown as a note, like any finding about what the code already had.
+                if (maxPoints === Infinity) keep(notes, point);
+                continue;
+            }
             keep(reviewPointItems, point);
             continue;
         }
@@ -538,7 +547,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
         }
     }
     const ranked = [...reviewPointItems].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
-    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes, advisory: onePerRootCause(advisory), reviewPoints: ranked.slice(0, REVIEW_POINTS_SHOWN), reviewPointsHidden: Math.max(0, ranked.length - REVIEW_POINTS_SHOWN), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
+    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes, advisory: onePerRootCause(advisory), reviewPoints: ranked.slice(0, maxPoints), reviewPointsHidden: Math.max(0, ranked.length - maxPoints), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
 }
 
 /** How alike two items' words must be to be the same point made in two places; and, on the same lines, to be one point said two ways. */

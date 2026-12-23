@@ -7,7 +7,8 @@
  */
 import chalk from 'chalk';
 import { execFileSync } from 'child_process';
-import { branchBase, coverageLine, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, routeLine, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice } from '@rigour-labs/core';
+import path from 'path';
+import { branchBase, coverageLine, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, routeLine, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice, everyPoint, reviewerBlocks } from '@rigour-labs/core';
 
 /** The base a branch review runs against: the one named, else where the branch left main. */
 export function reviewerBase(cwd: string, named: string | undefined): string | undefined {
@@ -18,18 +19,21 @@ export function reviewerBase(cwd: string, named: string | undefined): string | u
  * `run.blind` (or RIGOUR_REVIEWER_BLIND=1): the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed).
  * `run.trustedRef` (an independent review's base): the team's review instructions are read there; with `run.ci` or `run.independent` no judge runs code.
  */
-export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; orchestrator: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean; pr?: number }): Promise<ReviewerResult> {
+export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; orchestrator: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean; pr?: number; contextFile?: string; related?: string[]; mcp?: string; findEverything?: boolean }): Promise<ReviewerResult> {
     const { goal, orchestrator, blind } = run;
     const trust = { ...(run.trustedRef ? { trustedRef: run.trustedRef } : {}), ...(run.ci ? { ci: true } : {}), ...(run.independent ? { independent: true } : {}), ...(run.pr !== undefined ? { pr: run.pr } : {}) };
+    // As the shell gave them: from where the command ran, not from the repository's root.
+    const context = { ...(run.contextFile ? { file: path.resolve(cwd, run.contextFile) } : {}), ...(run.related?.length ? { related: run.related.map(dir => path.resolve(cwd, dir)) } : {}), ...(run.mcp ? { mcp: path.resolve(cwd, run.mcp) } : {}) };
     if (!base) return { outcome: 'unavailable', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [], reason: 'no base to review against: pass --base, or fetch the main branch', reviewers: [], cached: false };
     const withoutPr = blind || process.env.RIGOUR_REVIEWER_BLIND === '1';
-    return runReviewer(cwd, base, config, undefined, undefined, { trigger: 'review', full, choice, ...(withoutPr ? { blind: true } : {}), ...(goal !== undefined ? { goal } : {}), ...(orchestrator !== undefined ? { orchestrator } : {}), ...trust, ...reviewerInputs(review) });
+    return runReviewer(cwd, base, config, undefined, undefined, { trigger: 'review', full, choice, ...(withoutPr ? { blind: true } : {}), ...(goal !== undefined ? { goal } : {}), ...(orchestrator !== undefined ? { orchestrator } : {}), ...trust, ...(Object.keys(context).length ? { context } : {}), ...(run.findEverything ? { findEverything: true } : {}), ...reviewerInputs(review) });
 }
 
 /** Verified should-fixes shown in full before the rest fold into a count. */
 const ADVISORY_SHOWN = 5;
 
-export function printReviewer(result: ReviewerResult, options: { notes?: boolean } = {}): void {
+export function printReviewer(result: ReviewerResult, given: { notes?: boolean } = {}): void {
+    const options = { ...given, notes: given.notes || result.everything };
     const ranCode = new Set<string>(result.mode?.ranCode ?? []);
     const who = result.reviewers.length ? result.reviewers.map(r => (ranCode.has(r) ? ranCodeLabel(r) : r)).join(' + ') : 'no reviewer';
     console.log(chalk.bold('\n  Reviewer') + chalk.dim(`  ${who}${result.scope ? `, ${result.scope}${result.why ? ` (${result.why})` : ''}` : ''}${result.previousReview ? `; previous review: ${result.previousReview}` : '; no previous human review'}`));
@@ -45,13 +49,13 @@ export function printReviewer(result: ReviewerResult, options: { notes?: boolean
     }
     for (const { item, evidence } of result.resolved) console.log(chalk.green(`  resolved  ${item.file ?? ''}${item.line ? `:${item.line}` : ''} ${findingSummary(item.issue)}`) + chalk.dim(`\n            ${evidence}`));
     for (const item of result.items) {
-        console.log(`  ${chalk.red('OPEN')}  ${itemLine(item)}`);
+        console.log(`  ${result.everything ? chalk.red('would block') : chalk.red('OPEN')}  ${itemLine(item)}`);
         if (item.kind !== 'prior' && result.dismissable) console.log(chalk.dim(`        not a bug? rigour dismiss ${item.id} --reason "…"`));
     }
     // What is shown gets the same discipline as what blocks: blocks in full, verified should-fixes capped, the rest one count.
     const shown = result.advisory.slice(0, options.notes ? undefined : ADVISORY_SHOWN);
     for (const item of shown) console.log(chalk.yellow(`  should fix (verified, never blocks)  ${itemLine(item)}`));
-    // Review points: never a block, at most five (the most confident), each with the code it is about.
+    // Review points: never a block, the most confident first, each with the code it is about.
     for (const item of result.reviewPoints ?? []) console.log(chalk.cyan(`  review point (never blocks)  ${itemLine(item)}`) + (item.suggestion ? chalk.dim(`\n            change: ${item.suggestion}`) : ''));
     for (const point of result.answerInReply) console.log(chalk.dim(`  answer in the reply  ${point.point}${point.evidence ? `\n            ${point.evidence}` : ''}`));
     const folded = [
@@ -74,6 +78,7 @@ export function printReviewer(result: ReviewerResult, options: { notes?: boolean
     // What every run of this review cost, failed ones included (the verdict's judges alone would under-count it).
     const spent = result.spentUsd ?? result.costUsd;
     const cost = `${spent !== undefined ? `, $${spent.toFixed(2)}` : ''}${tokens}`;
+    if (result.everything) console.log(chalk.dim(`  ${everyPoint(result).length} point(s) reported; none of them blocks: --find-everything leaves that to you`));
     console.log(`  ${result.items.length} open item(s)${result.cached ? chalk.dim(' (cached for this commit)') : cost}\n`);
 }
 
@@ -97,7 +102,9 @@ function printMode(result: ReviewerResult): void {
 export function reviewerJson(result: ReviewerResult): Record<string, unknown> {
     return {
         outcome: result.outcome,
-        blocks: result.outcome === 'findings' || result.outcome === 'unavailable',
+        blocks: reviewerBlocks(result),
+        // With --find-everything: every point in one list with its tier, for the host that decides what blocks.
+        ...(result.everything ? { points: everyPoint(result) } : {}),
         reason: result.reason ?? null,
         blind: !!result.blind,
         coverage: result.coverage ?? null,
@@ -165,6 +172,8 @@ function currentBranch(cwd: string): string {
 /** How the judges ran besides the mode: the team's instructions served, and what was not (instructions, run_code). */
 function printJudgeSetup(mode: NonNullable<ReviewerResult['mode']>): void {
     for (const line of mode.caveats ?? []) console.log(chalk.yellow(`  ${line}`));
-    if (mode.secondLook) console.log(chalk.dim(`  second look: ${mode.secondLook.asked} finding(s) that would block looked at again, ${mode.secondLook.disproved} disproved${mode.secondLook.disproved ? ' (shown as disputed: --notes)' : ''}${mode.secondLook.notAsked ? `; not every one: ${mode.secondLook.notAsked}` : ''}`));
+    if (mode.secondLook) console.log(chalk.dim(`  second look${mode.secondLook.by ? ` by ${mode.secondLook.by}` : ''}: ${mode.secondLook.asked} finding(s) that would block looked at again, ${mode.secondLook.disproved} disproved${mode.secondLook.disproved ? ' (shown as disputed: --notes)' : ''}${mode.secondLook.notAsked ? `; not every one: ${mode.secondLook.notAsked}` : ''}`));
+    const added = mode.context;
+    if (added) console.log(chalk.dim(`  given to every judge: ${[...(added.facts ? [`${added.facts.name} (sha256 ${added.facts.hash})`] : []), ...(added.related ?? []).map(r => `${r.name}${r.commit ? ` at ${r.commit.slice(0, 9)}` : ''}`), ...(added.tools?.given ?? []).map(tool => `${tool} (called ${added.tools!.called[tool] ?? 0} times)`)].join(', ')}`));
     if (mode.instructions?.served) console.log(chalk.dim(`  team review instructions: ${mode.instructions.path} (from ${mode.instructions.from}${mode.instructions.hash ? `, sha256 ${mode.instructions.hash}` : ''})`));
 }

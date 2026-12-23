@@ -5,6 +5,8 @@ page covers what that check does, a workflow to copy, how to make it a required 
 when it misbehaves. For what Rigour does on a developer's machine, see
 [During development](./DEVELOPMENT.md).
 
+On GitLab, see [Review merge requests on GitLab](./GITLAB.md).
+
 ## What the pull request check does
 
 The check runs two commands:

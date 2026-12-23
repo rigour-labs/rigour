@@ -48,7 +48,7 @@ export function ranCodeLabel(name: string): string {
     return name === 'claude' ? `${name} (ran code in a sandboxed throwaway copy)` : `${name} (ran code in a throwaway copy)`;
 }
 
-export interface CodeRun { binary: string; name: ReviewerName; version: string; prompt: string; model: string | undefined; reasoning?: 'low' | 'medium' | 'high'; timeoutMs: number; unset: string[]; env?: Record<string, string>; work?: string; budgetUsd?: number }
+export interface CodeRun { binary: string; name: ReviewerName; version: string; prompt: string; model: string | undefined; reasoning?: 'low' | 'medium' | 'high'; timeoutMs: number; unset: string[]; env?: Record<string, string>; work?: string; related?: string[]; budgetUsd?: number; hostToolsUrl?: string }
 
 /**
  * The variables a judge that runs code runs without: the judge's own unset list (Rigour's key, what the team named),
@@ -72,8 +72,8 @@ export function runCodeModel(run: Pick<CodeRun, 'name' | 'model' | 'env'>): stri
 export async function runInCopy(pool: CopyPool, repo: string, exec: Exec, run: CodeRun): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     const codex = run.name === 'codex' ? codexModel(codexHomeOf(run.env)) : undefined;
     const result = await pool.run((dir, started, tmp) => exec(run.binary, ADAPTERS[run.name].args(withRunCode(run.prompt, dir), run.model, {
-        reasoning: run.reasoning, version: run.version, runCode: true, place: { copy: dir, repo, tmp, ...(run.work ? { work: run.work } : {}) }, ...(codex ? { codexConfig: codex.overrides } : {}),
-        ...(run.budgetUsd !== undefined ? { budgetUsd: run.budgetUsd } : {}),
+        reasoning: run.reasoning, version: run.version, runCode: true, place: { copy: dir, repo, tmp, ...(run.work ? { work: run.work } : {}), ...(run.related?.length ? { related: run.related } : {}) }, ...(codex ? { codexConfig: codex.overrides } : {}),
+        ...(run.budgetUsd !== undefined ? { budgetUsd: run.budgetUsd } : {}), ...(run.hostToolsUrl ? { hostToolsUrl: run.hostToolsUrl } : {}),
     }), {
         cwd: dir, timeoutMs: run.timeoutMs, unset: runCodeUnset(run.name, run.unset, codex?.keyVariable ? [codex.keyVariable] : []),
         env: { ...run.env, ...GIT_WITHOUT_CREDENTIALS, ...judgeTmpEnv(tmp) }, detached: true, onSpawn: started,

@@ -100,6 +100,7 @@ Rounds already in the ledger with the same `id` are replaced; others are kept. T
 rigour backtest                 # every round
 rigour backtest --round pr212-r2  # one round
 rigour backtest --reviewer      # the reviewer too, with each round's review hidden
+rigour backtest --compare-prompts # the reviewer with two prompts, and which found more
 rigour backtest --json          # { passed, unadjudicated, rounds } as JSON
 rigour backtest -c <path>       # this rigour.yml, as it is in your working tree today, for every round
 rigour backtest --config-now    # today's rigour.yml for every round, not the commit's
@@ -196,6 +197,36 @@ To decide whether `escalate: risk` is safe, run the same rounds with it and with
 rigour backtest --reviewer -c rigour.risk.yml --json > risk.json
 rigour backtest --reviewer -c rigour.always.yml --json > always.json
 ```
+
+### Comparing prompts
+
+```bash
+rigour backtest --compare-prompts
+```
+
+It reviews every round in the ledger twice, with the [numbered steps and with the short prompt](./REVIEWER.md#the-short-prompt),
+the same judges and [every point reported](./REVIEWER.md#find-everything-and-decide-yourself-what-blocks). An example of its
+shape (illustrative numbers):
+
+```
+Two prompts on the same 14 round(s), 41 point(s) people made
+  the numbered steps: raised 24/41, 52 other point(s), 1 block(s) on code people approved, $11.20, 260s a round
+  the short prompt: raised 27/41, 80 other point(s), 1 block(s) on code people approved, $6.90, 170s a round
+  only the numbered steps raised: pr12-r1 R1-2, pr31-r2 R2-1
+  only the short prompt raised: pr9-r1 R1-1, pr12-r1 R1-4, pr27-r1 R1-1, pr27-r1 R1-3, pr40-r3 R3-2
+Neither is clearly better: a gap this size can be chance. Keep the prompt you have, or add rounds and run it again.
+```
+
+- **Raised** is a person's point the reviewer found itself, at any severity, with a quote that is in the code. Points your
+  deterministic checks found don't count, since they are the same under both.
+- **Other points** match nothing in the ledger. Some are real and nobody wrote them down, so read a few before you switch:
+  they are in `.rigour/backtest/<round>-<commit>-<prompt>.json`.
+- **A winner is named** only when two equal prompts would rarely give a lead like it: at most 1 time in 10, counted over
+  the points only one of them raised. That takes at least 5 such points, and more when they split both ways.
+- A round where either prompt gave no verdict is left out of both, and listed.
+
+It takes two reviews a round, on your own agent logins. `--round <id>` tries it on one first. The exit code is 0 when
+every round counted, whoever won, and 1 otherwise.
 
 ## What the number means
 
