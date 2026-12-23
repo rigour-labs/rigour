@@ -76,6 +76,24 @@ describe('the API judge', () => {
         ]);
     });
 
+    it('reads and searches a related repository the host gave, git history or not, and what git ignores there is left out', async () => {
+        const related = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'related-')));
+        try {
+            fs.writeFileSync(path.join(related, 'client.ts'), 'export const send = () => job();\n');
+            fs.writeFileSync(path.join(related, '.gitignore'), 'dist.ts\n');
+            fs.writeFileSync(path.join(related, 'dist.ts'), 'const built = job();\n');
+            const { fetchImpl, seen } = model([
+                { tools: [{ name: 'search', args: { pattern: 'job\\(\\)', path: related } }, { name: 'read_file', args: { path: path.join(related, 'client.ts') } }] },
+                { text: 'ok' },
+            ]);
+            await runApiJudge('p', options(fetchImpl, { roots: [repo, work, related] }));
+            const results = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content.trim());
+            expect(results).toEqual(['client.ts:1:export const send = () => job();', '1: export const send = () => job();\n2:']);
+        } finally {
+            fs.rmSync(related, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    });
+
     it('runs only the git options on its list, so no spelling or prefix of another runs a command, writes, or reads outside', async () => {
         // git accepts a long option's unique prefix: `git grep --op=<cmd>` ran <cmd>, and `blame --contents /etc/hosts`
         // returned /etc/hosts, both through this tool. Every option is now checked against an exact list per subcommand.

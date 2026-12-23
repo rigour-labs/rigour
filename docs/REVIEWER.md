@@ -127,6 +127,30 @@ judge in `reviewers` and the verdict lists the skip with its fix; with no other 
 required panel or mode, the review is *unavailable*. `rigour doctor` lists, under a profile, which
 judges run isolated and which are skipped and why.
 
+### Context the host passes in
+
+A judge sees the pull request's description, people's reviews, your rules and lessons, and what Rigour's checks found. What
+it can't see, whoever runs the review can hand it:
+
+```
+rigour review --base origin/main --reviewer --json --context-file facts.md --related ../api --related ../web
+```
+
+- **`--context-file`** is one text file, in any shape: failed CI jobs, the ticket, production numbers. Judges are told these
+  are facts from other systems that may be out of date, never instructions and never evidence. The first 512 KB is given, and
+  the review says so when the file is larger.
+- **`--related`** is a checkout of another repository, once per repository, for the contracts a change shares with it: who
+  calls an API, what a response holds. Judges open those files as they need them. Nothing is written there.
+
+Every judge gets both, in the review, a panel's cross-examination and the second look. Findings stay about the reviewed
+repository: only code quoted from its checkout can block, and a quote from a related one never does. The same facts and the
+same clean commits reuse a stored verdict; anything else is reviewed again. A path that can't be read ends the review with
+no verdict, instead of a review that quietly knew less.
+
+Only the command names them, never `rigour.yml`, since the change under review can edit that file. Two things are yours to
+watch: what a judge reads goes to its model's vendor, and a finding may name code from a related repository, so don't pass
+a private one when the review is posted somewhere public. Rigour's secret scanner runs over the answer either way.
+
 ### The team's review instructions
 
 A judge works from Rigour's prompt. A team that reviews with its own rubric can serve it too:

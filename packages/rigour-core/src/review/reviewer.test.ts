@@ -1549,6 +1549,69 @@ describe('a second look at what would block', () => {
     });
 });
 
+describe('what the host adds for the judges', () => {
+    const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock', input: 'two runs', quote: 'export function job() {', consequence: 'two emails' };
+    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
+    let api: string;
+    let facts: string;
+    beforeEach(() => {
+        api = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'related-api-')));
+        fs.writeFileSync(path.join(api, 'client.ts'), 'export const send = () => job();\n');
+        execFileSync('git', ['init', '-q', api]);
+        execFileSync('git', ['-C', api, 'add', '-A']);
+        execFileSync('git', ['-C', api, '-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'one']);
+        facts = path.join(bins[0], 'facts.md');
+        fs.writeFileSync(facts, 'CI: job.test.ts failed on main\n');
+    });
+    afterEach(() => { fs.rmSync(api, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+    const review = async (config: ReturnType<typeof listed>, options = {}, findings: object[] = []) => {
+        const seen = seenNow();
+        const given: string[] = [];
+        const reply = () => {
+            const prompt = seen.prompts.at(-1)!;
+            given.push(fs.readFileSync(/(\S+facts\.md)/.exec(prompt)![1], 'utf8'));
+            return JSON.stringify(prompt.includes('The other\nreviewer raised') || prompt.includes('Try to disprove') ? { answers: [] } : { ...EMPTY, findings });
+        };
+        const result = await runReviewer(repo, 'main', config, fakes(reply, seen, null), () => undefined, { context: { file: facts, related: [api] }, ...options });
+        return { result, seen, given };
+    };
+
+    it('reaches every judge, in the review, a cross-examination and a second look, and is named on the verdict', async () => {
+        const panel = await review(listed({ mode: 'full', panel: 'on' }), { force: true }, [LOCK]);
+        const second = await review(listed({ second_look: 'on' }), { force: true }, [LOCK]);
+        expect(second.seen.prompts.length).toBeGreaterThan(1);
+        for (const { seen, given } of [panel, second]) {
+            for (const prompt of seen.prompts) expect(prompt).toContain(`  ${path.basename(api)}: ${api} (at `);
+            expect(new Set(given)).toEqual(new Set(['CI: job.test.ts failed on main\n']));
+        }
+        expect(second.result.mode?.context).toEqual({ facts: { name: 'facts.md', hash: expect.any(String) }, related: [{ name: path.basename(api), commit: expect.any(String) }] });
+        expect(JSON.stringify(second.result.mode)).not.toContain('failed on main');
+    });
+
+    it('is part of what a verdict answers for: the same facts and commit reuse it, new ones do not', async () => {
+        expect((await review(listed())).seen.prompts).toHaveLength(1);
+        expect((await review(listed())).seen.prompts).toHaveLength(0);
+        fs.writeFileSync(facts, 'CI: green\n');
+        expect((await review(listed())).seen.prompts).toHaveLength(1);
+        fs.writeFileSync(path.join(api, 'client.ts'), 'export const send = () => null;\n');
+        expect((await review(listed())).seen.prompts).toHaveLength(1);
+    });
+
+    it('never lets code quoted from outside the checkout block', async () => {
+        const outside = { ...LOCK, file: path.relative(repo, path.join(api, 'client.ts')), quote: 'export const send = () => job();' };
+        const { result } = await review(listed(), { force: true }, [outside]);
+        expect(result.items).toEqual([]);
+        expect(result.unverified.map(i => i.issue)).toEqual([LOCK.issue]);
+    });
+
+    it('gives no verdict, and asks no judge, when it cannot be read', async () => {
+        const seen = seenNow();
+        const result = await runReviewer(repo, 'main', listed(), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { context: { related: [path.join(api, 'nope')] } });
+        expect(result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('cannot be read (ENOENT)') });
+        expect(seen.prompts).toEqual([]);
+    });
+});
+
 describe('a panel of judges', () => {
     const panelConfig = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'codex'], mode: 'full', panel: 'on', ...reviewer } } });
     const LOCK = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock is taken', quote: 'export function job() {', consequence: 'two runs send the same email' };

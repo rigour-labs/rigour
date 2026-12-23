@@ -63,18 +63,18 @@ function claudeTmpEntries(env: NodeJS.ProcessEnv): string[] {
 }
 
 /** Where a judge that runs code works: its copy, the person's repository it was made from, and the review's input folder. */
-export interface SandboxPlace { copy: string; repo: string; work?: string; tmp?: string }
+export interface SandboxPlace { copy: string; repo: string; work?: string; tmp?: string; /** Related repositories the host gave (host-context.ts): read, never written. */ related?: string[] }
 
 /**
  * Claude Code 2.1.285's sandbox for a judge that runs code, verified with real runs (docs/REVIEWER.md): commands run
  * sandboxed without a prompt, the dangerouslyDisableSandbox escape is ignored, a sandbox that cannot start fails the
  * run, no host is reachable. Reads: the whole home directory and the temporary directory are denied (logins, keys,
  * history, browser profiles, app settings, other processes' temporary files) and only the copy, this review's input
- * folder, the repository's installed dependencies and the toolchains above are read back; the repository's own .git is denied wherever it lives. Writes: only the copy, never its .git
+ * folder, the repository's installed dependencies and the toolchains above, and the related repositories the host gave, are read back; the repository's own .git is denied wherever it lives. Writes: only the copy, never its .git
  * (whose objects are the person's, hardlinked) nor what other sessions keep in Claude Code's temporary folder.
  */
 export function claudeSandbox(place: SandboxPlace, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
-    const allowRead = [place.copy, ...(place.tmp ? [real(place.tmp)] : []), ...(place.work ? [real(place.work)] : []), real(path.join(place.repo, 'node_modules')), ...TOOLCHAINS.map(p => real(path.join(home, p)))].filter(p => fs.existsSync(p));
+    const allowRead = [place.copy, ...(place.tmp ? [real(place.tmp)] : []), ...(place.work ? [real(place.work)] : []), ...(place.related ?? []).map(real), real(path.join(place.repo, 'node_modules')), ...TOOLCHAINS.map(p => real(path.join(home, p)))].filter(p => fs.existsSync(p));
     return {
         enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
         network: { allowedDomains: [], strictAllowlist: true },

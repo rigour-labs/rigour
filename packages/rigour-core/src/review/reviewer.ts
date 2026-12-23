@@ -42,6 +42,7 @@ import { chooseRoute, roomFor, routeLine, ROUTES_KEY, routesTogether, type Route
 import { isMigration, parseHunks, reviewable, skipped, touchesData, type Pass } from './reviewer/triage.js';
 import type { TierDecision } from './reviewer/tiering.js';
 import { PANEL_KEY, type Answer } from './reviewer/panel.js';
+import { hostContextBlock, hostContextCaveats, hostContextKey, hostContextRecord, readHostContext, type HostContextInput, type HostContextRecord } from './reviewer/host-context.js';
 import { SECOND_LOOK_KEY, secondLook, secondLookPrompt, type SecondLook } from './reviewer/second-look.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
 import { resolveSwitch } from '../switches.js';
@@ -113,6 +114,8 @@ export interface ReviewerOptions {
     ci?: boolean;
     /** `--independent`: no judge runs code. */
     independent?: boolean;
+    /** What the host adds for the judges: a file of facts and related repositories, named by the command only (reviewer/host-context.ts). */
+    context?: HostContextInput;
 }
 
 export interface ReviewerResult {
@@ -229,6 +232,8 @@ export interface ModeRecord {
     secondLook?: SecondLook['record'];
     /** The judges that ran code in a throwaway copy (review.reviewer.run_code). */
     ranCode?: ReviewerName[];
+    /** What the host added for the judges: names, hashes and commits, never the facts themselves. */
+    context?: HostContextRecord;
 }
 
 /** Findings and no verdict stop a push; a skipped review does not, and is reported as owed. */
@@ -393,6 +398,9 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         if (read.error) return none('unavailable', read.error, { reviewers, pr: pr.number });
         reviews = read.reviews!;
     }
+    const added = options.context ? readHostContext(repoRoot, options.context) : undefined;
+    if (added && 'problem' in added) return none('unavailable', added.problem, { reviewers, ...(pr ? { pr: pr.number } : {}) });
+    if (added) modeRecord = { ...modeRecord, context: hostContextRecord(added) };
     const stateRoot = options.stateRoot ?? cwd;
     // Dismissals count only where the team allows them; otherwise the file, if any, is ignored.
     const dismissals = settings.dismissals ? readReviewDismissals(stateRoot) : [];
@@ -433,7 +441,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // A delta verdict never answers a full request; a full one answers either.
     const coverageOn = config.review?.coverage !== false;
     const reviewPointsOn = config.review?.review_points !== false;
-    const inputsKey = sha([PROMPT_VERSION, rules, body, goalText, reviews.key, JSON.stringify([coverageOn, reviewPointsOn, settings.mode, settings.panel, settings.judges, settings.escalate, settings.panel_max_items, settings.cross_models, settings.models, candidates, orchestrate ? SPECIALISTS_KEY : '']), [...installed].map(([n, i]) => `${n} ${i.version}`).join(';'), ...switchKeys]);
+    const inputsKey = sha([PROMPT_VERSION, rules, body, goalText, reviews.key, JSON.stringify([coverageOn, reviewPointsOn, settings.mode, settings.panel, settings.judges, settings.escalate, settings.panel_max_items, settings.cross_models, settings.models, candidates, orchestrate ? SPECIALISTS_KEY : '']), [...installed].map(([n, i]) => `${n} ${i.version}`).join(';'), ...switchKeys, ...hostContextKey(added)]);
     // A review the caps cut short is not the answer, nor what a delta builds on, once they leave room for all of it.
     const cutShort = previous ? store.readJson<{ inputs?: { mode?: ModeRecord } }>(previous.verdict)?.inputs?.mode?.route?.needs : undefined;
     const owesWhole = !!cutShort && roomFor(cutShort, { spent: store.spend(), caps });
@@ -485,7 +493,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // What one judge would be given: the shared input files and the reviewable diff. Every mode's cost row measures this.
     const hunks = parseHunks(fullDiff);
     const size = reviewable(hunks);
-    const shared = reviews.markdown.length + body.length + context.text.length + (options.hints?.trim() || 'none\n').length + (goalText?.length ?? 0) + (teamBlock?.length ?? 0);
+    const shared = reviews.markdown.length + body.length + context.text.length + (options.hints?.trim() || 'none\n').length + (goalText?.length ?? 0) + (teamBlock?.length ?? 0) + (added?.facts?.text.length ?? 0);
     const projectedSingle = shared + size.chars;
     // The route, decided once, before any run: which parts, which model, how many judges and passes (routing.ts).
     const route = chooseRoute(routing, {
@@ -511,7 +519,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     if (route.record) modeRecord = { ...modeRecord, route: { ...route.record, ...(scope === 'delta' && cutShort && !route.record.needs ? { needs: cutShort } : {}) } };
     let why = whyFull ?? `since ${previous!.head.slice(0, 9)}`;
     // What the review says about the instructions and run_code, and which judges run code (those whose sandbox was verified).
-    const caveats = [...instructionsCaveats(instructions), ...(githubRefused ? [`no pull request, description or human review was read: ${githubRefused}`] : []), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
+    const caveats = [...instructionsCaveats(instructions), ...hostContextCaveats(added), ...(githubRefused ? [`no pull request, description or human review was read: ${githubRefused}`] : []), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
     if (instructions) modeRecord = { ...modeRecord, instructions: { path: instructions.path, from: instructions.from, ...(instructions.hash ? { hash: instructions.hash } : {}), served: !!teamBlock } };
     if (caveats.length) modeRecord = { ...modeRecord, caveats };
     const ranCode = new Set<ReviewerName>();
@@ -648,7 +656,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         inFlightRuns++;
         try {
             return await (name === 'api'
-                ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
+                ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work, ...(added?.related ?? []).map(r => r.dir)], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
                 : runsCode(name) ? codeRun(name, prompt, model, budget)
                     // A read-only judge's own isolation (#366: codex's model settings passed back as overrides) and its budget (#369).
                     : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...readOnlyConfig(name, isolation.get(name)?.env), ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) }));
@@ -686,7 +694,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const codeRun = (name: ReviewerName, prompt: string, model: string | undefined, budgetUsd: number | undefined) => {
         ranCode.add(name);
         modeRecord = { ...modeRecord, ranCode: [...ranCode] };
-        return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)), ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
+        return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, related: (added?.related ?? []).map(r => r.dir), unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)), ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
     };
     // A failed run's own output can say why (a refused API key): the reason carries it.
     const hinted = <T extends object>(name: ReviewerName, run: { stdout: string; stderr: string }, answer: T | { error: string }) => withFailureHint(answer, name === 'api' ? undefined : judgeFailureHint(name, run, runsCode(name) ? runCodeUnset(name, judgeUnset(name, settings.judge_env)) : judgeUnset(name, settings.judge_env)));
@@ -708,7 +716,11 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const contextFile = file('team-knowledge.md', context.text);
         const hintsFile = file('hints.txt', options.hints?.trim() || 'none\n');
         const goalFile = goalText ? file('declared-goal.md', `${goalText}\n`) : undefined;
-        inlineInputs = [[reviewsFile, reviews.markdown], [prBodyFile, body], [diffstatFile, await git(['diff', '--stat', `${baseSha}...HEAD`])], [diffFile, fullDiff], [contextFile, context.text], [hintsFile, options.hints?.trim() || 'none\n'], ...(goalFile ? [[goalFile, `${goalText}\n`]] : [])].map(([p, text]) => ({ path: p, text }));
+        const factsFile = added?.facts ? file('facts.md', added.facts.text) : undefined;
+        const hostBlock = added && (factsFile || added.related.length) ? hostContextBlock(added, factsFile) : undefined;
+        // The host's context goes to every judge, whatever it is asked: the review, a cross-examination, a second look.
+        const withHost = (text: string) => (hostBlock ? beforeAnswerFormat(text, hostBlock) : text);
+        inlineInputs = [[reviewsFile, reviews.markdown], [prBodyFile, body], [diffstatFile, await git(['diff', '--stat', `${baseSha}...HEAD`])], [diffFile, fullDiff], [contextFile, context.text], [hintsFile, options.hints?.trim() || 'none\n'], ...(goalFile ? [[goalFile, `${goalText}\n`]] : []), ...(factsFile ? [[factsFile, added!.facts!.text]] : [])].map(([p, text]) => ({ path: p, text }));
         let delta = '';
         let deltaDiff: string | undefined;
         // A reviewer must report on the human reviews, unless every point was settled by the previous verdict and is carried.
@@ -739,7 +751,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         // The steps this change is asked for: the prompt and the orchestrator's focus block read the same ones.
         const asked = { dataAccess: touchesData(deltaDiff ? parseHunks(deltaDiff) : hunks), ...(goalFile ? { goalBlock: goalStep(goalFile) } : {}) };
         const rendered = renderPrompt({ repoRoot, branch, head: head.slice(0, 9), base, baseSha, mode: scope, reviewsFile, humanCount: reviews.count, prBodyFile, diffstatFile, diffFile, hintsFile, contextFile, deltaBlock: delta, mergeBlock: merge, ...asked, ...(unitsFile ? { coverageBlock: coverageStep(unitsFile) } : {}), reviewPoints: reviewPointsOn, ...(options.trustedRef ? { rulesAtBase: true } : {}) });
-        const prompt = teamBlock ? beforeAnswerFormat(rendered, teamBlock) : rendered;
+        const prompt = withHost(teamBlock ? beforeAnswerFormat(rendered, teamBlock) : rendered);
         progress(`Rigour reviewer: reviewing ${head.slice(0, 9)} against ${base} (${scope}: ${why}; ${reviews.count} human review(s), written by ${[...authors].join(', ') || 'a person'}) with ${reviewers.join(', ')}`);
         if (route.record) progress(`Rigour reviewer: route: ${route.record.line}`);
         const started = Date.now();
@@ -936,7 +948,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const previousDisputed = ((scope === 'delta' ? store.readJson<Verdict>(previous!.verdict)?.panel?.items : undefined) ?? []).filter(d => d.status === 'disputed' && d.cross?.length).map(d => d.item);
         const examine = async (name: ReviewerName, question: string, model: string | undefined, share: number | undefined, role: string, did: string): Promise<Answer[] | { noCall: string }> => {
             // The team's rubric too, as the review had it: a finding made under it is not answered without it.
-            const examPrompt = teamBlock ? beforeAnswerFormat(question, teamBlock) : question;
+            const examPrompt = withHost(teamBlock ? beforeAnswerFormat(question, teamBlock) : question);
             const run = await runJudge(name, examPrompt, model, share);
             const answer = answerOf(name, run.stdout, model);
             spent(answer.costUsd, examPrompt.length);

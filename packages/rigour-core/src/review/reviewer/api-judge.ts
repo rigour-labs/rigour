@@ -52,7 +52,7 @@ const MAX_INLINE_CHARS = 240_000;
 
 const TOOLS = [
     { type: 'function', function: { name: 'read_file', description: 'Read a file in the repository or the review inputs, or a line range of it.', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } } },
-    { type: 'function', function: { name: 'search', description: 'Search the tracked files for a regular expression (git grep -n), optionally under one path.', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] } } },
+    { type: 'function', function: { name: 'search', description: 'Search the tracked files for a regular expression (git grep -n), optionally under one path; give the path of a related repository to search that one.', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] } } },
     { type: 'function', function: { name: 'list_dir', description: 'List a directory in the repository or the review inputs.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
     { type: 'function', function: { name: 'git', description: `Run a read-only git command in the repository: ${GIT_SUBCOMMANDS.join(', ')}, with their common read options only (search the files with search).`, parameters: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'] } } },
 ];
@@ -189,8 +189,11 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
         if (pattern.includes('\0') || String(args.path ?? '').includes('\0')) return { tool: 'Grep', target: pattern, result: 'refused: a NUL character' };
         const under = args.path ? inside(String(args.path), o) : undefined;
         if (args.path && !under) return { tool: 'Grep', target: pattern, result: 'refused: outside the repository' };
-        const grep = gitCommandLine(['grep', '--no-textconv', '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(o.cwd, under) || '.'] : [])]);
-        const run = await execa('git', grep, { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
+        // Outside the repository (a related one, the review inputs) git searches the files as they are: no index of them is assumed.
+        const elsewhere = under && !holds(o.cwd, under) ? o.roots.find(root => holds(root, under)) : undefined;
+        const from = elsewhere ?? o.cwd;
+        const grep = gitCommandLine(['grep', '--no-textconv', ...(elsewhere ? ['--no-index', '--exclude-standard'] : []), '-n', '-I', '-e', pattern, ...(under ? ['--', path.relative(fs.realpathSync(from), under) || '.'] : [])]);
+        const run = await execa('git', grep, { cwd: from, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Grep', target: pattern, result: clip(run.stdout || (run.exitCode === 1 ? '(no match)' : run.stderr)) };
     }
     if (name === 'git') {
@@ -212,14 +215,15 @@ function inside(p: string, o: ApiJudgeOptions): string | undefined {
     } catch {
         return undefined;
     }
-    for (const root of o.roots) {
-        let base: string;
-        try {
-            base = fs.realpathSync(root);
-        } catch {
-            continue;
-        }
-        if (real === base || real.startsWith(base + path.sep)) return real;
+    return o.roots.some(root => holds(root, real)) ? real : undefined;
+}
+
+/** Whether a real path is `root`, or lies under it. */
+function holds(root: string, real: string): boolean {
+    try {
+        const base = fs.realpathSync(root);
+        return real === base || real.startsWith(base + path.sep);
+    } catch {
+        return false;
     }
-    return undefined;
 }

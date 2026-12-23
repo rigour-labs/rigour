@@ -197,7 +197,9 @@ export function checkoutVerifier(cwd: string): Verify {
     return (file, line, quote) => {
         if (!files.has(file)) {
             try {
-                files.set(file, fs.readFileSync(path.join(cwd, file), 'utf8').split('\n'));
+                // A file outside the checkout (a related repository's, `../api/x.ts`) is no evidence about it, whatever it says.
+                const outside = path.relative(cwd, path.join(cwd, file)).split(path.sep)[0] === '..';
+                files.set(file, outside ? undefined : fs.readFileSync(path.join(cwd, file), 'utf8').split('\n'));
             } catch {
                 files.set(file, undefined);
             }

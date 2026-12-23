@@ -7,6 +7,7 @@
  */
 import chalk from 'chalk';
 import { execFileSync } from 'child_process';
+import path from 'path';
 import { branchBase, coverageLine, findingSummary, itemLine, ranCodeLabel, reviewerInputs, reviewStatus, routeLine, runReviewer, type Config, type ReviewerResult, type ReviewResult, type ReviewStatus, type RunChoice } from '@rigour-labs/core';
 
 /** The base a branch review runs against: the one named, else where the branch left main. */
@@ -18,12 +19,14 @@ export function reviewerBase(cwd: string, named: string | undefined): string | u
  * `run.blind` (or RIGOUR_REVIEWER_BLIND=1): the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed).
  * `run.trustedRef` (an independent review's base): the team's review instructions are read there; with `run.ci` or `run.independent` no judge runs code.
  */
-export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; orchestrator: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean; pr?: number }): Promise<ReviewerResult> {
+export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; orchestrator: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean; pr?: number; contextFile?: string; related?: string[] }): Promise<ReviewerResult> {
     const { goal, orchestrator, blind } = run;
     const trust = { ...(run.trustedRef ? { trustedRef: run.trustedRef } : {}), ...(run.ci ? { ci: true } : {}), ...(run.independent ? { independent: true } : {}), ...(run.pr !== undefined ? { pr: run.pr } : {}) };
+    // As the shell gave them: from where the command ran, not from the repository's root.
+    const context = { ...(run.contextFile ? { file: path.resolve(cwd, run.contextFile) } : {}), ...(run.related?.length ? { related: run.related.map(dir => path.resolve(cwd, dir)) } : {}) };
     if (!base) return { outcome: 'unavailable', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [], reason: 'no base to review against: pass --base, or fetch the main branch', reviewers: [], cached: false };
     const withoutPr = blind || process.env.RIGOUR_REVIEWER_BLIND === '1';
-    return runReviewer(cwd, base, config, undefined, undefined, { trigger: 'review', full, choice, ...(withoutPr ? { blind: true } : {}), ...(goal !== undefined ? { goal } : {}), ...(orchestrator !== undefined ? { orchestrator } : {}), ...trust, ...reviewerInputs(review) });
+    return runReviewer(cwd, base, config, undefined, undefined, { trigger: 'review', full, choice, ...(withoutPr ? { blind: true } : {}), ...(goal !== undefined ? { goal } : {}), ...(orchestrator !== undefined ? { orchestrator } : {}), ...trust, ...(Object.keys(context).length ? { context } : {}), ...reviewerInputs(review) });
 }
 
 /** Verified should-fixes shown in full before the rest fold into a count. */
@@ -166,5 +169,7 @@ function currentBranch(cwd: string): string {
 function printJudgeSetup(mode: NonNullable<ReviewerResult['mode']>): void {
     for (const line of mode.caveats ?? []) console.log(chalk.yellow(`  ${line}`));
     if (mode.secondLook) console.log(chalk.dim(`  second look: ${mode.secondLook.asked} finding(s) that would block looked at again, ${mode.secondLook.disproved} disproved${mode.secondLook.disproved ? ' (shown as disputed: --notes)' : ''}${mode.secondLook.notAsked ? `; not every one: ${mode.secondLook.notAsked}` : ''}`));
+    const added = mode.context;
+    if (added) console.log(chalk.dim(`  given to every judge: ${[...(added.facts ? [`${added.facts.name} (sha256 ${added.facts.hash})`] : []), ...(added.related ?? []).map(r => `${r.name}${r.commit ? ` at ${r.commit.slice(0, 9)}` : ''}`)].join(', ')}`));
     if (mode.instructions?.served) console.log(chalk.dim(`  team review instructions: ${mode.instructions.path} (from ${mode.instructions.from}${mode.instructions.hash ? `, sha256 ${mode.instructions.hash}` : ''})`));
 }
