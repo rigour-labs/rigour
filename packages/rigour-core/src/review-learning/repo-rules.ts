@@ -99,8 +99,7 @@ function rulesAsWritten(cwd: string, ref?: string): RepoRule[] {
         read.add(file);
         const text = source.read(file);
         if (text === undefined) continue;
-        const { body, globs } = frontmatter(file, text);
-        rules.push(...splitRules(file, body).map(rule => ({ ...rule, ...(scope ? { scope } : {}), ...(globs ? { globs } : {}) })));
+        rules.push(...rulesIn(file, text).map(rule => ({ ...rule, ...(scope ? { scope } : {}) })));
         for (const m of text.matchAll(/^@(\S+)\s*$/gm)) {
             const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), m[1].replace(/^\.\//, '')));
             if (target.startsWith('..') || path.isAbsolute(m[1]) || m[1].startsWith('~') || source.read(target) === undefined) continue;
@@ -110,6 +109,12 @@ function rulesAsWritten(cwd: string, ref?: string): RepoRule[] {
         }
     }
     return once(rules);
+}
+
+/** The rules one file holds, whatever folder it is for. */
+export function rulesIn(file: string, text: string): RepoRule[] {
+    const { body, globs } = frontmatter(file, text);
+    return splitRules(file, body).map(rule => ({ ...rule, ...(globs ? { globs } : {}) }));
 }
 
 /** Each rule once: a CLAUDE.md that links to or repeats its AGENTS.md says the same thing about the same folder. */

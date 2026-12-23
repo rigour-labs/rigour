@@ -109,6 +109,9 @@ export function nextStopAttempt(cwd: string, session: string): number {
     return update(cwd, session, entry => ({ ...entry, attempts: (entry.attempts ?? 0) + 1 })).attempts ?? 1;
 }
 
+/** Whether this session was held and never let go cleanly: something is still open, though it may stop. */
+export const heldLast = (cwd: string, session: string): boolean => (readStore(cwd)[session]?.attempts ?? 0) > 0;
+
 /** The agent finished cleanly: the next stop starts counting again. The baseline stays. */
 export function clearStopAttempts(cwd: string, session: string): void {
     if (readStore(cwd)[session]?.attempts) update(cwd, session, entry => ({ ...entry, attempts: 0 }));

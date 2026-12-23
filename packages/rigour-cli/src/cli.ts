@@ -40,7 +40,7 @@ import { reviewAckCommand, reviewExportCommand, reviewImportCommand, reviewTaskC
 import { reviewPostCommand } from './commands/review-post.js';
 import { learnReviewsCommand } from './commands/learn-reviews.js';
 import { dismissCommand } from './commands/dismiss.js';
-import { rulesAnswerCommand, rulesCommand, rulesSetCommand } from './commands/rules.js';
+import { rulesAnswerCommand, rulesCommand, rulesSetCommand, rulesWordCommand } from './commands/rules.js';
 import { precisionCommand } from './commands/precision.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { defaultBaseRef, durationBucket, flushDailyUsage, trackUsage, useEnvProxy } from '@rigour-labs/core';
@@ -453,6 +453,15 @@ rules
     .requiredOption('--note <note>', 'What you checked, or why the rule does not apply')
     .action((id: string, options: any) => {
         rulesAnswerCommand(process.cwd(), id, options);
+    });
+
+rules
+    .command('word <id>')
+    .description('For the agent: word a rule that names no file or code so that a change can be held to it. A person is shown both wordings and says yes or no. Without an option, says what to do')
+    .option('--as <wording>', 'The rule, reworded to name a file, a folder or a function in backticks; - reads it from standard input')
+    .option('--judgment <why>', 'No file or code could settle this rule: say why, and it is not asked about again')
+    .action((id: string, options: any) => {
+        rulesWordCommand(process.cwd(), id, options);
     });
 
 program

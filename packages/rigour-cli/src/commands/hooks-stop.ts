@@ -24,6 +24,7 @@ import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 import {
     alreadyReviewed, appendAgentEvent, appendTaskEvent, clearStopAttempts, countUsage, loadCountedConfig, takeStock, uncountedNotes, nextStopAttempt, recordFixLessons, recordReviewed, recordReviewOutcome, workFingerprint,
     sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, wordingRequest, Logger, type Config,
+    changeSoFar, heldLast, mayAskWording, repositoryTop, ruleWordingRequest,
 } from '@rigour-labs/core';
 import type { AgentTool } from '../agents/event.js';
 import { questionAtFinish } from '../agents/person-part.js';
@@ -48,8 +49,10 @@ export async function hooksStopCommand(told: StopTool, stdin: string, fallbackCw
     const cwd = payload.cwd || fallbackCwd;
     const named = payload.session_id || payload.conversation_id;
     const held = await judgedAtStop(tool, payload, cwd, named || 'default');
+    if (held || !named) return held;
+    const wording = shouldReview(tool, payload) ? await wordingAtFinish(tool, cwd, named) : '';
     // Finishing: the one moment a question for the person breaks into nothing. Cursor's stop has no line for them.
-    if (held || tool === 'cursor' || !named) return held;
+    if (wording || tool === 'cursor') return wording;
     const question = questionAtFinish(cwd, named);
     return question ? JSON.stringify({ systemMessage: question }) : '';
 }
@@ -125,6 +128,24 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
         return attempt === 1
             ? blockWith(tool, `Rigour could not review this change: ${reason}\nFix the cause (often rigour.yml) and finish again; the next stop is not blocked.`)
             : '';
+    }
+}
+
+/**
+ * With nothing left to settle: a rule of the team's that nothing can check, for the agent to word so that something can
+ * (core rules/rule-wording.ts). Rare by itself, and never while a team is in its report-only week.
+ */
+async function wordingAtFinish(tool: StopTool, cwd: string, session: string): Promise<string> {
+    try {
+        const top = repositoryTop(cwd) ?? cwd;
+        if (hookProfileConflict(top) || heldLast(cwd, session) || !mayAskWording(top, session)) return '';
+        const config = await loadHookConfig(cwd);
+        const rules = config.gates.team_rules;
+        if (rules?.enabled === false || rules?.ask_agent === false || reportOnly(cwd, config)) return '';
+        const request = ruleWordingRequest(top, session, changeSoFar(top, sessionBaseline(cwd, session)));
+        return request ? blockWith(tool, request) : '';
+    } catch {
+        return ''; // a rule's wording never holds an agent that is done
     }
 }
 

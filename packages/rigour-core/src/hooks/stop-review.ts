@@ -61,6 +61,9 @@ function stopSource(cwd: string, sessionBaseline?: string): { source: DiffSource
         : { source: { mode: 'working' }, against: 'uncommitted work' };
 }
 
+/** The diff a stop is judged on, with no judgement of it. */
+export const changeSoFar = (cwd: string, sessionBaseline?: string): string => diffFromGit(cwd, stopSource(cwd, sessionBaseline).source);
+
 /** The agent's change judged by the rule that holds it: what blocks it, the review behind that, and what it was read against. */
 export interface ChangeReview {
     result: ReviewResult;

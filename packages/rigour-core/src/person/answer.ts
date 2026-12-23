@@ -6,6 +6,7 @@ import { type Decision, type DecisionKind } from './decisions.js';
 import { extraAnswered, planAnswered } from '../plan/approve-plan.js';
 import { openQuestions, settleQuestion, type Question } from './questions.js';
 import { lessonFromCorrection } from '../review-learning/corrections.js';
+import { wordingAnswered } from '../rules/rule-wording.js';
 
 export type Given = Pick<Decision, 'answer' | 'by' | 'via' | 'note'>;
 
@@ -16,6 +17,7 @@ const EFFECTS: Partial<Record<DecisionKind, Effect>> = {
     plan: planAnswered,
     'plan-extra': extraAnswered,
     lesson: (cwd, question, given) => (given.answer === 'yes' ? lessonFromCorrection(cwd, question, given.by) : undefined),
+    wording: wordingAnswered,
 };
 
 /** Carries out and records a person's answer; the caller has made sure a person gave it. */
