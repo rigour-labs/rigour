@@ -166,7 +166,7 @@ async function check(name, judge) {
     const seconds = Math.round((Date.now() - started) / 1000);
     report.checks.push({
         check: name, judge, result: wrong.length ? 'fail' : 'pass', ...(wrong.length ? { why: wrong } : {}), seconds, usd: review?.spent_usd ?? null, tokens: review?.tokens ?? null,
-        found: review ? all(review).map(({ file, line, issue, consequence }) => ({ file, line, issue, consequence })) : [], mode: review?.mode ?? null,
+        review: review ?? null, ...(wrong.length ? { stderr: run.stderr.slice(-4000) } : {}),
     });
     save();
     console.log(`  ${wrong.length ? 'FAIL' : 'ok  '}  ${name}, ${judge}, ${seconds}s${review?.spent_usd ? `, $${review.spent_usd.toFixed(2)} at API prices` : ''}${wrong.length ? `: ${wrong.join('; ')}` : ''}`);
