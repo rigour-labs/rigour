@@ -61,7 +61,7 @@ export function withCodexServer(text: string, server: { command: string; args: s
 }
 
 /** `text` without Rigour's server and the note over it; undefined when it holds none. */
-export function withoutCodexServer(text: string): string | undefined {
+function withoutCodexServer(text: string): string | undefined {
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     const lines = text.split(/\r?\n/);
     const span = ownSpan(lines);

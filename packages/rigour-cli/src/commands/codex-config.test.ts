@@ -1,8 +1,20 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { withCodexServer, withoutCodexServer } from './codex-config.js';
+import { removeCodexMcp, withCodexServer } from './codex-config.js';
 
 const SERVER = { command: 'npx', args: ['-y', '@rigour-labs/mcp@7.6.1'] };
 const PERSONS = 'model = "gpt-5.6" # mine\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n\n[tui]\nnotifications = true\n';
+
+/** The file's text once Rigour's server is out of it; undefined when nothing in it is Rigour's. */
+function withoutCodexServer(text: string): string | undefined {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-config-')), 'config.toml');
+    fs.writeFileSync(file, text);
+    const removal = removeCodexMcp(file, false);
+    removal?.run();
+    return removal && fs.readFileSync(file, 'utf8');
+}
 
 describe("Rigour's server in Codex's config.toml", () => {
     it.each([

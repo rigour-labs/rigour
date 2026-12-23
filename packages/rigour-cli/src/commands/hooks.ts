@@ -30,7 +30,6 @@ import { DEVIN_HOOKS, WINDSURF_HOOKS, removeFromLegacy } from './windsurf-hooks.
 export { hooksCheckCommand } from './hooks-check.js';
 export { projectHookPaths } from './hooks-for.js';
 export { localCliCommand, pinnedCliCommand } from './hooks-line.js';
-export { parseStdinFiles } from './hooks-payload.js';
 
 // ── Tool detection ───────────────────────────────────────────────────
 
