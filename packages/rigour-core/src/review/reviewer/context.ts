@@ -23,7 +23,8 @@ import { defaultExec, GH_TIMEOUT_MS, type Exec } from './exec.js';
 import { VerdictStore } from './store.js';
 import type { OpenItem, ServedRule } from './verdict.js';
 import { coveredSection, MAX_SETTLED, settledChecks, settledLine, settledSection, withoutCovered, type CoveredLesson } from '../settled-checks.js';
-import { sharedStateDir } from '../../utils/local-state.js';
+import { writeJsonAtomic } from '../../utils/file-lock.js';
+import { sharedFile, sharedFileToWrite } from '../../utils/shared-files.js';
 
 export const REVIEW_DISMISSALS = path.join('.rigour', 'dismissed-review-items.json');
 const MAX_DOCS = 10;
@@ -39,7 +40,7 @@ export interface ReviewDismissal { id: string; file?: string; line?: number; cla
 
 export function readReviewDismissals(cwd: string): ReviewDismissal[] {
     try {
-        const parsed = JSON.parse(fs.readFileSync(path.join(cwd, REVIEW_DISMISSALS), 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(sharedFile(cwd, REVIEW_DISMISSALS), 'utf8'));
         return Array.isArray(parsed?.entries) ? parsed.entries.filter((e: any) => typeof e?.id === 'string' && typeof e?.issue === 'string') : [];
     } catch {
         return [];
@@ -52,8 +53,7 @@ function dismissReviewItem(cwd: string, item: OpenItem, reason: string, by: stri
     const entries = readReviewDismissals(cwd);
     if (entries.some(e => e.id === item.id)) return true;
     entries.push({ id: item.id, ...(item.file ? { file: item.file } : {}), ...(item.line ? { line: item.line } : {}), class: item.class, issue: item.issue, reason, at, ...(by ? { by } : {}) });
-    sharedStateDir(cwd);
-    fs.writeFileSync(path.join(cwd, REVIEW_DISMISSALS), JSON.stringify({ entries }, null, 2));
+    writeJsonAtomic(sharedFileToWrite(cwd, REVIEW_DISMISSALS), { entries });
     return true;
 }
 

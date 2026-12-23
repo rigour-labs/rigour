@@ -12,7 +12,7 @@ import { askTelemetryOnce } from './telemetry-consent.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { jsonText } from './json-file.js';
 import { assertOwnRepository } from '@rigour-labs/core/profile';
-import { localStatePath } from '@rigour-labs/core';
+import { localStatePath, memoryFile } from '@rigour-labs/core';
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
@@ -261,8 +261,8 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
 
     if (!quiet) console.log(chalk.blue('\nRigour is ready. Run `rigour review` to check your work.'));
 
-    // Bootstrap initial memory for the Studio, in this checkout's local state (never the working tree)
-    const memPath = localStatePath(cwd, "memory.json");
+    // Bootstrap initial memory for the Studio, in the repository's state in its git directory (never the working tree)
+    const memPath = memoryFile(cwd, 'repo');
     await fs.ensureDir(path.dirname(memPath));
     if (!(await fs.pathExists(memPath))) {
         await fs.writeJson(memPath, {

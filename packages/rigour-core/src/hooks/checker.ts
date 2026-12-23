@@ -22,6 +22,7 @@ import type { Sources } from '../gates/write-contract/sources.js';
 import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
 import { changedLines } from './changed-lines.js';
 import { inLocalState } from '../utils/local-state.js';
+import { inRepositoryState } from '../utils/repository-state.js';
 import { editBreaks } from '../rules/rule-check.js';
 
 /**
@@ -175,7 +176,7 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
 
             const relPath = normalizeRelPath(cwd, filePath);
             // Before scan exclusions: .rigour/ and the local state in the git directory remain protected by the hook.
-            if (isRigourState(relPath) || inLocalState(cwd, filePath)) {
+            if (isRigourState(relPath) || inLocalState(cwd, filePath) || inRepositoryState(cwd, filePath)) {
                 failures.push(rigourStateFailure(relPath));
                 continue;
             }

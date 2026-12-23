@@ -7,9 +7,10 @@
  * Agents are not offered this: dismissing is a human decision.
  */
 import { spawnSync } from 'child_process';
+import path from 'path';
 import chalk from 'chalk';
 import { notAPerson, overrideAsPerson } from './rules-person.js';
-import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissReviewerFinding, isOpenRule, reportedBreak, reportedCheck, resolveReviewer, REVIEW_DISMISSALS } from '@rigour-labs/core';
+import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissReviewerFinding, isOpenRule, reportedBreak, reportedCheck, resolveReviewer, REVIEW_DISMISSALS, sharedFile } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 
 /** The shortest reason a dismissal keeps: a few words for whoever reads it next, never "ok". */
@@ -53,6 +54,8 @@ export async function dismissCommand(cwd: string, key: string, options: { reason
  */
 function sharing(cwd: string, file: string): string {
     const ignored = spawnSync('git', ['check-ignore', '-q', '--', file], { cwd }).status === 0;
+    const kept = sharedFile(cwd, file);
+    if (kept !== path.join(cwd, file)) return `Kept on this machine, for every worktree of this repository: ${kept}.`;
     if (!ignored) return `Commit ${file} so it stays quiet for everyone.`;
     return `Kept on this machine: git ignores .rigour/ here (a personal setup keeps it out of the repository). To share it anyway: git add -f ${file}, then commit.`;
 }

@@ -22,7 +22,8 @@ import type { Failure } from '../types/index.js';
 import { checkId, isMuted, readOutcomes, recordOutcome, reportedCheck } from './check-outcomes.js';
 import { readStateFile } from './trusted-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { writeJsonAtomic } from '../utils/file-lock.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 import { stableKeyMaterial } from './finding-identity.js';
 
 const PROVEN_GATES = new Set(['compiled-lesson', 'semantic-bugs', 'hallucinated-imports', 'security-patterns', 'deep-analysis', 'diff-tests', 'unused-export', 'orphan-file', 'offset-paging', 'unbounded-window', 'duplicate-function', 'partial-fix', 'partial-wiring', 'migration-order',
@@ -140,7 +141,7 @@ export function dismissedKeys(cwd: string, ref?: string): Set<string> {
  */
 export function upgradeDismissals(cwd: string, pairs: Array<{ legacy: string; key: string }>): number {
     if (pairs.length === 0 || !assertOwnRepository(cwd)) return 0;
-    const file = path.join(cwd, DISMISSED_FILE);
+    const file = sharedFile(cwd, DISMISSED_FILE);
     let entries: Array<{ key: string; reason: string; at: string; check?: string; legacyKey?: string }>;
     try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -156,14 +157,14 @@ export function upgradeDismissals(cwd: string, pairs: Array<{ legacy: string; ke
         entries.push({ ...old, key, legacyKey: legacy });
         added++;
     }
-    if (added) fs.writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2) + '\n');
+    if (added) writeJsonAtomic(file, { version: 1, entries });
     return added;
 }
 
 /** Record "not a bug" for a finding key; idempotent. */
 export function dismissFinding(cwd: string, key: string, reason: string, at = new Date().toISOString()): boolean {
     if (!/^[0-9a-f]{16}$/.test(key) || !assertOwnRepository(cwd)) return false;
-    const file = path.join(cwd, DISMISSED_FILE);
+    const file = sharedFile(cwd, DISMISSED_FILE);
     let entries: Array<{ key: string; reason: string; at: string; check?: string }> = [];
     try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -176,7 +177,6 @@ export function dismissFinding(cwd: string, key: string, reason: string, at = ne
     const check = reportedCheck(cwd, key);
     entries.push({ key, reason: reason.trim(), at, ...(check ? { check } : {}) });
     if (check) recordOutcome(cwd, check, 'dismissed');
-    sharedStateDir(cwd);
-    fs.writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2) + '\n');
+    writeJsonAtomic(sharedFileToWrite(cwd, DISMISSED_FILE), { version: 1, entries });
     return true;
 }

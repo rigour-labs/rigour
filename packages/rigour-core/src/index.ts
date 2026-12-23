@@ -28,6 +28,7 @@ export { testChangeText, type TestComparison, type TestChange } from './review/v
 export { reviewChange, toReviewFinding, type ReviewInput, type ReviewResult, type ReviewFinding } from './review/review.js';
 export { typedChecksReason } from './review/typed/redundancy.js';
 export { splitByChangedLines, type ChangedLineSplit } from './review/changed-lines.js';
+export { sharedFile } from './utils/shared-files.js';
 export { isControlFile, mergeBaseOf, readStateFile } from './review/trusted-state.js';
 export { dismissFinding, dismissedKeys, findingKey, isProven, mustFix, quietSplit, shownSeverity, DISMISSED_FILE } from './review/quiet.js';
 export { loadLedger, ledgerProblems, runBacktest, backtestPassed, formatBacktest, unadjudicatedTotal, LEDGER_PATH, type Ledger, type RoundResult } from './review/backtest.js';
@@ -139,7 +140,7 @@ export type { ProjectStats } from './storage/index.js';
 export { recordFixLessons, fixLessonSubject, fixLessonPrefix, FILES_TO_VALIDATE } from './storage/index.js';
 export { recordInteractionEvidence, countInteractionEvidence, listLessons, listKnowledgeLessons, getApplicableLessons, isTrustedLesson, transitionLesson, getRepositoryId, shareMemoryLesson, queueLocalLessonsForTeam } from './storage/index.js';
 export { rankMemories, rankByMeaning, memoryText, SEMANTIC_FLOOR, RECALL_LIMIT, type MemoryEntry, type MemoryScope, type RankedMemory, type Ranked } from './memory/recall.js';
-export { memoryFile, readMemoryStore, savedNotes, userMemoryEnabled, type MemoryStore } from './memory/store.js';
+export { changeNotes, memoryFile, olderNotes, readMemoryStore, savedNotes, userMemoryEnabled, type MemoryStore } from './memory/store.js';
 export type { ApplicableLessons, InteractionEvidence, LessonRecord, LessonState, LessonVisibility, LocalLessonImportOptions, LocalLessonImportResult } from './storage/index.js';
 export {
   loadTeamConfiguration,

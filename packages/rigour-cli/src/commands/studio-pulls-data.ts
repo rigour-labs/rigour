@@ -5,7 +5,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { readLessons, threadsDir, type PrOutcome, type ReviewLesson, type ReviewRecord, type ThreadEvent } from '@rigour-labs/core';
+import { readLessons, sharedFile, threadsDir, type PrOutcome, type ReviewLesson, type ReviewRecord, type ThreadEvent } from '@rigour-labs/core';
 import { isThreadLine, jsonLines, readJsonFile } from './studio-files.js';
 
 /**
@@ -56,7 +56,7 @@ function better(a: PrOutcome, b: PrOutcome): boolean {
 }
 
 function readOutcomeFile(root: string): PrOutcome[] {
-    const parsed = readJsonFile<{ version?: unknown; outcomes?: unknown }>(path.join(root, '.rigour', 'outcomes.json'));
+    const parsed = readJsonFile<{ version?: unknown; outcomes?: unknown }>(sharedFile(root, path.join('.rigour', 'outcomes.json')));
     const all = parsed?.version === 1 && parsed.outcomes && typeof parsed.outcomes === 'object' ? Object.values(parsed.outcomes) : [];
     return (all as PrOutcome[]).filter(o => o && typeof o.pr === 'number' && typeof o.mergedAt === 'string');
 }

@@ -23,7 +23,7 @@ import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
 import { isCi } from '../utils/ci.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 import { readStateFile } from '../review/trusted-state.js';
 
 const STORE = path.join('.rigour', 'review-lessons.json');
@@ -528,7 +528,7 @@ export function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string)
 /** RIGOUR_REVIEW_LESSONS points at a lessons file outside the clone (CI, or a team's shared copy); never in a backtest's worktree (lesson-cutoff.ts). */
 export function lessonsPath(cwd: string): string {
     if (hasLessonCutoff(cwd)) return path.join(cwd, STORE);
-    return process.env.RIGOUR_REVIEW_LESSONS?.trim() || path.join(cwd, STORE);
+    return process.env.RIGOUR_REVIEW_LESSONS?.trim() || sharedFile(cwd, STORE);
 }
 
 /**
@@ -554,7 +554,7 @@ const trustedStores = new Map<string, string | null>();
  */
 export function trustLessonsAt(cwd: string, ref: string): void {
     const store = lessonsPath(cwd);
-    if (store !== path.join(cwd, STORE)) return;
+    if (store !== path.join(cwd, STORE) && store !== sharedFile(cwd, STORE)) return;
     const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', STORE], { cwd, stdio: 'ignore' }).status === 0;
     const atBase = readStateFile(cwd, STORE, ref);
     if (tracked || atBase !== null) trustedStores.set(path.resolve(store), atBase);
@@ -635,8 +635,9 @@ function withStoreLock<T>(cwd: string, work: () => T): T {
 
 /** Writes the whole store at once: a reader sees the old file or the new one, never half of one. */
 function writeStore(cwd: string, lessons: ReviewLesson[]): void {
-    if (lessonsPath(cwd) === path.join(cwd, STORE)) sharedStateDir(cwd);
-    writeJsonAtomic(lessonsPath(cwd), { version: 1, lessons });
+    const file = lessonsPath(cwd);
+    if (file === sharedFile(cwd, STORE)) sharedFileToWrite(cwd, STORE);
+    writeJsonAtomic(file, { version: 1, lessons });
 }
 
 /**

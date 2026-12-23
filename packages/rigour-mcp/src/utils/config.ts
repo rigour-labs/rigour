@@ -10,7 +10,7 @@ import fs from "fs-extra";
 import path from "path";
 import yaml from "yaml";
 import { randomUUID } from "crypto";
-import { ConfigSchema, localStatePath, memoryFile, readMemoryStore, userMemoryEnabled, type MemoryStore } from "@rigour-labs/core";
+import { changeNotes, ConfigSchema, localStatePath, readMemoryStore, userMemoryEnabled, type MemoryStore } from "@rigour-labs/core";
 import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // ─── Config Loading ───────────────────────────────────────────────
@@ -49,23 +49,17 @@ export function resolveCwd(args: unknown): string {
     return typeof given === 'string' && given ? given : process.env.RIGOUR_CWD || process.cwd();
 }
 
-/** Where memories live: `repo` in this checkout's local state (in its git directory), `user` in ~/.rigour/ for all. */
+/** Where memories live: `repo` in the git directory every worktree of the repository shares, `user` in ~/.rigour/ for all. */
 export type LocalMemoryScope = 'repo' | 'user';
-
-export async function getMemoryPath(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<string> {
-    const file = memoryFile(cwd, scope);
-    await fs.ensureDir(path.dirname(file));
-    return file;
-}
 
 export async function loadMemory(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<MemoryStore> {
     return readMemoryStore(cwd, scope);
 }
 
-export async function saveMemory(cwd: string, store: MemoryStore, scope: LocalMemoryScope = 'repo'): Promise<void> {
+/** Changes the notes under their lock: another worktree's agent may be saving at the same moment. */
+export function changeMemory<T>(cwd: string, scope: LocalMemoryScope, change: (notes: MemoryStore['memories']) => T): T {
     if (scope === 'user' && !userMemoryEnabled()) throw new Error(USER_MEMORY_OFF);
-    const memPath = await getMemoryPath(cwd, scope);
-    await fs.writeFile(memPath, JSON.stringify(store, null, 2));
+    return changeNotes(cwd, scope, change);
 }
 
 // ─── MCP Settings ────────────────────────────────────────────────

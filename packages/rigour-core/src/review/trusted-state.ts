@@ -10,6 +10,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { isLocalStateFile } from '../utils/local-state.js';
+import { sharedFile } from '../utils/shared-files.js';
 
 /**
  * Paths that steer Rigour itself; a change touching them is called out in the review. Machine-local state an earlier
@@ -19,10 +20,10 @@ export function isControlFile(file: string): boolean {
     return file === 'rigour.yml' || (file.startsWith('.rigour/') && !isLocalStateFile(file));
 }
 
-/** A repository file's content at `ref`, or in the working tree when no ref is given; null when absent. */
+/** A repository file's content at `ref`, or as the working tree has it (utils/shared-files.ts) when no ref is given; null when absent. */
 export function readStateFile(cwd: string, rel: string, ref?: string): string | null {
     if (!ref) {
-        try { return fs.readFileSync(path.join(cwd, rel), 'utf8'); } catch { return null; }
+        try { return fs.readFileSync(sharedFile(cwd, rel), 'utf8'); } catch { return null; }
     }
     const result = spawnSync('git', ['show', `${ref}:${rel.split(path.sep).join('/')}`], { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     return result.status === 0 ? result.stdout : null;

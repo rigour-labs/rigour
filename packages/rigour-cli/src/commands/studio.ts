@@ -13,7 +13,7 @@ import { loadStudioLearnedRules } from './studio-learned-rules.js';
 import { loadPrePrReview } from './studio-pre-pr.js';
 import { createStudioGuard, refuseStudioRequest, STUDIO_KEY_HEADER, studioLaunchUrl, type StudioGuard } from './studio-guard.js';
 import { enabledHere } from './personal.js';
-import { localStatePath, repositoryTop, rigourUserDir } from '@rigour-labs/core';
+import { localStatePath, memoryFile, repositoryTop, rigourUserDir } from '@rigour-labs/core';
 
 type StudioContext = {
     cwd: string;
@@ -39,9 +39,9 @@ async function mergeMemoryStores(cwd: string): Promise<{ memories: Record<string
     const sources: string[] = [];
     const memories: Record<string, any> = {};
 
-    const projectPath = localStatePath(cwd, 'memory.json');
-    // Same home the MCP server writes user-scope memory to (RIGOUR_HOME when set).
-    const globalPath = path.join(rigourUserDir(), 'memory.json');
+    // The files the MCP server writes (core memory/store.ts): one for the repository, whichever worktree Studio was opened in.
+    const projectPath = memoryFile(cwd, 'repo');
+    const globalPath = memoryFile(cwd, 'user');
 
     for (const [label, filePath] of [
         ['project', projectPath],

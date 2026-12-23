@@ -359,7 +359,7 @@ function auditRules(cwd: string, points: ReviewLesson[], kept: ReviewLesson[]): 
         return JSON.stringify({ at, pr: e.pr, author: e.author, said: p.text, rule: rule && rule.text !== p.text ? rule.text : rule ? '(kept as said)' : null });
     });
     const file = path.join(path.dirname(lessonsPath(cwd)), 'review-rules-log.jsonl');
-    if (path.dirname(file) === path.join(cwd, '.rigour')) sharedStateDir(cwd);
+    if (path.basename(path.dirname(file)) === '.rigour') sharedStateDir(path.dirname(path.dirname(file)));
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${lines.join('\n')}\n`);
 }

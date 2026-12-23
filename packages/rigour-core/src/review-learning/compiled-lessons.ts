@@ -24,7 +24,8 @@ import type { CoveredLesson } from '../review/settled-checks.js';
 import { branchBase } from '../gates/logic-drift-git-base.js';
 import { threadReviews } from '../outcomes/run.js';
 import { parseDiff } from '../utils/diff.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { writeJsonAtomic } from '../utils/file-lock.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 
 const STORE = path.join('.rigour', 'compiled-checks.json');
 /** How far from the trigger line the required symbol may sit for a `require` check. */
@@ -149,7 +150,7 @@ export function suspension(check: CompiledCheck, lessons: Map<string, ReviewLess
 
 export function readCompiledChecks(cwd: string): CompiledCheck[] {
     try {
-        const data = JSON.parse(fs.readFileSync(path.join(cwd, STORE), 'utf8'));
+        const data = JSON.parse(fs.readFileSync(sharedFile(cwd, STORE), 'utf8'));
         return Array.isArray(data?.checks) ? data.checks : [];
     } catch {
         return [];
@@ -157,8 +158,7 @@ export function readCompiledChecks(cwd: string): CompiledCheck[] {
 }
 
 function writeCompiledChecks(cwd: string, checks: CompiledCheck[]): void {
-    sharedStateDir(cwd);
-    fs.writeFileSync(path.join(cwd, STORE), `${JSON.stringify({ version: 1, checks }, null, 2)}\n`);
+    writeJsonAtomic(sharedFileToWrite(cwd, STORE), { version: 1, checks });
 }
 
 const word = (symbol: string) => new RegExp(`(^|[^\\w$])${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w$]|$)`);
