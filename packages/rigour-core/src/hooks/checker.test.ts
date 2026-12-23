@@ -52,6 +52,16 @@ describe('runHookChecker', () => {
         expect(optedIn.failures.some(f => f.gate === 'governance')).toBe(true);
     });
 
+    it('stops an edit that adds what a written rule bans by name', async () => {
+        fs.writeFileSync(path.join(testDir, 'AGENTS.md'), '- Never use `console.log`: it is lost in production.\n');
+        const filePath = path.join(testDir, 'src.ts');
+        fs.writeFileSync(filePath, 'export function show(x: number) {\n  console.log(x);\n}\n');
+        const result = await runHookChecker({ cwd: testDir, files: [filePath] });
+        expect(result.failures.filter(f => f.gate === 'team-rule')).toMatchObject([{ file: 'src.ts', line: 2, message: expect.stringContaining('AGENTS.md:1') }]);
+        fs.writeFileSync(filePath, 'export function show(x: number) {\n  return x;\n}\n');
+        expect((await runHookChecker({ cwd: testDir, files: [filePath] })).failures.filter(f => f.gate === 'team-rule')).toEqual([]);
+    });
+
     it("refuses an agent edit to Rigour's own state, even when rigour.yml ignores .rigour/", async () => {
         fs.writeFileSync(path.join(testDir, 'rigour.yml'), 'version: 1\nignore:\n  - ".rigour/**"\n');
         fs.mkdirSync(path.join(testDir, '.rigour'), { recursive: true });

@@ -55,7 +55,7 @@ export interface BriefingItem {
     text: string;
     /** Where it came from: the rules file (and line), the pull requests a lesson was learned and proven on, the manifests, the git log. */
     cite: string;
-    /** A rule the team worded as a requirement: a break blocks at review. */
+    /** A rule that stops the work when it is broken (rules/rule-check.ts). */
     requirement?: boolean;
     id: string;
 }
@@ -161,7 +161,7 @@ function withinBudget(items: BriefingItem[]): BriefingItem[] {
 /** The briefing as an agent reads it: short, numbered, each item with where it came from. Empty when there is nothing to say. */
 export function briefingText(briefing: Briefing): string {
     if (briefing.items.length === 0) return '';
-    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.${noteCaution(briefing)}`, ...itemLines(briefing)].join('\n');
+    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these. When you finish, Rigour checks each [must] it can, by its words or by asking you, and one your change breaks holds you until it is fixed or a person accepts it.${noteCaution(briefing)}`, ...itemLines(briefing)].join('\n');
 }
 
 /** Each item on its line, numbered, marked when it is a requirement, a settled point or an agent's note, and cited. */

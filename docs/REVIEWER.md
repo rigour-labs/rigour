@@ -40,8 +40,8 @@ judge's own sense of severity) decides what blocks:
     they import with an `@path` line; a folder's own rules, and what they import, apply only to changes
     in that folder, and rules files in vendored folders such as `vendor/` or `third_party/` are not the
     team's; a fenced code example or a table row in them is not a rule), the fifteen most relevant to the change, answered one by one: followed, broken,
-    or not applicable, with the code that breaks one quoted. A rule the team worded as a requirement
-    (must, never, always, only, every, do not), broken with its quote verified, blocks; guidance broken is a
+    or not applicable, with the code that breaks one quoted. A rule worded as an order
+    or set to stop ([Rules your team wrote](./RULES.md)), broken with its quote verified, blocks; guidance broken is a
     should-fix. The rule's words and weight come from the file, never from the judge. An independent review
     (`--independent --base`) reads the rules files at its trusted base, as it reads `rigour.yml`: a pull request
     cannot delete a rule it breaks or add one of its own, and the judge is told not to take the checkout's rules

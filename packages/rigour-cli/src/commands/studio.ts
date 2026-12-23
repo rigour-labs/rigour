@@ -261,7 +261,13 @@ async function handleApiRequest(
                     sendJson(res, 400, { error: 'A finding key and a reason are required.' });
                     return;
                 }
-                const { dismissFinding } = await import('@rigour-labs/core');
+                const { dismissFinding, reportedBreak } = await import('@rigour-labs/core');
+                // A broken rule is accepted, not dismissed: its own record, and never from a Studio an agent started.
+                if (reportedBreak(cwd, payload.key)) {
+                    const { overrideFromStudio } = await import('./studio-rules.js');
+                    sendJson(res, 200, overrideFromStudio(cwd, payload.key, reason));
+                    return;
+                }
                 const ok = dismissFinding(cwd, payload.key, reason);
                 sendJson(res, ok ? 200 : 400, ok ? { success: true } : { error: 'Not a finding key.' });
             } catch (e: any) {
@@ -289,6 +295,16 @@ async function handleApiRequest(
             sendJson(res, 200, await write(cwd, body));
         } catch (e: any) {
             sendJson(res, 400, { error: e.message });
+        }
+        return true;
+    }
+
+    if (url.pathname === '/api/rules' && (req.method === 'GET' || req.method === 'POST')) {
+        try {
+            const { loadStudioRules, saveStudioRule } = await import('./studio-rules.js');
+            sendJson(res, 200, req.method === 'GET' ? loadStudioRules(cwd) : saveStudioRule(cwd, JSON.parse((await readBody(req)) || '{}')));
+        } catch (e: any) {
+            sendJson(res, req.method === 'GET' ? 500 : 400, { error: e.message });
         }
         return true;
     }

@@ -126,8 +126,8 @@ as in a required pull request check, run it with `--independent`:
 rigour review --base origin/main --independent
 ```
 
-It reads `rigour.yml`, the dismissals and the record of past findings as they are on the base, not as the
-branch left them, and counts no review an agent recorded for itself. `rigour review` also names any change
+It reads `rigour.yml`, the dismissals, [the rules your team wrote](./RULES.md) with the breaks people accepted,
+and the record of past findings as they are on the base, not as the branch left them, and counts no review an agent recorded for itself. `rigour review` also names any change
 the branch makes to Rigour's own settings, so a person reviewing it sees that. See
 [Pull requests and CI](./CI.md).
 

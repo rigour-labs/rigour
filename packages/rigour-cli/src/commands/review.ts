@@ -333,6 +333,9 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         muted: result.muted,
         dismissed: result.dismissed,
         preexisting: result.preexisting,
+        rules: result.rules ?? [],
+        rules_unplaced: result.rulesUnplaced ?? 0,
+        rules_dropped: result.rulesDropped ?? [],
         control_files_changed: result.controlFilesChanged,
         hints: result.hints,
         gate_errors: result.gateErrors,
@@ -352,6 +355,8 @@ function printCi(result: ReviewResult): void {
     const note = scoreNote(score, true);
     if (result.findings.length === 0) {
         console.log(`${result.status === 'ERROR' ? 'ERROR' : 'PASS'}${scoreStr}`);
+        const unchecked = (result.rules ?? []).filter(r => r.state === 'not-checked').length;
+        if (unchecked) console.log(`  ${unchecked} must rule${unchecked === 1 ? '' : 's'} of the team not checked (rigour review lists ${unchecked === 1 ? 'it' : 'them'})`);
         if (note) console.log(`  ${note}`);
         return;
     }

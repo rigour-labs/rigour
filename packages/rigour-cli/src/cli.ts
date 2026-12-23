@@ -35,6 +35,7 @@ import { reviewAckCommand, reviewExportCommand, reviewImportCommand, reviewTaskC
 import { reviewPostCommand } from './commands/review-post.js';
 import { learnReviewsCommand } from './commands/learn-reviews.js';
 import { dismissCommand } from './commands/dismiss.js';
+import { rulesAnswerCommand, rulesCommand, rulesSetCommand } from './commands/rules.js';
 import { precisionCommand } from './commands/precision.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { defaultBaseRef, durationBucket, flushDailyUsage, trackUsage, useEnvProxy } from '@rigour-labs/core';
@@ -410,6 +411,32 @@ program
     .requiredOption('--reason <reason>', 'Why it is not a bug')
     .action(async (key: string, options: any) => {
         await dismissCommand(process.cwd(), key, options);
+    });
+
+const rules = program
+    .command('rules')
+    .description('The rules your team wrote (AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules): what breaking each does, and how it gets checked')
+    .option('--json', 'Output as JSON')
+    .action((options: any) => {
+        rulesCommand(process.cwd(), options);
+    });
+
+rules
+    .command('set <id> <mode>')
+    .description('What breaking a rule does: stop, warn, off, or default (what its wording says). Written to rigour.yml; letting more through asks a person at the terminal')
+    .option('--create', 'Create rigour.yml when there is none: this makes it the team\'s setup')
+    .action(async (id: string, mode: string, options: any) => {
+        await rulesSetCommand(process.cwd(), id, mode, options);
+    });
+
+rules
+    .command('answer <id>')
+    .description('For the agent: answer a rule Rigour asked about at the finish. Shown as the agent\'s own word, never as a check')
+    .requiredOption('--verdict <verdict>', 'kept, broken or not-applicable')
+    .option('--quote <line>', 'A line of the change, copied exactly, that shows it')
+    .requiredOption('--note <note>', 'What you checked, or why the rule does not apply')
+    .action((id: string, options: any) => {
+        rulesAnswerCommand(process.cwd(), id, options);
     });
 
 program

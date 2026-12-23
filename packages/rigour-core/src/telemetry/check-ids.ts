@@ -13,7 +13,7 @@ const BUILT_IN = new Set([
     'write-contract',
     // The review's own checks (review/review.ts) and their typed checks
     'unused-export', 'orphan-file', 'offset-paging', 'unbounded-window', 'duplicate-function', 'partial-fix', 'partial-wiring', 'quadratic-copy',
-    'migration-order', 'diff-tests', 'compiled-lesson', 'goal-scope', 'goal-done-when', 'duplicate-null-filter', 'nullable-filtered-column',
+    'migration-order', 'diff-tests', 'compiled-lesson', 'team-rule', 'goal-scope', 'goal-done-when', 'duplicate-null-filter', 'nullable-filtered-column',
     'optional-always-supplied', 'write-only-property', 'typed-checks-unavailable',
     // The per-edit hook's (hooks/checker.ts)
     'agent-scope', 'governance', 'governance-dlp', 'governance-skills',

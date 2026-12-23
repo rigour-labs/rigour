@@ -25,8 +25,8 @@ import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { gateInOwnProfile } from './push-elsewhere.js';
 import {
-    appendTaskEvent, branchBase, branchFailures, isCredentialFinding, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
-    Logger, type Config, type Failure, type ReviewerResult,
+    appendTaskEvent, branchBase, branchFailures, isCredentialFinding, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
+    Logger, type Config, type Failure, type ReviewerResult, type RuleStatus,
 } from '@rigour-labs/core';
 import { loadHookConfig, writeHookLog } from './hooks-stop.js';
 import { recordToolStart, toolCallId } from './shell-writes.js';
@@ -207,6 +207,8 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
         if (id === SECURITY_PATTERNS_GATE) blockOn(out, `- ${id} could not run, so this push was not checked for credentials`, true);
         else out.couldNotRun.push({ line: `- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`, checks: 1 });
     }
+    out.couldNotRun.push(...rulesNotChecked(review.rules ?? []));
+    for (const r of review.rulesDropped ?? []) out.couldNotRun.push({ line: `- your team's rule at ${ruleWhere(r)}, because this change takes it out or rewords it: ${short(r.text)}`, checks: 1 });
     await toolchainFailures(repo, base, config, review, out);
     const settings = resolveReviewer(config);
     if (settings.enabled && settings.on_push === 'wait') {
@@ -214,6 +216,13 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
         if (reviewer.outcome === 'unavailable') out.couldNotRun.push(...reviewerLines(reviewer).map(line => ({ line, checks: 1 })));
         else if (reviewerBlocks(reviewer)) out.lines.push(...reviewerLines(reviewer));
     }
+}
+
+const short = (rule: string) => (rule.length > 160 ? `${rule.slice(0, 159)}…` : rule);
+
+/** The team's must rules this push goes out without anything having checked: said, never a block, and never as if they were kept. */
+function rulesNotChecked(rules: RuleStatus[]): NotRun[] {
+    return rules.filter(r => r.state === 'not-checked').map(r => ({ line: `- your team's rule at ${ruleWhere(r)}, which this change touches: ${short(r.text)}`, checks: 1 }));
 }
 
 /** A line that blocks the push; `credential`: in report-only too. */

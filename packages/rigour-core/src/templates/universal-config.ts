@@ -252,6 +252,7 @@ export const UNIVERSAL_CONFIG: Config = {
             enabled: true,
             block: false,
         },
+        team_rules: { enabled: true, ask_agent: true },
         verification_integrity: { enabled: true },
         migration_order: {
             enabled: false,

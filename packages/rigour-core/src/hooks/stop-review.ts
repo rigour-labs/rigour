@@ -22,10 +22,13 @@ import { diffFromGit, type DiffSource } from '../review/git-diff.js';
 import { branchBase } from '../gates/logic-drift-git-base.js';
 import { branchFailures } from '../review/branch-checks.js';
 import { describeLesson, type LessonView } from '../review-learning/team-lessons.js';
+import { ruleWhere, type RuleStatus } from '../rules/rule-check.js';
 import { hookGoalDescription, recordGoal } from '../goal/hook.js';
 
 export const STOP_MAX_ATTEMPTS = 3;
 const MAX_LISTED = 8;
+/** The most rules one stop asks about: the rest come once these are answered, never in a wall nobody answers with care. */
+const MAX_RULES_ASKED = 5;
 
 export interface StopDecision {
     block: boolean;
@@ -41,6 +44,8 @@ export interface StopDecision {
     against: string;
     /** What this team learned that applies to the change (verified lessons; rules when `gates.deep.repo_rules` is on), keyed for asking once. */
     guidance: TeamGuidance[];
+    /** A written rule is broken or was asked about and not answered: the same work is held again (up to the attempt cap), not let through as already seen. */
+    rulesOpen: boolean;
 }
 
 export interface TeamGuidance { key: string; text: string }
@@ -90,13 +95,21 @@ export async function stopReview(cwd: string, config: Config, attempt: number, s
     recordGoal(cwd, 'stop', goalDescription, result);
     const task = buildReviewTask(cwd, diff, config.gates.deep?.router, config.gates.deep?.review_lessons, config.gates.deep?.repo_rules ?? false);
     const unreviewed = config.hooks?.require_review_ack ? task.items : [];
-    const reviewed = { findings: result.findings, reviewedFiles: Object.keys(result.changedLines), against, guidance: teamGuidance(task) };
-    if (blocking.length === 0 && unreviewed.length === 0) return { block: false, message: '', blocking: 0, held: [], ...reviewed };
+    const unanswered = config.gates.team_rules?.ask_agent === false ? [] : (result.rules ?? []).filter(r => r.state === 'not-checked');
+    const settled = new Set((result.rules ?? []).map(r => r.text));
+    const reviewed = {
+        findings: result.findings, reviewedFiles: Object.keys(result.changedLines), against,
+        // A rule checked or asked about below is not put to the agent a second time as guidance.
+        guidance: teamGuidance({ lessons: task.lessons, rules: task.rules.filter(r => !settled.has(r.text)) }),
+        rulesOpen: unanswered.length > 0 || (result.rules ?? []).some(r => r.stops && r.state === 'broken'),
+    };
+    if (blocking.length === 0 && unreviewed.length === 0 && unanswered.length === 0) return { block: false, message: '', blocking: 0, held: [], ...reviewed };
     const message = [
         ...(blocking.length ? [stopMessage(blocking, attempt)] : []),
         ...(unreviewed.length ? [reviewAckMessage(unreviewed, attempt)] : []),
+        ...(unanswered.length ? [rulesMessage(unanswered, attempt)] : []),
     ].join('\n\n');
-    return { block: true, message, blocking: blocking.length + unreviewed.length, held: blocking.map(heldProblem), ...reviewed };
+    return { block: true, message, blocking: blocking.length + unreviewed.length + Math.min(unanswered.length, MAX_RULES_ASKED), held: blocking.map(heldProblem), ...reviewed };
 }
 
 /** A blocking problem as Studio names it: its check, title and file, and the line of its details that says what is wrong. */
@@ -125,6 +138,22 @@ export function teamMessage(guidance: TeamGuidance[]): string {
         ...guidance.slice(0, MAX_LISTED).map(g => `- ${g.text}`),
     ].join('\n');
 }
+
+/** What the agent is asked about rules only a reader of the change can judge: its answer needs a line to show for it, and stays its own word. */
+function rulesMessage(rules: RuleStatus[], attempt: number): string {
+    const asked = rules.slice(0, MAX_RULES_ASKED);
+    const more = rules.length - asked.length;
+    return [
+        `${asked.length} rule${asked.length === 1 ? '' : 's'} your team wrote as must appl${asked.length === 1 ? 'ies' : 'y'} to this change, and nothing has checked ${asked.length === 1 ? 'it' : 'them'} (attempt ${attempt} of ${STOP_MAX_ATTEMPTS}). Read your change against each:`,
+        ...asked.map(r => `- [${r.id}] ${ruleWhere(r)}${narrowedTo(r)}: ${r.text}\n  Your change: ${r.files.slice(0, 4).join(', ')}${r.files.length > 4 ? ` and ${r.files.length - 4} more` : ''}`),
+        'If your change breaks one, fix it. Then answer each: rigour rules answer <id> --verdict kept|broken|not-applicable --quote "<a line of your change that shows it>" --note "<what you checked>"',
+        'Answer broken when it is broken and you cannot fix it: a person decides then. Never answer kept without having looked: your answer is shown as yours.',
+        ...(more > 0 ? [`${more} more ${more === 1 ? 'is' : 'are'} asked once these are answered.`] : []),
+    ].join('\n');
+}
+
+/** The heading a rule sits under, when it has one: it often says what the rule is for. */
+const narrowedTo = (rule: RuleStatus): string => (rule.under ? ` (under "${rule.under}")` : '');
 
 export function reviewAckMessage(items: ReviewTaskItem[], attempt: number): string {
     const listed = items.slice(0, MAX_LISTED).map(i => `- ${i.file}:${i.start} \`${i.function}\`: ${i.questions[0]}`);

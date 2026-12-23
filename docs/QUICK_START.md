@@ -26,7 +26,7 @@ npx @rigour-labs/cli brief "Add retries to the webhook sender" --files src/webho
 This is what an agent is told before it edits those files, at most ten items, each with its source:
 
 ```
-Rigour briefing for branch:webhook-retries: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.
+Rigour briefing for branch:webhook-retries: how this team builds the code this task will likely touch. Follow these. When you finish, Rigour checks each [must] it can, by its words or by asking you, and one your change breaks holds you until it is fixed or a person accepts it.
 1. Build and test with pnpm: `pnpm run build`, `pnpm run test`, `pnpm run lint`. (package.json scripts, pnpm-lock.yaml)
 2. Past fixes here, read them before changing this code: `6b2e6eb8` fix: retry only between the run's start and end (2026-02-09). (git log of `src/webhooks/send.ts`, last 412 commits)
 3. Usually changes together with `src/webhooks/send.ts`: `src/webhooks/send.test.ts` (4 of 5 commits). Check whether your change needs them too. (git log of `src/webhooks/send.ts`, last 412 commits)

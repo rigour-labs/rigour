@@ -22,6 +22,7 @@ import type { Sources } from '../gates/write-contract/sources.js';
 import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
 import { changedLines } from './changed-lines.js';
 import { inLocalState } from '../utils/local-state.js';
+import { editBreaks } from '../rules/rule-check.js';
 
 /**
  * What the checks read a file with: the write contract's databases and sources (`judged` collects its judgement of
@@ -224,6 +225,10 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
                     : f.gate === 'hallucinated-imports' ? f.severity !== 'low' : true);
             failures.push(...split.blocks.filter(blocks));
             notes.push(...split.blocks.filter(f => !blocks(f)), ...split.notes);
+            // The team's written rules that ban something by name: said at the edit, while the line is one line old.
+            for (const f of editBreaks(cwd, config, normalizeRelPath(cwd, filePath).split(path.sep).join('/'), before ?? '', resolved.content)) {
+                (f.stops ? failures : notes).push({ gate: 'team-rule', file: resolved.relPath, message: f.message, severity: 'high', line: f.line });
+            }
         }
 
         if (timedOut) {
