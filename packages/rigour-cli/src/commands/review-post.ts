@@ -36,6 +36,8 @@ export interface ReportFinding {
     key?: string;
     /** Its key before keys left out lines and counts, when it differs: a comment posted with it is this finding's. */
     legacy_key?: string;
+    /** The checks it came from, as `checks_run` names them. */
+    checks?: string[];
     /** false: the team lets nobody dismiss it (a reviewer's finding without review.reviewer.dismissals). */
     dismissable?: boolean;
 }
@@ -46,9 +48,8 @@ export interface ReviewReport {
     context_findings?: ReportFinding[];
     file_findings?: ReportFinding[];
     advisory?: ReportFinding[];
-    /** Checks that crashed or could not run, and what the typed checks did not judge: a finding missing then proves nothing. */
-    gate_errors?: string[];
-    typed_not_judged?: unknown;
+    /** The checks that judged this change. A finding of any other that is missing is not gone. */
+    checks_run?: string[];
     deep?: { model?: string; cost_usd?: number; router?: { routed: number; functions: number; already_reviewed?: number } };
     dismissed?: number;
     control_files_changed?: string[];

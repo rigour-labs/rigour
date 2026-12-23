@@ -58,10 +58,11 @@ class FakeGitHub {
     outdate(): void { for (const c of this.threads()) c.line = null; }
 }
 
-const finding = (over: Partial<ReportFinding> = {}): ReportFinding => ({ id: 'check-then-act', gate: 'Check then act', severity: 'high', provenance: 'traditional', message: 'two requests can both insert', file: 'src/a.ts', line: 10, key: '0123456789abcdef', ...over });
+const finding = (over: Partial<ReportFinding> = {}): ReportFinding => ({ id: 'check-then-act', gate: 'Check then act', severity: 'high', provenance: 'traditional', message: 'two requests can both insert', checks: ['check-then-act'], file: 'src/a.ts', line: 10, key: '0123456789abcdef', ...over });
 const item = (over: Partial<ReportItem> = {}): ReportItem => ({ id: '0a1b2c3d4e', kind: 'finding', class: 'correctness', file: 'src/a.ts', line: 10, issue: '`saveOrder` reads the balance before it takes the lock', consequence: 'an order is charged twice', input: 'two requests at once', reviewer: 'claude', ...over });
 const withItems = (items: ReportItem[], over: object = {}): ReviewReport => ({ status: items.length ? 'FAIL' : 'PASS', failures: [], reviewer: { outcome: items.length ? 'findings' : 'passed', items, ...over } });
-const clean: ReviewReport = { status: 'PASS', failures: [] };
+const ran = ['check-then-act', 'redundancy'];
+const clean: ReviewReport = { status: 'PASS', failures: [], checks_run: ran };
 const post = (github: FakeGitHub, report: ReviewReport, max = 2) => postReview(report, target, max, github.fetch as any);
 
 describe('a thread whose finding is gone', () => {
@@ -82,18 +83,18 @@ describe('a thread whose finding is gone', () => {
             for (const still of [finding({ line: 40 }), finding({ key: 'ffffffffffffffff', legacy_key: finding().key })]) {
                 const github = new FakeGitHub(true);
                 await post(github, { status: 'FAIL', failures: [finding()] });
-                expect(await post(github, { status: 'FAIL', failures: [], [list]: [still] })).toMatchObject({ fixed: 0 });
+                expect(await post(github, { status: 'FAIL', failures: [], checks_run: ran, [list]: [still] })).toMatchObject({ fixed: 0 });
             }
         }
     });
 
     it('stays open when what found it did not run again', async () => {
-        const typed = finding({ id: 'write-only-property' });
         for (const [posted, report] of [
             [finding(), { ...clean, status: 'ERROR' }],
-            [finding(), { ...clean, gate_errors: ['check-then-act'] }],
-            [typed, { ...clean, gate_errors: ['typed-checks-unavailable'] }],
-            [typed, { ...clean, typed_not_judged: 'no node_modules' }],
+            [finding(), { ...clean, checks_run: ['redundancy'] }], // off now, skipped or crashed
+            [finding({ checks: ['check-then-act', 'query-patterns'] }), clean],
+            [finding({ checks: undefined }), clean], // a report from before it said which
+            [finding(), { ...clean, checks_run: undefined }],
             [finding({ provenance: 'deep-analysis' }), clean],
             [finding({ id: 'diff-tests' }), clean],
         ] as Array<[ReportFinding, ReviewReport]>) {
@@ -102,10 +103,6 @@ describe('a thread whose finding is gone', () => {
             github.outdate();
             expect(await post(github, report), JSON.stringify(report)).toMatchObject({ fixed: 0 });
         }
-        // Another check's crash says nothing about this one.
-        const github = new FakeGitHub(true);
-        await post(github, { status: 'FAIL', failures: [finding()] });
-        expect(await post(github, { ...clean, gate_errors: ['typed-checks-unavailable'] })).toMatchObject({ fixed: 1 });
     });
 
     it('is left to a person who wrote in it, or who closed it', async () => {

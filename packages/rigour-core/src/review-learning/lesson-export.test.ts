@@ -5,7 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { repositoryIdSync } from '../storage/repository-origin.js';
 import { exportLessons } from './lesson-export.js';
-import { readLessons, trustLessonsAt } from './lessons.js';
+import { readLessons, scopeLesson, trustLessonsAt } from './lessons.js';
 import { teamDecisionCachePath } from './team-decisions.js';
 import { activeLessons, rejectedForDiff } from './team-lessons.js';
 
@@ -64,6 +64,22 @@ describe('exportLessons', () => {
         expect(fs.readFileSync(file, 'utf8')).not.toMatch(/dev-a|dev-b|Dev C|Typo here/);
         expect(elsewhere(file)).toEqual(['Cap every query', 'Close the handle']);
         expect(rejectedForDiff(repo, 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n').map(l => l.text)).toEqual(['Rename this']);
+    });
+
+    it('leaves a lesson received from the team out of the repository\'s own, also once someone decided on it here', () => {
+        keep(lesson('own', 'verified', 'Close the handle'));
+        received();
+        scopeLesson(repo, 'from-team', 'repo', 'dev-a@example.com', 'every query');
+        expect(fs.readFileSync(store(), 'utf8')).toContain('Cap every query');
+        const file = path.join(root, 'lessons.json');
+        expect(exportLessons(repo, file, { own: true })).toMatchObject({ lessons: 1 });
+        expect(fs.readFileSync(file, 'utf8')).not.toContain('Cap every query');
+        // Taken in by a version that did not mark it.
+        const before = JSON.parse(fs.readFileSync(store(), 'utf8'));
+        for (const l of before.lessons) delete l.fromTeam;
+        keep(...before.lessons);
+        expect(exportLessons(repo, file, { own: true })).toMatchObject({ lessons: 1 });
+        expect(exportLessons(repo, file)).toMatchObject({ lessons: 2 });
     });
 
     it('keeps a lesson that people raised on several pull requests a lesson, without saying who they are', () => {

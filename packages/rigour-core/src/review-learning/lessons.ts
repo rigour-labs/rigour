@@ -141,6 +141,8 @@ export interface ReviewLesson {
     evidence: LessonEvidence[];
     /** The key of the Rigour finding people overruled in a pull request thread (review-replies.ts): this lesson is that finding, and no review point joins it. */
     finding?: string;
+    /** Its wording came from the team database, taken into this store for a decision made here (storedOrAdopted): never this repository's own to publish. */
+    fromTeam?: true;
     /**
      * A corrected wording a newer version derived from the lesson's own comment, waiting for a person. A lesson
      * a person decided keeps the wording they decided on until they take this one (acceptSuggestedText).
@@ -517,7 +519,7 @@ export function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string)
     if (found) return found;
     const known = readLessons(cwd).find(l => l.id === id);
     if (!known) return undefined;
-    const adopted: ReviewLesson = { ...known, evidence: known.evidence.filter(e => !e.team).map(({ order: _order, ...e }) => e) };
+    const adopted: ReviewLesson = { ...known, fromTeam: true, evidence: known.evidence.filter(e => !e.team).map(({ order: _order, ...e }) => e) };
     Object.assign(adopted, lessonState(adopted));
     stored.push(adopted);
     return adopted;

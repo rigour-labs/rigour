@@ -561,8 +561,8 @@ posts a check run ([below](#results-as-a-check-run)) and needs `checks: write` i
 On each push, `rigour review-post` looks at the threads Rigour itself started. One whose finding is gone gets one
 line, `No longer reported as of <commit>`. Gone means:
 
-- **A check's finding:** the check ran again without crashing and reports it nowhere, not even as a note. A
-  dismissal counts too.
+- **A check's finding:** the check that found it ran again and reports it nowhere, not even as a note. One that is
+  now switched off, was skipped or crashed closes nothing. A dismissal counts as gone.
 - **The reviewer's finding:** the reviewer finished, the code under the comment changed, and no judge says it any
   more, not even as disputed or as a note. Judges are not the same twice, so silence alone closes nothing.
 - **The single model pass's finding:** never. It looks only at the functions it judges risky, so not saying a
