@@ -172,17 +172,21 @@ function copied(plan: PatternEntry, original: PatternEntry, renamed: boolean): R
     };
 }
 
-function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidates: ReadCode[]): Reinvention | undefined {
-    const body = tokens(lines.slice(plan.line - 1, plan.endLine).join('\n'), plan.name);
+/** The code whose name is the plan's or shares half its words, nearest first: as many as have their bodies read. */
+function nearByName(plan: PatternEntry, candidates: ReadCode[]): Array<{ p: ReadCode; same: boolean }> {
     const words = stems(plan.name);
-    const near = candidates.flatMap(p => {
+    return candidates.flatMap(p => {
         const same = p.name.toLowerCase() === plan.name.toLowerCase();
         const theirs = same ? words : stems(p.name);
         const overlap = same ? 1 : sharedCount(words, theirs) / Math.max(words.size, theirs.size, 1);
         return same || overlap >= 0.5 ? [{ p, same, overlap }] : [];
     }).sort((a, b) => Number(b.same) - Number(a.same) || b.overlap - a.overlap).slice(0, BODIES_READ);
+}
+
+function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidates: ReadCode[]): Reinvention | undefined {
+    const body = tokens(lines.slice(plan.line - 1, plan.endLine).join('\n'), plan.name);
     let best: { p: ReadCode; same: boolean; alike: number } | undefined;
-    for (const { p, same } of near) {
+    for (const { p, same } of nearByName(plan, candidates)) {
         const source = sourceOf(cwd, p);
         if (source === undefined) continue;
         const alike = likeness(body, tokens(source, p.name));

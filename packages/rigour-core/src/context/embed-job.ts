@@ -18,11 +18,15 @@ const GIVEN_UP_MS = 10 * 60 * 1000;
 
 const writtenAt = (file: string) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
+/** Whether the index was written to since its vectors last were: otherwise none can be missing. */
+function mayLackVectors(indexPath: string): boolean {
+    return writtenAt(vectorsPath(indexPath)) < Math.max(writtenAt(indexPath), writtenAt(changesPath(indexPath)));
+}
+
 /** Starts making the vectors the index lacks, unless none can be missing, a run is under way, the model is not installed, or the person turned them off. */
 export async function embedInBackground(cwd: string): Promise<void> {
     if (process.env.VITEST) return; // a test's folder is gone before a process of its own would be done with it
-    const indexPath = getDefaultIndexPath(cwd);
-    if (!assertOwnRepository(cwd) || writtenAt(vectorsPath(indexPath)) >= Math.max(writtenAt(indexPath), writtenAt(changesPath(indexPath)))) return;
+    if (!assertOwnRepository(cwd) || !mayLackVectors(getDefaultIndexPath(cwd))) return;
     const { semantic, embeddingSince = '' } = await getAutomaticIndexStatus(cwd);
     if (semantic === 'disabled' || Date.now() - (Date.parse(embeddingSince) || 0) < GIVEN_UP_MS) return;
     const worker = fileURLToPath(new URL('./embed-worker.js', import.meta.url));

@@ -74,12 +74,7 @@ export class PatternIndexer {
             }
         }
         if (vectors.size) for (const p of patterns) p.embedding = vectors.get(vectorKey(p));
-        if (this.config.useEmbeddings) {
-            const stale = !!existing && existing.embeddingTextVersion !== EMBEDDING_TEXT_VERSION;
-            const pending = searchable(patterns).filter(p => stale || !p.embedding);
-            if (!existing && pending.length) process.stderr.write(`Generating embeddings for ${pending.length} patterns...\n`);
-            await embedAll(pending);
-        }
+        if (this.config.useEmbeddings) await embedLacking(patterns, existing);
         // The version of the text its vectors were built from: kept in an update, so one never looks stale.
         const embedded = this.config.useEmbeddings ? EMBEDDING_TEXT_VERSION : existing?.embeddingTextVersion;
         return {
@@ -161,6 +156,14 @@ export class PatternIndexer {
             stats: statsOf(patterns, existingIndex.files, Date.now() - startTime),
         };
     }
+}
+
+/** Embeds what has no vector yet; everything, when those of `existing` were made from an older text. */
+async function embedLacking(patterns: PatternEntry[], existing: PatternIndex | undefined): Promise<void> {
+    const stale = !!existing && existing.embeddingTextVersion !== EMBEDDING_TEXT_VERSION;
+    const pending = searchable(patterns).filter(p => stale || !p.embedding);
+    if (!existing && pending.length) process.stderr.write(`Generating embeddings for ${pending.length} patterns...\n`);
+    await embedAll(pending);
 }
 
 async function embedAll(patterns: PatternEntry[]): Promise<void> {
