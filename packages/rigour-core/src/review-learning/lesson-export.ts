@@ -40,7 +40,8 @@ function nameless(people: Map<string, string>): (lesson: ReviewLesson) => Review
         if (!people.has(login)) people.set(login, `person-${people.size + 1}`);
         return people.get(login)!;
     };
+    // `order` stays: it says which of two decisions wins, and the reader has no received decisions to work it out from.
     return lesson => ({
-        ...lesson, evidence: lesson.evidence.map(({ team: _team, order: _order, ...e }) => ({ ...e, author: as(e.author), ...(e.prAuthor ? { prAuthor: as(e.prAuthor) } : {}) })),
+        ...lesson, evidence: lesson.evidence.map(({ team: _team, ...e }) => ({ ...e, author: as(e.author), ...(e.prAuthor ? { prAuthor: as(e.prAuthor) } : {}) })),
     });
 }
