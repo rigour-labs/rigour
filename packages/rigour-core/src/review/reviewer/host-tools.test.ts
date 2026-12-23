@@ -7,14 +7,14 @@ import { readHostContext } from './host-context.js';
 import { HOST_TOOLS_KEY, hostToolsEnv, readHostTools, serveHostTools, type HostTools } from './host-tools.js';
 
 let dir: string;
-let open: Array<{ close(): void }>;
+let open: Array<{ close(): void | Promise<void> }>;
 beforeEach(() => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'host-tools-')));
     open = [];
 });
-afterEach(() => {
+afterEach(async () => {
     vi.unstubAllEnvs();
-    for (const each of open) each.close();
+    for (const each of open) await each.close();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
@@ -49,7 +49,7 @@ const read = (servers: Record<string, unknown>, env: NodeJS.ProcessEnv = {}) => 
 const serve = async (servers: Record<string, unknown>, env?: NodeJS.ProcessEnv) => {
     const config = read(servers, env);
     if ('problem' in config) throw new Error(config.problem);
-    const served = await serveHostTools(config, dir);
+    const served = await serveHostTools(config);
     if (!('problem' in served)) open.push(served);
     return served;
 };
@@ -156,7 +156,7 @@ describe('the tools a judge is served', () => {
     it('are not served at all when one is missing, changes things, or its server cannot be used', async () => {
         expect(await serve({ prod: { ...command(), allow: ['nope'] } })).toEqual({ problem: 'the MCP server prod has no tool nope' });
         expect(await serve({ prod: { ...command(), allow: ['errors', 'wipe'] } })).toEqual({ problem: expect.stringContaining('says its tool wipe changes things') });
-        expect(await serve({ prod: { command: path.join(dir, 'nope'), allow: ['a'] } })).toEqual({ problem: expect.stringContaining('ENOENT') });
+        expect(await serve({ prod: { command: path.join(dir, 'nope'), allow: ['a'] } })).toEqual({ problem: expect.stringMatching(/ENOENT|not recognized/) }); // the shell's own words on Windows
         const failing = { command: process.execPath, args: ['-e', 'console.error("bad key " + process.env.KEY); process.exit(3)'], env: { KEY: 'its-key' } };
         expect(await serve({ prod: { ...failing, allow: ['a'] } })).toEqual({ problem: 'the MCP server prod could not be used: the command ended (exit 3): bad key [left out]' });
     });

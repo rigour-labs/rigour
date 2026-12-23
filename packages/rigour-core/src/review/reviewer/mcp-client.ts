@@ -11,7 +11,8 @@ export interface McpClient {
     list(): Promise<McpTool[]>;
     /** The tool's text, and whether it says it failed. Pictures and other parts are named, not passed on. */
     call(tool: string, args: Record<string, unknown>): Promise<{ text: string; failed: boolean }>;
-    close(): void;
+    /** Ends it; resolves once its command has ended, or after a few seconds. */
+    close(): Promise<void>;
 }
 
 export const MCP_VERSION = '2025-06-18';
@@ -24,7 +25,7 @@ export const COMMAND_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 
     'APPDATA', 'LOCALAPPDATA', 'PATHEXT', 'PROGRAMFILES', 'SYSTEMROOT', 'TEMP', 'TMP', 'USERPROFILE'];
 
 type Ask = (method: string, params: Record<string, unknown>, timeoutMs: number) => Promise<any>;
-interface Link { ask: Ask; tell(method: string): Promise<void>; close(): void }
+interface Link { ask: Ask; tell(method: string): Promise<void>; close(): Promise<void> }
 
 /** Connected and greeted, or an error that says why not. `cwd`: where its command runs. */
 export async function connectMcp(server: McpServer, cwd: string): Promise<McpClient> {
@@ -33,7 +34,7 @@ export async function connectMcp(server: McpServer, cwd: string): Promise<McpCli
         await link.ask('initialize', { protocolVersion: MCP_VERSION, capabilities: {}, clientInfo: { name: 'rigour', version: '1' } }, CONNECT_TIMEOUT_MS);
         await link.tell('notifications/initialized');
     } catch (error) {
-        link.close();
+        await link.close();
         throw error;
     }
     return {
@@ -76,7 +77,7 @@ function commandLink(server: McpServer, cwd: string): Link {
     // Its last words, for the reason a review gives when it cannot be used; never a value it was given.
     let words = '';
     child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { words = (words + chunk).slice(-4_000); });
-    const lastWords = () => Object.values(server.env ?? {}).filter(Boolean).reduce((text, value) => text.split(value).join('[left out]'), words).trim().split('\n').at(-1)!.slice(0, 200);
+    const lastWords = () => Object.values(server.env ?? {}).filter(Boolean).reduce((text, value) => text.split(value).join('[left out]'), words).trim().split('\n').filter((line, i, lines) => /error|cannot|not recognized|not found|denied|refused/i.test(line) || i === lines.length - 1)[0].trim().slice(0, 200);
     const waiting = new Map<number, { resolve: (message: any) => void; reject: (error: Error) => void }>();
     let next = 1;
     let ended: Error | undefined;
@@ -115,9 +116,10 @@ function commandLink(server: McpServer, cwd: string): Link {
             return resultOf(await within(answer, timeoutMs, method).finally(() => waiting.delete(id)));
         },
         tell: async method => send({ method }),
-        close: () => {
+        close: async () => {
             child.stdin!.end();
             child.kill('SIGTERM', { forceKillAfterTimeout: 2_000 });
+            await within(child, 5_000, 'the command').catch(() => undefined);
         },
     };
 }
@@ -150,7 +152,7 @@ function httpLink(url: string, headers: Record<string, string>): Link {
             const response = await post({ method }, AbortSignal.timeout(CONNECT_TIMEOUT_MS));
             await response.body?.cancel();
         },
-        close: () => {
+        close: async () => {
             if (session) void fetch(url, { method: 'DELETE', redirect: 'error', headers: { ...headers, 'mcp-session-id': session, ...(version ? { 'mcp-protocol-version': version } : {}) }, signal: AbortSignal.timeout(2_000) }).catch(() => undefined);
         },
     };
