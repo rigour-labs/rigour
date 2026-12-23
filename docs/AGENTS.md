@@ -205,7 +205,7 @@ Answer here: yes 4821  or  no 4821. Or later, in Studio (rigour studio).
 Type `yes 4821` (words after it are kept as your reason) and the agent is told what you decided. The number is there so
 that an agent, which can start a turn by itself, cannot answer for you. Cursor has no line only you see, so there the
 agent tells you that a question waits in Studio, and what about. In a terminal, `rigour answer` lists what waits and
-`rigour answer <id> yes|no` answers; it refuses an agent's shell.
+`rigour answer <id> yes|no` answers; it refuses an agent's shell. Studio lists the same under *Needs you* on *This week*.
 
 ### What `--block` changes
 

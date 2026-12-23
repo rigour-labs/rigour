@@ -6,6 +6,7 @@
 import fs from 'fs';
 import { DISMISSED_FILE, sharedFile, type AgentEvent, type CatchStage, type Story } from '@rigour-labs/core';
 import { checkoutRoots, eventsAcross, openFindingsAcross, storiesAcross } from './studio-checkouts.js';
+import { studioNeeds, type StudioNeeds } from './studio-needs.js';
 import { gitCommonDir, threadEvents } from './studio-threads.js';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -73,10 +74,12 @@ export function buildWeek(input: WeekInputs): StudioWeek {
     };
 }
 
-export function loadWeek(cwd: string, now = new Date()): StudioWeek {
+/** The week, with what only a person can answer and the plan they approved: one read, one page. */
+export function loadWeek(cwd: string, now = new Date()): StudioWeek & StudioNeeds {
     const roots = checkoutRoots(cwd);
     const reviews = threadEvents(gitCommonDir(cwd)).filter(e => e.kind === 'review').map(e => e.at);
-    return buildWeek({ now, stories: storiesAcross(roots), open: openFindingsAcross(roots), dismissals: readDismissals(cwd), events: eventsAcross(roots), reviews });
+    const week = buildWeek({ now, stories: storiesAcross(roots), open: openFindingsAcross(roots), dismissals: readDismissals(cwd), events: eventsAcross(roots), reviews });
+    return { ...week, ...studioNeeds(cwd, now) };
 }
 
 export function readDismissals(cwd: string): Dismissal[] {

@@ -7,7 +7,7 @@
  * lesson's subject prefix). Counts that Rigour cannot know here are null, never 0: PR catches
  * recorded on another machine (CI) never reach this one.
  */
-import { acceptSuggestedText, correctionOf, scopeLesson, decideCompiledCheck, decideLesson, fixLessonPrefix, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, localOutcomeMetrics, pendingDecision, quietBotCandidate, type OutcomeMetrics, listKnowledgeLessons, readLessons, lastDecision, takeBackable, readTeamDecisionCache, loadTeamConfiguration, readTeamAccess, decidesTeammatesCandidates, type TeamDecisionCache, type TeamRole, type AgentEvent, type LessonRecord, type ReviewLesson, type Story } from '@rigour-labs/core';
+import { acceptSuggestedText, correctionOf, scopeLesson, habitHolds, decideCompiledCheck, decideLesson, fixLessonPrefix, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, localOutcomeMetrics, pendingDecision, quietBotCandidate, type OutcomeMetrics, listKnowledgeLessons, readLessons, lastDecision, takeBackable, readTeamDecisionCache, loadTeamConfiguration, readTeamAccess, decidesTeammatesCandidates, type TeamDecisionCache, type TeamRole, type AgentEvent, type LessonRecord, type ReviewLesson, type Story } from '@rigour-labs/core';
 import { decider } from './git-identity.js';
 import { mustBeAPersons } from './studio-rules.js';
 import { checkoutRoots, eventsAcross, storiesAcross } from './studio-checkouts.js';
@@ -67,6 +67,8 @@ export interface LessonJourney {
     };
     /** Other lessons agents are given with the same words but different evidence (core getApplicableLessons). */
     conflicts?: string[];
+    /** Why agents are not told it although it is in force: a habit most files no longer follow. */
+    notTold?: string;
     /** A review lesson's trail: who made each point at which pull request, and who decided and why. */
     evidence?: EvidenceItem[];
 }
@@ -120,7 +122,7 @@ export function buildLearning(input: { now: Date; lessons: LessonRecord[]; revie
             text: l.text,
             origin: 'pr' as const,
             // Where it was learned: the review points, not the outcome or decision evidence added since.
-            learnedFrom: correctionOf(l) ? `From ${correctionOf(l)}` : learnedFromPoints(l.evidence.filter(e => (e.kind ?? 'point') === 'point')),
+            learnedFrom: l.habit ? `From a habit of your team, for \`${l.habit.files}\`` : correctionOf(l) ? `From ${correctionOf(l)}` : learnedFromPoints(l.evidence.filter(e => (e.kind ?? 'point') === 'point')),
             learnedAt: l.createdAt,
             state: l.state,
             scope: 'this repo' as const,
@@ -129,7 +131,7 @@ export function buildLearning(input: { now: Date; lessons: LessonRecord[]; revie
             reachedPr: null,
             ...decisionFor(l),
             ...(l.suggestedText ? { suggestedText: { text: l.suggestedText, why: l.suggestedWhy ?? 'reworded' } } : {}),
-            reach: { scope: l.scope ?? ('file' as const), hasFile: !!l.file },
+            ...(l.habit ? {} : { reach: { scope: l.scope ?? ('file' as const), hasFile: !!l.file } }),
             evidence: evidenceTrail(l),
             ...(quietBotCandidate(l) ? { fromBots: true as const } : {}),
             ...(takeBackable(l) ? { canTakeBack: true as const } : {}),
@@ -312,6 +314,7 @@ export async function loadLearning(cwd: string, now = new Date(), weeks = WEEKS,
         ...j,
         ...forViewer(j, who),
         ...(byId.has(j.id) ? teamOn(byId.get(j.id)!, sharing) : {}),
+        ...(byId.get(j.id)?.habit && !habitHolds(cwd, byId.get(j.id)!) ? { notTold: 'Most files do it another way now, so agents are not told it until they do again.' } : {}),
         ...(conflicts.get(j.id)?.length ? { conflicts: conflicts.get(j.id) } : {}),
     }));
     const outcomes = localOutcomeMetrics(cwd);

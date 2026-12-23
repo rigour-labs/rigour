@@ -9,12 +9,19 @@ person made them:
 | A finding is not a bug | `rigour dismiss <key> --reason "…"`, or Studio |
 | A lesson is right, wrong or not a rule; how far it reaches; its wording; a compiled check runs or stops | `rigour learn-reviews --promote`, `--reject`, `--not-a-rule`, `--take-back`, `--scope`, `--use-wording`, `--approve-check`, `--withdraw-check`, or Studio. An approval in a pull request thread counts as [before](./REVIEWER.md#how-it-learns) |
 | A correction of an agent's work is a rule | A yes to the question Rigour asks about it |
+| Something the team does alike is how it wants it | A yes to the question Rigour asks about the [habit](./HABITS.md) |
 | A setting lets more through than your team's does | `rigour allow <setting>`; a setting you change in Studio is allowed with it |
 | A written rule may be broken here, or is loosened | [Team rules](./RULES.md#accepting-a-break) |
 | Report-only, once Rigour blocks here | `rigour setup --report-only` |
 
 The commands ask you to type a word at your terminal. They refuse in a shell that Claude Code, Cursor's agent, Codex,
 Gemini CLI or Cline runs, and where there is no terminal to answer at. Studio refuses when an agent started it.
+
+## What waits for you
+
+Everything Rigour has to ask you is one list, the same from every worktree of the repository: `rigour answer` in a
+terminal, and *Needs you* on Studio's *This week* page, above the findings an agent left open. Each question says what it
+rests on and what a yes puts in place, and takes a reason with the answer. An answer in one place settles it in all.
 
 ## When an entry in a file counts
 

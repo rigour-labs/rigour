@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { HowItWorks } from './HowItWorks';
 import { groupNeeds, NeedGroupCard, needsHeading } from './NeedGroups';
+import { QuestionCard } from './NeedQuestions';
+import { PlanCard } from './PlanCard';
 import { Card, Empty, Kpis, PageHeader, Pager, usePaged, type KpiItem } from './ui';
 import { plural, useStudioJson } from './storyData';
 import { CopySummary, Recheck, RecentPullsCard, RepeatsChart, SetupGaps, StoryCard, type ProgressWeek, type WeekData } from './WeekParts';
@@ -28,6 +30,7 @@ export const WeekView: React.FC<{
                 <StoriesCard data={data} />
             </div>
             <div className="ui-col">
+                {data.plan && <PlanCard plan={data.plan} />}
                 <SetupGaps onSetup={() => onNavigate('setup')} />
                 <RecentPulls onOpen={() => onNavigate('pulls')} />
                 <Card title="Is it noisy?">
@@ -49,28 +52,39 @@ function weekLead(data: WeekData): string {
 function weekKpis(data: WeekData, weeks: ProgressWeek[] | null): KpiItem[] {
     const thisWeek = weeks?.[weeks.length - 1];
     const { edit, review, stop } = data.stopped.byStage;
+    const waiting = data.needs.length + (data.questions?.length ?? 0);
     return [
         { label: 'Stopped before a PR', value: data.stopped.total, note: `${edit} while writing · ${review} on review · ${stop} before done` },
         { label: 'Fixed by the agent', value: data.stopped.fixed, note: data.stopped.total ? `of ${data.stopped.total} stopped` : 'nothing stopped yet' },
         { label: 'Repeats prevented', value: thisWeek ? thisWeek.repeatsStopped : '—', note: thisWeek ? 'computed: matches a lesson learned before' : 'not loaded' },
         { label: 'Reviews run', value: typeof data.reviews === 'number' ? data.reviews : '—', note: typeof data.reviews === 'number' ? 'model reviews this week' : 'no model review recorded here' },
-        { label: 'Needs you', value: data.needs.length, note: data.needs.length ? 'open findings below' : 'nothing open' },
+        { label: 'Needs you', value: waiting, note: waiting ? 'questions and open findings below' : 'nothing open' },
     ];
 }
 
+/** The one list of what waits for a person: Rigour's questions first, then the findings an agent left open. */
 const NeedsCard: React.FC<{ data: WeekData; onDone: () => void }> = ({ data, onDone }) => {
+    const questions = data.questions ?? [];
     const groups = groupNeeds(data.needs);
-    const paged = usePaged(groups, { storageKey: 'week:needs' });
+    const paged = usePaged([...questions, ...groups], { storageKey: 'week:needs' });
+    const [said, setSaid] = useState<string | null>(null);
+    const answered = (what: string) => { setSaid(what); onDone(); };
+    const empty = questions.length + groups.length === 0;
     return (
-        <Card title={needsHeading(groups)} flush={groups.length > 0}>
-            {groups.length === 0
-                ? <Empty>When Rigour finds something an agent left open, it waits here for a person: copy it to your agent, or say it is not a bug.</Empty>
+        <Card title="Needs you" meta={needsHeading(groups, questions.length)} flush={!empty}>
+            {said && <div className={empty ? 'week-said' : 'week-said inset'} role="status">{said}</div>}
+            {empty
+                ? <Empty>What Rigour has to ask you waits here, and what it finds that an agent left open: answer it, copy it to your agent, or say it is not a bug.</Empty>
                 : <>
                     <div className="ui-card-body">
-                        <Recheck onDone={onDone} />
-                        <div className="week-stack">{paged.items.map(g => <NeedGroupCard key={`${g.rule}:${g.pattern}`} group={g} onDone={onDone} />)}</div>
+                        {groups.length > 0 && <Recheck onDone={onDone} />}
+                        <div className="week-stack">
+                            {paged.items.map(item => ('needs' in item
+                                ? <NeedGroupCard key={`${item.rule}:${item.pattern}`} group={item} onDone={onDone} />
+                                : <QuestionCard key={item.id} question={item} onAnswered={answered} />))}
+                        </div>
                     </div>
-                    <Pager paged={paged} label="open findings" />
+                    <Pager paged={paged} label="things that need you" />
                 </>}
         </Card>
     );

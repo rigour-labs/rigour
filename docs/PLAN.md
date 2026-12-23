@@ -60,7 +60,7 @@ vitest, jest, Node's own test runner and pytest are run, with what is installed;
 
 The stop hook holds an agent for this three times at most, counted with the review's own holds. Then it lets it finish and tells you what stayed open. An agent's push is held until it is settled or you end the plan; your own push is only told. You are also told, once per result, what waits for your answer, which steps nothing was done for, and every new sentence people will read (labels, messages, translations, documentation), so a wrong label is in front of you. Rigour does not judge the sentences.
 
-`rigour plan` shows all of it at any time, `rigour plan check` runs the finish now, and `rigour plan show --markdown` gives it for a pull request's description.
+Studio's *This week* page shows the plan in short, and `rigour plan` shows all of it at any time. `rigour plan check` runs the finish now, and `rigour plan show --markdown` gives it for a pull request's description.
 
 ## Settings
 

@@ -14,6 +14,7 @@ import { studioMemory } from './studio-memory.js';
 import { loadPrePrReview } from './studio-pre-pr.js';
 import { createStudioGuard, refuseStudioRequest, STUDIO_KEY_HEADER, studioLaunchUrl, type StudioGuard } from './studio-guard.js';
 import { enabledHere } from './personal.js';
+import { lookForHabitsInBackground } from '../agents/habits-look.js';
 import { localStatePath, repositoryTop, rigourUserDir } from '@rigour-labs/core';
 
 type StudioContext = {
@@ -289,6 +290,16 @@ async function handleApiRequest(
         return true;
     }
 
+    if (url.pathname === '/api/answer' && req.method === 'POST') {
+        try {
+            const { answerFromStudio } = await import('./studio-needs.js');
+            sendJson(res, 200, answerFromStudio(cwd, JSON.parse((await readBody(req)) || '{}')));
+        } catch (e: any) {
+            sendJson(res, 400, { error: e.message });
+        }
+        return true;
+    }
+
     if (url.pathname === '/api/review-lessons' && req.method === 'POST') {
         try {
             const { decideReviewLesson } = await import('./studio-learning.js');
@@ -491,6 +502,7 @@ export const studioCommand = new Command('studio')
         const { loadTeamConfiguration, syncTeamOutbox } = await import('@rigour-labs/core');
         // Indexing runs in its own process so the server answers while embeddings are computed.
         spawn(process.execPath, [new URL('./studio-index-worker.js', import.meta.url).pathname, cwd], { stdio: ['ignore', 'ignore', 'inherit'] }).unref();
+        lookForHabitsInBackground(cwd); // what it finds is there when the page is next read
         const syncTimer = setInterval(() => {
             void loadTeamConfiguration().then((config) => {
                 if (config) return syncTeamOutbox({ cwd }).catch(() => undefined);

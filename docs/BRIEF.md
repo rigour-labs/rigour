@@ -28,7 +28,8 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
   [the reviewer](./REVIEWER.md)), the points settled against on it, a note the team approved or an agent saved about it; then, where those leave
   room, the file's recent
   fixes and the files that usually change with it (from git history), and the guidance rules that name it. At most
-  three, each cited; nothing when nothing applies. Once per file per session. Beside those three, on this edit or a
+  three, each cited; nothing when nothing applies. Once per file per session. Beside those three: up to three of the
+  [habits a person confirmed](./HABITS.md) for files like it, each once a session. And on this edit or a
   later one: the code that exists already, when the edit writes it again. This is when the task's files are known,
   and so when a briefing can be specific.
 - **The prompt that starts a task.** Up to ten items for the task as a whole: at a session's first prompt, and again at
@@ -65,7 +66,8 @@ file it names as its target (`> a.ts`, `tee a.ts`) is.
    `rigour learn-reviews --promote`): by design, a person decides what the team's agents are told. Every worktree of
    the repository briefs with the same ones (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
 3. Points the team settled against, so the agent neither does them nor raises them. Then the notes a person approved for
-   the team about the task: up to three, marked `[approved]`.
+   the team about the task: up to three, marked `[approved]`. Then the [habits](./HABITS.md) a person confirmed for
+   those files: up to five.
 4. Code that exists already for the task (one item, up to three functions, hooks, classes or methods).
 5. Notes agents saved about the task: up to two, marked `[note]`.
 6. How the repository builds and tests (one item).

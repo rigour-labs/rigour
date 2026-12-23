@@ -10,6 +10,7 @@ if (cwd) {
     } catch {
         // it runs as anything else does
     }
-    // A habit is for the briefing: with briefings off there is nobody to tell, and nothing to ask.
-    if (!(await briefSettings(cwd)).off) lookForHabits(cwd);
+    // A habit is for the briefing, among the lessons: with either off there is nobody to tell, and nothing to ask.
+    const { off, lessons } = await briefSettings(cwd);
+    if (!off && lessons !== 'off') lookForHabits(cwd);
 }

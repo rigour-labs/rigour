@@ -16,8 +16,48 @@ Is that how your team wants it?
 - **No**: it is remembered, and never asked again.
 - Until someone answers, no agent is told: a habit nobody confirmed is a count, not a rule.
 
-A habit is told before the code is written. It never blocks anything: no check fails on it. For something that must
-hold, [write a rule](./RULES.md).
+A habit is told before the code is written, and named again beside the functions `rigour review-task` and the
+`rigour_review` tool list for a careful look. It never blocks anything: no check fails on it, no model that reviews the change is given it,
+and no agent is held at the finish for it. For something that must hold, [write a rule](./RULES.md).
+
+## When you are asked
+
+Rigour looks once a day at most, at the first prompt of an agent's session or when you open Studio, in a process of its
+own that nothing waits for. It reads the code again only when at least ten files changed since the last look. It does not
+look in CI, nor where briefings or lessons (`gates.deep.review_lessons`) are off.
+
+At most three habits wait for your answer at a time, and the next comes as you answer one. The order is what an agent
+would otherwise get wrong most:
+
+1. what people had to ask for or correct, most often first;
+2. the project's own way to something, in the most files first;
+3. what no neighbouring file's name shows, such as the error class or the file that must come with this one;
+4. names and style, then how tests are written.
+
+You answer in Studio, under *Needs you* on *This week*, with `rigour answer` in your terminal, or in the agent's chat
+([Questions for you](./AGENTS.md#questions-for-you)). An agent cannot answer for you. A question goes away unanswered
+when what it asks about is no longer so.
+
+After an answer you are not asked about the same way of doing the same thing in a folder inside that place, or around
+it. A teammate's no is not known on your machine: only a yes is shared.
+
+## After a yes
+
+The habit is kept with the team's [lessons](./LESSONS.md), so every worktree has it, and so does your team: through
+`.rigour/review-lessons.json` where you commit it, or a [team database](./TEAM_DATABASE.md) once an `sme` or `owner` said
+yes. An agent hears it once a session, with the first file it is for, and how many files do it now:
+
+```text
+1. Import `cn` from `@/lib/cn`, the project's own, instead of the `clsx` package. (your team's habit, 252 of 274 files here)
+```
+
+At most three are told for a file and five for a task, beside the rest of the briefing.
+
+**When the team moves on.** A habit you confirmed is told while at least three in four files still follow it. Once fewer
+do, no agent is told until they do again; Studio's *Memory* page says so. A new way that nine in ten files follow is a new
+question. The files are counted at the daily look, so a change of ways made today is seen tomorrow. To end a habit at
+once, take it back on the *Memory* page, or with `rigour learn-reviews --take-back <id>`. One that came from requests
+has no files to count, and holds until someone takes it back.
 
 ## What counts as a habit in the code
 

@@ -2,11 +2,16 @@ import React, { useState } from 'react';
 import { studioWrite } from '../studioWrite';
 import { Card, Chip, Empty, FixCommand, WeekChart } from './ui';
 import { outcomeWords, type PullRow, type PullsList } from './pullsData';
+import type { OpenQuestion } from './NeedQuestions';
+import type { ShownPlan } from './PlanCard';
 import { ago, inlineCode, plural, STAGE_WORDS, useStudioJson, type CatchStage, type Story } from './storyData';
 
 export interface WeekData {
     recordingSince: string | null;
     needs: Array<{ key?: string; file: string; rule: string; title: string; openedAt: string; stage?: CatchStage }>;
+    /** What waits for a person's yes or no, and the plan they approved here (older Studio servers send neither). */
+    questions?: OpenQuestion[];
+    plan?: ShownPlan;
     stories: Story[];
     stopped: { total: number; fixed: number; byStage: Record<CatchStage, number> };
     agentSaidDone: number;

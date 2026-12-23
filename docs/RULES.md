@@ -69,7 +69,7 @@ Sometimes breaking the rule is right. A person accepts it, for that line, with a
 rigour dismiss <key> --reason "the vendor's callback has no type"
 ```
 
-It shows the rule and the line, and asks at the terminal. Studio's *It needs you* list does the same. The reason, the
+It shows the rule and the line, and asks at the terminal. Studio's *Needs you* list does the same. The reason, the
 person's git email and the line go to `.rigour/rule-overrides.json`: commit it with the change. If the line changes, the
 rule holds again.
 

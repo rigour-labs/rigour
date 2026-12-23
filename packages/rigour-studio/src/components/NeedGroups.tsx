@@ -16,9 +16,11 @@ function messagePattern(title: string): string {
         .trim();
 }
 
-/** "61 findings need you, of 5 kinds"; the kinds only when some kind repeats. */
-export function needsHeading(groups: NeedGroup[]): string {
+/** "61 findings need you, of 5 kinds", the kinds only when some kind repeats; with questions, "2 questions and 3 findings need you". */
+export function needsHeading(groups: NeedGroup[], questions = 0): string {
     const findings = groups.reduce((n, g) => n + g.needs.length, 0);
+    if (questions && findings) return `${plural(questions, 'question')} and ${plural(findings, 'finding')} need you.`;
+    if (questions) return `${plural(questions, 'question needs', 'questions need')} you.`;
     if (findings === 0) return 'Nothing needs you.';
     const need = `${plural(findings, 'finding needs', 'findings need')} you`;
     return findings === groups.length ? `${need}.` : `${need}, of ${plural(groups.length, 'kind')}.`;
