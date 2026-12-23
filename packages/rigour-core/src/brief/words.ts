@@ -5,15 +5,17 @@
  */
 const PLAIN = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'that', 'this', 'then', 'than', 'them', 'they', 'when', 'what', 'which', 'where', 'while', 'who', 'how', 'why', 'our', 'your', 'their', 'its', 'are', 'was', 'were', 'been', 'being', 'has', 'have', 'had', 'not', 'but', 'can', 'could', 'should', 'would', 'will', 'must', 'may', 'all', 'any', 'each', 'every', 'only', 'also', 'both', 'more', 'most', 'some', 'such', 'other', 'same', 'one', 'two', 'too', 'very', 'now', 'out', 'over', 'under', 'about', 'after', 'before', 'again', 'never', 'always', 'please', 'there', 'here', 'these', 'those', 'does', 'did', 'done', 'just', 'like', 'via', 'per', 'use', 'used', 'using', 'make', 'makes', 'made', 'need', 'needs', 'want', 'add', 'adds', 'added', 'new', 'fix', 'fixes', 'fixed', 'bug', 'change', 'changes', 'update', 'updates', 'code', 'file', 'files', 'function', 'functions', 'feat', 'chore', 'refactor', 'issue', 'issues', 'support', 'instead', 'keep', 'sure', 'let', 'see', 'say', 'says', 'way', 'its', 'you']);
 
-/** The words of a text or a name, stemmed, each once: three letters or more, plain ones left out. */
-export function stems(text: string): Set<string> {
+/** The words of a text or a name, stemmed, each once: three letters or more, plain ones left out but for those in `keep`. */
+export function stems(text: string, keep: ReadonlySet<string> = NONE): Set<string> {
     const words = text
         .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
         .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
         .toLowerCase()
         .split(/[^a-z0-9]+/);
-    return new Set(words.filter(w => w.length > 2 && /[a-z]/.test(w) && !PLAIN.has(w)).map(stem));
+    return new Set(words.filter(w => w.length > 2 && /[a-z]/.test(w) && (!PLAIN.has(w) || keep.has(w))).map(stem));
 }
+
+const NONE: ReadonlySet<string> = new Set();
 
 function stem(word: string): string {
     let w = word;

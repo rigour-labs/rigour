@@ -683,13 +683,13 @@ Reports a parameter a change adds as optional that every non-test caller passes.
 
 `gates.duplicate_functions`
 
-Reports a function a change adds or edits whose body is the same as another function's in the files the change touched. Teams turn it off as a whole.
+Reports a function a change adds whose body the repository already has, under any name, or that it edits into a copy of another in the files it touched. Teams turn it off as a whole.
 
 **Blocks:** Notes by default; block: true makes them block
 
 | Setting | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `enabled` | boolean | `true` | Turns the duplicate-function check on the changed files on or off. |
+| `enabled` | boolean | `true` | Turns on or off the check for a function whose body the repository already has. |
 | `block` | boolean | `false` | Off by default: a duplicated function body is a note, since generated code and deliberate per-module copies exist. On: it blocks. |
 
 ## Files nothing uses

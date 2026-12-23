@@ -152,7 +152,7 @@
         },
         "gates.duplicate_functions": {
             "title": "Duplicate functions in the change",
-            "summary": "Reports a function a change adds or edits whose body is the same as another function's in the files the change touched. Teams turn it off as a whole.",
+            "summary": "Reports a function a change adds whose body the repository already has, under any name, or that it edits into a copy of another in the files it touched. Teams turn it off as a whole.",
             "blocks": "Notes by default; block: true makes them block"
         },
         "gates.orphan_files": {
@@ -367,7 +367,7 @@
         "gates.redundancy.wire_contracts": "Glob patterns for files whose types another service reads, so their properties are never reported as written but never read.",
         "gates.redundancy.schema_migrations": "Folders of SQL migrations (relative, absolute or starting with ~/, possibly in another repository) replayed in file-name order to learn which columns are NOT NULL; missing folders are skipped.",
         "gates.optional_params.enabled": "Turns the optional-only-for-tests parameter check on or off.",
-        "gates.duplicate_functions.enabled": "Turns the duplicate-function check on the changed files on or off.",
+        "gates.duplicate_functions.enabled": "Turns on or off the check for a function whose body the repository already has.",
         "gates.duplicate_functions.block": "Off by default: a duplicated function body is a note, since generated code and deliberate per-module copies exist. On: it blocks.",
         "gates.orphan_files.enabled": "Turns the unused-new-file check on or off.",
         "gates.orphan_files.allow": "Glob patterns for files that are never reported because a tool loads them by path.",

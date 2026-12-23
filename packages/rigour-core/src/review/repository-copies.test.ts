@@ -27,7 +27,7 @@ const HELPERS: Array<{ original: string; copy: string; text: string }> = [
     { original: 'app/money.py', copy: 'app/receipt.py', text: `def NAME(v1):\n    """Money."""\n    v2 = abs(v1)\n    rest = str(v2 % 100).zfill(2)\n    if v1 < 0:\n        return "-" + str(v2 // 100) + "." + rest\n    return str(v2 // 100) + "." + rest\n` },
     { original: 'pkg/money.go', copy: 'pkg/receipt.go', text: `package pkg\n\nfunc NAME(v1 int) string {\n\tv2 := abs(v1)\n\tif v1 < 0 {\n\t\treturn fmt.Sprintf("-%d.%02d", v2/100, v2%100)\n\t}\n\treturn fmt.Sprintf("%d.%02d", v2/100, v2%100)\n}\n` },
     { original: 'lib/money.rb', copy: 'lib/receipt.rb', text: `module Text\n  def NAME(v1)\n    v2 = v1.abs\n    rest = (v2 % 100).to_s.rjust(2, "0")\n    return "-#{v2 / 100}.#{rest}" if v1 < 0\n    "#{v2 / 100}.#{rest}"\n  end\nend\n` },
-    { original: 'app/Money.php', copy: 'app/Receipt.php', text: `<?php\nclass Text\n{\n    public function NAME(int $v1): string\n    {\n        $v2 = abs($v1);\n        $rest = str_pad((string) ($v2 % 100), 2, '0', STR_PAD_LEFT);\n        return ($v1 < 0 ? '-' : '') . intdiv($v2, 100) . '.' . $rest;\n    }\n}\n` },
+    { original: 'app/Money.php', copy: 'app/Receipt.php', text: `<?php\nclass Text\n{\n    public function NAME(int $v1): string\n    {\n        $v2 = abs($v1);\n        $rest = str_pad((string) ($v2 % 100), 2, '0', STR_PAD_LEFT);\n        return ($v1 < 0 ? '-' : '') . $v2 . '.' . $rest;\n    }\n}\n` },
 ];
 const named = (text: string, name: string, v1 = 'cents', v2 = 'whole') => text.replace(/NAME/g, name).replace(/v1/g, v1).replace(/v2/g, v2);
 

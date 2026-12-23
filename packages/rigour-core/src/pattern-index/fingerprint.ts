@@ -45,11 +45,11 @@ export function fingerprint(tokens: Token[], of: BodyOf): { bodyHash?: string; s
     const brackets: string[] = [];
     const shape = code.map((t, i) => {
         if (t.kind === 'punct') track(brackets, t.text);
-        if (t.kind === 'word' && locals.has(t.text) && !isMember(code[i - 1]) && !isKey(code, i, brackets, of.lang)) {
+        if (t.kind === 'word' && locals.has(t.text) && !isMember(code, i, of.lang) && !isKey(code, i, brackets, of.lang)) {
             // `{ userId }` is the field and the variable in one word: two bodies that fill different fields are not copies.
             return of.lang === 'js' && isShorthand(code, i, brackets) ? `${t.text}:${numbered(t.text)}` : numbered(t.text);
         }
-        if (t.kind === 'string' && interpolation) return words[i].replace(interpolation, held => held.replace(/[$\w]+/g, w => (locals.has(w) ? numbered(w) : w)));
+        if (t.kind === 'string' && interpolation) return words[i].replace(interpolation, held => held.replace(of.lang === 'php' ? /\$\w+/g : /\w+/g, w => (locals.has(w) ? numbered(w) : w)));
         return words[i];
     });
     return { bodyHash: hash([of.params, words]), shapeHash: hash([head, shape]) };
@@ -85,7 +85,12 @@ function callsItself(code: Token[], i: number): boolean {
 
 const isShorthand = (code: Token[], i: number, brackets: string[]) => brackets[brackets.length - 1] === '{' && /^[{,]$/.test(code[i - 1]?.text ?? '') && /^[,}]$/.test(code[i + 1]?.text ?? '}');
 
-const isMember = (before: Token | undefined) => before?.kind === 'punct' && /^(\.|\?\.|::)$/.test(before.text);
+/** Whether the word at `i` belongs to something else: a field after `.`, but not in PHP, where `.` joins strings and a variable is known by its `$`; a Ruby symbol (`:sum`). */
+function isMember(code: Token[], i: number, lang: Lang): boolean {
+    const before = code[i - 1];
+    if (before?.kind !== 'punct' || lang === 'php') return false;
+    return /^(\.|\?\.|::)$/.test(before.text) || (lang === 'ruby' && before.text === ':' && before.end === code[i].start);
+}
 
 function hash(parts: string[][]): string {
     return createHash('sha256').update(parts.map(p => p.join('\u0001')).join('\u0002')).digest('hex').slice(0, 12);

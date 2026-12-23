@@ -60,7 +60,7 @@ export async function buildDependencyGraph(cwd: string, index: PatternIndex): Pr
     };
     const graphPath = localStatePath(cwd, 'dependency-graph.json');
     await fs.ensureDir(path.dirname(graphPath));
-    await fs.writeJson(graphPath, graph, { spaces: 2 });
+    await fs.writeJson(graphPath, graph); // one line: read and written on every edit
     return graph;
 }
 
@@ -91,7 +91,7 @@ export async function updateDependencyGraph(
         }
     }
     const graph: DependencyGraph = { version: 1, generatedAt: new Date().toISOString(), nodes: [...files], edges };
-    await fs.outputJson(localStatePath(cwd, 'dependency-graph.json'), graph, { spaces: 2 });
+    await fs.outputJson(localStatePath(cwd, 'dependency-graph.json'), graph);
     return graph;
 }
 

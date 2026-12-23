@@ -219,7 +219,7 @@ export interface PatternMatch {
     pattern: PatternEntry;
 
     /** How the match was determined */
-    matchType: 'exact' | 'fuzzy' | 'signature' | 'semantic';
+    matchType: 'exact' | 'code' | 'fuzzy' | 'signature' | 'semantic';
 
     /** Confidence score 0-100 */
     confidence: number;
