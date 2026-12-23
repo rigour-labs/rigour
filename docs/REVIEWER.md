@@ -263,6 +263,9 @@ branch controls too (fine for local development, where the author is you); and o
   and base64url, also wrapped, grouped or split across an `xxd` dump's lines, but another disguise
   could get past that, so running code on someone else's pull request is still a trust decision. Bedrock with `run_code` is not supported: `AWS_*` is removed,
   so a claude judge on Bedrock stays without its credentials (see [GATEWAY.md](GATEWAY.md)).
+- **Programs from outside the checkout.** With or without `run_code`, a review looks up git, the judges and their sandbox
+  on your `PATH` without the checkout's folders. `npx` puts the checkout's `node_modules/.bin` first there, and a change
+  could commit its own `git` or `bwrap` in it.
 - **Without git credentials.** Git runs with no credential helper, no terminal prompt, no askpass
   program and no global config (`GIT_CONFIG_GLOBAL=/dev/null`), so `git credential fill` returns
   no password.
