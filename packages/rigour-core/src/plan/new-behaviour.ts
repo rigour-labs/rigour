@@ -65,14 +65,20 @@ export function newBehaviour(top: string, diff: PlanDiff): Signal[] {
     });
 }
 
+const DECLARES = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|def|class|const|let)\b/;
+const withoutStrings = (text: string): string => text.replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1/g, "''");
+
 /** Whether a line is a removed one with other names: the same shape, and each name it lost is gone from the file. */
 function renames(lines: string[], text: string, removed: string[]): (line: number) => boolean {
-    const shapes = Map.groupBy(removed.filter(code => code.trim()), shapeOf);
-    const present = new Set(text.match(WORD));
+    const code = withoutStrings(text);
+    const shapes = Map.groupBy(removed.map(withoutStrings).filter(before => before.trim()), shapeOf);
+    const present = new Set(code.match(WORD));
     return line => {
-        const now = lines[line - 1] ?? '';
+        const now = withoutStrings(lines[line - 1] ?? '');
         const words = new Set(now.match(WORD));
-        return (shapes.get(shapeOf(now)) ?? []).some(before => (before.match(WORD) ?? []).every(word => words.has(word) || !present.has(word)));
+        // A function's old name can still be the name of something else, as long as nothing declares or calls it.
+        const gone = (word: string) => !present.has(word) || (DECLARES.test(now) && !new RegExp(`(?<![.\\w$])${word.replace(/\$/g, '\\$')}\\s*[(=]`).test(code));
+        return (shapes.get(shapeOf(now)) ?? []).some(before => (before.match(WORD) ?? []).every(word => words.has(word) || gone(word)));
     };
 }
 

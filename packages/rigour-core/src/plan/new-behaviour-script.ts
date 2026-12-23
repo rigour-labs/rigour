@@ -42,7 +42,7 @@ function isPublic(holder: ts.Node, node: Named): boolean {
 function isNew(tree: Tree, name: string, holder: ts.Node): boolean {
     const line = lineOf(tree, holder.getStart(tree.source));
     const nameLine = tree.change.lines.slice(line - 1, line + 2).findIndex(text => text.includes(name)) + line;
-    return tree.change.added.has(nameLine) && !['function ', 'const ', 'let ', 'class ', 'async '].some(before => tree.change.took(`${before}${name}`));
+    return tree.change.added.has(nameLine) && !tree.change.renamed(nameLine) && !['function ', 'const ', 'let ', 'class ', 'async '].some(before => tree.change.took(`${before}${name}`));
 }
 
 function visit(tree: Tree, node: ts.Node, within: string | undefined): void {

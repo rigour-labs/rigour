@@ -58,6 +58,7 @@ describe('new behaviour in a script', () => {
     it('code that moved, was renamed or only keeps types straight is not new', () => {
         const before = 'function a(job: Job) {\n    if (job.done) return;\n    save(job);\n}\n';
         expect(changed('src/a.ts', before, before.replace(/job\b/g, 'task').replace('Job', 'Task'))).toEqual([]);
+        expect(changed('src/a.ts', 'export function a(x: number) {\n    return x;\n}\n', 'export function b(x: number) {\n    return x;\n}\n')).toEqual([]);
         expect(changed('src/a.ts', before, 'function check(job: Job) {\n        if (job.done) return;\n}\nfunction a(job: Job) {\n    check(job);\n    save(job);\n}\n')).toEqual([]);
         expect(changed('src/a.ts', before, before.replace('save(job)', "save(job, job.name ?? '', job.tags ?? [])"))).toEqual([]);
     });
@@ -84,6 +85,7 @@ describe('new behaviour in Python', () => {
     it('a new public function is one behaviour, a new default another', () => {
         const after = `${before.replace('(queue)', '(queue, size=20)')}\n\ndef retry(job, times=3):\n    if times < 1:\n        raise ValueError\n    return job\n\n\ndef _name(job):\n    return job.name\n`;
         expect(kinds(changed('app/job.py', before, after))).toEqual(['1 default', '7 public function']);
+        expect(changed('app/job.py', 'def name(job):\n    return job["name"]\n', 'def title(job):\n    return job["name"]\n')).toEqual([]);
     });
 });
 

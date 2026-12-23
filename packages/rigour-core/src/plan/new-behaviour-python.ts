@@ -27,7 +27,7 @@ function definitions(change: FileChange): Def[] {
         const def = /^\s*(?:async\s+)?(def|class)\s+(\w+)/.exec(text);
         if (!def) return [];
         const line = i + 1;
-        const isNew = change.added.has(line) && !change.took(`${def[1]} ${def[2]}`);
+        const isNew = change.added.has(line) && !change.renamed(line) && !change.took(`${def[1]} ${def[2]}`);
         const outer = indentOf(text) > 4; // a function inside a function is no one's to call
         return [{ name: def[2], line, last: blockEnd(change.lines, line), isNew, isPublic: !outer && !def[2].startsWith('_') }];
     });

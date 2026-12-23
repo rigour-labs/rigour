@@ -3,6 +3,7 @@
  * (Claude Code), it does, and the call running afterwards is their yes; elsewhere it is refused, and the question waits
  * for them in the chat, Studio or a terminal. The first edit of a file in a session is told which step it is for.
  */
+import fs from 'fs';
 import path from 'path';
 import {
     allowFiles, askForFiles, changePlan, changeSession, fileReminder, inEarlierPlan, outsidePlan, personOf, planPlace, planSession, roundSize, sizeNotice, someOf,
@@ -137,7 +138,7 @@ export const afterCommand: Part = event => {
     const call = event.call ?? event.session;
     const written = here && call ? filesWrittenSince(here.top, call, true) : undefined;
     if (!here || !written?.length) return undefined;
-    const outside = outsidePlan(here, written.map(file => path.relative(here.top, file).split(path.sep).join('/')));
+    const outside = outsidePlan(here, written.map(file => path.relative(here.top, file).split(path.sep).join('/')), file => fs.readFileSync(path.join(here.top, file), 'utf8'));
     if (!outside.length) return sizeSay(event, here);
     const names = outside.map(o => o.file);
     return { context: [`That command wrote ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${someOf(names, 5).replace(/,/g, '')} --why "<reason>".`] };
