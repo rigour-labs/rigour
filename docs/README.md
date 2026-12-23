@@ -29,6 +29,7 @@ To see it all in about 15 seconds, run `npx @rigour-labs/cli demo`.
 | A second opinion from your agents' own CLIs, from one judge up to a panel | [The reviewer](./REVIEWER.md) |
 | A model review with an API key, or a local model | [Model review](./MODEL_REVIEW.md) |
 | Measuring Rigour against your team's own past reviews | [Backtest](./BACKTEST.md) |
+| Scoring Rigour on a public benchmark beside other review tools (for people working on Rigour) | [Public benchmark](./PUBLIC_BENCHMARK.md) |
 | What an agent is told about the team before it writes | [The briefing](./BRIEF.md) |
 | Whether a change stays inside the goal its pull request declares | [The goal check](./GOAL.md) |
 | What happened after a pull request merged: CI, later fixes, reverts | [Outcomes](./OUTCOMES.md) |
