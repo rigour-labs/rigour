@@ -688,6 +688,8 @@ describe('the orchestrator', () => {
         expect(seen.prompts.map(passOf)).toEqual(['part-1.diff']);
         expect(seen.prompts[0]).toContain('you do these: earlier human review points; correctness: merge impact');
         expect(seen.prompts[0]).not.toContain('production cost: every read');
+        // Each part's own steps, as this prompt numbers them: src/job.ts touches no data, so there is no journey to ask for.
+        expect(seen.prompts[0]).toContain('Do step(s) 1 (Prior points), 2 (Review the diff), 3 (Redundancy), 5 (Merge impact), 6 (Sibling parity) above, fully.');
         expect(result.mode).toMatchObject({ asked: 'orchestrator', ran: 'orchestrator', specialists: { selected: ['prior-points', 'correctness', 'cleanup'], missing: [], passes: [{ specialists: ['prior-points', 'correctness', 'cleanup'] }] } });
         expect((await store()).costs().at(-1)).toMatchObject({ mode: 'orchestrator', runs: 1, actualUsd: 1.5 });
     });
