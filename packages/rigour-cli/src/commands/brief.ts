@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
-import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, isGitRepository, mayDeclare, refreshAutomaticIndex, threadsDir, type Briefing } from '@rigour-labs/core';
+import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, goalMeaning, isGitRepository, mayDeclare, refreshAutomaticIndex, threadsDir, type Briefing } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { loadHookConfig } from './hooks-stop.js';
 
@@ -39,7 +39,9 @@ export async function briefCommand(start: string, goal: string | undefined, opti
     }
     await refreshAutomaticIndex(cwd).catch(() => 0); // an index that cannot be refreshed is read as it is
     const files = options.files?.split(',').map(f => f.trim()).filter(Boolean);
-    const briefing = briefTask(cwd, { goal: goal?.trim() || pullRequestGoal(cwd), ...(files?.length ? { files } : {}), limit: max, agent: 'cli', ...(lessons ? { lessons } : {}) });
+    const asked = goal?.trim() || pullRequestGoal(cwd);
+    const meaning = await goalMeaning(cwd, asked);
+    const briefing = briefTask(cwd, { goal: asked, ...(meaning ? { meaning } : {}), ...(files?.length ? { files } : {}), limit: max, agent: 'cli', ...(lessons ? { lessons } : {}) });
     // One briefing, rendered once: the JSON carries the same items and the very text the plain output prints.
     const text = briefingText(briefing);
     if (options.json) console.log(JSON.stringify({ ...briefing, text }, null, 2));
@@ -72,7 +74,8 @@ export async function hooksBriefCommand(stdin: string, fallbackCwd: string): Pro
     const conflict = hookProfileConflict(cwd);
     if (conflict) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: conflict } });
     await refreshAutomaticIndex(cwd).catch(() => 0); // what a pull brought since the last session counts too
-    const briefing: Briefing = briefTask(cwd, { goal: payload.prompt, limit: max, session, agent: 'claude', ...(lessons ? { lessons } : {}) });
+    const meaning = await goalMeaning(cwd, payload.prompt);
+    const briefing: Briefing = briefTask(cwd, { goal: payload.prompt, ...(meaning ? { meaning } : {}), limit: max, session, agent: 'claude', ...(lessons ? { lessons } : {}) });
     markBriefed(cwd, session);
     const text = briefingText(briefing);
     return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } }) : '';

@@ -487,6 +487,7 @@ program
     .requiredOption('-n, --name <name>', 'Name of the function, class, or component to create')
     .option('-t, --type <type>', 'Pattern type (function, component, hook, class)')
     .option('-i, --intent <intent>', 'What the code is for (e.g., "format dates", "import lodash")')
+    .option('-f, --file <path>', 'The file it is or will be in; code written there already is looked for under any name')
     .option('--json', 'Output report in JSON format')
     .addHelpText('after', `
 Examples:

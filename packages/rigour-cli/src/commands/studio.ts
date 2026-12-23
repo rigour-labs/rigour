@@ -215,8 +215,10 @@ async function handleApiRequest(
         try {
             const indexPath = localStatePath(cwd, 'patterns.json');
             if (await fs.pathExists(indexPath)) {
-                // Embeddings are 384 numbers per pattern and the view never draws them.
-                const index = await fs.readJson(indexPath);
+                const { readIndex } = await import('@rigour-labs/core/pattern-index');
+                const index = readIndex(indexPath);
+                if (!index) throw new Error(`${indexPath} cannot be read; rigour index builds it again`);
+                // An index of an earlier version holds its vectors, 384 numbers per pattern, and the view never draws them.
                 sendJson(res, 200, { ...index, patterns: (index.patterns ?? []).map(withoutEmbedding) });
             } else {
                 sendJson(res, 200, { patterns: [], stats: { totalPatterns: 0, totalFiles: 0, byType: {} } });

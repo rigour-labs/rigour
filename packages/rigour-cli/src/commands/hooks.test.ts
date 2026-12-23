@@ -19,7 +19,7 @@ vi.mock('@rigour-labs/core', async (importOriginal) => {
     return {
         ...actual,
         recordInteractionEvidence: vi.fn().mockResolvedValue(undefined),
-        updateAutomaticIndexForFiles: vi.fn().mockResolvedValue(undefined),
+        indexEditedFiles: vi.fn().mockResolvedValue(undefined),
     };
 });
 

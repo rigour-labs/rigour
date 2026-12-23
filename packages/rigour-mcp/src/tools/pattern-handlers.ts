@@ -12,7 +12,9 @@ import {
     assessPattern,
     loadPatternIndex,
     getDefaultIndexPath,
+    namesByFile,
     SecurityDetector,
+    type PatternQuery,
 } from "@rigour-labs/core/pattern-index";
 import { ConfigSchema, estimateTokenCount, evaluateWriteScope, loadAgentScopesFromDisk, recordReuseSuggested } from "@rigour-labs/core";
 import { notifyProgress } from '../utils/notifications.js';
@@ -50,13 +52,9 @@ async function checkFileGuard(cwd: string, filePath: string): Promise<string | n
 
 export async function handleCheckPattern(
     cwd: string,
-    patternName: string,
-    type?: string,
-    intent?: string,
-    file?: string,
-    signature?: string,
-    keywords?: string[],
+    query: PatternQuery,
 ): Promise<ToolResult> {
+    const { name: patternName, intent, file } = query;
     // No answer cache: a cache keyed on the commit kept naming functions renamed since, and the
     // index lookup it saved is milliseconds.
     const indexPath = getDefaultIndexPath(cwd);
@@ -100,9 +98,11 @@ export async function handleCheckPattern(
 
     // 1. Reuse: does it exist already, and is what would be reused out of date?
     let action: 'BLOCK' | 'WARN' | 'ALLOW' = 'ALLOW';
+    let candidates: string[] = [];
     if (index) {
-        const assessment = await assessPattern(cwd, index, { name: patternName, type, intent, signature, keywords });
+        const assessment = await assessPattern(cwd, index, query);
         action = assessment.action;
+        candidates = namesByFile(assessment.candidates ?? []);
         if (assessment.match) {
             const best = assessment.match;
             matchedPattern = best.pattern;
@@ -110,6 +110,10 @@ export async function handleCheckPattern(
             resultText += `"${best.pattern.name}" in ${best.pattern.file}:${best.pattern.line} (${best.matchType}, ${best.confidence}%)\n`;
             resultText += `SUGGESTION: ${assessment.suggestion}\n\n`;
             if (action !== 'ALLOW') recordReuseSuggested(cwd, patternName, `${best.pattern.name} in ${best.pattern.file}:${best.pattern.line}`, action);
+        }
+        if (candidates.length) {
+            resultText += `🔎 NOTHING NAMED LIKE "${patternName}", BUT THIS CODE MAY DO IT ALREADY\n`;
+            resultText += `Picked by names only and not checked:\n${candidates.map(line => `- ${line}`).join('\n')}\n\n`;
         }
         if (assessment.deprecations.length) {
             resultText += `⚠️ THE EXISTING "${matchedPattern?.name}" USES SOMETHING DEPRECATED\n`;
@@ -139,13 +143,15 @@ export async function handleCheckPattern(
 
     let recommendation = 'Proceed with implementation; no conflicting codebase pattern was found.';
     if (!resultText) {
-        resultText = `✅ Pattern "${patternName}" is fresh, secure, and unique to the codebase.\n\nRECOMMENDED ACTION: Proceed with implementation.`;
+        resultText = `✅ No existing code found for "${patternName}"${query.code ? ', by its name or its code' : ', by its name and words'}.\n\nRECOMMENDED ACTION: Proceed with implementation.`;
     } else {
         recommendation = "Proceed with caution, addressing the warnings above.";
         if (action === 'BLOCK') {
             recommendation = "STOP and REUSE the existing pattern mentioned above. Do not create a duplicate.";
         } else if (action === 'WARN') {
             recommendation = "Look at the similar pattern above and reuse it if it does what you need; otherwise proceed.";
+        } else if (candidates.length && !resultText.includes("🛡️ SECURITY/CVE WARNING")) {
+            recommendation = "Open the ones that sound right and reuse what does it; write your own only when none does.";
         } else if (resultText.includes("🛡️ SECURITY/CVE WARNING")) {
             recommendation = "STOP and update your dependencies or find an alternative library. Do not proceed with vulnerable code.";
         } else if (resultText.includes("⚠️ STALENESS")) {

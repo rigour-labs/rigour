@@ -159,7 +159,8 @@ function textMatchPatterns(query: string, patterns: PatternEntry[], limit: numbe
     });
     return scored
         .filter(s => s.score > 0)
-        .sort((a, b) => b.score - a.score)
+        // A class before its methods: they share a file, and a scope is a list of files.
+        .sort((a, b) => b.score - a.score || Number(a.pattern.type === 'method') - Number(b.pattern.type === 'method'))
         .slice(0, limit)
         .map(s => s.pattern);
 }
