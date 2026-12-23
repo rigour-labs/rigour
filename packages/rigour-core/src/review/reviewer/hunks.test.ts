@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isMigration, parseHunks, reviewable, skipped, touchesData } from './hunks.js';
+import { parseHunks, skipped, touchesData } from './hunks.js';
 
 /** A diff adding `lines` to `file` (a new file when `fresh`), or removing them with `removed`. */
 function diff(file: string, lines: string[], options: { fresh?: boolean; removed?: string[] } = {}): string {
@@ -89,14 +89,6 @@ describe('what a diff touches', () => {
         for (const file of ['pnpm-lock.yaml', 'go.sum', 'src/__snapshots__/a.test.ts.snap', 'dist/app.min.js', 'dist/app.js.map', 'src/__generated__/schema.ts', 'src/api.generated.ts', 'proto/order.pb.go', 'app/order_pb2.py']) expect(skipped(file), file).toBe(true);
     });
 
-});
-
-describe('what a review is measured on', () => {
-    it('is the reviewable diff only, and a migration is known by its path', () => {
-        const hunks = parseHunks(diff('src/a.ts', ['const x = 1;']) + diff('pnpm-lock.yaml', Array.from({ length: 500 }, (_, i) => `pkg${i}: 1`)));
-        expect(reviewable(hunks).lines).toBe(1);
-        expect(['migrations/1.sql', 'db/migrate/2.rb', 'prisma/schema.prisma', 'src/a.ts'].map(isMigration)).toEqual([true, true, true, false]);
-    });
 });
 
 describe('whether a change touches data', () => {

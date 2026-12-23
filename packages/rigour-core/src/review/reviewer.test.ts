@@ -14,8 +14,7 @@ import { VerdictStore } from './reviewer/store.js';
 import { readThread } from '../task/thread.js';
 
 let repo: string;
-// Coverage (reviewer/coverage.ts) is tested on its own below: these judges answer a fixed verdict with no functions list.
-const config = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'] } } });
+const config = ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'] } } });
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 /** The Claude Code the fakes report: one whose isolation is verified (an older one is never run). */
 const CURRENT_CLAUDE = '2.1.332 (Claude Code)';
@@ -296,7 +295,7 @@ describe('the reviewer', () => {
 
     it('asks the judge about the goal the description declares, with the goal check on, and never blocks on it', async () => {
         const body = 'Adds the job.\n\n## Done when\n- `src/job.ts` exists\n- the job takes the lock before it reads\n\n## Invariants\n- a second run never sends twice';
-        const goalConfig = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', goal: 'on', reviewer: { enabled: true, reviewers: ['claude'] } } });
+        const goalConfig = ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', goal: 'on', reviewer: { enabled: true, reviewers: ['claude'] } } });
         const seen = seenNow();
         const answer = () => JSON.stringify({ ...EMPTY, goal: [
             { item: 'the job takes the lock before it reads', met: false, file: 'src/job.ts', line: 2, quote: 'return 1;', evidence: 'no lock at all' },
@@ -343,7 +342,7 @@ describe('the reviewer', () => {
                 : { role: 'assistant', content: JSON.stringify({ ...EMPTY, findings: [{ class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', input: 'two runs', consequence: 'two emails', quote: 'return 1;', severity: 'blocking' }] }) };
             return new Response(JSON.stringify({ choices: [{ message }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.05 } }), { status: 200 });
         }) as unknown as typeof fetch;
-        const apiConfig = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['api'], api: { url: 'https://example.test/v1', model: 'qwen3-coder', key_env: 'TEST_JUDGE_KEY' }, reasoning: { api: 'low' } } } });
+        const apiConfig = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['api'], api: { url: 'https://example.test/v1', model: 'qwen3-coder', key_env: 'TEST_JUDGE_KEY' }, reasoning: { api: 'low' } } } });
         const without = await runReviewer(repo, 'main', apiConfig, fakes(() => '', seen), () => undefined, { fetch: fetchImpl });
         expect(without).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('no reviewer installed') }); // the key is not set
         process.env.TEST_JUDGE_KEY = 'secret';
@@ -355,7 +354,7 @@ describe('the reviewer', () => {
             expect(result.record?.judges).toEqual([{ reviewer: 'api', version: 'qwen3-coder', cost_usd: 0.1, turns: 2 }]);
             expect(calls[0].cache_control).toBeUndefined(); // a model that caches on its own is not asked to
             calls.length = 0;
-            const claude = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['api'], api: { url: 'https://example.test/v1', model: 'anthropic/claude-sonnet-5.5', key_env: 'TEST_JUDGE_KEY' } } } });
+            const claude = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['api'], api: { url: 'https://example.test/v1', model: 'anthropic/claude-sonnet-5.5', key_env: 'TEST_JUDGE_KEY' } } } });
             await runReviewer(repo, 'main', claude, fakes(() => '', seen), () => undefined, { fetch: fetchImpl, force: true });
             expect(calls.map(c => c.cache_control)).toEqual([{ type: 'ephemeral' }, { type: 'ephemeral' }]); // Claude caches only when asked
         } finally {
@@ -366,7 +365,7 @@ describe('the reviewer', () => {
     it('replaces a judge that gives nothing with the next one installed, and says so', async () => {
         const seen = seenNow();
         const silent = (async () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 0 } }), { status: 200 })) as unknown as typeof fetch;
-        const twoJudges = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['api', 'claude'], api: { url: 'https://example.test/v1', model: 'silent-model', key_env: 'TEST_JUDGE_KEY' } } } });
+        const twoJudges = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['api', 'claude'], api: { url: 'https://example.test/v1', model: 'silent-model', key_env: 'TEST_JUDGE_KEY' } } } });
         process.env.TEST_JUDGE_KEY = 'secret';
         try {
             const result = await runReviewer(repo, 'main', twoJudges, fakes(() => JSON.stringify(EMPTY), seen), () => undefined, { fetch: silent, force: true });
@@ -491,7 +490,7 @@ describe('the reviewer', () => {
     it('names the share as the reason when one of three judges stops at it, and keeps the review unavailable rather than a quieter one', async () => {
         const seen = seenNow();
         const budgets: number[] = [];
-        const panel = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'api'], mode: 'full', judges: 3, max_usd_per_review: 3, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
+        const panel = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'api'], mode: 'full', judges: 3, max_usd_per_review: 3, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
         const fetchImpl = (async () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(EMPTY) } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.1 } }), { status: 200 })) as unknown as typeof fetch;
         const exec: Exec = async (command, args, options) => {
             const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
@@ -524,7 +523,7 @@ describe('the reviewer', () => {
             const content = apiCalls === 1 ? 'not a verdict' : JSON.stringify(EMPTY);
             return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.4 } }), { status: 200 });
         }) as unknown as typeof fetch;
-        const pair = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'api'], mode: 'full', judges: 2, max_usd_per_review: 2, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
+        const pair = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude', 'api'], mode: 'full', judges: 2, max_usd_per_review: 2, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
         const exec: Exec = async (command, args, options) => {
             const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
             if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
@@ -624,7 +623,7 @@ describe('the reviewer', () => {
     });
 
     it('never answers --full with the cached delta verdict for the same commit; a cached full verdict still answers it', async () => {
-        const fullTeam = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'], mode: 'full' } } });
+        const fullTeam = ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'], mode: 'full' } } });
         const seen = seenNow();
         const whole = () => JSON.stringify(EMPTY);
         const quiet = () => JSON.stringify({ ...EMPTY, prior_points: [], carried: [], resolved_previous: [] });
@@ -650,60 +649,6 @@ describe('the reviewer', () => {
         expect(result.items.map(i => [i.kind, i.reviewer])).toEqual([['prior', 'cursor']]);
         expect(result.notes.map(i => [i.kind, i.file, i.reviewer])).toEqual([['finding', 'a.ts', 'cursor']]); // a.ts is not in the change: what the code already had
         expect(seen.prompts).toHaveLength(2);
-    });
-});
-
-describe('the routing switches', () => {
-    const LONE = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', input: 'two runs', consequence: 'two emails', quote: 'return 1;', severity: 'blocking' };
-    /** Both switches on, and two vendors. */
-    const routed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: {
-        enabled: true, reviewers: ['claude', 'cursor'], mode: 'full', escalate: 'risk', tiers: { cheap: { claude: 'claude-haiku-4-5' } }, max_usd_per_day: 1000, max_usd_per_review: 100, ...extra } } });
-    const store = async () => (await VerdictStore.open(repo, fakes(() => '', seenNow())))!;
-    type Reply = ReturnType<Parameters<typeof fakes>[0]>;
-    const run = async (config: ReturnType<typeof routed>, { reply = () => JSON.stringify(EMPTY), pr = null, ...options }: { reply?: (name: string, prompt: string) => Reply; pr?: typeof PR | null; force?: boolean } = {}) => {
-        const seen = seenNow();
-        const said: string[] = [];
-        const result = await runReviewer(repo, 'main', config, fakes(name => reply(name, seen.prompts.at(-1)!), seen, pr), message => said.push(message), options);
-        const judges = seen.ran.map(command => (path.basename(command).startsWith('claude') ? 'claude' : 'cursor'));
-        return { result, seen, said, judges, models: (seen.args ?? []).map(args => (args.includes('--model') ? args[args.indexOf('--model') + 1] : undefined)) };
-    };
-
-    it('reviews a change with no risk signal with one judge, on the cheap model, and says so before and after', async () => {
-        const { result, said, judges, models } = await run(routed());
-        expect(judges).toEqual(['claude']);
-        expect(models).toEqual(['claude-haiku-4-5']);
-        const line = 'one judge on the cheap model (claude-haiku-4-5): no risk signal';
-        expect(said).toContain(`Rigour reviewer: route: ${line}`);
-        expect(result.mode).toMatchObject({ asked: 'full', ran: 'single', route: { judges: 1, model: 'cheap', line } });
-        expect(result.record?.route).toBe(line);
-        expect(recordIntact(result.record!)).toBe(true);
-        expect(recordLines(result.record!)).toContain(`Route: ${line}.`);
-        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'single', runs: 1, tier: 'cheap' });
-    });
-
-    it("gives a risky change a second judge, on the team's model, and merges what they find", async () => {
-        const { result, judges, models } = await run(routed(), { pr: PR, reply: () => JSON.stringify({ ...EMPTY, findings: [LONE] }) });
-        expect(judges.sort()).toEqual(['claude', 'cursor']);
-        expect(models).not.toContain('claude-haiku-4-5');
-        expect(result.reviewers).toEqual(['claude', 'cursor']);
-        expect(result.mode?.route?.line).toBe("2 judges on the team's model: 1 human review(s) to check");
-        expect(result.items).toHaveLength(1);
-        expect((await store()).costs()).toEqual([]); // two judges are not what one costs
-    });
-
-    it('never answers with a verdict from the cheap model once tiering is off, or on another model', async () => {
-        const single = (cheap: Record<string, string>) => routed({ mode: 'single', escalate: 'always', tiers: { cheap } });
-        expect((await run(single({ claude: 'claude-haiku-4-5' }))).models).toEqual(['claude-haiku-4-5']);
-        expect((await run(single({ claude: 'claude-haiku-4-5' }))).models).toEqual([]);
-        expect((await run(single({ claude: 'claude-haiku-5-5' }))).models).toEqual(['claude-haiku-5-5']);
-        expect((await run(single({}))).models).toEqual([undefined]);
-    });
-
-    it('says nothing of a route with every switch off', async () => {
-        const { result, said } = await run(routed({ escalate: 'always', tiers: {}, mode: 'single' }));
-        expect(result.mode?.route).toBeUndefined();
-        expect(result.record).not.toHaveProperty('route');
-        expect(said.join('\n')).not.toContain('route:');
     });
 });
 
@@ -747,40 +692,6 @@ describe('the content cache', () => {
     });
 });
 
-describe('cheap-model-first tiering', () => {
-    const tiered = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], tiers: { cheap: { claude: 'cheap-model' } } } } });
-    const modelArg = (seen: Seen, i: number) => { const args = seen.args![i]; const at = args.indexOf('--model'); return at >= 0 ? args[at + 1] : undefined; };
-
-    it('runs the cheap model on a change with no risk signal, and records the tier on the review and its cost row', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', tiered, fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { force: true });
-        expect(result.mode?.tier).toMatchObject({ tier: 'cheap', model: 'cheap-model' });
-        expect(modelArg(seen, 0)).toBe('cheap-model');
-        expect((await (await VerdictStore.open(repo, fakes(() => '', seenNow())))!.costs()).at(-1)).toMatchObject({ tier: 'cheap', runs: 1 });
-    });
-
-    it('runs the team\'s model when the pull request has human reviews to check', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', tiered, fakes(() => JSON.stringify(EMPTY), seen), () => undefined, { force: true });
-        expect(result.mode?.tier).toMatchObject({ tier: 'strong', why: expect.stringContaining('human review') });
-        expect(modelArg(seen, 0)).toBeUndefined();
-    });
-
-    it('retries a cheap model\'s answer that is not a verdict on the team\'s model, and says so', async () => {
-        const seen = seenNow();
-        let calls = 0;
-        const result = await runReviewer(repo, 'main', tiered, fakes(() => (calls++ === 0 ? 'not json' : JSON.stringify(EMPTY)), seen, null), () => undefined, { force: true });
-        expect([modelArg(seen, 0), modelArg(seen, 1)]).toEqual(['cheap-model', undefined]);
-        expect(result.outcome).toBe('passed');
-        expect(result.mode?.tier?.escalated).toContain('retried on the team');
-    });
-
-    it('is off without a cheap model', async () => {
-        const result = await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seenNow(), null), () => undefined, { force: true });
-        expect(result.mode?.tier).toBeUndefined();
-    });
-});
-
 describe('a change with nothing for a model to read', () => {
     /** Only a lockfile, on a branch of its own. */
     const lockfile = (branch = 'lock') => {
@@ -793,7 +704,7 @@ describe('a change with nothing for a model to read', () => {
     const run = async (options: object = {}, reviewer: Record<string, unknown> = {}, pr: typeof PR | null = null) => {
         const seen = seenNow();
         const said: string[] = [];
-        const team = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], ...reviewer } } });
+        const team = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'], ...reviewer } } });
         return { seen, said, result: await runReviewer(repo, 'main', team, fakes(() => JSON.stringify(EMPTY), seen, pr), message => said.push(message), options) };
     };
 
@@ -845,7 +756,7 @@ describe('a setting the reviewer no longer has', () => {
 describe('the steps the reviewer is given', () => {
     it('puts the general review right after prior points, and asks for the data passes only when the change touches data', async () => {
         const seen = seenNow();
-        await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { force: true });
+        await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { force: true });
         expect(seen.prompts[0]).toContain('2. Review the diff the way this code\'s human reviewers do.');
         // src/job.ts returns a constant: no read, no write, so no read trace or journey. Nested scans apply to any code.
         expect(seen.prompts[0]).not.toContain('Read trace.');
@@ -859,7 +770,7 @@ describe('a review asked to find everything', () => {
     const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock', input: 'two runs', quote: 'export function job() {', consequence: 'two emails' };
     const points = Array.from({ length: 7 }, (_, n) => ({ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: `point ${n}`, quote: '    return 1;', confidence: n / 10 }));
     const findings = [LOCK, { ...LOCK, severity: 'should', issue: 'a name that misleads' }, { ...LOCK, issue: 'not in the code', quote: 'return 99;' }, ...points];
-    const listed = (reviewer: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], max_usd_per_day: 1000, ...reviewer } } });
+    const listed = (reviewer: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'], max_usd_per_day: 1000, ...reviewer } } });
     const run = async (options: object, reviewer: Record<string, unknown> = {}) => {
         const seen = seenNow();
         return { seen, result: await runReviewer(repo, 'main', listed(reviewer), fakes(() => JSON.stringify({ ...EMPTY, findings }), seen, null), () => undefined, options) };
@@ -895,7 +806,7 @@ describe('a review asked to find everything', () => {
 });
 
 describe('review points', () => {
-    const pointing = (on: boolean) => ConfigSchema.parse({ version: 1, review: { coverage: false, review_points: on, reviewer: { enabled: true, reviewers: ['claude'] } } });
+    const pointing = (on: boolean) => ConfigSchema.parse({ version: 1, review: { review_points: on, reviewer: { enabled: true, reviewers: ['claude'] } } });
     const answer = JSON.stringify({ ...EMPTY, findings: [{ class: 'review', severity: 'should', file: 'src/job.ts', line: 2, issue: 'a constant behind a function call', quote: '    return 1;', suggestion: 'export the constant', confidence: 0.6, input: '', consequence: '' }] });
 
     it('asks for them, shows them and never blocks on them', async () => {
@@ -918,11 +829,10 @@ describe('review points', () => {
         expect(result.reviewPointsHidden).toBe(1);
     });
 
-    it('are off by default, with coverage: the judge is asked for neither', async () => {
+    it('are off by default: the judge is not asked for them', async () => {
         const seen = seenNow();
         await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { force: true });
         expect(seen.prompts[0]).not.toContain('Review points.');
-        expect(seen.prompts[0]).not.toContain('Coverage.');
     });
 
     it('neither asks for them nor hears them when the team turns them off', async () => {
@@ -930,44 +840,6 @@ describe('review points', () => {
         const result = await runReviewer(repo, 'main', pointing(false), fakes(() => answer, seen, null), () => undefined, { force: true });
         expect(seen.prompts[0]).not.toContain('Review points.');
         expect(result.reviewPoints).toEqual([]);
-    });
-});
-
-describe('coverage: every changed unit accounted for', () => {
-    const covering = ConfigSchema.parse({ version: 1, review: { coverage: true, reviewer: { enabled: true, reviewers: ['claude'] } } });
-    const fine = { file: 'src/job.ts', unit: 'job', status: 'fine', note: 'returns a constant; no input, nothing to check' };
-
-    it('gives the reviewer the changed units and keeps its account of each', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', covering, fakes(() => JSON.stringify({ ...EMPTY, functions: [fine] }), seen, null), () => undefined, { force: true });
-        expect(seen.prompts).toHaveLength(1);
-        expect(seen.prompts[0]).toContain('changed-units.txt');
-        expect(seen.prompts[0]).toContain('"functions":[');
-        expect(result.coverage).toEqual({ units: 1, notOffered: 0, accounted: 1, notReviewed: [], followUp: false });
-    });
-
-    it('asks once more about a unit the answer left out, and counts what that run finds', async () => {
-        const seen = seenNow();
-        let calls = 0;
-        const result = await runReviewer(repo, 'main', covering, fakes(() => JSON.stringify(calls++ === 0 ? EMPTY : { prior_points: [], reads: [], findings: [], functions: [fine] }), seen, null), () => undefined, { force: true });
-        expect(seen.prompts).toHaveLength(2);
-        expect(seen.prompts[1]).toContain('src/job.ts :: job');
-        expect(result.coverage).toMatchObject({ units: 1, accounted: 1, notReviewed: [], followUp: true });
-        expect(result.record?.judges.map(j => j.reviewer)).toContain('claude coverage');
-    });
-
-    it('does not count a "finding" entry with no finding behind it: asks again, then says not reviewed', async () => {
-        const seen = seenNow();
-        const claimed = { ...EMPTY, functions: [{ file: 'src/job.ts', unit: 'job', status: 'finding', note: 'the unbounded read' }] };
-        const result = await runReviewer(repo, 'main', covering, fakes(() => JSON.stringify(claimed), seen, null), () => undefined, { force: true });
-        expect(seen.prompts).toHaveLength(2);
-        expect(result.coverage).toMatchObject({ accounted: 0, notReviewed: ['src/job.ts :: job'], followUp: true });
-    });
-
-    it('says a unit was not reviewed when the follow-up leaves it out too, never that it passed', async () => {
-        const result = await runReviewer(repo, 'main', covering, fakes(() => JSON.stringify(EMPTY), seenNow(), null), () => undefined, { force: true });
-        expect(result.coverage).toMatchObject({ units: 1, accounted: 0, notReviewed: ['src/job.ts :: job'], followUp: true });
-        expect(recordLines(result.record!).join('\n')).toContain('Accounted for 0 of 1 changed unit; not reviewed: src/job.ts :: job.');
     });
 });
 
@@ -1058,13 +930,13 @@ describe('verdicts', () => {
         expect(accounted.unverified.map(u => u.issue)).toEqual(['point 9']);
     });
 
-    it('shows a review point only about code the change touches: a changed line, or inside a changed unit', () => {
+    it('shows a review point only about code the change touches: a changed line, or one near it', () => {
         fs.writeFileSync(path.join(repo, 'src/long.ts'), Array.from({ length: 40 }, (_, i) => `export const v${i + 1} = ${i + 1};`).join('\n') + '\n');
         const verify = checkoutVerifier(repo);
         const at = (line: number) => ({ class: 'review', severity: 'should', file: 'src/long.ts', line, issue: `point at ${line}`, quote: `export const v${line} = ${line};`, suggestion: 's', confidence: 0.5, input: '', consequence: '' });
-        const prior = { approvals: [], inCheckout: () => undefined, changed: new Map([['src/long.ts', new Set([5])]]), units: [{ file: 'src/long.ts', start: 18, end: 24 }] };
-        const accounted = account({ ...EMPTY, prior_points: [], findings: [at(5), at(21), at(35)] } as Verdict, undefined, verify, prior);
-        expect(accounted.reviewPoints?.map(p => p.line)).toEqual([5, 21]);
+        const prior = { approvals: [], inCheckout: () => undefined, changed: new Map([['src/long.ts', new Set([5])]]) };
+        const accounted = account({ ...EMPTY, prior_points: [], findings: [at(5), at(7), at(35)] } as Verdict, undefined, verify, prior);
+        expect(accounted.reviewPoints?.map(p => p.line)).toEqual([5, 7]);
         expect(accounted.reviewPointsOutside).toBe(1);
     });
 
@@ -1198,7 +1070,7 @@ describe('verdicts', () => {
 
 describe('what the host adds for the judges', () => {
     const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock', input: 'two runs', quote: 'export function job() {', consequence: 'two emails' };
-    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
+    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
     let api: string;
     let facts: string;
     beforeEach(() => {
@@ -1253,12 +1125,6 @@ describe('what the host adds for the judges', () => {
         push();
         fs.writeFileSync(facts, 'CI: another job failed\n');
         expect((await review(listed())).result).toMatchObject({ scope: 'full', why: "prompt, rules, reviewers or the host's context changed" });
-    });
-
-    it('reaches the follow-up about what an answer left out', async () => {
-        const { seen } = await review(ConfigSchema.parse({ version: 1, review: { coverage: true, reviewer: { enabled: true, reviewers: ['claude'], max_usd_per_day: 1000 } } }), { force: true });
-        expect(seen.prompts).toHaveLength(2);
-        expect(seen.prompts[1]).toContain(`${path.basename(api)}: ${api} (at `);
     });
 
     it('never lets code quoted from outside the checkout block', async () => {
@@ -1322,7 +1188,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 });
 
 describe('the order of the judges', () => {
-    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
+    const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
     const LIMIT = { exitCode: 1, stdout: JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.round(Date.now() / 1000) + 7200, rateLimitType: 'five_hour' } }), stderr: '' };
     const run = async (config: ReturnType<typeof listed>, claudeOut = false, options = {}) => {
         const seen = seenNow();
@@ -1378,7 +1244,7 @@ describe('the order of the judges', () => {
 });
 
 describe('one judge per vendor', () => {
-    const fullConfig = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'codex'], mode: 'full', ...reviewer } } });
+    const fullConfig = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'codex'], mode: 'full', ...reviewer } } });
     const LOCK = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock is taken', quote: 'export function job() {', consequence: 'two runs send the same email' };
     it("keeps Rigour's own key from every judge, and a key the team names from that judge", async () => {
         installFake(bins[0], 'codex');
@@ -1418,18 +1284,10 @@ describe('one judge per vendor', () => {
         expect(capped).toMatchObject({ outcome: 'skipped', reason: expect.stringContaining('the daily cost cap is reached: $1.50 of $1.00') });
     });
 
-    it('escalates on risk: one judge for a change with no risky function and no human review', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', fullConfig({ escalate: 'risk' }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined);
-        expect(result.mode).toMatchObject({ asked: 'full', ran: 'single', escalation: expect.stringContaining('no risky changed function') });
-        expect(seen.prompts).toHaveLength(1);
-        const full = await runReviewer(repo, 'main', fullConfig({ escalate: 'risk' }), fakes(() => JSON.stringify(EMPTY), seenNow(), null), () => undefined, { full: true, force: true });
-        expect(full.mode?.ran).toBe('full'); // the --full hard stop always gets every judge
-    });
 });
 
 describe('what the team already knows', () => {
-    const allowing = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'], dismissals: true } } });
+    const allowing = ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'], dismissals: true } } });
 
     it('refuses a dismissal unless the team allows them: fix the code, or the reviewer', async () => {
         const first = await runReviewer(repo, 'main', allowing, fakes(() => JSON.stringify({ ...EMPTY, findings: [{ class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock is taken', quote: 'export function job() {', consequence: 'two runs send the same email' }] }), seenNow()), () => undefined);
@@ -1633,7 +1491,7 @@ describe("the reviewer's own severity label", () => {
 
 describe('the judge Rigour launches', () => {
     it('runs claude with every memory file switched off and no shell, and never a claude older than its isolation was verified in', async () => {
-        const reviewer = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } });
+        const reviewer = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } });
         const old = seenNow();
         // The installed fake is claude on Unix and claude.cmd on Windows: name both.
         old.versions = { [path.join(bins[0], 'claude')]: '2.1.284 (Claude Code)', [path.join(bins[0], 'claude.cmd')]: '2.1.284 (Claude Code)' };
@@ -1653,7 +1511,7 @@ describe('the judge Rigour launches', () => {
 
     it('never runs cursor on an independent or CI review, where it would trust a workspace someone else wrote', async () => {
         const seen = { ...seenNow(), installed: ['cursor-agent'] };
-        const cursorOnly = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['cursor'] } } });
+        const cursorOnly = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['cursor'] } } });
         const result = await runReviewer(repo, 'main', cursorOnly, fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { trigger: 'review', independent: true });
         expect(seen.ran).toEqual([]);
         expect(result.mode?.skipped?.join('\n')).toContain("cursor skipped: it trusts the workspace it reviews (--trust)");
@@ -1663,12 +1521,12 @@ describe('the judge Rigour launches', () => {
 describe("the review on the task's thread", () => {
     it('appends each review of a branch to its task, and never a backtest replaying history', async () => {
         const seen = seenNow();
-        await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { trigger: 'review', checks: ['src/a.ts:1 an unused export'] });
+        await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, { trigger: 'review', checks: ['src/a.ts:1 an unused export'] });
         const thread = readThread(repo, 'feature');
         expect(thread?.events.map(e => [e.kind, e.trigger, e.outcome, e.blocking, e.checks])).toEqual([['review', 'review', 'passed', 0, 1]]);
         expect(thread?.events[0].integrity).toEqual(expect.any(String));
         expect(thread?.events[0]).toMatchObject({ cost_usd: 1.5, cost_basis: 'runs' }); // every run this review made: the same dollars as its cost row
-        const cached = await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seenNow(), null), () => undefined, { trigger: 'review' });
+        const cached = await runReviewer(repo, 'main', ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } }), fakes(() => JSON.stringify(EMPTY), seenNow(), null), () => undefined, { trigger: 'review' });
         expect(cached.cached).toBe(true);
         expect(cached.spentUsd).toBeUndefined(); // --json reports spent_usd 0
         expect(readThread(repo, 'feature')?.events[1]).not.toHaveProperty('cost_usd'); // a cached verdict spent nothing
@@ -1682,7 +1540,7 @@ describe('a claude judge refused for a stale ANTHROPIC_API_KEY', () => {
     const saved = process.env.ANTHROPIC_API_KEY;
     afterEach(() => { if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved; });
     const refused = () => ({ exitCode: 1, stdout: `${JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Fix external API key', total_cost_usd: 0 })}\n`, stderr: '' });
-    const claudeOnly = (reviewer: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude'], ...reviewer } } });
+    const claudeOnly = (reviewer: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude'], ...reviewer } } });
 
     it('is unavailable with the hint, and keeps passing the key by default', async () => {
         process.env.ANTHROPIC_API_KEY = 'sk-ant-synthetic-stale';
@@ -1719,7 +1577,7 @@ describe('judges under a profile', () => {
     const saved = { RIGOUR_PROFILE: process.env.RIGOUR_PROFILE, RIGOUR_PROFILES: process.env.RIGOUR_PROFILES, CODEX_HOME: process.env.CODEX_HOME };
     let state: string;
     let shared: string;
-    const configWith = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, ...reviewer } } });
+    const configWith = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', reviewer: { enabled: true, ...reviewer } } });
     const clean = () => JSON.stringify(EMPTY);
     /** A profile applied to this process, and a shared Codex home holding a synthetic config.toml. */
     const underProfile = (profile: Record<string, unknown>) => {
@@ -1811,7 +1669,7 @@ describe('a judge that answers nothing', () => {
     const saved = { CLAUDECODE: process.env.CLAUDECODE, CLAUDE_CODE_ENTRYPOINT: process.env.CLAUDE_CODE_ENTRYPOINT };
     afterEach(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
     const empty = () => ({ exitCode: 0, stdout: `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', duration_api_ms: 0, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 } })}\n`, stderr: '' });
-    const claudeOnly = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude'] } } });
+    const claudeOnly = ConfigSchema.parse({ version: 1, review: { github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude'] } } });
 
     it('is unavailable, says to check its login, and that it started inside another agent session; the judge never sees CLAUDE_CODE_ENTRYPOINT', async () => {
         process.env.CLAUDECODE = '1';

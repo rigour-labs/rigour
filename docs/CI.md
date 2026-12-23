@@ -50,7 +50,7 @@ exit code or what blocks.
 | Answer | When |
 | --- | --- |
 | `not ready` | A blocking finding, or an open item from the [reviewer](./REVIEWER.md). |
-| `unknown` | The review is `ERROR`; or this run asked for the reviewer (`rigour review --reviewer`) and it gave no verdict (unavailable or skipped), or left changed units unreviewed. |
+| `unknown` | The review is `ERROR`; or this run asked for the reviewer (`rigour review --reviewer`) and it gave no verdict (unavailable or skipped). |
 | `ready` | Everything that ran passed and nothing this run asked for was left unverified. What did not run (the model review, checks that are off, a skipped deep review), checks that could not run, and how much was noted are listed after it, never hidden. |
 
 Only a run that asks for the reviewer is held to it. Any other run reads "model review not run" as a
@@ -104,7 +104,7 @@ reviewer, and keep secrets out of the description.
 | `noted` | Found, never blocking: a check whose findings are all notes (including a check whose summary is `NOTE`, such as the write contract until `write_contract.block` is on), a broken rule written as guidance, a lesson the change repeats. Counted as "N noted" after `ready`. |
 | `not verified` | Not checked: a check that is off or could not run, writes the write contract saw on changed lines and could not judge ("N writes not judged (reason)", its own row beside the check's verified, noted or failed row), the write contract with no migrations ("no migrations found"), a changed unit nobody reviewed, a rule or lesson nobody answered, a criterion without evidence. Never a pass. |
 
-The categories are the checks, the changed units (reviewed by the model or before this change, or named
+The categories are the checks, the changed units (reviewed before this change, or named
 as not reviewed), the team's rules, the team's lessons (covered by compiled checks, answered not repeated,
 repeated, not answered), human review points (resolved, open, to answer in the reply) and each acceptance
 criterion. Without a reviewer verdict, the rules, lessons and review points rows say the model review did

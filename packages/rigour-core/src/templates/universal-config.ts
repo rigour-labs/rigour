@@ -305,7 +305,6 @@ export const UNIVERSAL_CONFIG: Config = {
     review: {
         include_heuristics: false,
         show_preexisting: false,
-        coverage: false,
         review_points: false,
         max_review_points: 5,
         goal: 'off',
@@ -323,10 +322,8 @@ export const UNIVERSAL_CONFIG: Config = {
             max_usd_per_review: 2,
             dismissals: false,
             judges: 2,
-            escalate: 'always',
             judge_order: 'listed',
             prompt: 'steps',
-            tiers: { cheap: {} },
             judge_env: {},
             reasoning: {},
             run_code: 'off',

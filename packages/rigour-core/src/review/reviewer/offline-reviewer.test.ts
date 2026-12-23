@@ -18,7 +18,7 @@ afterEach(() => {
     fs.rmSync(repo, { recursive: true, force: true });
 });
 
-const config = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'] } } });
+const config = ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'] } } });
 const review = () => runReviewer(repo, 'main', config, defaultExec, () => undefined, { blind: true, force: true });
 
 describe('the reviewer under RIGOUR_OFFLINE=1', () => {

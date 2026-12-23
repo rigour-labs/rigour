@@ -70,7 +70,7 @@ export function runCodeHarness(): Harness {
 /** The current test's environment setter (runCodeHarness installs it). */
 export const harnessEnv: { set: (values: Record<string, string | undefined>) => void } = { set: () => undefined };
 
-export const runCodeConfig = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['codex'], run_code: 'on', ...extra } } });
+export const runCodeConfig = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['codex'], run_code: 'on', ...extra } } });
 
 export const reviewIn = (repo: string, extra: Record<string, unknown> = {}, options: ReviewerOptions = {}): Promise<ReviewerResult> =>
     runReviewer(repo, 'main', runCodeConfig(extra), defaultExec, () => undefined, { blind: true, force: true, ...options });

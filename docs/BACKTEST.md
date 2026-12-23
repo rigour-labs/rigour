@@ -191,11 +191,11 @@ Judges (4 round(s), 11 human point(s))
 
 Kappa is Cohen's kappa over the ledger's points: agreement beyond chance on which points each judge raised. Above 0.8 the report adds that the judges share blind spots and a second one adds little. A judge whose catches the others always make too is not earning its runs. Dollars appear only when the CLIs report them, and the cost per caught point divides by every point caught in those rounds, by any check or judge.
 
-To decide whether `escalate: risk` is safe, run the same rounds with it and with `escalate: always`, and compare: switch only if no point the always-on judges caught goes missing. Write each setting into its own copy of `rigour.yml` and pass it with `-c`, which uses that file exactly, on every round, whatever the commits had:
+To decide whether one judge is enough, run the same rounds with `mode: single` and with `mode: full`, and compare: keep one only if no point the second judge caught goes missing. Write each setting into its own copy of `rigour.yml` and pass it with `-c`, which uses that file exactly, on every round, whatever the commits had:
 
 ```bash
-rigour backtest --reviewer -c rigour.risk.yml --json > risk.json
-rigour backtest --reviewer -c rigour.always.yml --json > always.json
+rigour backtest --reviewer -c rigour.single.yml --json > single.json
+rigour backtest --reviewer -c rigour.full.yml --json > full.json
 ```
 
 ### Comparing prompts

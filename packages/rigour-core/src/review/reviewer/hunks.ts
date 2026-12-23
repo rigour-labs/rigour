@@ -123,11 +123,6 @@ export function touchesData(hunks: Hunk[]): boolean {
     });
 }
 
-/** Whether a file is a migration or a schema (a change a cheaper model may miss the cost of). */
-export function isMigration(file: string): boolean {
-    return MIGRATION.test(file);
-}
-
 /** Whether no model reviews this file (SKIP). */
 export function skipped(file: string): boolean {
     return SKIP.some(pattern => pattern.test(file));
@@ -135,10 +130,4 @@ export function skipped(file: string): boolean {
 
 function awaitsInLoop(lines: string[]): boolean {
     return lines.some((line, i) => LOOP.test(line) && lines.slice(i, i + LOOP_REACH + 1).some(l => AWAIT.test(l)));
-}
-
-/** Characters of the reviewable diff (no lockfiles or generated files) and its changed lines: what a review's cost is measured on. */
-export function reviewable(hunks: Hunk[]): { chars: number; lines: number } {
-    const kept = hunks.filter(h => !skipped(h.file));
-    return { chars: kept.reduce((sum, h) => sum + h.text.length, 0), lines: kept.reduce((sum, h) => sum + h.added.length + h.removed.length, 0) };
 }
