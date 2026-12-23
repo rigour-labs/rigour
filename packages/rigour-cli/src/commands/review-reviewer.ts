@@ -18,9 +18,9 @@ export function reviewerBase(cwd: string, named: string | undefined): string | u
  * `run.blind` (or RIGOUR_REVIEWER_BLIND=1): the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed).
  * `run.trustedRef` (an independent review's base): the team's review instructions are read there; with `run.ci` or `run.independent` no judge runs code.
  */
-export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; orchestrator: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean }): Promise<ReviewerResult> {
+export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; orchestrator: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean; pr?: number }): Promise<ReviewerResult> {
     const { goal, orchestrator, blind } = run;
-    const trust = { ...(run.trustedRef ? { trustedRef: run.trustedRef } : {}), ...(run.ci ? { ci: true } : {}), ...(run.independent ? { independent: true } : {}) };
+    const trust = { ...(run.trustedRef ? { trustedRef: run.trustedRef } : {}), ...(run.ci ? { ci: true } : {}), ...(run.independent ? { independent: true } : {}), ...(run.pr !== undefined ? { pr: run.pr } : {}) };
     if (!base) return { outcome: 'unavailable', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [], reason: 'no base to review against: pass --base, or fetch the main branch', reviewers: [], cached: false };
     const withoutPr = blind || process.env.RIGOUR_REVIEWER_BLIND === '1';
     return runReviewer(cwd, base, config, undefined, undefined, { trigger: 'review', full, choice, ...(withoutPr ? { blind: true } : {}), ...(goal !== undefined ? { goal } : {}), ...(orchestrator !== undefined ? { orchestrator } : {}), ...trust, ...reviewerInputs(review) });
@@ -124,6 +124,7 @@ export function reviewerJson(result: ReviewerResult): Record<string, unknown> {
         spent_usd: result.spentUsd ?? 0,
         tokens: result.tokens ?? null,
         cached: result.cached,
+        dismissable: !!result.dismissable,
         previous_review: result.previousReview ?? null,
         record: result.record ?? null,
         pr: result.pr ?? null,

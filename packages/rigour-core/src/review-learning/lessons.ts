@@ -12,6 +12,7 @@
  * settled. Every piece of evidence stays on the lesson. Lessons stay in the
  * repository's .rigour/ folder and are sent nowhere except to the user's own model.
  */
+import { spawnSync } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -23,6 +24,7 @@ import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
 import { isCi } from '../utils/ci.js';
 import { sharedStateDir } from '../utils/local-state.js';
+import { readStateFile } from '../review/trusted-state.js';
 
 const STORE = path.join('.rigour', 'review-lessons.json');
 const MAX_TEXT = 220;
@@ -71,10 +73,14 @@ const NOT_SYMBOLS = new Set(['this', 'that', 'with', 'from', 'return', 'const', 
  *   reclassified  a lesson an outcome alone had promoted, back to a candidate when outcomes stopped promoting (once);
  *   against   a later pull request a review found repeating the lesson merged anyway and settled clean;
  *   demoted   enough independent `against` pull requests took back a lesson evidence had promoted: a candidate again,
- *             until a person promotes it.
+ *             until a person promotes it;
+ *   overruled a person replied to Rigour's own comment that the finding is wrong here, and why (review-replies.ts):
+ *             shown for a person to decide, never a decision;
+ *   reply-approved  someone GitHub says has write access confirmed that reply in its thread: the team decided against
+ *             the finding, unless it is `held` for an sme or owner.
  * A record from before evidence kinds has none: it is a `point`.
  */
-export type EvidenceKind = 'point' | 'outcome' | 'counter' | 'correction' | 'accepted' | 'rejected' | 'not-a-rule' | 'took-back' | 'norule' | 'followup' | 'lines' | 'dismissed' | 'against' | 'demoted' | 'reclassified' | 'compiled' | 'reworded' | 'scoped';
+export type EvidenceKind = 'point' | 'outcome' | 'counter' | 'correction' | 'accepted' | 'rejected' | 'not-a-rule' | 'took-back' | 'norule' | 'followup' | 'lines' | 'dismissed' | 'against' | 'demoted' | 'reclassified' | 'compiled' | 'reworded' | 'scoped' | 'overruled' | 'reply-approved';
 
 export interface LessonEvidence {
     kind?: EvidenceKind;
@@ -108,6 +114,12 @@ export interface LessonEvidence {
     team?: { name: string; receivedAt: string };
     /** Where a person decision falls among the others, set when team decisions are folded in; without it, the trail's order. Never in the store. */
     order?: number;
+    /** `reply-approved`: the overruling reply it confirms. */
+    replyTo?: string;
+    /** `reply-approved`: evidence for a person to decide on, not a decision (a team database's sme or owner decides, or it is about a lesson of its own). */
+    held?: true;
+    /** A reply edited or deleted on GitHub after it was read: it counts for nothing, and its words are dropped. */
+    withdrawn?: true;
     at?: string;
 }
 
@@ -127,6 +139,10 @@ export interface ReviewLesson {
      */
     scope?: 'folder' | 'repo';
     evidence: LessonEvidence[];
+    /** The key of the Rigour finding people overruled in a pull request thread (review-replies.ts): this lesson is that finding, and no review point joins it. */
+    finding?: string;
+    /** Its wording came from the team database, taken into this store for a decision made here (storedOrAdopted): never this repository's own to publish. */
+    fromTeam?: true;
     /**
      * A corrected wording a newer version derived from the lesson's own comment, waiting for a person. A lesson
      * a person decided keeps the wording they decided on until they take this one (acceptSuggestedText).
@@ -147,21 +163,36 @@ export interface ReviewLesson {
  */
 /** The person decisions that settle a lesson's state. */
 const STATE_DECISIONS = new Set<EvidenceKind>(['accepted', 'rejected', 'not-a-rule', 'took-back']);
+/** What people reply in a pull request thread (review-replies.ts). */
+export const REPLY_KINDS = new Set<EvidenceKind>(['overruled', 'reply-approved']);
+/** A lesson people overruled on this many pull requests since a person last decided on it is flagged for one to look at. */
+const OVERRULED_PRS = 2;
+
+/** Whether evidence settles a lesson's state: a person's decision, or a thread approval that is neither held nor withdrawn. */
+function settles(e: LessonEvidence): boolean {
+    return !!e.kind && (STATE_DECISIONS.has(e.kind) || (e.kind === 'reply-approved' && !e.held && !e.withdrawn));
+}
+
+/** Whether a person looked at the lesson and decided: what settles it, or setting its evidence aside. */
+export function holdsDecision(e: LessonEvidence): boolean {
+    return settles(e) || e.kind === 'dismissed';
+}
 
 /**
  * The person decision that settles a lesson's state: the last accepted, rejected, not-a-rule or took-back, by `order`
  * when team decisions are folded in (team-decisions.ts), else the trail's order.
  */
 export function lastDecision(lesson: ReviewLesson): LessonEvidence | undefined {
-    return lesson.evidence.filter(e => e.kind && STATE_DECISIONS.has(e.kind))
+    return lesson.evidence.filter(settles)
         .reduce<LessonEvidence | undefined>((a, b) => (!a || (b.order ?? 0) >= (a.order ?? 0) ? b : a), undefined);
 }
 
 export function lessonState(lesson: ReviewLesson): Pick<ReviewLesson, 'state' | 'promotedBy'> {
     const kinds = new Set(lesson.evidence.map(e => e.kind));
-    if (!lesson.evidence.some(e => e.kind)) return lesson.state === 'verified' ? { state: 'verified', promotedBy: lesson.promotedBy ?? 'legacy' } : { state: lesson.state };
+    // A reply says nothing about how a record from before evidence kinds came to be: it keeps the state it had.
+    if (!lesson.evidence.some(e => e.kind && !REPLY_KINDS.has(e.kind))) return lesson.state === 'verified' ? { state: 'verified', promotedBy: lesson.promotedBy ?? 'legacy' } : { state: lesson.state };
     const last = lastDecision(lesson);
-    if (last?.kind === 'rejected') return { state: 'rejected' };
+    if (last?.kind === 'rejected' || last?.kind === 'reply-approved') return { state: 'rejected' };
     if (last?.kind === 'accepted') return { state: 'verified', promotedBy: 'person' };
     if (last?.kind === 'not-a-rule') return { state: 'dropped' };
     // Taken back: undecided again, as a person said; evidence does not decide over them until they or someone decides.
@@ -224,10 +255,7 @@ const INSTRUCTION = /^(?:please\s+)?(?:use|pick|avoid|don'?t|do not|never|always
  * wrong, the first later sentence that says what to do. Without tool output or markup.
  */
 export function lessonText(body: string): string {
-    const cleaned = body
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .replace(/<details>[\s\S]*?<\/details>/g, '')
-        .replace(/```[\s\S]*?```/g, '')
+    const cleaned = withoutBlocks(body)
         .split('\n')
         .filter(line => !/^\s*(_[^_]+_\s*\|?\s*)+$/.test(line) && !/^\s*[🏁💡🧩🔇🧰📝⚠️🛠️]/u.test(line))
         .filter(line => !/^\s*#*\s*\**\s*(low|medium|high|critical)\s+severity\s*\**\s*$/i.test(line))
@@ -237,6 +265,14 @@ export function lessonText(body: string): string {
     const instruction = INSTRUCTION.test(sentences[0] ?? '') ? undefined : sentences.slice(1).find(s => INSTRUCTION.test(s));
     const text = bold || [sentences[0] ?? '', instruction ?? ''].filter(Boolean).join(' ');
     return pointText(withoutEmphasis(text)).slice(0, MAX_TEXT).trim();
+}
+
+/** A comment without what is not its prose: hidden comments, collapsed blocks and code blocks. */
+export function withoutBlocks(body: string): string {
+    return body
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<details>[\s\S]*?<\/details>/g, '')
+        .replace(/```[\s\S]*?```/g, '');
 }
 
 /**
@@ -385,6 +421,8 @@ function refreshText(stored: ReviewLesson, lesson: ReviewLesson): void {
  */
 function isSameLesson(stored: ReviewLesson, lesson: ReviewLesson): boolean {
     if (stored.id === lesson.id) return true;
+    // An overruled finding of Rigour's is only itself: a review point that shares its names is not about it.
+    if (stored.finding) return false;
     if (stored.evidence.some(e => e.kind === 'point' && hasPoint(lesson, e))) return true;
     const otherPr = !stored.evidence.some(e => lesson.evidence.some(x => x.pr === e.pr));
     if (stored.file === lesson.file && shared(stored.symbols, lesson.symbols) >= 2 && otherPr) return true;
@@ -476,12 +514,12 @@ export function scopeLesson(cwd: string, id: string, scope: 'file' | 'folder' | 
  * The stored lesson with this id, or one this clone knows only from its team, taken into the store so a person's
  * decision on it is recorded here: its wording, file and points, without the team's decisions (those stay received).
  */
-function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string): ReviewLesson | undefined {
+export function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string): ReviewLesson | undefined {
     const found = stored.find(l => l.id === id);
     if (found) return found;
     const known = readLessons(cwd).find(l => l.id === id);
     if (!known) return undefined;
-    const adopted: ReviewLesson = { ...known, evidence: known.evidence.filter(e => !e.team).map(({ order: _order, ...e }) => e) };
+    const adopted: ReviewLesson = { ...known, fromTeam: true, evidence: known.evidence.filter(e => !e.team).map(({ order: _order, ...e }) => e) };
     Object.assign(adopted, lessonState(adopted));
     stored.push(adopted);
     return adopted;
@@ -506,10 +544,28 @@ export function readLessons(cwd: string): ReviewLesson[] {
     return team?.decisions.length ? foldTeamDecisions(stored, team, lessonState) : stored;
 }
 
+/** Stores this process reads as a trusted commit has them (trustLessonsAt), by path; `null` where that commit has none. */
+const trustedStores = new Map<string, string | null>();
+
+/**
+ * An independent review reads the lessons as its base has them, never as the change left them: a pull request that
+ * commits `.rigour/review-lessons.json` could otherwise tell its own judge that a finding is settled. Only for a store
+ * git tracks: one it does not is this machine's own, and RIGOUR_REVIEW_LESSONS names a file outside the change.
+ */
+export function trustLessonsAt(cwd: string, ref: string): void {
+    const store = lessonsPath(cwd);
+    if (store !== path.join(cwd, STORE)) return;
+    const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', STORE], { cwd, stdio: 'ignore' }).status === 0;
+    const atBase = readStateFile(cwd, STORE, ref);
+    if (tracked || atBase !== null) trustedStores.set(path.resolve(store), atBase);
+}
+
 /** What this clone learned and decided: the store alone. */
 export function readStoredLessons(cwd: string): ReviewLesson[] {
     try {
-        const parsed = JSON.parse(fs.readFileSync(lessonsPath(cwd), 'utf8'));
+        const store = lessonsPath(cwd);
+        const trusted = trustedStores.get(path.resolve(store));
+        const parsed = JSON.parse(trusted === undefined ? fs.readFileSync(store, 'utf8') : trusted ?? '{}');
         return Array.isArray(parsed?.lessons) ? parsed.lessons.map(reclassified) : [];
     } catch {
         return [];
@@ -517,14 +573,27 @@ export function readStoredLessons(cwd: string): ReviewLesson[] {
 }
 
 /**
- * What a person is asked to decide on a candidate, from the last of its evidence and decisions: taken back by evidence
- * (`demoted`), back to a candidate when outcomes stopped promoting (`reclassified`), or a later fix on its lines
- * (`lines`); undefined when nothing waits on a person. Studio and the outcome numbers read it, so they never disagree.
+ * What a person is asked to decide, from the last of a lesson's evidence and decisions; undefined when nothing waits on
+ * them. On a candidate: taken back by evidence (`demoted`), back to a candidate when outcomes stopped promoting
+ * (`reclassified`), a later fix on its lines (`lines`), or a reply in a pull request thread (`overruled`, a held
+ * `reply-approved`). On a lesson: people keep overruling it (overruledSince); it stays a lesson until they decide.
+ * Studio and the outcome numbers read it, so they never disagree.
  */
 export function pendingDecision(lesson: ReviewLesson): LessonEvidence | undefined {
+    if (lesson.state === 'verified') return overruledSince(lesson);
     if (lesson.state !== 'candidate') return undefined;
-    const last = lesson.evidence.filter(e => e.kind === 'demoted' || e.kind === 'lines' || e.kind === 'reclassified' || e.kind === 'accepted' || e.kind === 'rejected' || e.kind === 'dismissed' || e.kind === 'not-a-rule' || e.kind === 'took-back').at(-1);
-    return last?.kind === 'demoted' || last?.kind === 'lines' || last?.kind === 'reclassified' ? last : undefined;
+    const last = lesson.evidence.filter(e => !e.withdrawn && (holdsDecision(e) || (!!e.kind && AWAITS_A_PERSON.has(e.kind)))).at(-1);
+    return last && !holdsDecision(last) ? last : undefined;
+}
+
+const AWAITS_A_PERSON = new Set<EvidenceKind>(['demoted', 'lines', 'reclassified', 'overruled', 'reply-approved']);
+
+/** The reply that flags a lesson: an approved one, or the last of those on OVERRULED_PRS pull requests, since a person last decided. */
+function overruledSince(lesson: ReviewLesson): LessonEvidence | undefined {
+    const decided = lesson.evidence.reduce((at, e, i) => (holdsDecision(e) ? i : at), -1);
+    const replies = lesson.evidence.slice(decided + 1).filter(e => !!e.kind && REPLY_KINDS.has(e.kind) && !e.withdrawn);
+    const approved = replies.filter(e => e.kind === 'reply-approved').at(-1);
+    return approved ?? (new Set(replies.map(e => e.pr)).size >= OVERRULED_PRS ? replies.at(-1) : undefined);
 }
 
 /**

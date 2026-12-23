@@ -41,7 +41,7 @@ import { isOffline } from '../utils/offline.js';
 import type { ConfigBase } from './config-at-base.js';
 import { fileSizeFailures } from './file-size.js';
 import { isCi } from './reviewer/run-code.js';
-import { blockingByCheck } from './blocking-checks.js';
+import { blockingByCheck, checksOf } from './blocking-checks.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
@@ -113,6 +113,10 @@ export interface ReviewResult {
     deepError?: string;
     /** Gates that crashed instead of running; a proven one makes the result ERROR. */
     gateErrors: string[];
+    /** The checks that judged this change, as the summary names them: a finding of any other that is missing is not gone. */
+    checksRun?: string[];
+    /** Which checks each blocking finding came from, by its key. */
+    findingChecks?: Record<string, string[]>;
     /** rigour.yml or .rigour/ files this change edits: they steer the review, so they are called out. */
     controlFilesChanged: string[];
     /** Candidates for the reviewer to confirm (a nested scan, a property that only leaves through serialisation), from the typed checks. */
@@ -269,6 +273,7 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         if (!input.trustedRef) upgradeDismissals(input.cwd, quiet.legacyDismissals);
     }
     const gateErrors = crashedGates(report);
+    const checks = checksOf([...report.failures, ...goalFindings], owner);
     // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
     const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));
     return {
@@ -293,7 +298,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         controlFilesChanged: controlFiles(whole),
         hints: typed.hints,
         covered: compiled.covered,
-        blockingByCheck: blockingByCheck(quiet.speaking, [...report.failures, ...goalFindings], owner),
+        blockingByCheck: blockingByCheck(quiet.speaking, checks),
+        findingChecks: Object.fromEntries(quiet.speaking.map(f => [findingKey(f), checks(f)])),
+        checksRun: Object.entries(report.summary).filter(([id, status]) => JUDGED.has(status) && !(id === 'redundancy' && typed.skipped)).map(([id]) => id),
         ...(deepError ? { deepError } : {}),
         ...(typed.error ? { typedError: typed.error } : {}),
         ...(typed.notRun ? { typedNotRun: typed.notRun } : {}),
@@ -380,6 +387,9 @@ function blocks(config: Config, id: string): boolean {
     const gate: unknown = (config.gates as Record<string, unknown>)[id.replace(/-/g, '_')];
     return typeof gate === 'object' && gate !== null && (gate as { block?: unknown }).block === true;
 }
+
+/** A summary's word for a check that looked at this change: not one that is off, was skipped or crashed. */
+const JUDGED = new Set(['PASS', 'FAIL', 'NOTE']);
 
 function crashedGates(report: Report): string[] {
     return Object.entries(report.summary).filter(([, status]) => status === 'ERROR').map(([id]) => id);

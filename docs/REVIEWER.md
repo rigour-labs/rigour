@@ -895,6 +895,56 @@ edited text. The pull request's author commenting on their own pull request is n
 a review point. GitHub is read as the account in `review.github_account` (or an explicit
 `GITHUB_TOKEN`), never silently as another signed-in account.
 
+**Replying to one of Rigour's comments teaches it.** Reply in the thread of an inline comment Rigour posted, starting
+with the command:
+
+```
+/rigour not a bug because the caller holds the order lock
+```
+
+`not a problem`, `not an issue`, `not wanted` and `wrong` work too, each with an optional `here`, then `because` or `:`
+and a reason. The next `rigour learn-reviews` that reads the pull request (by hand, or in the learn and nightly
+workflows; nothing runs when the comment is posted) keeps the finding, its file and pull request, and the reason in the
+person's words, as a **candidate** that waits for a person (`--list`, Studio). Any other reply teaches nothing: no
+reason, a thank-you, a question, prose without the command. No model reads the replies.
+
+Someone with write access, other than the pull request's author, then replies in the same thread with this and nothing
+more:
+
+```
+/rigour approve
+```
+
+Now the team decided against that finding: the judges are told it is settled, with the reason, on later changes that
+touch the file or share two of its specific names (not for a finding on a test, a doc or a config file), and the
+briefing tells agents not to raise or "fix" it. It confirms the last reason given before it. `--take-back <id>` undoes
+it, and any decision a person makes later wins. What it does not do: dismiss the finding or change a verdict. A check
+that reports it goes on reporting it until someone runs `rigour dismiss <key>`.
+
+| Who | May |
+| --- | --- |
+| Someone with a role on the repository (`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), the pull request's author included | give a reason |
+| Someone GitHub's permission API says has write access or more, except the pull request's author | approve one |
+| Anyone else, a bot, an app posting for a person, Rigour itself | neither |
+
+The author cannot approve on their own pull request because a coding agent often posts under their login; working
+alone, decide with `rigour learn-reviews --reject <id>`. When GitHub does not say what access a person has (the token
+may not ask), the approval does not count, the run says so, and the next one asks again. An approval that counted
+stands when its author later loses access.
+
+A comment edited after it was posted neither teaches nor approves, since anyone with write access can edit another
+person's; edits within five seconds cannot be told apart from GitHub's own timestamps. A reply edited or deleted after
+it was read is withdrawn at the next read of that pull request, with any approval of it, and its words are dropped. The
+reason is kept as one line of at most 300 characters without markup or invisible characters, and is shown to the judge
+in quotation marks, as data. Only comments by the account Rigour posts as are its own: `github-actions[bot]`, or
+`RIGOUR_BOT_LOGIN`, which the learning run needs too. Findings on a check run, or in the summary comment, have no thread
+to reply in.
+
+**A lesson people keep overruling is flagged, never removed.** A finding from a [compiled check](#lessons-compiled-into-checks)
+is a lesson's: a reasoned reply to it is recorded on that lesson. Replies on two pull requests since a person last
+decided on it, or one approved reply, put it in front of a person (`--list`, Studio), who keeps it (`--promote`) or drops
+it (`--reject`). Until then it stays a lesson.
+
 **Without GitHub.** The reviewer looks up the change's pull request with the GitHub CLI. When it cannot (no
 `gh`, not signed in, or a GitLab or Bitbucket repository), it reports no verdict and says why: it never falls back
 on its own. `rigour review --reviewer --blind` (or `RIGOUR_REVIEWER_BLIND=1`) reviews the change alone instead,
@@ -1022,11 +1072,13 @@ git email set in the checkout, the decision is refused. Each finding names its l
   runs a model and never dismisses: that is a person's call.
 - In a fix round, `rigour review --scope` shows what changed beyond the points the review raised.
 
-## Where it does not run
+## On a pull request in GitHub Actions
 
-The [pull request check](./CI.md) reviews with a model key in CI and does not run the reviewer: the agent
-CLIs the judges use are on your machine, not on the CI runner. Run the panel before pushing
-(`on_push: wait`, or `rigour review --reviewer --full` before asking for a human review).
+The [pull request check](./CI.md) runs the reviewer only when a team asks for it, with `rigour setup --github
+--reviewer`: a judge on GitHub's runner needs a login of its own ([The full reviewer on a pull
+request](./CI.md#the-full-reviewer-on-a-pull-request)). Without it, the check makes one model pass when it has a
+provider key, and none otherwise: run the panel before pushing (`on_push: wait`, or `rigour review --reviewer --full`
+before asking for a human review).
 
 ## Upgrading
 

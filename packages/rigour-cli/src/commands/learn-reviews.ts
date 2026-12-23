@@ -11,8 +11,9 @@ import { execFileSync } from 'child_process';
 import chalk from 'chalk';
 import path from 'path';
 import { decider } from './git-identity.js';
-import { acceptSuggestedText, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
+import { acceptSuggestedText, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
+import { DEFAULT_BOT_LOGIN } from './review-post.js';
 
 export interface LearnReviewsOptions {
     since?: string;
@@ -26,6 +27,9 @@ export interface LearnReviewsOptions {
     list?: boolean;
     /** With --list: also list candidates only review bots raised (hidden by default, and counted). */
     includeBots?: boolean;
+    /** Write the team's lessons to this file, for a review on GitHub; `own`: without the team database's. */
+    export?: string;
+    own?: boolean;
     json?: boolean;
     /** Rewrite each new point as the rule behind it with the team's reviewer CLI (memory, never training). */
     rules?: boolean;
@@ -48,6 +52,7 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
     if (options.notARule) return decide(cwd, options.notARule, 'not-a-rule', options.why);
     if (options.takeBack) return decide(cwd, options.takeBack, 'took-back', options.why);
     if (options.list) return list(cwd, options.json, options.includeBots);
+    if (options.export) return exportTo(cwd, options.export, options.own);
     if (options.useWording) return useWording(cwd, options.useWording);
     if (options.scope) return scope(cwd, options.scope, options.to, options.why);
     if (options.compile) return compile(cwd, options.json);
@@ -61,18 +66,32 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
         const result = await learnFromReviews(cwd, {
             ...await reader(cwd, config.review?.github_account ?? process.env.RIGOUR_GITHUB_ACCOUNT), repo: originRepo(cwd), since: options.since, until: options.until,
             limit: options.limit ? Number(options.limit) : undefined, mainRef: branchBase(cwd)?.mainRef, writeRules, ...(options.pr ? { pr: Number(options.pr) } : {}), apiUrl: process.env.GITHUB_API_URL,
-            trustedBots: config.review?.trusted_bots ?? [],
+            trustedBots: config.review?.trusted_bots ?? [], botLogin: process.env.RIGOUR_BOT_LOGIN?.trim() || DEFAULT_BOT_LOGIN,
         });
         if (options.json) return void console.log(JSON.stringify(result, null, 2));
         console.log(chalk.green(`✔ ${options.pr ? `PR #${options.pr}` : `${result.prs} merged PR(s)`}: ${result.candidates.person + result.candidates.bot} new candidate point(s) (${result.candidates.person} under people's logins, ${result.candidates.bot} from review bots${result.candidates.trusted ? `, ${result.candidates.trusted} of them trusted` : ''}), ${skippedCount(result.skipped)} skipped: not a request${skippedWhy(result.skipped)}; ${result.actedOn} of ${result.comments} review comment(s) acted on before the merge (recorded, not evidence).`));
         const p = result.promoted;
         console.log(`  Lessons on evidence: ${result.verified} (outcome ${p.outcome}, a person's edit of agent work ${p.correction}, a person's decision ${p.person}, recurrence across authors ${p.recurrence}${p.legacy ? `, from before evidence ${p.legacy}` : ''}); ${result.heldBack} held back by counter-evidence; ${result.rejected} rejected.`);
+        const replied = repliesLine(result.replies);
+        if (replied) console.log(replied);
         if (result.rules !== undefined) console.log(`  ${result.rules} written as rules, ${result.notRules} judged no rule (every judgement in .rigour/review-rules-log.jsonl).`);
         console.log(chalk.dim(`  Lessons: ${path.relative(cwd, lessonsPath(cwd)) || lessonsPath(cwd)} (local). Review them with \`rigour learn-reviews --list\`.`));
     } catch (error) {
         console.error(chalk.red(error instanceof Error ? error.message : String(error)));
         process.exitCode = 1;
     }
+}
+
+/** What people replied to Rigour's own comments, new this run; undefined when nobody did. */
+function repliesLine(r: LearnFromReviewsResult['replies']): string | undefined {
+    if (!r || !Object.values(r).some(n => n > 0)) return undefined;
+    const parts = [
+        `${r.overruled} finding(s) overruled with a reason`, `${r.approved} approved by someone with write access`,
+        ...(r.held ? [`${r.held} approved and waiting for a person to decide (--list)`] : []),
+        ...(r.withdrawn ? [`${r.withdrawn} withdrawn: edited or deleted since`] : []),
+        ...(r.unchecked ? [`${r.unchecked} approval(s) not counted: GitHub did not say what access the person has`] : []),
+    ];
+    return `  Replies to Rigour's comments: ${parts.join('; ')}.`;
 }
 
 /** The token and who it reads as, for learnFromReviews. */
@@ -92,6 +111,11 @@ function skippedWhy(skipped: Record<string, number | undefined>): string {
     return parts.length ? ` (${parts.join(', ')})` : '';
 }
 
+function exportTo(cwd: string, file: string, own?: boolean): void {
+    const done = exportLessons(cwd, file, { own });
+    console.log(chalk.green(`✔ Wrote ${done.lessons} review lesson(s), ${done.verified} verified, to ${file}${done.own ? ' (without the team database)' : ''}.`));
+}
+
 function list(cwd: string, json?: boolean, includeBots?: boolean): void {
     const all = readLessons(cwd);
     if (json) return void console.log(JSON.stringify(all, null, 2));
@@ -108,15 +132,23 @@ function printLesson(l: ReviewLesson): void {
     const by = chalk.dim(`${l.promotedBy ? ` [${l.promotedBy}]` : ''}${l.scope ? ` [${l.scope === 'repo' ? 'every change' : 'its folder'}]` : ''}`);
     console.log(`${label[l.state]} ${chalk.dim(l.id)} ${l.file || '(no file)'}: ${l.text}${by} ${chalk.dim(`(${prs})`)}`);
     const pending = pendingDecision(l);
-    if (pending) console.log(chalk.yellow(`          ${pendingReason(pending)}`));
+    if (pending) console.log(chalk.yellow(`          ${pendingReason(pending, l)}`));
     if (l.suggestedText) console.log(chalk.cyan(`          corrected wording (${l.suggestedWhy ?? 'reworded'}): ${l.suggestedText}`) + chalk.dim(`  take it: rigour learn-reviews --use-wording ${l.id}`));
 }
 
 /** Why a candidate waits on a person, in the words Studio's chip uses. */
-function pendingReason(e: LessonEvidence): string {
+function pendingReason(e: LessonEvidence, lesson: ReviewLesson): string {
+    if (e.kind === 'overruled' || e.kind === 'reply-approved') return overruledReason(e, lesson);
     if (e.kind === 'lines') return `a later fix changed its lines: ${e.detail ?? ''}`.trim();
     if (e.kind === 'reclassified') return `back to candidate: ${e.detail ?? ''}`;
     return e.detail ?? 'taken back';
+}
+
+/** A reply in a pull request thread that waits on a person: whose, their words, and what to do with it. */
+function overruledReason(e: LessonEvidence, lesson: ReviewLesson): string {
+    const said = `${e.author} ${e.kind === 'overruled' ? 'overruled it' : 'approved overruling it'} on #${e.pr}: "${e.detail ?? ''}"`;
+    if (lesson.state === 'verified') return `people keep overruling it, look at it again (--promote ${lesson.id} keeps it, --reject ${lesson.id} drops it). Last, ${said}`;
+    return `Rigour's own finding; ${said}. If they are right: --reject ${lesson.id}`;
 }
 
 /** Proposes checks for the verified lessons a template fits, then lists every compiled check and its state. */

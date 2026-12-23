@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -82,6 +82,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         }
         // An independent PR review trusts Rigour's settings as of the base, not as the PR left them.
         const trustedRef = options.independent && options.base ? mergeBaseOf(cwd, options.base) : undefined;
+        if (trustedRef) trustLessonsAt(cwd, trustedRef);
         const config = await loadConfig(cwd, options, trustedRef);
         const diff = await readDiff(cwd, options);
         const isDeep = !!options.deep || !!options.pro || !!options.max || !!options.apiKey;
@@ -108,7 +109,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         // The checkout's event log is its own agents' history: an independent review of it writes nothing there.
         if (options.base && !options.independent) recordPrCatches(cwd, result.findings);
         const receipt = receiptFor(cwd, await inScope(cwd, diff ?? changeDiff(cwd, source), options.files), config, !!options.independent);
-        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent }) : undefined;
+        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options) }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };
@@ -183,6 +184,14 @@ export function readPrBody(cwd: string, options: ReviewOptions, env: NodeJS.Proc
     // A --pr-body file is the description as written, an empty one included: the goal check then says it declares nothing.
     if (options.prBody) return pr?.body;
     return pr ? [pr.title, pr.body].filter(Boolean).join('\n\n') || undefined : undefined;
+}
+
+/**
+ * The pull request a GitHub Actions run is for. Its checkout is a merge commit on no branch, which GitHub finds no pull
+ * request by, so the reviewer is told the number.
+ */
+function pullRequestUnderReview(options: ReviewOptions): number | undefined {
+    return process.env.GITHUB_ACTIONS === 'true' ? readPullRequest('', { ...options, prBody: undefined }, process.env)?.number : undefined;
 }
 
 /** The pull request's title and body: --pr-body is the body alone; a GitHub Actions event has both. */
@@ -307,7 +316,8 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         unlocated_failures: result.unlocated,
         ci_summary: summary,
         ...(stats?.deep ? { deep: stats.deep } : {}),
-        failures: result.findings.map(toReviewFinding),
+        failures: result.findings.map(f => ({ ...toReviewFinding(f), checks: result.findingChecks?.[findingKey(f)] })),
+        checks_run: result.checksRun ?? [],
         file_findings: result.fileFindings.map(toReviewFinding),
         context_findings: result.contextFindings.map(toReviewFinding),
         advisory: result.advisory.map(toReviewFinding),

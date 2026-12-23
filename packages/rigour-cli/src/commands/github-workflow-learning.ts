@@ -2,10 +2,11 @@
  * The two learning workflows `rigour setup --github` writes (github-workflows.ts): learning when a pull request
  * merges, and the nightly outcomes sweep. Both run only on the default branch: learning on the push a merge makes
  * (never a `pull_request` event, whose cache scope the pull request's own runs can write), so the cache they share is
- * one only the default branch writes, and the team database sync never runs in a pull request's context. They share
+ * one only the default branch writes, and the team database sync never runs in a pull request's context. What the team
+ * then knows is left for the review job as an artifact (shareLessons), so that job never needs the database. They share
  * one concurrency group that never cancels: two runs restoring and saving the same cache at once would lose one's work.
  */
-import { DEFAULT_BRANCH_ONLY, RIGOUR_CLI, SCHEDULED_OR_DEFAULT_BRANCH, installRigour, restoreLearning, rigourStep, saveLearning, setupSteps, teamSyncStep } from './github-workflow-steps.js';
+import { DEFAULT_BRANCH_ONLY, RIGOUR_CLI, SCHEDULED_OR_DEFAULT_BRANCH, installRigour, restoreLearning, rigourStep, saveLearning, setupSteps, shareLessons, teamSyncStep } from './github-workflow-steps.js';
 
 type Header = (about: string[]) => string[];
 
@@ -78,6 +79,7 @@ export function learnWorkflow(version: string, header: Header, defaultBranch: st
         ]),
         ...teamSyncStep(),
         ...saveLearning(),
+        ...shareLessons(),
         '',
     ].join('\n');
 }
@@ -114,6 +116,7 @@ export function outcomesWorkflow(version: string, header: Header): string {
         ]),
         ...teamSyncStep(),
         ...saveLearning(),
+        ...shareLessons(),
         '',
     ].join('\n');
 }

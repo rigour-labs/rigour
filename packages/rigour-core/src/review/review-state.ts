@@ -15,7 +15,8 @@
  *   and never over a verdict this clone has on the same commit or a later one. It is stamped with the time it was
  *   imported here, never the file's own. Anything else is skipped, and the result says why.
  * A bundle is only as trustworthy as whoever can write the cache that carries it: an enforcing run (`--independent`)
- * and CI ignore acks and stored verdicts, imported or not (rigour review), and the reviewer never runs in CI.
+ * ignores acks and stored verdicts, imported or not. So does CI, except that a reviewer running there to advise builds
+ * on the pull request's last verdict (rigour setup --github --reviewer).
  */
 import fs from 'fs';
 import path from 'path';

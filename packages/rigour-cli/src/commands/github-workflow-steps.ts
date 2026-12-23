@@ -22,6 +22,8 @@ const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 const SETUP_NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0';
 const CACHE_RESTORE = 'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0';
 const CACHE_SAVE = 'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0';
+const UPLOAD = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2';
+const DOWNLOAD = 'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0';
 /** The learning state: files in the checkout's .rigour/, never the install directory (a restored install could be anyone's). */
 const CACHE_PATHS = ['.rigour/review-lessons.json', '.rigour/outcomes.json'];
 
@@ -76,17 +78,20 @@ export function rigourStep(name: string, env: string[], run: string[], extra: st
     ];
 }
 
-/** Checkout and Node. */
-export function setupSteps(): string[] {
+/** Checkout and Node. `ref`: what to check out in place of the event's own commit (a pull request's: it merged into its base). */
+export function setupSteps(ref?: string): string[] {
     return [
         `      - uses: ${CHECKOUT}`,
         '        with:',
+        ...(ref ? [`          ref: ${ref}`] : []),
         '          fetch-depth: 0 # the review and the learning read history',
         '          persist-credentials: false',
-        `      - uses: ${SETUP_NODE}`,
-        '        with:',
-        '          node-version: 22',
+        ...setupNode(),
     ];
+}
+
+export function setupNode(): string[] {
+    return [`      - uses: ${SETUP_NODE}`, '        with:', '          node-version: 22'];
 }
 
 export function installRigour(): string[] {
@@ -116,6 +121,144 @@ export function teamSyncStep(): string[] {
         '          fi',
         `          ${RIGOUR_CLI} team sync`,
     ]);
+}
+
+/** The artifact the learning workflows leave for the review job, and where each side keeps its one file. */
+const LESSONS = 'rigour-lessons';
+const LESSONS_DIR = '${{ runner.temp }}/rigour-lessons';
+const LESSONS_FILE = `${LESSONS_DIR}/review-lessons.json`;
+
+/**
+ * What the team knows, left for the review job as an artifact of this default-branch run. A cache would not do: a pull
+ * request's own runs can write one under the same name in their own scope, which its review would restore first. The
+ * team database's decisions go in only when the repository is private, since anyone signed in to GitHub can download a
+ * public repository's artifacts; anything but a plain "true" counts as public.
+ */
+export function shareLessons(): string[] {
+    return [
+        ...rigourStep('Write the lessons for pull request reviews', [], [
+            `          args=(learn-reviews --export "${LESSONS_FILE}")`,
+            '          [ "$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private)" = "true" ] || args+=(--own)',
+            `          ${RIGOUR_CLI} "\${args[@]}"`,
+        ]),
+        '      - name: Share them with pull request reviews',
+        `        uses: ${UPLOAD}`,
+        '        with:',
+        `          name: ${LESSONS}`,
+        `          path: ${LESSONS_FILE}`,
+        '          retention-days: 30 # the nightly sweep writes a new one',
+    ];
+}
+
+/**
+ * The lessons the learning workflows left, before anything the pull request controls runs. Taken only from a run on this
+ * repository's default branch that no pull request started: any run can upload an artifact under this name. None found,
+ * or GitHub not answering, leaves the review without them, and says so.
+ */
+export function fetchLessons(): string[] {
+    return rigourStep("Get the team's lessons", [
+        '          GH_TOKEN: ${{ github.token }}',
+        '          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}',
+    ], [
+        `          rm -rf "${LESSONS_DIR}"`,
+        `          run=$(gh api "repos/\${GITHUB_REPOSITORY}/actions/artifacts?name=${LESSONS}&per_page=100" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == env.DEFAULT_BRANCH and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | .workflow_run.id // empty' || true)`,
+        '          event=""',
+        '          [ -z "$run" ] || event=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}" --jq .event || true)',
+        '          case "$event" in',
+        `            push|schedule|workflow_dispatch) gh run download "$run" --repo "$GITHUB_REPOSITORY" --name ${LESSONS} --dir "${LESSONS_DIR}" || true ;;`,
+        '          esac',
+        `          if [ -s "${LESSONS_FILE}" ]; then echo "Team lessons: from run \${run} on \${DEFAULT_BRANCH}."; else echo "::notice::No team lessons found (rigour-learn.yml leaves them on the default branch): reviewing without them."; fi`,
+    ]);
+}
+
+/** The review step's first line: read the lessons fetched above, and only then not the checkout's own. */
+export const USE_LESSONS = `          if [ -s "${LESSONS_FILE}" ]; then export RIGOUR_REVIEW_LESSONS="${LESSONS_FILE}"; fi`;
+
+/** The report, from the job that judges to the job that may write to the pull request. Same run, so nothing else wrote it. */
+const REPORT = 'rigour-review-report';
+
+export function uploadReport(file: string): string[] {
+    return [
+        '      - name: Hand the report to the job that posts it',
+        `        uses: ${UPLOAD}`,
+        '        with:',
+        `          name: ${REPORT}`,
+        `          path: ${file}`,
+        '          retention-days: 7',
+    ];
+}
+
+export function downloadReport(dir: string): string[] {
+    return [
+        '      - name: Get the report',
+        `        uses: ${DOWNLOAD}`,
+        '        with:',
+        `          name: ${REPORT}`,
+        `          path: ${dir}`,
+    ];
+}
+
+/** The reviewer's last verdict on a pull request, in a directory of its own: never the install's, which a later run would execute. */
+const STATE_DIR = '${{ runner.temp }}/rigour-state';
+const STATE_FILE = `${STATE_DIR}/review-state.json`;
+const STATE_KEY = 'rigour-review-state-${{ github.event.pull_request.number }}-';
+/** The branch the verdict is kept under. One name for every pull request: the cache key tells them apart. */
+const STATE_BRANCH = 'rigour-review';
+/** A saved cache never changes, so a run started again saves its own. */
+const RUN_ATTEMPT = '${{ github.run_attempt }}';
+export const PULL_REQUEST_HEAD = '${{ github.event.pull_request.head.sha }}';
+
+/**
+ * What the last push's review found, so this one reads only what changed since. The next push builds on the verdict
+ * when its commit is an ancestor of this one (a merge into the base never is, so the job checks out the head itself).
+ * GitHub keeps a cache a pull request's run saved to that pull request, whose own workflow can write it: for a review
+ * that decides nothing, never an enforcing one.
+ */
+export function restoreVerdict(): string[] {
+    return [
+        '      - name: Get what the last push\'s review found',
+        `        uses: ${CACHE_RESTORE}`,
+        '        with:',
+        `          path: ${STATE_DIR}`,
+        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}-${RUN_ATTEMPT}`,
+        `          restore-keys: ${STATE_KEY}`,
+        ...rigourStep('Build on it', [], [
+            `          git switch --quiet -C ${STATE_BRANCH}`,
+            // A run asked for again is asked for a fresh look, never the answer it gave.
+            '          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then echo "Run again: this review reads the whole change."',
+            `          else ${RIGOUR_CLI} review-import --if-present "${STATE_FILE}" || echo "::notice::The last review could not be read: this one reads the whole change."; fi`,
+        ]),
+    ];
+}
+
+export function saveVerdict(): string[] {
+    return [
+        ...rigourStep('Keep what this review found for the next push', [], [`          ${RIGOUR_CLI} review-export --bundle "${STATE_FILE}"`]),
+        '      - name: Save it',
+        `        uses: ${CACHE_SAVE}`,
+        '        with:',
+        `          path: ${STATE_DIR}`,
+        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}-${RUN_ATTEMPT}`,
+    ];
+}
+
+/** The Claude Code release the generated review installs, the newest its adapter's switches were started with here. */
+const CLAUDE_CODE_VERSION = '2.1.357';
+export const CLAUDE_DIR = '${{ runner.temp }}/rigour-claude';
+
+/**
+ * Claude Code for the reviewer, as Rigour itself is installed: outside the checkout, from the public registry, signatures
+ * verified, no install script run. Its script only links the platform's binary, which this names directly.
+ */
+export function installClaude(): string[] {
+    return rigourStep('Install Claude Code # the reviewer runs it read-only', [], [
+        `          rm -rf "${CLAUDE_DIR}"`,
+        `          mkdir -p "${CLAUDE_DIR}/bin"`,
+        `          npm install --prefix "${CLAUDE_DIR}" ${NPM_PUBLIC} --ignore-scripts --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"`,
+        `          npm audit signatures --prefix "${CLAUDE_DIR}" ${NPM_PUBLIC}`,
+        `          ln -s "${CLAUDE_DIR}/node_modules/@anthropic-ai/claude-code-linux-x64/claude" "${CLAUDE_DIR}/bin/claude"`,
+        `          "${CLAUDE_DIR}/bin/claude" --version`,
+    ], ['        working-directory: ${{ runner.temp }}']);
 }
 
 function cachePaths(): string[] {

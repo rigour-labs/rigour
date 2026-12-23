@@ -66,13 +66,15 @@ export { sharedBotWarning, sharedTrustedBots } from './review-learning/shared-bo
 export { decideCompiledCheck, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck } from './review-learning/compiled-lessons.js';
 export { ruleWriterFor } from './review/reviewer/rule-writer.js';
 export { backtestLast, formatLast, scoreLast, LAST_LEDGER_PATH, type LastReport } from './review/backtest-last.js';
+export { textSimilarity } from './review/reviewer/consensus.js';
 export { buildRecord, coverageLine, recordLines, recordIntact, type ReviewRecord } from './review/reviewer/record.js';
 export { readiness, type Readiness, type ReadinessInput, type ReadinessVerdict, type ReadyState } from './review/readiness.js';
 export { type CoverageRow, type CoverageState } from './review/readiness-coverage.js';
 export { readinessJson, readinessLine, readinessMarkdown, coverageText } from './review/readiness-render.js';
 export { storedReviewerResult } from './review/reviewer/stored.js';
-export { readLessons, writeLessons, decideLesson, acceptSuggestedText, scopeLesson, lessonState, lastDecision, takeBackable, pendingDecision, quietBotCandidate, matchLessons, lessonText, lessonsPath, type ReviewLesson, type LessonEvidence } from './review-learning/lessons.js';
+export { readLessons, writeLessons, decideLesson, acceptSuggestedText, scopeLesson, lessonState, lastDecision, takeBackable, pendingDecision, quietBotCandidate, matchLessons, lessonText, lessonsPath, trustLessonsAt, type ReviewLesson, type LessonEvidence } from './review-learning/lessons.js';
 export { lessonsForDiff, lessonsSection, type LessonMode } from './review-learning/team-lessons.js';
+export { exportLessons, type LessonExport } from './review-learning/lesson-export.js';
 export { recordAgentWrites, captureHumanEdits } from './review-learning/human-edits.js';
 export { readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
 export { diffFromGit, GitDiffError, type DiffSource } from './review/git-diff.js';

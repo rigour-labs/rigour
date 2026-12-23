@@ -62,6 +62,19 @@ Use a file the lesson was written on. The lesson appears with its source, for ex
 Candidates and lessons are kept in this checkout, so a fresh clone or a new worktree starts with none: run
 `rigour learn-reviews` there too. Where they are kept and how they are shared: [The reviewer](./REVIEWER.md#how-it-learns).
 
+## From a reply to Rigour's own comment
+
+When Rigour comments on a line of your pull request and is wrong, say so in that thread:
+
+```
+/rigour not a bug because the caller holds the order lock
+```
+
+The next `rigour learn-reviews` keeps the finding with your reason as a candidate. It is settled once someone with
+write access, other than the pull request's author, replies `/rigour approve` there, or you decide yourself with
+`rigour learn-reviews --reject <id>`; later reviews are then told not to raise it again. Who may do what, and what is
+ignored: [The reviewer](./REVIEWER.md#how-it-learns).
+
 ## From a fix commit, no GitHub needed
 
 When you fix a bug, `rigour learn` can turn the fix into a rule that flags the same mistake in later changes:

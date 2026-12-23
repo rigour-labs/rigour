@@ -45,6 +45,8 @@ export interface Redundancy {
      * review): the program would type every imported package as `any`, so the checks are not judged, and said (SKIP).
      */
     notJudged?: string;
+    /** Nothing here for them to judge: off, no TypeScript changed, or no program to load. */
+    skipped?: true;
 }
 
 export const TYPED_CHECKS = 'typed-checks-unavailable';
@@ -56,12 +58,12 @@ export function typedChecksReason(result: { typedError?: string; typedNotRun?: s
 
 /** The typed checks on a change: nothing when it touches no TypeScript or the project has no tsconfig. */
 export function typedChecks(cwd: string, changedLines: Record<string, Set<number>>, config: Config, options: LoadOptions): Redundancy {
-    if (!config.gates.redundancy?.enabled || !Object.keys(changedLines).some(file => /\.[cm]?ts$/.test(file) && !isTestFile(file))) return { failures: [], hints: [] };
-    if (!fs.existsSync(path.join(cwd, 'tsconfig.json'))) return { failures: [], hints: [] };
+    if (!config.gates.redundancy?.enabled || !Object.keys(changedLines).some(file => /\.[cm]?ts$/.test(file) && !isTestFile(file))) return { failures: [], hints: [], skipped: true };
+    if (!fs.existsSync(path.join(cwd, 'tsconfig.json'))) return { failures: [], hints: [], skipped: true };
     const notInstalled = options.projectCode ? undefined : dependenciesNotInstalled(cwd);
     if (notInstalled) return { failures: [], hints: [], notJudged: notInstalled };
     const loaded = loadProgram(cwd, options);
-    if ('skip' in loaded) return { failures: [], hints: [] };
+    if ('skip' in loaded) return { failures: [], hints: [], skipped: true };
     if ('notRun' in loaded) return { failures: [], hints: [], notRun: loaded.notRun };
     if ('error' in loaded) return { failures: [], hints: [], error: `${loaded.error} (install the dependencies, and run the framework's sync if it has one)` };
     const result = redundancyFailures(loaded.program, changedLines, config);

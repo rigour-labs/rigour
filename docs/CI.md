@@ -121,7 +121,11 @@ what must be fixed, use `filtered_failures` (or `failures.length`).
 
 - **Inline comments**, at most two by default (`--max-comments`). The most severe go first, and among
   equal severity, security findings before model findings before the rest. A finding is posted once:
-  a later push does not repeat it.
+  a later push does not repeat it. When the report holds the [reviewer](./REVIEWER.md)'s findings, those that
+  block are posted the same way, on their lines. Judges word a finding anew on each push, so theirs are matched
+  to an earlier comment by file, class, line and words.
+- **An answer when the finding is gone**, one line in its thread, and the thread closed where the token may
+  ([below](#when-a-finding-is-fixed)).
 - **One summary comment**, edited in place on every push: the verdict, the two readiness answers and the
   coverage table (from the report's `readiness`), the number of findings, notes
   elsewhere in changed files, how many findings were dismissed, any change the pull request makes to
@@ -159,6 +163,9 @@ rigour setup --github                      # write them; commit them yourself
 rigour setup --github --open-pr            # commit them on a branch off the default branch and open a pull request (needs gh)
 rigour setup --github --enforce            # the review fails the job on FAIL or ERROR (a required check)
 rigour setup --github --check-run          # findings as check run annotations instead of inline comments
+rigour setup --github --close-threads      # close a comment thread once its finding is gone (see below)
+rigour setup --github --on-request         # review again when someone comments /rigour review (see below)
+rigour setup --github --reviewer claude    # run the full reviewer on each pull request (see below)
 rigour setup --github --install-scripts    # let the project's install scripts run in the review job (see the warning below)
 ```
 
@@ -227,8 +234,9 @@ package manager has other settings that name programs. That is why the advisory 
 
 | File | Runs on | Permissions | What it does |
 | --- | --- | --- | --- |
-| `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
+| `rigour-review.yml` | every `pull_request` push | `contents: read`, `actions: read`, `pull-requests: write` (and `checks: write` with `--check-run`); with `--close-threads`, a second job with `contents: write` and `pull-requests: write` | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
 | `rigour-learn.yml` | each push to the default branch (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
+| `rigour-request.yml`, with `--on-request` | each new comment on an issue or pull request | `actions: write`, `pull-requests: write` | On `/rigour review` by someone who may write, [runs the review again](#ask-for-a-review-in-a-comment). |
 | `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
 Each has a concurrency group and a timeout: a new push cancels the old review, and the learn and nightly workflows
@@ -263,6 +271,7 @@ by the `# rigour:workflow <kind>` line the command writes first, or by what it r
 | Name | Kind | Used by | What |
 | --- | --- | --- | --- |
 | `RIGOUR_API_KEY` | secret | review | The model review's provider key ([above](#what-the-pull-request-check-does)). |
+| `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, or the `api` judge's | secret | review, with `--reviewer` | The reviewer's login ([below](#the-full-reviewer-on-a-pull-request)). |
 | `RIGOUR_TEAM_DATABASE_URL` | secret | learn, outcomes | The [team database](./TEAM_DATABASE.md) URL with the bot's own login. |
 | `RIGOUR_TEAM_DATABASE_URL_COMMAND` | variable | learn, outcomes | Instead of the secret: a command that prints the URL (a secret manager's CLI on the runner). |
 | `RIGOUR_ORGANIZATION_ID`, `RIGOUR_TEAM_ID`, `RIGOUR_ACTOR_ID` | variables | learn, outcomes | The bot's membership row. |
@@ -272,7 +281,61 @@ Give the bot a login and a membership of its own with the role `member`, never a
 ([An automation gets a login of its own](./TEAM_DATABASE.md#2-create-a-login-and-a-membership-for-each-person)). As a
 `member` its sync receives the team's promoted lessons and decisions on this repository's review lessons; its own
 decisions are held, since only an `sme` or `owner` shares one, so what it learns stays a candidate until a person
-decides. Without a database URL the step says "No team database configured" and does nothing.
+decides. The same holds for a `/rigour approve` reply in a pull request thread ([how it
+learns](./REVIEWER.md#how-it-learns)): with a team database it is evidence for an `sme` or `owner`, without one it is
+the decision. If Rigour comments as an account other than `github-actions[bot]`, set `RIGOUR_BOT_LOGIN` in both learning
+workflows too, or replies to its comments are not read. Without a database URL the sync step says "No team database
+configured" and does nothing.
+
+### The team's lessons on a pull request
+
+The learn and nightly workflows leave what the team knows for the review: after their database sync they run `rigour
+learn-reviews --export` and upload the file as the `rigour-lessons` artifact, kept 30 days. It holds the lessons and
+the points the team rejected, the team database's decisions included, and no one's name. The review job downloads it
+before anything the pull request controls runs and reads it through `RIGOUR_REVIEW_LESSONS`, so a model review knows
+what a developer's own does and the database's password never reaches a pull request's job.
+
+The review takes the file only from a run on this repository's default branch that no pull request started. It is an
+artifact and not the learning cache because a pull request's own runs can save a cache under the same name, and its
+review would restore that one first. When there is no file, or GitHub does not answer, the review says so and goes on
+without the lessons.
+
+**On a public repository** anyone signed in to GitHub can download an artifact, so there the file holds only what the
+repository's own pull requests taught (`--own`), never what came from the team database.
+
+With `--independent`, a `.rigour/review-lessons.json` that git tracks is read as of the merge base: a pull request
+cannot commit a lesson that steers its own review.
+
+### The full reviewer on a pull request
+
+By default the workflow's model review is one pass with a provider key. `rigour setup --github --reviewer <judge>`
+runs the [reviewer](./REVIEWER.md) in its place, with the settings in `rigour.yml` (its panel, second look and caps):
+
+| `--reviewer` | Secret | What runs |
+| --- | --- | --- |
+| `claude` | `CLAUDE_CODE_OAUTH_TOKEN` (a Claude plan's token, from `claude setup-token`) or `ANTHROPIC_API_KEY` | Claude Code at one pinned version, read-only. `review.reviewer.reviewers` lists `claude`, the default. |
+| `api` | the one `review.reviewer.api.key_env` names | The model API in `review.reviewer.api`. `review.reviewer.reviewers` lists `api`. |
+
+The judge reads text and code a pull request's author wrote, which may try to steer it. So it runs in a job of its
+own, `judge`, whose GitHub token can only read, and a second job, `review`, posts the report and enforces it without
+ever holding the model's login. **Require `review`**: it runs even when `judge` failed, and then fails for want of a
+report. A pull request from a fork gets no secrets, so the reviewer does not run there and the log says so.
+
+What differs from a developer's machine:
+
+- **An advising review builds on the last push's.** The first push is reviewed whole. A later one reads only the
+  commits since, with the findings still open, under the same rules as on a developer's machine: whole again after a
+  rebase, a new human review, a changed description or rule, four such reviews in a row, or more than 400 changed
+  lines. The verdict is kept in GitHub's cache under the pull request's number, and for this the job checks out the
+  pull request's head, not GitHub's merge of it into the base.
+- **An enforcing one (`--enforce`) reads every push whole.** A pull request's own runs can write its cache, so a
+  verdict from there may be forged and never decides a check.
+- `max_usd_per_review` holds; the daily caps count only what one run spends.
+- Judges `rigour.yml` lists that the runner does not have are skipped and named. A team floor that needs a second one
+  (`mode: full`, a required panel) makes the review `ERROR`, never a quiet pass.
+- No judge runs the change's code (`run_code`).
+- Claude Code's file tools can read any file the runner's user can, its own login included. Rigour removes that login
+  from what it prints and posts, which narrows the risk and does not end it: give the token to nothing else.
 
 ## The workflow
 
@@ -450,9 +513,10 @@ by the file.
 
 **A bundle is only as trustworthy as whoever can write the cache that carries it.** A pull request's cache scope is
 written by that pull request's own workflow runs, so a bundle restored there may be forged. Use it to save an agent's
-time, never to decide a check: an enforcing run (`--independent`) and every review in CI read neither acks nor a
-stored verdict, imported or not, and readiness shows the model review as "not verified (stored verdict not trusted in
-enforcing run)" (or "in CI"), never as passed. Do not restore it in an enforcing workflow. For a cloud agent's own
+time, never to decide a check. An enforcing run (`--independent`) reads neither acks nor a stored verdict, imported
+or not, and readiness shows the model review as "not verified (stored verdict not trusted in enforcing run)", never as
+passed; a review in CI without the reviewer does the same ("in CI"). A reviewer that runs in CI to advise builds on
+the verdict ([above](#the-full-reviewer-on-a-pull-request)). Do not restore it in an enforcing workflow. For a cloud agent's own
 runs, carry it with `actions/cache`, keyed by branch and commit, in a directory of its own: never cache
 `${{ runner.temp }}/rigour`, where the workflows install Rigour and `node`, since a pull request's run could then
 save a changed install for the next run to execute.
@@ -493,6 +557,40 @@ action runs `node_modules/.bin/rigour` if the repository installs Rigour itself,
 project. When enforcing, read "No pull request code before the review" under
 [Make it a required check](#make-it-a-required-check). Its inputs are listed in `action.yml`; `post-as: check-run`
 posts a check run ([below](#results-as-a-check-run)) and needs `checks: write` in the calling workflow.
+
+### When a finding is fixed
+
+On each push, `rigour review-post` looks at the threads Rigour itself started. One whose finding is gone gets one
+line, `No longer reported as of <commit>`. Gone means:
+
+- **A check's finding:** the check that found it ran again and reports it nowhere, not even as a note. One that is
+  now switched off, was skipped or crashed closes nothing. A dismissal counts as gone.
+- **The reviewer's finding:** the reviewer finished, the code under the comment changed, and no judge says it any
+  more, not even as disputed or as a note. Judges are not the same twice, so silence alone closes nothing.
+- **The single model pass's finding:** never. It looks only at the functions it judges risky, so not saying a
+  thing again proves nothing.
+
+A finding that comes back gets a new comment. A thread a person wrote in is answered and left for them to close, and
+one a person closed or opened again stays as they left it.
+
+**Closing the thread needs `contents: write`.** GitHub gives `resolveReviewThread` to no lesser token, and that one
+can also push, so the job that reads the pull request never gets it. Without it the answer is posted and the thread
+stays open. `rigour setup --github --close-threads` adds a job of its own for it, which checks nothing out, takes
+nothing from the pull request, and runs `rigour review-post --close-threads`. A fork's pull request has a read-only
+token, so its threads stay open.
+
+### Ask for a review in a comment
+
+`rigour setup --github --on-request` adds `rigour-request.yml`. A pull request comment that starts with
+`/rigour review` then runs the last push's review again, and Rigour reacts to the comment with 👀. It is a fresh look:
+the reviewer reads the whole change, whatever the earlier review found, and the summary comment is edited in place.
+
+- **Who:** someone GitHub says may write to the repository. Anyone else's comment does nothing.
+- **What it can touch:** it only starts the review's run again (`actions: write`) and reacts (`pull-requests: write`).
+  A comment starts a workflow with the repository's secrets, on a fork's pull request too, so this one checks nothing
+  out, installs nothing and uses no secret. The review runs as it did the first time: a fork's still gets no secrets.
+- **When it cannot:** with no review on the pull request's last commit there is nothing to run again. It reacts with
+  😕 and its run fails, saying so. GitHub runs a workflow again for up to 30 days, at most 50 times.
 
 ### Results as a check run
 

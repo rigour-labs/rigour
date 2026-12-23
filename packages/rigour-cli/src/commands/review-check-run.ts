@@ -9,7 +9,7 @@
  */
 import { readinessLine } from '@rigour-labs/core';
 import crypto from 'crypto';
-import { DEFAULT_BOT_LOGIN, GitHub, rankFindings, type Fetch, type PostTarget, type ReportFinding, type ReviewReport } from './review-post.js';
+import { DEFAULT_BOT_LOGIN, GitHub, lineFindings, type Fetch, type PostTarget, type ReportFinding, type ReviewReport } from './review-post.js';
 
 const CHECK_RUN_NAME = 'Rigour review';
 const BATCH = 50;
@@ -75,7 +75,7 @@ async function existingRun(api: GitHub, target: PostTarget, externalId: string):
 
 export async function postCheckRun(report: ReviewReport, target: PostTarget, fetchImpl: Fetch, options: { blocking?: boolean } = {}): Promise<CheckRunResult> {
     const api = new GitHub(target, fetchImpl);
-    const ranked = rankFindings(report.failures.filter(f => f.file && (f.anchor_line ?? f.line)));
+    const ranked = lineFindings(report);
     const annotations = ranked.slice(0, MAX_ANNOTATIONS).map(toAnnotation);
     const conclusion = conclusionOf(report.status, !!options.blocking);
     const out = output(report, ranked.length, annotations.length);

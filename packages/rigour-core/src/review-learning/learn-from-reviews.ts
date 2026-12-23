@@ -21,6 +21,8 @@ import fs from 'fs';
 import path from 'path';
 import type { NotRequestReason } from './requests.js';
 import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
+import { mayWrite, readReplies, recordReplies, type PrReplies, type RepliesLearned } from './review-replies.js';
+import { readTeamDecisionCache } from './team-decisions.js';
 import { rulesFromReviews, type RuleWriter } from './rules-from-reviews.js';
 import { githubApiOfflineRefusal } from '../utils/github-offline.js';
 import { sharedStateDir } from '../utils/local-state.js';
@@ -54,6 +56,8 @@ export interface LearnFromReviewsOptions {
     git?: Git;
     /** The team's own review automation (review.trusted_bots): its points are evidence like a person's, never a promotion. */
     trustedBots?: TrustedBot[];
+    /** The account Rigour posts its comments as: replies to them are read (review-replies.ts). None are without it. */
+    botLogin?: string;
 }
 
 /** A review bot a team trusts: its login and, ideally, a marker its comments carry (anyone using the login may post). */
@@ -76,6 +80,8 @@ export interface LearnFromReviewsResult {
     /** With writeRules: points rewritten as rules, and points the model called no rule (dropped). */
     rules?: number;
     notRules?: number;
+    /** With botLogin: what people replied to Rigour's own comments, new this run. */
+    replies?: RepliesLearned;
     added: number;
     verified: number;
     total: number;
@@ -85,7 +91,8 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
     readableTime('--since', options.since);
     readableTime('--until', options.until);
     const git = options.git ?? gitIn(cwd);
-    const prs = await mergedPrs(options);
+    const github = githubReads(options);
+    const { prs, replies: threads } = await readPrs(options, github);
     const lessons: ReviewLesson[] = [];
     let comments = 0;
     let acted = 0;
@@ -140,6 +147,9 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
     }
     // Outcomes and rule writing can take long (git, a model call): a decision made meanwhile is kept, not overwritten.
     writeLessons(cwd, merged.lessons, read);
+    // Replies go to the store in a step of their own: matching a review point to a lesson by its names must never touch them.
+    const replies = options.botLogin ? await recordReplies(cwd, threads, { mayApprove: approvers(github), teamDecides: !!readTeamDecisionCache(cwd) }) : undefined;
+    if (replies) merged.lessons = readStoredLessons(cwd);
     const promoted = { outcome: 0, correction: 0, person: 0, recurrence: 0, legacy: 0 };
     for (const l of merged.lessons) if (l.state === 'verified' && l.promotedBy) promoted[l.promotedBy]++;
     return {
@@ -148,6 +158,7 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
         skipped,
         promoted, rejected: merged.lessons.filter(l => l.state === 'rejected').length,
         heldBack: merged.lessons.filter(l => l.state === 'candidate' && l.evidence.some(e => e.kind === 'counter')).length,
+        ...(replies ? { replies } : {}),
         ...(written ? { rules: written.rules, notRules: written.dropped } : {}),
         added: merged.added, verified: merged.lessons.filter(l => l.state === 'verified').length, total: merged.lessons.length,
     };
@@ -164,46 +175,92 @@ function cannotRead(options: LearnFromReviewsOptions, status: number, path: stri
     return `can't read ${options.repo} as ${options.readAs ?? 'this token'} (HTTP ${status}): the account may not have access; name another with review.github_account / RIGOUR_GITHUB_ACCOUNT, or check gh auth status. Asked for ${path}.`;
 }
 
-async function mergedPrs(options: LearnFromReviewsOptions): Promise<MergedPr[]> {
+type Get = (url: string) => Promise<any>;
+
+/** GitHub's API for this repository: each read throws in a person's words, except `ask`, which answers with the status. */
+interface GitHubReads { base: string; get: Get; ask(url: string): Promise<{ ok: boolean; status: number; json(): Promise<any> }> }
+
+function githubReads(options: LearnFromReviewsOptions): GitHubReads {
     // Offline, judged by the host this call reaches: GITHUB_API_URL's, else api.github.com (utils/github-offline.ts).
     const refused = githubApiOfflineRefusal(options.apiUrl);
     if (refused) throw new Error(refused);
     const fetchImpl = options.fetch ?? (fetch as unknown as Fetch);
     const base = `${(options.apiUrl || 'https://api.github.com').replace(/\/$/, '')}/repos/${options.repo}`;
+    const ask = (url: string) => fetchImpl(url, { headers: { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json' } });
     const get = async (url: string) => {
-        const response = await fetchImpl(url, { headers: { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json' } });
+        const response = await ask(url);
         if (!response.ok) throw new Error(cannotRead(options, response.status, url.replace(base, '')));
         return response.json();
     };
-    if (options.pr !== undefined) return [await onePr(options, base, get)];
+    return { base, get, ask };
+}
+
+/**
+ * Whether a person may approve a reply: GitHub's own word that they have write access or more to this repository, asked
+ * once per person. Undefined when GitHub does not say (the token may not ask): no approval then, and it is counted.
+ */
+function approvers({ base, ask }: GitHubReads): (login: string) => Promise<boolean | undefined> {
+    const answers = new Map<string, boolean | undefined>();
+    return async login => {
+        if (!answers.has(login)) {
+            let answer: boolean | undefined;
+            try {
+                const response = await ask(`${base}/collaborators/${encodeURIComponent(login)}/permission`);
+                answer = response.ok ? mayWrite(await response.json()) : response.status === 404 ? false : undefined;
+            } catch {
+                answer = undefined; // no answer is no approval; learning goes on
+            }
+            answers.set(login, answer);
+        }
+        return answers.get(login);
+    };
+}
+
+/** The pull requests to learn from, and the replies to Rigour's comments on each. */
+async function readPrs(options: LearnFromReviewsOptions, { base, get }: GitHubReads): Promise<{ prs: MergedPr[]; replies: PrReplies[] }> {
+    const found: { prs: MergedPr[]; replies: PrReplies[] } = { prs: [], replies: [] };
+    const add = (pr: Omit<MergedPr, 'comments' | 'reviews'>, login: unknown, comments: any[], reviews: any[]) => {
+        const author = String(login ?? '');
+        const counts = reviewsCount(author, pr.mergedAt, options);
+        found.prs.push({
+            ...pr,
+            comments: comments.filter(c => counts(c, c.created_at, c.updated_at)).flatMap(c => toComment(pr.number, c, author, options)),
+            reviews: reviews.filter(r => counts(r, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(pr.number, r, author, options)),
+        });
+        if (options.botLogin) found.replies.push(readReplies({ number: pr.number, author }, comments, reviews, { botLogin: options.botLogin, until: options.until }));
+    };
+    if (options.pr !== undefined) {
+        const { pr, head, comments, reviews } = await onePr(options, base, get);
+        add({ number: Number(options.pr), mergeSha: head, mergedAt: pr.merged_at ?? '' }, pr.user?.login, comments, reviews);
+        return found;
+    }
     const limit = options.limit ?? 100;
-    const prs: MergedPr[] = [];
-    for (let page = 1; prs.length < limit && page <= 20; page++) {
+    for (let page = 1; found.prs.length < limit && page <= 20; page++) {
         const batch: any[] = await get(`${base}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
         if (batch.length === 0) break;
         for (const pr of batch) {
             if (!pr.merged_at || !pr.merge_commit_sha) continue;
             if (options.since && postedBefore(options.since, pr.merged_at)) continue;
             if (!postedBefore(options.until, pr.merged_at)) continue;
-            const author = String(pr.user?.login ?? '');
-            const counts = reviewsCount(author, pr.merged_at, options);
-            const raw: any[] = await get(`${base}/pulls/${pr.number}/comments?per_page=100`);
-            const reviews: any[] = await get(`${base}/pulls/${pr.number}/reviews?per_page=100`);
-            prs.push({
-                number: pr.number, mergeSha: pr.merge_commit_sha, mergedAt: pr.merged_at,
-                comments: raw.filter(c => counts(c, c.created_at, c.updated_at)).flatMap(c => toComment(pr.number, c, author, options)),
-                reviews: reviews.filter(r => counts(r, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(pr.number, r, author, options)),
-            });
-            if (prs.length >= limit) break;
+            const raw = await listed(get, `${base}/pulls/${pr.number}/comments?per_page=100`);
+            const reviews = await listed(get, `${base}/pulls/${pr.number}/reviews?per_page=100`);
+            add({ number: pr.number, mergeSha: pr.merge_commit_sha, mergedAt: pr.merged_at }, pr.user?.login, raw, reviews);
+            if (found.prs.length >= limit) break;
         }
     }
-    return prs;
+    return found;
 }
 
-/** One pull request as of `until`: its head then, and the reviews by people posted before it. */
-async function onePr(options: LearnFromReviewsOptions, base: string, get: (url: string) => Promise<any>): Promise<MergedPr> {
+/** A pull request's whole list: replies come last, and one missing from it is read as deleted. */
+async function listed(get: Get, url: string): Promise<any[]> {
+    const items: any[] = await get(url);
+    for (let page = 2; page <= 30 && items.length === (page - 1) * 100; page++) items.push(...await get(`${url}&page=${page}`));
+    return items;
+}
+
+/** One pull request: its head as of `until`, and its review comments and reviews, all of them. */
+async function onePr(options: LearnFromReviewsOptions, base: string, get: Get): Promise<{ pr: any; head: string; comments: any[]; reviews: any[] }> {
     const pr = await get(`${base}/pulls/${options.pr}`);
-    const before = (at: unknown) => postedBefore(options.until, at);
     // Every page: a long-running pull request has hundreds of commits and comments.
     const all = async (url: string) => {
         const items: any[] = [];
@@ -215,17 +272,10 @@ async function onePr(options: LearnFromReviewsOptions, base: string, get: (url: 
         return items;
     };
     const commits = await all(`${base}/pulls/${options.pr}/commits`);
-    const atUntil = commits.filter(c => before(c.commit?.committer?.date)).at(-1)?.sha;
-    const head = atUntil ?? pr.head?.sha;
-    const author = String(pr.user?.login ?? '');
-    const counts = reviewsCount(author, pr.merged_at, options);
-    const raw = await all(`${base}/pulls/${options.pr}/comments`);
+    const atUntil = commits.filter(c => postedBefore(options.until, c.commit?.committer?.date)).at(-1)?.sha;
+    const comments = await all(`${base}/pulls/${options.pr}/comments`);
     const reviews = await all(`${base}/pulls/${options.pr}/reviews`);
-    return {
-        number: Number(options.pr), mergeSha: head, mergedAt: pr.merged_at ?? '',
-        comments: raw.filter(c => counts(c, c.created_at, c.updated_at)).flatMap(c => toComment(Number(options.pr), c, author, options)),
-        reviews: reviews.filter(r => counts(r, r.submitted_at) && r.commit_id && String(r.body ?? '').trim()).map(r => toReview(Number(options.pr), r, author, options)),
-    };
+    return { pr, head: atUntil ?? pr.head?.sha, comments, reviews };
 }
 
 /** Roles that may review a repository's pull requests; anyone else can comment on a public repository's. */
