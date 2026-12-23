@@ -499,7 +499,6 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     reviewers = route.judges;
     if (route.escalation) modeRecord = { ...modeRecord, ...(!orchestrate && reviewers.length === 1 ? { ran: 'single' as const } : {}), escalation: route.escalation };
     if (tier) modeRecord = { ...modeRecord, tier };
-    if (route.record) modeRecord = { ...modeRecord, route: route.record };
     /** What happened to the route once it ran, for its line. */
     const routed = (after: string) => {
         if (modeRecord.route) modeRecord = { ...modeRecord, route: { ...modeRecord.route, after: [...(modeRecord.route.after ?? []), after] } };
@@ -508,6 +507,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const rulesHash = rulesHashOf(reviewers);
     const whyFull = fullBecause(reviewers);
     const scope: 'full' | 'delta' = whyFull ? 'full' : 'delta';
+    // A delta on a review the caps cut short takes its place, so what that one still owes goes with it.
+    if (route.record) modeRecord = { ...modeRecord, route: { ...route.record, ...(scope === 'delta' && cutShort && !route.record.needs ? { needs: cutShort } : {}) } };
     let why = whyFull ?? `since ${previous!.head.slice(0, 9)}`;
     // What the review says about the instructions and run_code, and which judges run code (those whose sandbox was verified).
     const caveats = [...instructionsCaveats(instructions), ...(githubRefused ? [`no pull request, description or human review was read: ${githubRefused}`] : []), ...(runCode.refused ? [runCode.refused] : []), ...(runCode.on ? [...reviewers.map(name => judgeRunCodeRefusal(name, installed.get(name)?.version, isolation.get(name)?.env)).filter((line): line is string => !!line), ...copyCaveats(repoRoot, head)] : [])];
