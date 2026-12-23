@@ -42,6 +42,9 @@ export interface PanelItem {
 /** A judge's answer about another judge's items: confirm or refute, each with the code that shows it. */
 export interface Answer { id: string; call: 'confirm' | 'refute' | 'unsure'; evidence?: string; quote?: string }
 
+/** Why a finding disputed in an earlier round stays disputed without another call. */
+export const DISPUTED_BEFORE = 'disputed before; its file is unchanged since';
+
 export interface PanelInput {
     judges: string[];
     items: OpenItem[][];
@@ -75,7 +78,7 @@ export async function runPanel(input: PanelInput): Promise<PanelItem[]> {
     for (const d of undecided.filter(d => disputedBefore(d.item))) {
         for (const judge of input.judges) d.calls[judge] ??= 'not asked';
         d.status = 'disputed';
-        d.note = 'disputed before; its file is unchanged since';
+        d.note = DISPUTED_BEFORE;
     }
     const toAsk = undecided.filter(d => !d.note).sort((a, b) => order(a.item, b.item));
     for (const d of toAsk.slice(input.maxItems)) {

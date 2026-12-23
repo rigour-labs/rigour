@@ -315,14 +315,12 @@ export const PROMPT_VERSION = createHash('sha256').update(renderPrompt({
     prBodyFile: '<b>', diffstatFile: '<s>', diffFile: '<d>', hintsFile: '<h>', contextFile: '<c>', deltaBlock: '', mergeBlock: '', coverageBlock: coverageStep('<u>'), reviewPoints: true,
 })).digest('hex').slice(0, 12);
 
-/** One judge's single call on the items the other judge raised alone: confirm or refute each, with the code that shows it. */
-export function crossExamPrompt(repoRoot: string, head: string, diffFile: string, items: Array<{ id: string; class: string; file?: string; line?: number; issue: string; consequence?: string }>): string {
-    return `You are one of two independent reviewers of the branch at ${head} in ${repoRoot}. The other
-reviewer raised the items below, and you did not. Judge each one against the code, read-only: open
-the file, follow the callers and callees you need, and use the diff at ${diffFile}.
+/** What a judge is asked about: a finding another run raised. */
+export type ExaminedItem = { id: string; class: string; file?: string; line?: number; issue: string; consequence?: string };
 
-For each item answer "confirm" when the code shows the problem is real, or "refute" when the code
-shows it is not. Name the file:line that shows it in "evidence", with why, and copy the code there
+/** The rules every examination answers by (a panel's, or the second look's), its items and its answer format. */
+export function examination(items: ExaminedItem[]): string {
+    return `Name the file:line that shows it in "evidence", with why, and copy the code there
 exactly in "quote" (one to three lines). The quote is checked against the checkout: an answer whose
 quote is missing, or is not at that line, counts as unsure. When you cannot tell from the code,
 answer "unsure". Do not raise new items.
@@ -332,6 +330,16 @@ ${JSON.stringify(items, null, 2)}
 
 Your final message must be ONLY this JSON, starting with { and ending with }:
 {"answers":[{"id":"...","call":"confirm"|"refute"|"unsure","evidence":"file:line ...","quote":"<the code at that line, copied exactly>"}]}`;
+}
+
+/** One judge's single call on the items the other judge raised alone: confirm or refute each, with the code that shows it. */
+export function crossExamPrompt(repoRoot: string, head: string, diffFile: string, items: ExaminedItem[]): string {
+    return `You are one of two independent reviewers of the branch at ${head} in ${repoRoot}. The other
+reviewer raised the items below, and you did not. Judge each one against the code, read-only: open
+the file, follow the callers and callees you need, and use the diff at ${diffFile}.
+
+For each item answer "confirm" when the code shows the problem is real, or "refute" when the code
+shows it is not. ${examination(items)}`;
 }
 
 /** Where every answer format starts: what a section added to a prompt goes before, so the format stays last. */
