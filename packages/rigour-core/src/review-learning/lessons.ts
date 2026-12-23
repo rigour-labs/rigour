@@ -512,7 +512,7 @@ export function scopeLesson(cwd: string, id: string, scope: 'file' | 'folder' | 
  * The stored lesson with this id, or one this clone knows only from its team, taken into the store so a person's
  * decision on it is recorded here: its wording, file and points, without the team's decisions (those stay received).
  */
-function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string): ReviewLesson | undefined {
+export function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string): ReviewLesson | undefined {
     const found = stored.find(l => l.id === id);
     if (found) return found;
     const known = readLessons(cwd).find(l => l.id === id);
