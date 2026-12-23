@@ -58,7 +58,7 @@ export function gitPlace(cwd: string): GitPlace | undefined {
         if (stat?.isFile()) {
             try {
                 const named = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'));
-                if (named) return { gitDir: path.resolve(dir, named[1]), top: dir };
+                if (named) return { gitDir: pathNamed(dir, named[1]), top: dir };
             } catch { /* unreadable: keep looking up */ }
         }
         const parent = path.dirname(dir);
@@ -160,10 +160,18 @@ export function commonGitDir(cwd: string): string | undefined {
     return place && commonDirOf(place.gitDir);
 }
 
+/**
+ * A path as git writes one in its own files: absolute, or relative to `base`, with forward slashes on every system,
+ * and a line end after it.
+ */
+export function pathNamed(base: string, written: string, system: Pick<typeof path, 'resolve'> = path): string {
+    return system.resolve(base, written.trim().replace(/^"(.*)"$/, '$1'));
+}
+
 /** The shared git directory behind a checkout's own: the same one for a main checkout, a submodule and a bare repository. */
 export function commonDirOf(gitDir: string): string {
     try {
-        return path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim());
+        return pathNamed(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8'));
     } catch {
         return gitDir;
     }

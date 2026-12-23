@@ -45,7 +45,7 @@ export function carryOver(cwd: string, copies: OldCopies): void {
     }
 }
 
-interface Mark { file: string; size: number; mtimeMs: number }
+interface Mark { size: number; mtimeMs: number }
 
 const markOf = (common: string, file: string) => path.join(common, CARRIED_DIR, createHash('sha256').update(file).digest('hex').slice(0, 16));
 
@@ -71,7 +71,7 @@ function takeOver({ common, target, counts, keepOlder }: OldCopies, file: string
         writeJsonAtomic(`${mark}.taken`, mine);
     }
     fs.mkdirSync(path.dirname(mark), { recursive: true });
-    writeJsonAtomic(`${mark}.json`, { file, size, mtimeMs } satisfies Mark);
+    writeJsonAtomic(`${mark}.json`, { size, mtimeMs } satisfies Mark);
 }
 
 /** The shared copy, which must never be written over because it could not be read just now: an earlier Rigour does not write it in one go. */

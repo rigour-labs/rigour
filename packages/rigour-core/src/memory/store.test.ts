@@ -8,7 +8,8 @@ import { loadDLPFeedbackStoreSync, recordDLPFeedback } from '../hooks/dlp-feedba
 import { runHookChecker } from '../hooks/checker.js';
 import { buildBriefing, buildFileBriefing } from '../brief/briefing.js';
 import { repositoryIdSync, sameRepositoryIds } from '../storage/repository-origin.js';
-import { linkedWorktrees, pathNamed } from '../utils/worktrees.js';
+import { pathNamed } from '../utils/local-state.js';
+import { linkedWorktrees } from '../utils/worktrees.js';
 import { changeNotes, memoryFile, olderNotes, savedNotes } from './store.js';
 
 let root: string;

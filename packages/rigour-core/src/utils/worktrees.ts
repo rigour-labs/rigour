@@ -4,7 +4,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { commonDirOf, gitPlace, type GitPlace } from './local-state.js';
+import { commonDirOf, gitPlace, pathNamed, type GitPlace } from './local-state.js';
 
 export interface Repository {
     /** The git directory every worktree shares. */
@@ -35,14 +35,6 @@ export function linkedWorktrees(common: string): GitPlace[] {
         const dotGit = textOf(path.join(gitDir, 'gitdir'));
         return dotGit ? [{ gitDir, top: path.dirname(pathNamed(gitDir, dotGit)) }] : [];
     });
-}
-
-/**
- * A path as git writes one in its own files: absolute, or relative to `base`, with forward slashes on every system,
- * and a line end after it.
- */
-export function pathNamed(base: string, written: string, system: Pick<typeof path, 'resolve'> = path): string {
-    return system.resolve(base, written.trim().replace(/^"(.*)"$/, '$1'));
 }
 
 /** The main checkout behind a shared git directory: beside it, or where its configuration says (a submodule's). */

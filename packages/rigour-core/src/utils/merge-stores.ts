@@ -42,14 +42,9 @@ export function mergeStores(name: string, shared: Store, mine: Store, before: St
         const there = merged.get(id);
         if (same(entry, taken.get(id)) || same(entry, there)) continue;
         changed = true;
-        if (!there) {
-            merged.set(id, entry);
-            continue;
-        }
-        const newer = dateOf(entry, shape) > dateOf(there, shape);
-        const [kept, gave] = newer ? [entry, there] : [there, entry];
-        merged.set(id, name === 'review-lessons.json' ? withEvidenceOf(kept, gave) : kept);
-        older.push({ id, entry: gave });
+        const [kept, gave] = there ? byAge(entry, there, shape) : [entry];
+        merged.set(id, gave && name === 'review-lessons.json' ? withEvidenceOf(kept, gave) : kept);
+        if (gave) older.push({ id, entry: gave });
     }
     if (!changed) return undefined;
     const all = shape.id ? [...merged.values()] : Object.fromEntries(merged);
@@ -76,7 +71,11 @@ function same(a: Entry, b: Entry | undefined): boolean {
     return typeof a.value === 'string' && 'timestamp' in a ? a.value === b.value : JSON.stringify(a) === JSON.stringify(b);
 }
 
-const dateOf = (entry: Entry, { at }: Shape) => Date.parse(String(entry[at] ?? '')) || 0;
+/** The newer of two, then the older; what is shared already stays when neither is. */
+function byAge(mine: Entry, there: Entry, { at }: Shape): [Entry, Entry] {
+    const date = (entry: Entry) => Date.parse(String(entry[at] ?? '')) || 0;
+    return date(mine) > date(there) ? [mine, there] : [there, mine];
+}
 
 interface Evidence { kind?: string; comment?: string; at?: string; postedAt?: string }
 /** What a person said of a lesson that settles its state. */
