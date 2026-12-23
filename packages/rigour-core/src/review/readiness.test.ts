@@ -25,7 +25,7 @@ const record = (over: Partial<ReviewRecord['verified']> = {}, coverage?: ReviewR
 });
 
 const reviewer = (over: Partial<ReviewerResult> = {}): ReviewerResult => ({
-    outcome: 'passed', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [],
+    outcome: 'passed', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], dismissed: [],
     reviewers: ['claude'], cached: false, record: record(), lessonAnswers: { repeated: 0, notRepeated: 2 }, ...over,
 });
 

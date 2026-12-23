@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { agreement, mayShareCause, textSimilarity } from './consensus.js';
+import { agreement, textSimilarity } from './consensus.js';
 import { FINDING_PAIRS, type FindingPair } from './__tests__/finding-pairs.js';
 import { account, mergeVerdicts, type OpenItem, type Verdict } from './verdict.js';
 
-/** The rule before the judges were asked, which made two findings one by itself: kept here to measure the new one against. */
+/** The rule before this one, which took findings close by for one: kept here to measure the new one against. */
 function matchedByScore(a: OpenItem, b: OpenItem): boolean {
     if (a.file !== b.file) return false;
     const text = textSimilarity(a, b);
@@ -38,8 +38,7 @@ describe('the labelled pairs of findings', () => {
         expect(measure(matchedByScore)).toEqual({ oneCause: 4, twoCauses: 9 });
     });
 
-    it('are suggested to the judges for 13 of 15 with one cause; and taken as one without a judge for 3, never for two bugs', () => {
-        expect(measure((a, b) => mayShareCause(a, b) > 0)).toEqual({ oneCause: 13, twoCauses: 11 });
+    it('are taken as one for 3 of 15 with one cause, and never for two bugs', () => {
         expect(measure((a, b) => agreement(a, b) > 0)).toEqual({ oneCause: 3, twoCauses: 0 });
     });
 });
@@ -64,17 +63,7 @@ describe('two judges writing the same finding', () => {
     });
 });
 
-describe('two findings worth asking about', () => {
-    it('are near each other, or use the same name or like words in two files; a class, a file or a consequence alone is not enough', () => {
-        const writer = item('src/key.ts:8', '`eventKey` changes when a user edits the row', 'the row is sent as a new event');
-        expect(mayShareCause(writer, item('src/key.ts:12', 'nothing alike', 'no word in common'))).toBeGreaterThan(0);
-        expect(mayShareCause(writer, item('src/key.ts:80', 'nothing alike', 'no word in common'))).toBe(0);
-        expect(mayShareCause(writer, item('src/send.ts:41', 'the dedupe on eventKey misses an edited row', 'a user gets the mail twice'))).toBeGreaterThan(0);
-        expect(mayShareCause(writer, item('src/list.ts:5', 'the page keeps no order', 'the row is shown twice'))).toBe(0);
-    });
-});
-
-describe('two judges without a panel', () => {
+describe('the findings of two judges', () => {
     /** The pairs shown as one item when `judges` raise the two findings: each in its own review, merged as a full review does. */
     const folded = (judges: [string, string], pairs = FINDING_PAIRS) => pairs.filter(({ a, b }) => {
         const [x, y] = [a, b].map((found, i): Verdict => ({ prior_points: [], redundant: [], reads: [], scans: [], merge_impact: [], carried: [], resolved_previous: [], reviewer: judges[i], findings: [{ ...found, file: found.file!, input: 'any' }] }));
@@ -84,15 +73,8 @@ describe('two judges without a panel', () => {
     it('folds only what both plainly wrote, where like words alone folded 4 pairs of different bugs', () => {
         const [one, two] = [FINDING_PAIRS.filter(p => p.oneCause), FINDING_PAIRS.filter(p => !p.oneCause)];
         expect([folded(['claude', 'codex'], one).length, folded(['claude', 'codex'], two).length]).toEqual([3, 0]);
-        // One judge's own findings, and the passes of one, are folded as before: a point repeated along the change is one item.
-        for (const judges of [['claude', 'claude'], ['claude:correctness', 'claude:cleanup']] as Array<[string, string]>) expect([folded(judges, one).length, folded(judges, two).length]).toEqual([3, 4]);
+        // One judge's own findings are folded as before: a point repeated along the change is one item.
+        expect([folded(['claude', 'claude'], one).length, folded(['claude', 'claude'], two).length]).toEqual([3, 4]);
     });
 
-    it('keeps the findings grouped under an item an earlier round left open when a judge raises it again', () => {
-        const grouped = { file: 'src/send.ts', line: 41, issue: 'the mail goes out twice', id: 'x' };
-        const found = { class: 'correctness', file: 'src/key.ts', line: 8, issue: 'the key changes on an edit', consequence: 'sent twice', input: 'an edit', quote: 'key()' };
-        const verdict: Verdict = { prior_points: [], redundant: [], reads: [], scans: [], merge_impact: [], carried: [], resolved_previous: [], findings: [found] };
-        const [before] = account(verdict, undefined, () => true).open;
-        expect(account(verdict, [{ ...before, locations: [grouped, { file: 'src/old.ts' }] }], () => true).open).toMatchObject([{ id: before.id, locations: [grouped] }]);
-    });
 });

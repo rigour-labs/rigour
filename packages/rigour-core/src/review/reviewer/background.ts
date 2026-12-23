@@ -46,7 +46,7 @@ export async function backgroundReview(cwd: string, job: BackgroundJob, config: 
         store.recordAttempt(job.branch, { head: job.head, outcome: 'skipped', reason: skip, at: new Date().toISOString() });
         log(`review of ${job.head.slice(0, 9)}: skipped (${skip})`);
         clearPid(store, job.branch);
-        return { outcome: 'skipped', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [], reason: skip, reviewers: [], cached: false };
+        return { outcome: 'skipped', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], dismissed: [], reason: skip, reviewers: [], cached: false };
     }
     const worktree = store.worktreeDir(job.head);
     const failed = await addDetachedWorktree(cwd, worktree, job.head, exec);
@@ -80,7 +80,7 @@ export interface ReviewStatus {
     /** The last review that ended without a verdict, when it is newer than the last verdict. */
     attempt?: ReviewAttempt;
     /** The last verdict recorded for the branch. */
-    last?: { head: string; mode: 'full' | 'delta'; at: string; open: OpenItem[]; ran?: ModeRecord; disputed: OpenItem[] };
+    last?: { head: string; mode: 'full' | 'delta'; at: string; open: OpenItem[]; ran?: ModeRecord };
     log?: string;
 }
 
@@ -102,7 +102,6 @@ export async function reviewStatus(cwd: string, branch: string, exec: Exec = def
             // A finding dismissed since this verdict is not work any more: it leaves the list now, not at the next review.
             open: (store.readJson<OpenItem[]>(store.openPath(state.verdict)) ?? []).filter(item => !dismissedAs(item, dismissals)),
             ...(verdict?.inputs?.mode ? { ran: verdict.inputs.mode } : {}),
-            disputed: (verdict?.panel?.items ?? []).filter(d => d.status === 'disputed').map(d => ({ ...d.item, reviewer: d.judges.join('+') })),
         };
     }
     const log = store.branchFile(branch, 'log');

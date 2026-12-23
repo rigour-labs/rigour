@@ -83,7 +83,7 @@ function github(comments: any[], access: Record<string, string | number> = { lea
 const learn = (fetch: ReturnType<typeof github>, pr = 7, extra = {}) => learnFromReviews(repo, { token: 't', repo: 'acme/app', pr, fetch, botLogin: 'github-actions[bot]', ...extra });
 const theFinding = () => readLessons(repo).find(l => l.finding === KEY);
 const kinds = () => theFinding()?.evidence.map(e => e.kind);
-const told = () => buildContext({ cwd: repo, stateRoot: repo, dismissals: [], diff: DIFF, router: undefined, previousPanel: undefined, touched: new Set(), docs: [], checks: [] }).text;
+const told = () => buildContext({ cwd: repo, stateRoot: repo, dismissals: [], diff: DIFF, router: undefined, docs: [], checks: [] }).text;
 
 describe('a reply that overrules a finding', () => {
     it('is a candidate with the finding, its file and pull request, and the person\'s words; it decides nothing', async () => {

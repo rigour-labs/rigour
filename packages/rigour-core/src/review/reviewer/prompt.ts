@@ -145,39 +145,28 @@ const STEP_RULES = `Repository rules. For EVERY rule listed under "Rules this re
 `;
 
 /** Every step a reviewer can be given, by a name that does not move when the order does. */
-export type StepId = 'prior-points' | 'review' | 'redundancy' | 'reads' | 'scans' | 'merge-impact' | 'journey' | 'siblings' | 'claims' | 'lessons' | 'rules' | 'goal';
-/** A step as one prompt gives it: its number there (the goal has none), and the words it opens with. */
-export interface GivenStep { id: StepId; number?: number; title: string }
-
+type StepId = 'prior-points' | 'review' | 'redundancy' | 'reads' | 'scans' | 'merge-impact' | 'journey' | 'siblings' | 'claims' | 'lessons' | 'rules';
 /** The order the steps are given in. `data`: only when the change touches data. */
-const STEPS: ReadonlyArray<{ id: StepId; title: string; text: string; data?: true }> = [
-    { id: 'prior-points', title: 'Prior points', text: STEP_PRIOR },
-    { id: 'review', title: 'Review the diff', text: STEP_REVIEW },
-    { id: 'redundancy', title: 'Redundancy', text: STEP_REDUNDANCY },
-    { id: 'reads', title: 'Read trace', text: STEP_READS, data: true },
-    { id: 'scans', title: 'Complexity', text: STEP_SCANS },
-    { id: 'merge-impact', title: 'Merge impact', text: STEP_MERGE },
-    { id: 'journey', title: 'Journey', text: STEP_JOURNEY, data: true },
-    { id: 'siblings', title: 'Sibling parity', text: STEP_SIBLINGS },
-    { id: 'claims', title: 'Claims', text: STEP_CLAIMS },
-    { id: 'lessons', title: 'Team lessons', text: STEP_LESSONS },
-    { id: 'rules', title: 'Repository rules', text: STEP_RULES },
+const STEPS: ReadonlyArray<{ id: StepId; text: string; data?: true }> = [
+    { id: 'prior-points', text: STEP_PRIOR },
+    { id: 'review', text: STEP_REVIEW },
+    { id: 'redundancy', text: STEP_REDUNDANCY },
+    { id: 'reads', text: STEP_READS, data: true },
+    { id: 'scans', text: STEP_SCANS },
+    { id: 'merge-impact', text: STEP_MERGE },
+    { id: 'journey', text: STEP_JOURNEY, data: true },
+    { id: 'siblings', text: STEP_SIBLINGS },
+    { id: 'claims', text: STEP_CLAIMS },
+    { id: 'lessons', text: STEP_LESSONS },
+    { id: 'rules', text: STEP_RULES },
 ];
 
 type StepInputs = Pick<PromptInputs, 'dataAccess' | 'goalBlock'>;
 const stepsFor = (v: StepInputs) => STEPS.filter(step => !step.data || v.dataAccess !== false);
 
 /**
- * The steps this prompt gives, with their numbers in it. Anything that points at a step (the orchestrator's focus
- * block) reads them here, so moving, adding or leaving out a step can never point it at another one.
- */
-export function reviewSteps(v: StepInputs): GivenStep[] {
-    return [...stepsFor(v).map(({ id, title }, i) => ({ id, number: i + 1, title })), ...(v.goalBlock ? [{ id: 'goal' as const, title: 'The declared goal' }] : [])];
-}
-
-/**
  * The steps, numbered as they are given: the general review comes right after prior points, and the data passes (read
- * trace, journey) only when the change touches data (triage.ts touchesData), so a change with no reads or writes is not
+ * trace, journey) only when the change touches data (hunks.ts touchesData), so a change with no reads or writes is not
  * walked through checks that cannot apply. Nested scans are asked for on every change: an in-memory scan per item is a
  * cost in any language.
  */
@@ -357,47 +346,6 @@ export const PROMPT_VERSION = versionOf({});
 /** The prompts a team or a host opts into: each has its own part of a verdict's key, so changing one re-runs nobody else's reviews. */
 export const SHORT_PROMPT_KEY = `short prompt ${versionOf({ short: true })}`;
 export const FIND_EVERYTHING_KEY = `find everything ${versionOf({ findEverything: true, maxReviewPoints: undefined })}`;
-
-/** What a judge is asked about: a finding another run raised. */
-type ExaminedFinding = { id: string; class: string; file?: string; line?: number; issue: string; consequence?: string; quote?: string };
-/** `may_share_cause_with`: other findings of the review the panel wonders about (same-cause.ts); the second look has none. */
-export type ExaminedItem = ExaminedFinding & { may_share_cause_with?: ExaminedFinding[] };
-
-/** Asked only when some item lists another finding: whether they are one bug, with the code that shows it. */
-const SAME_CAUSE = `Some items list other findings of this review under "may_share_cause_with". Say whether the item and
-the other finding are one bug: a single change to the code would fix both. The same bug is often seen
-from two files, the code that is wrong and a caller it breaks. Two bugs on one line, or the same
-mistake made in two places, are not one bug. Where they are, add to that item's answer
-"same_cause":[{"id":"<the other finding>","evidence":"file:line ...","quote":"<the code to change, copied exactly>"}]
-The quote is checked like the other, and must be in a file one of the two findings is in or name code
-both name. When you cannot show it, leave "same_cause" out: they are then two findings. You are
-asked only whether they share a cause, so still judge each item by itself.
-
-`;
-
-/** The rules every examination answers by (a panel's, or the second look's), its items and its answer format. */
-export function examination(items: ExaminedItem[]): string {
-    return `Name the file:line that shows it in "evidence", with why, and copy the code there
-exactly in "quote" (one to three lines). The quote is checked against the checkout: an answer whose
-quote is missing, or is not at that line, counts as unsure. When you cannot tell from the code,
-answer "unsure". Do not raise new items.
-
-${items.some(item => item.may_share_cause_with?.length) ? SAME_CAUSE : ''}Items:
-${JSON.stringify(items, null, 2)}
-
-Your final message must be ONLY this JSON, starting with { and ending with }:
-{"answers":[{"id":"...","call":"confirm"|"refute"|"unsure","evidence":"file:line ...","quote":"<the code at that line, copied exactly>"}]}`;
-}
-
-/** One judge's single call on the items the other judge raised alone: confirm or refute each, with the code that shows it. */
-export function crossExamPrompt(repoRoot: string, head: string, diffFile: string, items: ExaminedItem[]): string {
-    return `You are one of two independent reviewers of the branch at ${head} in ${repoRoot}. The other
-reviewer raised the items below, and you did not. Judge each one against the code, read-only: open
-the file, follow the callers and callees you need, and use the diff at ${diffFile}.
-
-For each item answer "confirm" when the code shows the problem is real, or "refute" when the code
-shows it is not. ${examination(items)}`;
-}
 
 /** Where every answer format starts: what a section added to a prompt goes before, so the format stays last. */
 const ANSWER_FORMAT = 'Your final message must be ONLY this JSON';

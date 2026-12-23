@@ -27,7 +27,7 @@ To see it all in about 15 seconds, run `npx @rigour-labs/cli demo`.
 | --- | --- |
 | Every check, what it finds, whether it blocks, and how accuracy is kept honest | [What Rigour checks](./CHECKS.md) |
 | Which agents it works with, the hooks it writes for each, and its MCP tools | [Coding agents and MCP](./AGENTS.md) |
-| A second opinion from your agents' own CLIs, from one judge up to a panel | [The reviewer](./REVIEWER.md) |
+| A second opinion from your agents' own CLIs, from one judge up to three | [The reviewer](./REVIEWER.md) |
 | A model review with an API key, or a local model | [Model review](./MODEL_REVIEW.md) |
 | Measuring Rigour against your team's own past reviews | [Backtest](./BACKTEST.md) |
 | Scoring Rigour on a public benchmark beside other review tools (for people working on Rigour) | [Public benchmark](./PUBLIC_BENCHMARK.md) |

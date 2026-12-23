@@ -54,7 +54,7 @@ const report: ReviewReport = {
 describe('the summary with a review record', () => {
     it('carries the record: blocks, should-fixes, counts, judges and the hash', () => {
         const record = buildRecord({ head: 'abcdef0123456789', base: '0123456789abcdef', scope: 'full', verdict: { prior_points: [], redundant: [], reads: [], scans: [], merge_impact: [], findings: [], carried: [], resolved_previous: [] } as any,
-            accounted: { open: [{ id: 'i1', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock' }], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], disputed: [], dismissed: [] },
+            accounted: { open: [{ id: 'i1', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock' }], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], dismissed: [] },
             judges: [{ reviewer: 'claude', cost_usd: 0.5 }], lessonsServed: 0, humanReviews: 0 });
         const body = summaryBody({ ...report, reviewer: { record } }, 1, 1, 0);
         expect(body).toContain('**Review record** · 1 blocking · 0 should-fix');

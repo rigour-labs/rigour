@@ -65,7 +65,7 @@ function check(name, clis, ...args) {
 }
 
 test('each check passes for a judge that does its job, and names what a judge left out', options, () => {
-    const { status, out, report, result } = check('both', { claude: CLAUDE(REVIEW), codex: CODEX }, '--only', 'plain,clean,no-context,related,mcp,panel');
+    const { status, out, report, result } = check('both', { claude: CLAUDE(REVIEW), codex: CODEX }, '--only', 'plain,clean,no-context,related,mcp,full');
     const failed = report.checks.filter(c => c.result !== 'pass').map(c => [c.check, c.judge, c.why]);
     assert.deepEqual(failed, [['mcp', 'codex', ['the tool was never called']]], out);
     assert.equal(status, 1);
@@ -77,7 +77,7 @@ test('each check passes for a judge that does its job, and names what a judge le
 
 test('a missed bug and a guess without the context both fail', options, () => {
     const blind = CLAUDE('const review = async () => ({ prior_points: [], findings: [] });');
-    const missed = check('missed', { claude: blind }, '--judge', 'claude', '--only', 'plain,panel');
+    const missed = check('missed', { claude: blind }, '--judge', 'claude', '--only', 'plain,full');
     assert.equal(missed.status, 1);
     assert.deepEqual(missed.result('plain', 'claude').why, ['the planted bug was not blocked']);
 
@@ -86,11 +86,11 @@ test('a missed bug and a guess without the context both fail', options, () => {
 });
 
 test('a judge that gives no verdict fails, with what it said', options, () => {
-    const broken = check('broken', { claude: CLAUDE("const review = async () => { console.error('usage limit reached'); process.exit(1); };") }, '--judge', 'claude', '--only', 'plain,panel');
+    const broken = check('broken', { claude: CLAUDE("const review = async () => { console.error('usage limit reached'); process.exit(1); };") }, '--judge', 'claude', '--only', 'plain,full');
     assert.equal(broken.status, 1);
     assert.match(broken.result('plain', 'claude').why[0], /^no verdict: /);
     assert.ok(broken.result('plain', 'claude').review.reason);
-    assert.equal(broken.report.checks.find(c => c.check === 'panel').result, 'skipped'); // one judge is no panel
+    assert.equal(broken.report.checks.find(c => c.check === 'full').result, 'skipped'); // it takes two
 });
 
 test('an unknown check is refused before anything runs', options, () => {

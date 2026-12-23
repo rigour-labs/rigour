@@ -70,7 +70,7 @@ function resultOf(cwd: string, store: VerdictStore, { state, verdict, record }: 
     const dismissals = readReviewDismissals(cwd);
     const open = (store.readJson<OpenItem[]>(store.openPath(state.verdict)) ?? []).filter(item => !dismissedAs(item, dismissals));
     return {
-        outcome: open.length ? 'findings' : 'passed', items: open, unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [],
+        outcome: open.length ? 'findings' : 'passed', items: open, unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], dismissed: [],
         reviewers: (verdict.inputs?.reviewers ?? []) as ReviewerName[], cached: true, record,
         ...(verdict.goal?.length ? { goal: goalAnswers(verdict.goal, storedVerifier(checkoutVerifier(cwd), verdict.redacted_quotes)) } : {}),
         lessonAnswers: lessonAnswers(verdict.lessons ?? []),

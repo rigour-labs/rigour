@@ -1,31 +1,31 @@
 /**
  * What this repository has seen of each judge, and the order it puts them in (review.reviewer.judge_order: record):
  *
- *   its findings that held up   when a judge from another vendor checked them, in a panel or a second look;
- *   its usage limit             when its own run said it was at, or nearly at, the plan's limit.
+ *   what people did with its findings   fixed them, or dismissed them as not a bug (`rigour dismiss`);
+ *   its usage limit                     when its own run said it was at, or nearly at, the plan's limit.
  *
  * Facts only, never a model's opinion of a judge, and never a judge's opinion of itself. The order is the listed one,
  * with a judge moved back for a reason that can be said in a line. None is ever removed: a judge that is the only one
  * left still reviews.
  */
-import { DISPUTED_BEFORE, type PanelItem } from './panel.js';
-import type { ReviewerName, Vendor } from './adapters.js';
+import type { ReviewerName } from './adapters.js';
+import type { OpenItem } from './verdict.js';
 
-/** Findings of one judge, on one model, that another vendor's judge checked in one review. */
-export interface JudgeCheck { at: string; judge: ReviewerName; model?: string; held: number; disproved: number }
+/** Findings of one judge, on one model, that people had settled by one review: fixed (held) or dismissed (disproved). `ids`: which, so none counts twice. */
+export interface JudgeCheck { at: string; judge: ReviewerName; model?: string; held: number; disproved: number; ids: string[] }
 /** The time (ms) until which a judge's plan has no room left; `null` once a run showed that it has again. */
 export interface JudgeLimit { at: string; judge: ReviewerName; until: number | null }
 export type JudgeEntry = JudgeCheck | JudgeLimit;
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
-/** How far back checks count: a judge moved back for old findings gets its place again. */
+/** How far back findings count: a judge moved back for old findings gets its place again. */
 const WINDOW_MS = 60 * DAY_MS;
-/** Checked findings a judge needs before its record can move it. */
+/** Settled findings a judge needs before its record can move it. */
 const MIN_CHECKED = 5;
-/** How far behind the best judge, as a share of checked findings that held up, one must be to go after it. */
+/** How far behind the best judge, as a share of settled findings that were fixed, one must be to go after it. */
 const BEHIND = 0.15;
-/** What a judge nobody has checked yet counts as: 3 of 4 held up. It fades as real checks come in. */
+/** What a judge with nothing settled yet counts as: 3 of 4 fixed. It fades as people settle its findings. */
 const PRIOR = { held: 3, checked: 4 };
 /** The share of a plan's window a run must report as used to count as nearly out. */
 const NEARLY_OUT = 0.9;
@@ -73,29 +73,30 @@ function codexReset(said: string, now: number): number | undefined {
 }
 
 /**
- * What a review's checks said of each judge's findings: raised by it, then confirmed or refuted by judges of other
- * vendors with code that is there (raising the same finding unprompted confirms it). As many for as against, unsure or
- * no answer says nothing, and a judge's own vendor has no say.
+ * What people did with each judge's own findings since the last review: fixed, or dismissed as not a bug. A finding both
+ * judges raised counts for both; one an earlier review counted is not counted again.
  */
-export function checksOf(items: PanelItem[], vendorOf: (judge: ReviewerName) => Vendor, modelOf: (judge: ReviewerName) => string | undefined, at = new Date().toISOString()): JudgeCheck[] {
+export function settledFindings(fixed: OpenItem[], dismissed: OpenItem[], entries: JudgeEntry[], modelOf: (judge: ReviewerName) => string | undefined, at = new Date().toISOString()): JudgeCheck[] {
+    const counted = new Set(entries.flatMap(e => ('ids' in e ? e.ids.map(id => `${e.judge} ${id}`) : [])));
     const checks = new Map<ReviewerName, JudgeCheck>();
-    for (const item of items.flatMap(i => [i, ...(i.grouped ?? [])]).filter(i => i.note !== DISPUTED_BEFORE)) {
-        const raisers = item.judges.flatMap(judgesNamed);
-        for (const judge of raisers) {
-            const others = [...raisers.map(by => ({ by, call: 'confirm' })), ...(item.cross ?? []).flatMap(c => judgesNamed(c.by).map(by => ({ by, call: c.call as string })))].filter(o => vendorOf(o.by) !== vendorOf(judge));
-            const balance = others.filter(o => o.call === 'confirm').length - others.filter(o => o.call === 'refute').length;
-            if (balance === 0) continue;
-            const model = modelOf(judge);
-            const check = checks.get(judge) ?? { at, judge, ...(model ? { model } : {}), held: 0, disproved: 0 };
-            check[balance > 0 ? 'held' : 'disproved']++;
-            checks.set(judge, check);
+    for (const [items, outcome] of [[fixed, 'held'], [dismissed, 'disproved']] as const) {
+        for (const item of items.filter(i => i.kind === 'finding' && i.reviewer)) {
+            for (const judge of judgesNamed(item.reviewer!)) {
+                if (counted.has(`${judge} ${item.id}`)) continue;
+                counted.add(`${judge} ${item.id}`);
+                const model = modelOf(judge);
+                const check = checks.get(judge) ?? { at, judge, ...(model ? { model } : {}), held: 0, disproved: 0, ids: [] };
+                check[outcome]++;
+                check.ids.push(item.id);
+                checks.set(judge, check);
+            }
         }
     }
     return [...checks.values()];
 }
 
-/** The judges a label names: "codex second look" is codex, and "claude+cursor" is a finding both raised. */
-export function judgesNamed(label: string): ReviewerName[] {
+/** The judges a label names: "claude+cursor" is a finding both raised. */
+function judgesNamed(label: string): ReviewerName[] {
     return [...new Set(label.split('+').map(name => name.split(/[: ]/)[0] as ReviewerName))];
 }
 
@@ -115,7 +116,7 @@ export function rankJudges(listed: ReviewerName[], entries: JudgeEntry[], modelO
     const limited = limitedJudges(entries, now);
     const records = new Map(listed.map(judge => {
         // Another model is another judge: its findings say nothing about this one's.
-        const checks = entries.filter((e): e is JudgeCheck => 'held' in e && e.judge === judge && e.model === modelOf(judge) && now - Date.parse(e.at) < WINDOW_MS);
+        const checks = entries.filter((e): e is JudgeCheck => 'ids' in e && e.judge === judge && e.model === modelOf(judge) && now - Date.parse(e.at) < WINDOW_MS);
         const held = checks.reduce((sum, c) => sum + c.held, 0);
         const checked = held + checks.reduce((sum, c) => sum + c.disproved, 0);
         return [judge, { held, checked, share: (held + PRIOR.held) / (checked + PRIOR.checked) }] as const;
@@ -126,7 +127,7 @@ export function rankJudges(listed: ReviewerName[], entries: JudgeEntry[], modelO
         const { held, checked, share } = records.get(judge)!;
         const until = limited.get(judge);
         if (until !== undefined) moved.set(judge, `${judge}'s plan has little or no room until ${untilText(until)}`);
-        else if (checked >= MIN_CHECKED && best - share > BEHIND) moved.set(judge, `${held} of ${checked} of ${judge}'s findings held up when another vendor's judge checked them`);
+        else if (checked >= MIN_CHECKED && best - share > BEHIND) moved.set(judge, `people fixed ${held} of ${judge}'s last ${checked} settled findings and dismissed the rest as not a bug`);
     }
     const place = (judge: ReviewerName) => (limited.has(judge) ? 2 : moved.has(judge) ? 1 : 0);
     return { order: [...listed].sort((a, b) => place(a) - place(b)), moved };
