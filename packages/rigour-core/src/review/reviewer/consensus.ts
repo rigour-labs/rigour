@@ -140,14 +140,15 @@ export function clusterItems(judges: string[], items: OpenItem[][]): Cluster[] {
 
 /**
  * Status from every judge's call. Confirmed: a strict majority raised it or confirmed it with
- * evidence. Dropped: refutations with evidence at least match the support and no judge is unsure.
- * Disputed otherwise. With two judges: both raised it, or the other confirmed it; refuted, dropped.
+ * evidence. Dropped: more judges refuted it with evidence than supported it, and none is unsure.
+ * Disputed otherwise. With two judges: both raised it, or the other confirmed it; refuted, disputed (one word
+ * against another settles nothing: it never blocks, and a person sees it).
  */
 export function statusOf(calls: Record<string, Call>, judges: number): PanelStatus {
     const values = Object.values(calls);
     const support = values.filter(c => c === 'raised' || c === 'confirm').length;
     const refuted = values.filter(c => c === 'refute').length;
     if (support > judges / 2) return 'confirmed';
-    if (refuted && refuted >= support && !values.includes('unsure') && !values.includes('not asked')) return 'dropped';
+    if (refuted > support && !values.includes('unsure') && !values.includes('not asked')) return 'dropped';
     return 'disputed';
 }

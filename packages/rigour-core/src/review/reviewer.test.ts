@@ -1295,7 +1295,7 @@ describe('a panel of judges', () => {
             const prompt = seen.prompts.at(-1) ?? '';
             if (prompt.includes('The other\nreviewer raised')) {
                 const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner` })) });
+                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner`, quote: LONE.quote })) });
             }
             return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
         };
@@ -1317,7 +1317,7 @@ describe('a panel of judges', () => {
                 const prompt = seen.prompts.at(-1) ?? '';
                 if (prompt.includes('The other\nreviewer raised')) {
                     const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                    return JSON.stringify({ answers: ids.map(id => ({ id, call: 'confirm', evidence: `src/job.ts:1 ${name}: job is exported and never called` })) });
+                    return JSON.stringify({ answers: ids.map(id => ({ id, call: 'confirm', evidence: `src/job.ts:1 ${name}: job is exported and never called`, quote: LONE.quote })) });
                 }
                 return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
             };
@@ -1345,7 +1345,7 @@ describe('a panel of judges', () => {
             const prompt = seen.prompts.at(-1) ?? '';
             if (prompt.includes('The other\nreviewer raised')) {
                 const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner` })) });
+                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner`, quote: LONE.quote })) });
             }
             return JSON.stringify({ ...EMPTY, findings: name === 'claude' ? [LONE] : [] });
         };
@@ -1366,7 +1366,7 @@ describe('a panel of judges', () => {
             const prompt = seen.prompts.at(-1) ?? '';
             if (prompt.includes('The other\nreviewer raised')) {
                 const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner` })) });
+                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner`, quote: LONE.quote })) });
             }
             if (name === 'codex') return JSON.stringify({ ...EMPTY, findings: [LONE] });
             return JSON.stringify({ ...EMPTY, findings: name === 'claude' ? [LOCK, OPINION] : [{ ...LOCK, line: 3, issue: 'the lock is taken only after it returns' }] });
@@ -1382,6 +1382,24 @@ describe('a panel of judges', () => {
         expect(result.costUsd).toBe(3); // claude's review and claude's cross-examination
         const claudeCalls = (seen.args ?? []).filter((_, i) => path.basename(seen.ran[i]).startsWith('claude'));
         expect(claudeCalls.map(a => a.includes('claude-haiku-4-5'))).toEqual([false, true]); // the cheaper model for the cross-examination only
+    });
+
+    it('keeps a finding as disputed when the others refute it without quoting the code, or quote code that is not there', async () => {
+        installFake(bins[0], 'codex');
+        const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
+        const quotes: Record<string, string | undefined> = { claude: undefined, cursor: 'import { job } from "./runner";' };
+        const reply = (name: string) => {
+            const prompt = seen.prompts.at(-1) ?? '';
+            if (prompt.includes('The other\nreviewer raised')) {
+                const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
+                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: 'src/job.ts:1 the runner imports it', quote: quotes[name] })) });
+            }
+            return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
+        };
+        const result = await runReviewer(repo, 'main', panelConfig({ judges: 3 }), fakes(reply, seen), () => undefined);
+        expect(result.panel?.[0]).toMatchObject({ calls: { codex: 'raised', claude: 'unsure', cursor: 'unsure' }, status: 'disputed' });
+        expect(result.dropped).toEqual([]);
+        expect(result.disputed.map(i => i.issue)).toEqual([LONE.issue]);
     });
 
     it('runs one judge and says why when only one vendor is installed, and is unavailable when the team requires the panel', async () => {

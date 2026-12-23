@@ -5,8 +5,8 @@ import type { OpenItem } from './verdict.js';
 
 let n = 0;
 const item = (file: string, line: number, cls: string, issue: string, consequence = 'wrong rows'): OpenItem => ({ id: `i${++n}`, kind: 'finding', class: cls, file, line, issue, consequence });
-/** Evidence counts only as a real file:line: here, any src/q.ts line. */
-const evidenced = (text: string) => /src\/q\.ts:\d+/.test(text);
+/** An answer counts only with code quoted at a real file:line: here, any src/q.ts line. */
+const evidenced = (answer: Answer) => !!answer.quote && /src\/q\.ts:\d+/.test(answer.evidence ?? '');
 const members = (judges: string[], items: OpenItem[][]) => clusterItems(judges, items).map(c => c.members.map(m => `${m.judge}:${m.item.issue}`));
 
 describe('matching findings across judges', () => {
@@ -56,10 +56,10 @@ describe('matching findings across judges', () => {
 });
 
 describe('deciding a finding', () => {
-    it('confirms on a strict majority, drops on evidence against with nobody unsure, else disputes', () => {
+    it('confirms on a strict majority, drops when more judges refute than support with nobody unsure, else disputes', () => {
         expect(statusOf({ a: 'raised', b: 'raised' }, 2)).toBe('confirmed');
         expect(statusOf({ a: 'raised', b: 'confirm' }, 2)).toBe('confirmed');
-        expect(statusOf({ a: 'raised', b: 'refute' }, 2)).toBe('dropped');
+        expect(statusOf({ a: 'raised', b: 'refute' }, 2)).toBe('disputed'); // one against one: a person sees it
         expect(statusOf({ a: 'raised', b: 'unsure' }, 2)).toBe('disputed');
         expect(statusOf({ a: 'raised', b: 'raised' }, 3)).toBe('confirmed');
         expect(statusOf({ a: 'raised', b: 'confirm', c: 'refute' }, 3)).toBe('confirmed');
@@ -67,22 +67,24 @@ describe('deciding a finding', () => {
         expect(statusOf({ a: 'raised', b: 'refute', c: 'unsure' }, 3)).toBe('disputed');
     });
 
-    it('asks each judge once about what it did not raise, needs file:line evidence, and caps what it asks', async () => {
+    it('asks each judge once about what it did not raise, needs the code quoted at its file:line, and caps what it asks', async () => {
         const asked: Record<string, string[]> = {};
         const lone = item('src/q.ts', 10, 'correctness', 'lock checked after the read');
         const refuted = item('src/q.ts', 30, 'correctness', 'the cursor skips the last page');
         const bare = item('src/q.ts', 50, 'correctness', 'an index is missing on created_at');
         const overCap = item('src/z.ts', 1, 'correctness', 'retries forever on 429');
-        const answers: Record<string, Answer[]> = { b: [{ id: lone.id, call: 'confirm', evidence: 'src/q.ts:12 reads before lock()' }, { id: refuted.id, call: 'refute', evidence: 'src/q.ts:33 the loop runs once more' }, { id: bare.id, call: 'confirm' }] };
+        const answers: Record<string, Answer[]> = { b: [{ id: lone.id, call: 'confirm', evidence: 'src/q.ts:12 reads before lock()', quote: 'await read()' }, { id: refuted.id, call: 'refute', evidence: 'src/q.ts:33 the loop runs once more', quote: 'do {' }, { id: bare.id, call: 'confirm', evidence: 'src/q.ts:50 no index' }] };
         const decided = await runPanel({
             judges: ['a', 'b'], items: [[lone, refuted, bare, overCap], []], previousDisputed: [], touched: new Set(), maxItems: 3, evidenced,
             ask: async (judge, items) => { asked[judge] = items.map(i => i.issue); return answers[judge] ?? []; },
         });
         expect(asked).toEqual({ b: ['lock checked after the read', 'the cursor skips the last page', 'an index is missing on created_at'] });
         const status = Object.fromEntries(decided.map(d => [d.item.issue, d.status]));
-        expect(status).toEqual({ 'lock checked after the read': 'confirmed', 'the cursor skips the last page': 'dropped', 'an index is missing on created_at': 'disputed', 'retries forever on 429': 'disputed' });
+        expect(status).toEqual({ 'lock checked after the read': 'confirmed', 'the cursor skips the last page': 'disputed', 'an index is missing on created_at': 'disputed', 'retries forever on 429': 'disputed' });
         expect(decided.find(d => d.item.id === overCap.id)?.note).toContain('panel_max_items');
-        expect(decided.find(d => d.item.id === lone.id)).toMatchObject({ judges: ['a'], calls: { a: 'raised', b: 'confirm' }, cross: [{ by: 'b', call: 'confirm', evidence: 'src/q.ts:12 reads before lock()' }] });
+        expect(decided.find(d => d.item.id === lone.id)).toMatchObject({ judges: ['a'], calls: { a: 'raised', b: 'confirm' }, cross: [{ by: 'b', call: 'confirm', evidence: 'src/q.ts:12 reads before lock()', quote: 'await read()' }] });
+        // Named a line and quoted nothing: unsure, whatever it said.
+        expect(decided.find(d => d.item.id === bare.id)?.calls.b).toBe('unsure');
     });
 
     it('does not ask again about a finding disputed before on a file nothing has touched since', async () => {
@@ -118,7 +120,7 @@ describe('the panel in the accounting', () => {
     });
 
     it('reads the answers out of a reply with prose around them, and nothing from a reply without them', () => {
-        expect(parseAnswers('Checked.\n```json\n{"answers":[{"id":"x","call":"refute","evidence":"a.ts:3"},{"id":"y","call":"maybe"}]}\n```')).toEqual([{ id: 'x', call: 'refute', evidence: 'a.ts:3' }]);
+        expect(parseAnswers('Checked.\n```json\n{"answers":[{"id":"x","call":"refute","evidence":"a.ts:3","quote":"x = 1"},{"id":"y","call":"maybe"}]}\n```')).toEqual([{ id: 'x', call: 'refute', evidence: 'a.ts:3', quote: 'x = 1' }]);
         expect(parseAnswers('I could not decide.')).toEqual([]);
     });
 });

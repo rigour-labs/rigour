@@ -2,16 +2,26 @@
  * Two or three judges as a panel, run around the consensus rules (consensus.ts). The judges' own
  * items are grouped into findings; a finding a strict majority raised is confirmed. Every other
  * judge then cross-examines, in one batched call each, only the findings it did not raise: confirm
- * or refute with file:line evidence; no evidence or no answer is unsure. The calls decide by
- * majority; a disputed finding is shown and never blocks. A finding disputed before, on a file no
+ * or refute with the code that shows it, quoted at its file:line and checked as a finding's quote is; no
+ * such quote or no answer is unsure. The calls decide by majority; a disputed finding is shown and never blocks. A finding disputed before, on a file no
  * commit has touched since, stays disputed without another call; past the item cap, disputed too.
  *
  * Every finding keeps what a later re-scoring needs (who raised it, every judge's call, the
  * cross-examination answers, each judge's own item and the class), so a probabilistic truth model
  * can be fitted to the ledger later without running anyone again.
  */
+import { createHash } from 'crypto';
 import { clusterItems, MATCH_THRESHOLD, order, similarity, statusOf, type Call, type PanelStatus } from './consensus.js';
+import { crossExamPrompt } from './prompt.js';
 import type { OpenItem } from './verdict.js';
+
+/** Raised by hand when how a panel decides changes (consensus.ts statusOf, or what makes an answer count). */
+const DECISION_VERSION = 2;
+/**
+ * What a panel's verdict rests on besides the review prompt: what a cross-examination asks and how its answers decide. In
+ * the verdict's keys only with a panel on, so a verdict an earlier version decided by other rules is reviewed again.
+ */
+export const PANEL_KEY = `panel ${DECISION_VERSION} ${createHash('sha256').update(crossExamPrompt('<repo>', '<head>', '<d>', [])).digest('hex').slice(0, 12)}`;
 
 export interface PanelItem {
     /** The item as its first raiser reported it. */
@@ -21,7 +31,7 @@ export interface PanelItem {
     /** Every judge's call on it, raised or answered in cross-examination. */
     calls: Record<string, Call>;
     /** Every cross-examination answer about it, with the code each judge quoted. */
-    cross?: Array<{ by: string; call: Call; evidence?: string }>;
+    cross?: Array<{ by: string; call: Call; evidence?: string; quote?: string }>;
     /** Each judge's own item when more than one wrote it: what a later re-scoring of the panel needs. */
     members?: Array<{ judge: string; item: OpenItem }>;
     status: PanelStatus;
@@ -30,7 +40,7 @@ export interface PanelItem {
 }
 
 /** A judge's answer about another judge's items: confirm or refute, each with the code that shows it. */
-export interface Answer { id: string; call: 'confirm' | 'refute' | 'unsure'; evidence?: string }
+export interface Answer { id: string; call: 'confirm' | 'refute' | 'unsure'; evidence?: string; quote?: string }
 
 export interface PanelInput {
     judges: string[];
@@ -46,8 +56,8 @@ export interface PanelInput {
     ask: (judge: string, items: OpenItem[]) => Promise<Answer[] | { noCall: string }>;
     /** Why no more agent runs may start today (a daily cap), checked before each judge's cross-examination. */
     capped?: () => string | undefined;
-    /** Whether an answer's evidence quotes real code: a `file:line` the checkout has. */
-    evidenced: (evidence: string) => boolean;
+    /** Whether an answer shows real code: its quote is in the checkout, at a `file:line` its evidence names. */
+    evidenced: (answer: Answer) => boolean;
 }
 
 /** The panel's decision on every finding any judge raised. */
@@ -102,9 +112,8 @@ export async function runPanel(input: PanelInput): Promise<PanelItem[]> {
         }
         for (const d of mine) {
             const answer = answers.find(x => x.id === d.item.id);
-            const evidenced = !!answer?.evidence && input.evidenced(answer.evidence);
-            d.calls[judge] = answer && evidenced ? answer.call : 'unsure';
-            d.cross = [...(d.cross ?? []), { by: judge, call: d.calls[judge], ...(answer?.evidence ? { evidence: answer.evidence } : {}) }];
+            d.calls[judge] = answer && input.evidenced(answer) ? answer.call : 'unsure';
+            d.cross = [...(d.cross ?? []), { by: judge, call: d.calls[judge], ...(answer?.evidence ? { evidence: answer.evidence } : {}), ...(answer?.quote ? { quote: answer.quote } : {}) }];
         }
     }));
     for (const d of asked) d.status = statusOf(d.calls, n);
@@ -120,7 +129,7 @@ export function parseAnswers(text: string): Answer[] {
                 const parsed = JSON.parse(candidate.slice(0, end + 1));
                 if (!Array.isArray(parsed?.answers)) continue;
                 return parsed.answers.filter((a: any) => typeof a?.id === 'string' && ['confirm', 'refute', 'unsure'].includes(a.call))
-                    .map((a: any) => ({ id: a.id, call: a.call, ...(typeof a.evidence === 'string' ? { evidence: a.evidence } : {}) }));
+                    .map((a: any) => ({ id: a.id, call: a.call, ...(typeof a.evidence === 'string' ? { evidence: a.evidence } : {}), ...(typeof a.quote === 'string' ? { quote: a.quote } : {}) }));
             } catch {
                 // not a whole object yet: try a shorter one
             }
