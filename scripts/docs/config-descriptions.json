@@ -165,6 +165,11 @@
             "summary": "Runs the checks a person compiled from verified review lessons (rigour learn-reviews --compile, then --approve-check): a symbol a lesson forbids, or one it requires a partner for, on a changed line. Only person-approved checks run.",
             "blocks": "Never by default; block: true makes them block"
         },
+        "gates.team_rules": {
+            "title": "The rules your team wrote",
+            "summary": "Checks a change against the must rules in AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules and Copilot instructions: by their words where they ban something by name, else by asking the agent that wrote the change. What breaking one rule does is set under rules.",
+            "blocks": "A broken must rule blocks; one nothing checked is said, never passed"
+        },
         "gates.verification_integrity": {
             "title": "Test changes",
             "summary": "Compares Jest, Vitest and node:test definitions across a change and shows newly skipped, focused and removed tests.",
@@ -369,6 +374,9 @@
         "gates.orphan_files.block": "Make an orphaned file block. Off by default: it is reported as a note.",
         "gates.compiled_lessons.enabled": "Turns the compiled-lesson checks on or off.",
         "gates.compiled_lessons.block": "Make a compiled lesson's finding block. Off by default: it is reported as a note.",
+        "gates.team_rules.enabled": "Turns the check of your team's written rules on or off.",
+        "gates.team_rules.ask_agent": "The stop hook asks the agent about each must rule its change touches that no words can settle. Off: those rules are only reported as not checked.",
+        "rules": "What breaking one of your team's written rules does: a map from the rule's id to mode (stop, warn or off) and the rule's words, for whoever reads the file. rigour rules lists the ids; rigour rules set, or Studio, writes this. A rule not here follows its wording: an order stops, advice warns.",
         "gates.verification_integrity.enabled": "Show advisory evidence of test changes during review.",
         "gates.migration_order.enabled": "Turns the out-of-order migration check on or off.",
         "gates.migration_order.dirs": "Glob patterns matched against the directory of each added .sql file; only migrations in matching directories are checked.",

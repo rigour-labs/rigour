@@ -311,6 +311,12 @@ export const GatesSchema = z.object({
         enabled: z.boolean().optional().default(true),
         block: z.boolean().optional().default(false),
     }).optional().default({}),
+    /** The rules a team wrote in AGENTS.md, CLAUDE.md, REVIEW.md or Cursor rules (rules/rule-check.ts). What breaking one does is set per rule, under `rules`. */
+    team_rules: z.object({
+        enabled: z.boolean().optional().default(true),
+        /** The stop hook asks the agent about each rule its change touches and no words settle. false: those rules are only reported as not checked. */
+        ask_agent: z.boolean().optional().default(true),
+    }).optional().default({}),
     verification_integrity: z.object({ enabled: z.boolean().default(true) }).optional().default({}),
     migration_order: z.object({
         enabled: z.boolean().optional().default(false),
@@ -402,6 +408,15 @@ export const ConfigSchema = z.object({
     commands: CommandsSchema.optional().default({}),
     gates: GatesSchema.optional().default({}),
     hooks: HooksSchema,
+    /**
+     * What breaking one of the team's written rules does, by the rule's id (`rigour rules`, or Studio): stop, warn or off.
+     * A rule not here follows its wording: an order stops, advice warns.
+     */
+    rules: z.record(z.object({
+        mode: z.enum(['stop', 'warn', 'off']),
+        /** The rule's words when it was set, for whoever reads this file. */
+        rule: z.string().optional(),
+    })).optional(),
     output: z.object({
         report_path: z.string().default('rigour-report.json'),
     }).optional().default({}),

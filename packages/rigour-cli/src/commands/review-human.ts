@@ -10,7 +10,7 @@
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import { findingKey, gateOf, installCommandOf, typedChecksReason, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
+import { findingKey, gateOf, installCommandOf, ruleWhere, TEAM_RULE, typedChecksReason, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
 import { enabledHere } from './personal.js';
 import { printReceipt } from './review-receipt.js';
 
@@ -65,8 +65,9 @@ export function printHuman(result: ReviewResult, context: HumanContext): void {
     if (result.findings.length) printFindings(result, !!context.all);
     if (unfinished) console.log(chalk.yellow.bold(`${result.findings.length ? '⚠ Also not finished' : '⚠ Not finished'}: ${unfinished.why}`) + `\n  ${unfinished.fix}${result.findings.length ? '' : ' Everything else found nothing.'}\n`);
     if (context.reviewerUnavailable !== undefined) console.log(reviewerUnavailableLines(context.reviewerUnavailable, !result.findings.length && !unfinished).join('\n'));
-    else if (!unfinished && !result.findings.length) console.log(chalk.green.bold(shouldFix.length || lessons.length ? '✔ Nothing blocks this change.\n' : '✔ Nothing to fix in what this changed.\n'));
+    else if (!unfinished && !result.findings.length) console.log(chalk.green.bold(shouldFix.length || lessons.length ? '✔ Nothing blocks this change.\n' : (uncheckedRules(result).length ? '✔ The checks found nothing to fix in what this changed.\n' : '✔ Nothing to fix in what this changed.\n')));
 
+    printRules(result);
     printShouldFix(shouldFix);
     printLessons(lessons);
     printQuietLines(result, !!context.notes);
@@ -84,10 +85,37 @@ function printFindings(result: ReviewResult, all: boolean): void {
     for (const f of all ? result.findings : result.findings.slice(0, SHOWN)) {
         console.log(`  ${chalk.bold(`${f.files?.[0] || '?'}:${f.line ?? '?'}`)}  ${f.title}`);
         if (f.hint) console.log(chalk.cyan(`    → ${f.hint}`));
-        console.log(chalk.dim(`    not a bug? rigour dismiss ${findingKey(f)} --reason "…"`));
+        console.log(chalk.dim(f.id === TEAM_RULE
+            ? `    right to break it here? a person can accept it: rigour dismiss ${findingKey(f)} --reason "…"`
+            : `    not a bug? rigour dismiss ${findingKey(f)} --reason "…"`));
     }
     if (!all && count > SHOWN) console.log(chalk.dim(`\n  …and ${count - SHOWN} more: rigour review --all`));
     console.log(chalk.dim('\n  Wrong? Dismiss it once and it never comes back.\n'));
+}
+
+const uncheckedRules = (result: ReviewResult) => (result.rules ?? []).filter(r => r.state === 'not-checked');
+
+/**
+ * The team's must rules beyond the broken ones above: those nothing looked at, those that rest on the agent's own word,
+ * and those a person accepted a break of. A rule a break would show by its words, with none found, needs no line.
+ */
+function printRules(result: ReviewResult): void {
+    const rules = result.rules ?? [];
+    const groups: Array<[string, typeof rules]> = [
+        ['Not checked, though this change touches what they are about', uncheckedRules(result)],
+        ['The agent that wrote this says so itself; no one else checked', rules.filter(r => r.state === 'agent-says-kept' || r.state === 'agent-says-not-applicable')],
+        ['Broken, and accepted by a person', rules.filter(r => r.state === 'overridden')],
+    ];
+    for (const [title, listed] of groups.filter(([, some]) => some.length)) {
+        console.log(chalk.yellow(`Your team's must rules. ${title}: ${listed.length}`));
+        for (const r of listed.slice(0, SHOWN)) {
+            console.log(chalk.yellow(`    ${ruleWhere(r)}  ${r.text.length > 120 ? `${r.text.slice(0, 119)}…` : r.text}`));
+            const said = r.state === 'agent-says-not-applicable' ? `does not apply: ${r.said}` : r.said;
+            if (said) console.log(chalk.dim(`      ${r.at ? `${r.at}  ` : ''}${said}`));
+        }
+        if (listed.length > SHOWN) console.log(chalk.dim(`    …and ${listed.length - SHOWN} more (rigour review --json lists them all)`));
+        console.log('');
+    }
 }
 
 /** Tests the change removed or turned off: points to fix, never blocking (verification-integrity's medium notes). */
@@ -173,6 +201,7 @@ function printQuietLines(result: ReviewResult, notes: boolean): void {
     if (outside) groups.push({ line: `Not shown: ${outside} issue${outside === 1 ? '' : 's'} on lines this change did not touch${leftOutByCheck(result.outsideChangeByCheck)}.` });
     if (result.report?.stats?.deep?.skipped) groups.push({ line: `Deep review skipped: ${result.report.stats.deep.skipped}.` });
     if (result.baseUnknown) groups.push({ line: 'Compared with no base: HEAD already holds this diff, so findings on its lines were not checked against the code before it. Pass --base to compare.' });
+    if (result.rulesUnplaced) groups.push({ line: `Not matched to this change: ${result.rulesUnplaced} must rule${result.rulesUnplaced === 1 ? '' : 's'} of your team that name${result.rulesUnplaced === 1 ? 's' : ''} no file or code (rigour rules).` });
     if (result.dismissed) groups.push({ line: `Dismissed earlier as not a bug: ${result.dismissed}.` });
     if (result.muted) groups.push({ line: `Muted: ${result.muted} from checks this repository usually dismisses (rigour precision).` });
     let open = false;
@@ -183,6 +212,10 @@ function printQuietLines(result: ReviewResult, notes: boolean): void {
         // A blank line closes a list, so the next line is not read as part of it.
         if (listed.length) console.log('');
         open = !listed.length;
+    }
+    if (result.rulesDropped?.length) {
+        console.log(chalk.yellow(`This change takes out or rewords ${result.rulesDropped.length} must rule${result.rulesDropped.length === 1 ? '' : 's'} of your team:`));
+        for (const r of result.rulesDropped.slice(0, SHOWN)) console.log(chalk.yellow(`    ${ruleWhere(r)}  ${r.text.length > 120 ? `${r.text.slice(0, 119)}…` : r.text}`));
     }
     if (result.controlFilesChanged.length) console.log(chalk.yellow(`This change edits Rigour's own settings: ${result.controlFilesChanged.join(', ')}`));
     for (const f of result.contextFindings) console.log(chalk.yellow(`Nearby, not in your change: ${f.files?.[0] || '?'}:${f.line ?? '?'} ${f.title}`));

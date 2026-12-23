@@ -47,7 +47,7 @@ export interface BriefingItem {
     text: string;
     /** Where it came from: the rules file (and line), the pull requests a lesson was learned and proven on, the manifests, the git log. */
     cite: string;
-    /** A rule the team worded as a requirement: a break blocks at review. */
+    /** A rule that stops the work when it is broken (rules/rule-check.ts). */
     requirement?: boolean;
     id: string;
 }
@@ -146,7 +146,7 @@ function withinBudget(items: BriefingItem[]): BriefingItem[] {
 export function briefingText(briefing: Briefing): string {
     if (briefing.items.length === 0) return '';
     const lines = briefing.items.map((item, i) => `${i + 1}. ${item.requirement ? '[must] ' : item.kind === 'settled' ? '[settled] ' : ''}${item.text} (${item.cite})`);
-    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.`, ...lines].join('\n');
+    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these. When you finish, each [must] is checked by its words or asked of you, and one your change breaks holds you until it is fixed or a person accepts it.`, ...lines].join('\n');
 }
 
 /**

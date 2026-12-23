@@ -68,6 +68,8 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
             failures: result.findings.map(toReviewFinding),
             file_findings: result.fileFindings.map(toReviewFinding),
             context_findings: result.contextFindings.map(toReviewFinding),
+            // What each must rule of the team rests on; "agent-says" is the agent's own word, and "not-checked" is just that.
+            ...(result.rules?.length ? { rules: result.rules } : {}),
             advisory_count: result.advisory.length,
             muted_count: result.muted,
             excluded_outside_changed_lines: result.excludedOutsideChangedLines,
@@ -79,7 +81,7 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
             ...(result.typedNotJudged ? { typed_not_judged: result.typedNotJudged } : {}),
             ...(receipt ? { quality_receipt: receiptReport(receipt) } : {}),
             ...(task ? { review_task: { items: task.items, already_reviewed: task.alreadyReviewed, team_lessons: task.lessons, repo_rules: task.rules, instructions: task.instructions } } : {}),
-            next_step: nextStep(result.findings.length, task?.items.length ?? 0),
+            next_step: nextStep(result.findings.length, task?.items.length ?? 0, (result.rules ?? []).filter(r => r.state === 'not-checked').length),
         });
     } catch (error) {
         return { ...text({ error: error instanceof Error ? error.message : String(error) }), isError: true };
@@ -93,9 +95,10 @@ export function handleReviewAck(cwd: string, args: ReviewAckArgs): ToolResult {
     return text({ recorded: { file: result.entry.file, function: result.entry.function, verdict: result.entry.verdict } });
 }
 
-function nextStep(findings: number, unreviewed: number): string {
+function nextStep(findings: number, unreviewed: number, rules: number): string {
     if (findings) return "Fix each failure at its file:line (see suggestion), then call rigour_review again.";
     if (unreviewed) return "Review each review_task item (read its callers and callees, answer its questions), fix real defects, then call rigour_review_ack for it.";
+    if (rules) return "Read the change against each rule whose state is not-checked, fix what breaks one, then answer it: rigour rules answer <id> --verdict kept|broken|not-applicable --quote \"<a line of your change>\" --note \"<what you checked>\".";
     return "No findings on changed lines.";
 }
 

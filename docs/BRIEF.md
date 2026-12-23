@@ -10,7 +10,7 @@ builds and tests, its contributor and agent rules summarized, and what git histo
 [A repository with no record yet](#a-repository-with-no-record-yet)).
 
 ```text
-Rigour briefing for PROJ-123: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.
+Rigour briefing for PROJ-123: how this team builds the code this task will likely touch. Follow these. When you finish, each [must] is checked by its words or asked of you, and one your change breaks holds you until it is fixed or a person accepts it.
 1. [must] Every job in `src/jobs/` must take `withLock()` before its first read; a job that reads first double-sends. (AGENTS.md)
 2. src/jobs/retry.ts: Bound the retry window at both ends: `updated_at` between since and until. (learned in PR #12)
 3. [settled] settled against, do not do or raise it: Wrap `retryJob` in a second try/catch. (learned in PR #14)
@@ -30,7 +30,8 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
 
 ## Order and limits
 
-1. Requirement rules for the task's files (worded as must, never, every, ...): a break of one blocks at review.
+1. Must rules for the task's files: worded as an order (must, never, do not), or set to stop by a person. What happens
+   when one is broken: [Rules your team wrote](./RULES.md).
 2. The team's lessons for those files: verified ones, or candidates too when the team's reviewer is shown them
    (`gates.deep.review_lessons: all`), so the agent is told what the reviewer will check. A candidate is a review
    point as its reviewer wrote it, which no person has confirmed: often a remark about that one pull request ("Is this
@@ -83,7 +84,7 @@ says what the repository itself already holds, with no model and no network, eve
   and most relevant first, each served as the sentence that asks, at most 160 characters, cited to its file and line
   (`CONTRIBUTING.md:264`). A rule that names a path is about that path, so it is served whole when the task touches
   it and never as advice for any task; a rule that only says to run a command the briefing already gives is left out;
-  none is marked `[must]`, since only the rules the reviewer checks a change against block.
+  none is marked `[must]`, since a summary names nothing a change can be held to.
 
 History is read once per briefing: the last 2,000 commits, merges left out, and a commit touching more than 50 files
 (a formatting sweep, a rename) does not count. Which of the task's files it is read for: the ones given (up to five),

@@ -55,6 +55,24 @@ describe('rigour review, as a person reads it', () => {
         expect(text).toContain('…and 2 more: rigour review --all');
     });
 
+    it('says which must rules nothing checked and which rest on the agent\'s word, and never "nothing to fix" over an unchecked one', () => {
+        const rule = { id: 'a', source: 'AGENTS.md', line: 4, text: 'Every job must take the lock.', stops: true, files: ['src/a.ts'] };
+        const text = show(result({ rules: [{ ...rule, state: 'not-checked' }, { ...rule, id: 'b', line: 5, state: 'agent-says-kept', at: 'src/a.ts:2', said: 'the lock is taken first' }], rulesUnplaced: 2 }));
+        expect(text).toContain('✔ The checks found nothing to fix in what this changed.');
+        expect(text).toContain('Not checked, though this change touches what they are about: 1');
+        expect(text).toContain('AGENTS.md:4  Every job must take the lock.');
+        expect(text).toContain('The agent that wrote this says so itself; no one else checked: 1');
+        expect(text).toContain('src/a.ts:2  the lock is taken first');
+        expect(text).toContain('Not matched to this change: 2 must rules of your team that name no file or code (rigour rules).');
+    });
+
+    it('offers a broken rule to a person to accept, and names a rule the change took out', () => {
+        const text = show(result({ status: 'FAIL', findings: [finding(1, { id: 'team-rule' })], rulesDropped: [{ source: 'AGENTS.md', line: 3, text: 'Never use eval.' }] }));
+        expect(text).toContain('right to break it here? a person can accept it: rigour dismiss');
+        expect(text).not.toContain('not a bug?');
+        expect(text).toContain('This change takes out or rewords 1 must rule of your team:');
+    });
+
     it('lists every finding with --all', () => {
         const text = show(result({ status: 'FAIL', findings: [1, 2, 3, 4, 5, 6, 7].map(n => finding(n)) }), { all: true });
         expect(text).toContain('export f7 is used nowhere');

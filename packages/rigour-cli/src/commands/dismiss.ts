@@ -8,7 +8,8 @@
  */
 import { spawnSync } from 'child_process';
 import chalk from 'chalk';
-import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissReviewerFinding, reportedCheck, resolveReviewer, REVIEW_DISMISSALS } from '@rigour-labs/core';
+import { notAPerson, overrideAsPerson } from './rules-person.js';
+import { DISMISSED_FILE, dismissedKeys, dismissFinding, findingSummary, dismissReviewerFinding, isOpenRule, reportedBreak, reportedCheck, resolveReviewer, REVIEW_DISMISSALS } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 
 /** The shortest reason a dismissal keeps: a few words for whoever reads it next, never "ok". */
@@ -20,7 +21,16 @@ export async function dismissCommand(cwd: string, key: string, options: { reason
     if (reason.length < MIN_REASON_LENGTH) {
         return fail(`The reason is too short (${reason.length} character${reason.length === 1 ? '' : 's'}; at least ${MIN_REASON_LENGTH}): say in a few words why it is not a bug, e.g. --reason "the input is validated by the caller". It is kept with the dismissal, for whoever reads it next.`);
     }
+    // A broken rule of the team is not a wrong finding: a person accepts it, at a terminal of their own.
+    const broken = reportedBreak(cwd, key);
+    if (broken) {
+        const refused = await overrideAsPerson(cwd, broken, reason);
+        return refused ? fail(refused) : undefined;
+    }
     if (/^[0-9a-f]{10}$/.test(key)) {
+        // The AI reviewer found a must rule broken: the same decision, by another route.
+        const refused = await isOpenRule(cwd, key) ? notAPerson('Accepting a broken rule') : undefined;
+        if (refused) return fail(refused);
         const { item, error } = await dismissReviewerFinding(cwd, key, reason, resolveReviewer(await loadConfig(cwd, {})).dismissals);
         if (error) return fail(error);
         console.log(chalk.green(`✔ Dismissed the reviewer's finding ${key}: ${findingSummary(item!.issue)}`));

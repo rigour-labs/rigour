@@ -78,7 +78,14 @@ export { readLessons, writeLessons, decideLesson, acceptSuggestedText, scopeLess
 export { lessonsForDiff, lessonsSection, type LessonMode } from './review-learning/team-lessons.js';
 export { exportLessons, type LessonExport } from './review-learning/lesson-export.js';
 export { recordAgentWrites, captureHumanEdits } from './review-learning/human-edits.js';
-export { readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
+export { readAllRepoRules, readRepoRules, rulesForDiff, rulesSection, splitRules, type RepoRule } from './review-learning/repo-rules.js';
+export { ruleWhere, TEAM_RULE, type RuleState, type RuleStatus } from './rules/rule-check.js';
+export { howChecked } from './rules/rule-words.js';
+export { answerRule, RULE_VERDICTS, type RuleAnswer } from './rules/rule-answers.js';
+export { countedOverrides, overrideRule, reportedBreak, RULE_OVERRIDES, type RuleBreak, type RuleOverride } from './rules/rule-overrides.js';
+export { rememberMode, RULE_MODES, type RuleMode } from './rules/rule-settings.js';
+export { agentRunning } from './rules/person-state.js';
+export { isOpenRule } from './rules/reviewer-rule.js';
 export { diffFromGit, GitDiffError, type DiffSource } from './review/git-diff.js';
 export { defaultBaseRef, gitSourceProblem, isGitRepository, type GitSourceOptions } from './review/git-base.js';
 export { checkPrecisions, checkId, precisionOf, isMuted, readOutcomes, reportedCheck, MUTE_MIN_OUTCOMES, MUTE_BELOW, type CheckPrecision, type CheckOutcome } from './review/check-outcomes.js';
