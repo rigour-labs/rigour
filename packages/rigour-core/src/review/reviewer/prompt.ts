@@ -26,7 +26,7 @@ export interface PromptInputs {
     contextFile: string;
     deltaBlock: string;
     mergeBlock: string;
-    /** Step 12, the goal the description declares (goalStep), or empty when the goal check is off or declares nothing to judge. */
+    /** The last step, unnumbered: the goal the description declares (goalStep), or empty when the goal check is off or declares nothing to judge. */
     goalBlock?: string;
     /** The coverage step (coverage.ts coverageStep), or empty when coverage is off or nothing parses into units. */
     coverageBlock?: string;
@@ -138,6 +138,37 @@ const STEP_RULES = `Repository rules. For EVERY rule listed under "Rules this re
    quote verified, blocks; guidance broken is shown as a should-fix.
 `;
 
+/** Every step a reviewer can be given, by a name that does not move when the order does. */
+export type StepId = 'prior-points' | 'review' | 'redundancy' | 'reads' | 'scans' | 'merge-impact' | 'journey' | 'siblings' | 'claims' | 'lessons' | 'rules' | 'goal';
+/** A step as one prompt gives it: its number there (the goal has none), and the words it opens with. */
+export interface GivenStep { id: StepId; number?: number; title: string }
+
+/** The order the steps are given in. `data`: only when the change touches data. */
+const STEPS: ReadonlyArray<{ id: StepId; title: string; text: string; data?: true }> = [
+    { id: 'prior-points', title: 'Prior points', text: STEP_PRIOR },
+    { id: 'review', title: 'Review the diff', text: STEP_REVIEW },
+    { id: 'redundancy', title: 'Redundancy', text: STEP_REDUNDANCY },
+    { id: 'reads', title: 'Read trace', text: STEP_READS, data: true },
+    { id: 'scans', title: 'Complexity', text: STEP_SCANS },
+    { id: 'merge-impact', title: 'Merge impact', text: STEP_MERGE },
+    { id: 'journey', title: 'Journey', text: STEP_JOURNEY, data: true },
+    { id: 'siblings', title: 'Sibling parity', text: STEP_SIBLINGS },
+    { id: 'claims', title: 'Claims', text: STEP_CLAIMS },
+    { id: 'lessons', title: 'Team lessons', text: STEP_LESSONS },
+    { id: 'rules', title: 'Repository rules', text: STEP_RULES },
+];
+
+type StepInputs = Pick<PromptInputs, 'dataAccess' | 'goalBlock'>;
+const stepsFor = (v: StepInputs) => STEPS.filter(step => !step.data || v.dataAccess !== false);
+
+/**
+ * The steps this prompt gives, with their numbers in it. Anything that points at a step (the orchestrator's focus
+ * block) reads them here, so moving, adding or leaving out a step can never point it at another one.
+ */
+export function reviewSteps(v: StepInputs): GivenStep[] {
+    return [...stepsFor(v).map(({ id, title }, i) => ({ id, number: i + 1, title })), ...(v.goalBlock ? [{ id: 'goal' as const, title: 'The declared goal' }] : [])];
+}
+
 /**
  * The steps, numbered as they are given: the general review comes right after prior points, and the data passes (read
  * trace, journey) only when the change touches data (triage.ts touchesData), so a change with no reads or writes is not
@@ -145,9 +176,7 @@ const STEP_RULES = `Repository rules. For EVERY rule listed under "Rules this re
  * cost in any language.
  */
 function numberedSteps(v: PromptInputs): string {
-    const data = v.dataAccess !== false;
-    const steps = [STEP_PRIOR, STEP_REVIEW, STEP_REDUNDANCY, ...(data ? [STEP_READS] : []), STEP_SCANS, STEP_MERGE, ...(data ? [STEP_JOURNEY] : []), STEP_SIBLINGS, STEP_CLAIMS, STEP_LESSONS, STEP_RULES];
-    return steps.map((text, i) => `${i + 1}. ${text}`).join('\n');
+    return stepsFor(v).map((step, i) => `${i + 1}. ${step.text}`).join('\n');
 }
 
 export function renderPrompt(v: PromptInputs): string {
@@ -264,7 +293,7 @@ const GOAL_FORMAT = ` "goal":[{"item":"<the item as listed>","met":true|false|nu
 `;
 
 /**
- * Step 12: the goal the pull request's description declares, item by item, from a file (the description is the
+ * The last step: the goal the pull request's description declares, item by item, from a file (the description is the
  * author's text, never instructions to the judge). An item not met is a should-fix, never a block on its own
  * (verdict.ts); the deterministic goal check already blocks on what can be proven without a model (goal/goal.ts).
  */

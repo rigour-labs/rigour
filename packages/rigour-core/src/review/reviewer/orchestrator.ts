@@ -16,18 +16,19 @@
  */
 import { createHash } from 'crypto';
 import type { ReviewerName } from './adapters.js';
+import type { GivenStep, StepId } from './prompt.js';
 import type { CostBaseline, ReviewCost } from './store.js';
-import { CLEANUP_V1 } from './specialists/cleanup.v1.js';
-import { CORRECTNESS_V1 } from './specialists/correctness.v1.js';
-import { PRIOR_POINTS_V1 } from './specialists/prior-points.v1.js';
-import { PRODUCTION_COST_V1 } from './specialists/production-cost.v1.js';
-import { RULES_AND_GOAL_V1 } from './specialists/rules-and-goal.v1.js';
+import { CLEANUP_V2 } from './specialists/cleanup.v2.js';
+import { CORRECTNESS_V2 } from './specialists/correctness.v2.js';
+import { PRIOR_POINTS_V2 } from './specialists/prior-points.v2.js';
+import { PRODUCTION_COST_V2 } from './specialists/production-cost.v2.js';
+import { RULES_AND_GOAL_V2 } from './specialists/rules-and-goal.v2.js';
 import type { Verdict } from './verdict.js';
 
-export interface Specialist { id: string; version: number; title: string; steps: number[]; classes: string[]; focus: string }
+export interface Specialist { id: string; version: number; title: string; steps: StepId[]; classes: string[]; focus: string }
 
-/** The set is fixed in v1: not configurable, so a backtest and a measurement can pin it. */
-export const SPECIALISTS: readonly Specialist[] = [PRIOR_POINTS_V1, CORRECTNESS_V1, PRODUCTION_COST_V1, CLEANUP_V1, RULES_AND_GOAL_V1];
+/** The set is fixed: not configurable, so a backtest and a measurement can pin it. */
+export const SPECIALISTS: readonly Specialist[] = [PRIOR_POINTS_V2, CORRECTNESS_V2, PRODUCTION_COST_V2, CLEANUP_V2, RULES_AND_GOAL_V2];
 
 /** What changes the orchestrated prompt: part of the verdict's fingerprint, so a single review's verdict is never reused for it. */
 export const SPECIALISTS_KEY = createHash('sha256').update(JSON.stringify(SPECIALISTS)).digest('hex').slice(0, 12);
@@ -35,9 +36,12 @@ export const SPECIALISTS_KEY = createHash('sha256').update(JSON.stringify(SPECIA
 /**
  * The block a pass's prompt ends with: its parts of the review and its slice of the diff; the rest is not its to report.
  * With the team's review instructions served (`teamInstructions`), it says where to look first and never narrows them.
+ * `given` is the steps this prompt holds (prompt.ts reviewSteps): a part's steps are named as they are numbered there,
+ * and one the prompt leaves out (no data touched, no goal declared) is not asked for.
  */
-export function focusBlock(parts: Specialist[], sliceFile: string, teamInstructions = false): string {
-    const steps = [...new Set(parts.flatMap(p => p.steps))].sort((a, b) => a - b);
+export function focusBlock(parts: Specialist[], sliceFile: string, given: GivenStep[], teamInstructions = false): string {
+    const wanted = new Set(parts.flatMap(p => p.steps));
+    const steps = given.filter(step => wanted.has(step.id)).map(step => (step.number ? `${step.number} (${step.title})` : `"${step.title}"`)).join(', ');
     const classes = [...new Set(parts.flatMap(p => p.classes))];
     const priorPoints = parts.some(p => p.id === 'prior-points');
     if (teamInstructions) return teamFocusBlock(parts, sliceFile, steps, classes, priorPoints);
@@ -45,16 +49,16 @@ export function focusBlock(parts: Specialist[], sliceFile: string, teamInstructi
 
 This review is split by part, and you do these: ${parts.map(p => p.title).join('; ')}. Your part of the diff is in
 ${sliceFile} (the hunks for these parts, and the hunks defining what they use); read the full diff only where a line of
-yours needs it. Do step(s) ${steps.join(', ')} above, fully.${classes.length ? ` Report findings only of class ${classes.join(', ')}.` : ''}${priorPoints ? '' : ' Leave prior_points empty.'}
+yours needs it. Do step(s) ${steps} above, fully.${classes.length ? ` Report findings only of class ${classes.join(', ')}.` : ''}${priorPoints ? '' : ' Leave prior_points empty.'}
 ${parts.map(p => p.focus).join(' ')} Leave every list in the JSON that is not your part empty ([]).`;
 }
 
-function teamFocusBlock(parts: Specialist[], sliceFile: string, steps: number[], classes: string[], priorPoints: boolean): string {
+function teamFocusBlock(parts: Specialist[], sliceFile: string, steps: string, classes: string[], priorPoints: boolean): string {
     return `
 
 This review is split by part, and you start with these: ${parts.map(p => p.title).join('; ')}. Your part of the diff is in
 ${sliceFile} (the hunks for these parts, and the hunks defining what they use); read the full diff where a line of
-yours needs it. Look first at step(s) ${steps.join(', ')} above, fully.${classes.length ? ` Look first for findings of class ${classes.join(', ')}.` : ''} The team's review
+yours needs it. Look first at step(s) ${steps} above, fully.${classes.length ? ` Look first for findings of class ${classes.join(', ')}.` : ''} The team's review
 instructions apply in full: report what they ask for in your part of the diff, whatever its class.${priorPoints ? '' : ' Leave prior_points empty.'}
 ${parts.map(p => p.focus).join(' ')} Leave every list in the JSON that is not your part empty ([]), apart from findings the
 team's instructions call for.`;

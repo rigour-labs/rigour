@@ -11,10 +11,12 @@ import { CI_MARKERS } from '../../telemetry/telemetry.js';
 /**
  * A changed verdict key re-runs every cached review, paid, for every user. With review.reviewer.instructions and
  * run_code unset, the keys and the prompt must be exactly what 7.0.14 produced: these values were taken from it.
+ * The orchestrator's inputs key and prompt were taken again when its focus block began to name the steps it means: the
+ * prompt 7.0.14 gave asked for the wrong ones, so a verdict from it is not reused.
  */
 const PINNED = {
     single: { inputsKey: '43861ab5c61b6153', rulesHash: '58cd707dc0022766', prompt: 'bc384b6a1d4df710' },
-    orchestrator: { inputsKey: '0012f534ca232cf4', rulesHash: '58cd707dc0022766', prompt: 'c0f54c7f243ce8b3' },
+    orchestrator: { inputsKey: '8d558455db1f2d5f', rulesHash: '58cd707dc0022766', prompt: '80660930a161e62e' },
 };
 
 let repo: string;
@@ -46,13 +48,13 @@ async function keysOf(extra: Record<string, unknown>, orchestrator: boolean): Pr
 }
 
 describe('the verdict fingerprint with the judge switches unset', () => {
-    it('keeps the verdict keys byte-identical to 7.0.14 for one judge and for the orchestrator, on every platform', async () => {
+    it('keeps the verdict keys byte-identical to the pinned ones for one judge and for the orchestrator, on every platform', async () => {
         const keys = ({ inputsKey, rulesHash }: { inputsKey?: string; rulesHash?: string }) => ({ inputsKey, rulesHash });
         expect(keys(await keysOf({}, false))).toEqual(keys(PINNED.single));
         expect(keys(await keysOf({}, true))).toEqual(keys(PINNED.orchestrator));
     });
 
-    it.runIf(process.platform !== 'win32')('keeps the prompt byte-identical to 7.0.14 too (POSIX only: the prompt names this machine\'s paths, pinned with POSIX ones)', async () => {
+    it.runIf(process.platform !== 'win32')('keeps the prompt byte-identical to the pinned one too (POSIX only: the prompt names this machine\'s paths, pinned with POSIX ones)', async () => {
         expect((await keysOf({}, false)).prompt).toBe(PINNED.single.prompt);
         expect((await keysOf({}, true)).prompt).toBe(PINNED.orchestrator.prompt);
     });

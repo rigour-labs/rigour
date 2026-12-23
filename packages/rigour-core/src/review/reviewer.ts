@@ -28,7 +28,7 @@ import { defaultExec, GH_TIMEOUT_MS, githubEnv, type Exec, type Progress } from 
 import { bodyAsOf, findPullRequest, ghFor, humanReviews, linesChanged, mergesBaseIn, rulesText, sha, type HumanReviews, type PullRequest } from './reviewer/inputs.js';
 import { mergeImpact } from './reviewer/merge-impact.js';
 import { applyPanel, parseAnswers, runPanel, type PanelItem } from './reviewer/panel.js';
-import { beforeAnswerFormat, crossExamPrompt, deltaBlock, goalStep, instructionsBlock, mergeBlock, PROMPT_VERSION, renderPrompt } from './reviewer/prompt.js';
+import { beforeAnswerFormat, crossExamPrompt, deltaBlock, goalStep, instructionsBlock, mergeBlock, PROMPT_VERSION, renderPrompt, reviewSteps } from './reviewer/prompt.js';
 import { instructionsCaveats, instructionsKey, readInstructions } from './reviewer/instructions.js';
 import { isCi, judgeRunCodeRefusal, runCodeAllowed, runCodeModel, runCodeUnset, runInCopy } from './reviewer/run-code.js';
 import { codexHomeOf, sweepCliLeftovers } from './reviewer/cli-leftovers.js';
@@ -723,7 +723,9 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         prior.units = units;
         const unitsFile = units.length ? file('changed-units.txt', unitsText(units, offered!.total - units.length)) : undefined;
         if (unitsFile) inlineInputs.push({ path: unitsFile, text: unitsText(units, offered!.total - units.length) });
-        const rendered = renderPrompt({ repoRoot, branch, head: head.slice(0, 9), base, baseSha, mode: scope, reviewsFile, humanCount: reviews.count, prBodyFile, diffstatFile, diffFile, hintsFile, contextFile, deltaBlock: delta, mergeBlock: merge, ...(goalFile ? { goalBlock: goalStep(goalFile) } : {}), ...(unitsFile ? { coverageBlock: coverageStep(unitsFile) } : {}), reviewPoints: reviewPointsOn, dataAccess: touchesData(deltaDiff ? parseHunks(deltaDiff) : hunks), ...(options.trustedRef ? { rulesAtBase: true } : {}) });
+        // The steps this change is asked for: the prompt and the orchestrator's focus block read the same ones.
+        const asked = { dataAccess: touchesData(deltaDiff ? parseHunks(deltaDiff) : hunks), ...(goalFile ? { goalBlock: goalStep(goalFile) } : {}) };
+        const rendered = renderPrompt({ repoRoot, branch, head: head.slice(0, 9), base, baseSha, mode: scope, reviewsFile, humanCount: reviews.count, prBodyFile, diffstatFile, diffFile, hintsFile, contextFile, deltaBlock: delta, mergeBlock: merge, ...asked, ...(unitsFile ? { coverageBlock: coverageStep(unitsFile) } : {}), reviewPoints: reviewPointsOn, ...(options.trustedRef ? { rulesAtBase: true } : {}) });
         const prompt = teamBlock ? beforeAnswerFormat(rendered, teamBlock) : rendered;
         progress(`Rigour reviewer: reviewing ${head.slice(0, 9)} against ${base} (${scope}: ${why}; ${reviews.count} human review(s), written by ${[...authors].join(', ') || 'a person'}) with ${reviewers.join(', ')}`);
         const started = Date.now();
@@ -748,7 +750,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 // A pass stopped at its share is not asked again: it is a part not reviewed, like one that gave no answer.
                 const run = await runPasses(judge, passes.map((pass, i) => ({ ...pass, file: file(`part-${i + 1}.diff`, pass.diff) })), async pass => {
                     const assigned = pass.specialists.map(id => SPECIALISTS.find(s => s.id === id)!);
-                    const passPrompt = `${prompt}${focusBlock(assigned, pass.file, !!teamBlock)}`;
+                    const passPrompt = `${prompt}${focusBlock(assigned, pass.file, reviewSteps(asked), !!teamBlock)}`;
                     everyPass &&= !teamBlock || passPrompt.includes(teamBlock);
                     const result = await runJudge(judge, passPrompt, modelFor(judge), passShare);
                     const answer = answerOf(judge, result.stdout);

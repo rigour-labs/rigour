@@ -543,7 +543,9 @@ Only lockfiles, snapshots, source maps, minified bundles and files a generator m
 code in a `docs/` folder is still code. A change made only of skipped files gets **no model run**,
 and the record says "nothing for the model reviewer to review".
 
-The five parts are fixed and versioned, so a backtest can pin them.
+The five parts are fixed and versioned, so a backtest can pin them. Each names the steps it is for, and the judge is
+pointed at them as its own prompt numbers them, so a step the change does not need (no data touched, no goal declared)
+is never asked for and none is mistaken for another.
 
 ### One pass, split only when it pays for itself
 
