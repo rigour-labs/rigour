@@ -42,7 +42,7 @@ import { chooseRoute, roomFor, routeLine, ROUTES_KEY, routesTogether, type Route
 import { isMigration, parseHunks, reviewable, skipped, touchesData, type Pass } from './reviewer/triage.js';
 import type { TierDecision } from './reviewer/tiering.js';
 import { PANEL_KEY, type Answer } from './reviewer/panel.js';
-import { baseName, checksOf, limitedJudges, rankJudges, untilText, usageLimit } from './reviewer/judge-record.js';
+import { checksOf, judgesNamed, limitedJudges, rankJudges, untilText, usageLimit } from './reviewer/judge-record.js';
 import { SECOND_LOOK_KEY, secondLook, secondLookPrompt, type SecondLook } from './reviewer/second-look.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
 import { resolveSwitch } from '../switches.js';
@@ -1017,7 +1017,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             if (blocking.length) {
                 // Another vendor's judge looks, when one is listed, installed and has room on its plan: a judge tends to agree
                 // with itself. Else a fresh run of the one that reviewed.
-                const raised = new Set(blocking.map(item => vendorOf(item.reviewer ? baseName(item.reviewer) : reviewers[0])));
+                const raised = new Set(blocking.flatMap(item => (item.reviewer ? judgesNamed(item.reviewer) : [reviewers[0]]).map(vendorOf)));
                 const by = ranked.order.find(name => !raised.has(vendorOf(name)) && !limited.has(name)) ?? reviewers[0];
                 const ask = (name: ReviewerName) => async (asked: OpenItem[]) => {
                     // The team's model, never the cheap tier's: a look that can lift a block is not the place to save.

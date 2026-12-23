@@ -97,7 +97,7 @@ describe('what a review said of its judges', () => {
         expect(checks(
             item(['claude'], [{ by: 'codex', call: 'refute' }]),
             item(['claude'], [{ by: 'codex second look', call: 'confirm' }]),
-            item(['claude', 'codex']),
+            item(['claude+codex']), // one finding both wrote, merged without a panel
         )).toEqual([{ at: 'now', judge: 'claude', held: 2, disproved: 1 }, { at: 'now', judge: 'codex', held: 1, disproved: 0 }]);
     });
 

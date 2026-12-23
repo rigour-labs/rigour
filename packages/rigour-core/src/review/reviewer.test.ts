@@ -1555,6 +1555,13 @@ describe('a second look at what would block', () => {
         expect((await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries()).toHaveLength(1);
     });
 
+    it('looks again at a finding two judges raised together, without a panel', async () => {
+        const { result, looks } = await run(looking({ reviewers: ['claude', 'cursor'], mode: 'full' }), [LOCK], { [LOCK.issue]: { call: 'confirm', evidence: 'src/job.ts:1', quote: 'export function job() {' } });
+        expect(looks).toHaveLength(1);
+        expect(result).toMatchObject({ outcome: 'findings', mode: { ran: 'full', secondLook: { asked: 1, disproved: 0 } } });
+        expect(result.items.map(i => i.reviewer)).toEqual(['claude+cursor']);
+    });
+
     it("falls back to the judge that reviewed when the other vendor's gives nothing usable", async () => {
         const seen = seenNow();
         const reply = (name: string) => {

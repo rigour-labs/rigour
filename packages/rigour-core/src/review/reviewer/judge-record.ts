@@ -80,8 +80,9 @@ function codexReset(said: string, now: number): number | undefined {
 export function checksOf(items: PanelItem[], vendorOf: (judge: ReviewerName) => Vendor, modelOf: (judge: ReviewerName) => string | undefined, at = new Date().toISOString()): JudgeCheck[] {
     const checks = new Map<ReviewerName, JudgeCheck>();
     for (const item of items.flatMap(i => [i, ...(i.grouped ?? [])]).filter(i => i.note !== DISPUTED_BEFORE)) {
-        for (const judge of item.judges.map(baseName)) {
-            const others = [...item.judges.map(j => ({ by: baseName(j), call: 'confirm' })), ...(item.cross ?? []).map(c => ({ by: baseName(c.by), call: c.call as string }))].filter(o => vendorOf(o.by) !== vendorOf(judge));
+        const raisers = item.judges.flatMap(judgesNamed);
+        for (const judge of raisers) {
+            const others = [...raisers.map(by => ({ by, call: 'confirm' })), ...(item.cross ?? []).flatMap(c => judgesNamed(c.by).map(by => ({ by, call: c.call as string })))].filter(o => vendorOf(o.by) !== vendorOf(judge));
             const balance = others.filter(o => o.call === 'confirm').length - others.filter(o => o.call === 'refute').length;
             if (balance === 0) continue;
             const model = modelOf(judge);
@@ -93,9 +94,9 @@ export function checksOf(items: PanelItem[], vendorOf: (judge: ReviewerName) => 
     return [...checks.values()];
 }
 
-/** The judge a run's label names: "codex second look" and "codex cross-exam" are codex. */
-export function baseName(label: string): ReviewerName {
-    return label.split(/[: ]/)[0] as ReviewerName;
+/** The judges a label names: "codex second look" is codex, and "claude+cursor" is a finding both raised. */
+export function judgesNamed(label: string): ReviewerName[] {
+    return [...new Set(label.split('+').map(name => name.split(/[: ]/)[0] as ReviewerName))];
 }
 
 /** The judges whose plan has no room now, each with when it has again. */
