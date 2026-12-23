@@ -81,7 +81,7 @@ export class PatternIndexer {
             const batch = files.slice(i, i + BATCH_SIZE);
             const results = await Promise.all(batch.map(async (file) => {
                 try {
-                    const relativePath = path.relative(this.rootDir, file);
+                    const relativePath = slashed(path.relative(this.rootDir, file));
                     const content = await fs.readFile(file, 'utf-8');
                     const fileHash = hashContent(content);
                     const filePatterns = await this.extractPatterns(file, content);
@@ -140,19 +140,19 @@ export class PatternIndexer {
         const updatedPatterns: PatternEntry[] = [];
         const updatedFiles: IndexedFile[] = [];
 
-        const existingFileMap = new Map(existingIndex.files.map(f => [f.path, f]));
+        const existingFileMap = new Map(existingIndex.files.map(f => [slashed(f.path), f]));
 
         const BATCH_SIZE = 10;
         for (let i = 0; i < files.length; i += BATCH_SIZE) {
             const batch = files.slice(i, i + BATCH_SIZE);
             const results = await Promise.all(batch.map(async (file) => {
-                const relativePath = path.relative(this.rootDir, file);
+                const relativePath = slashed(path.relative(this.rootDir, file));
                 const content = await fs.readFile(file, 'utf-8');
                 const fileHash = hashContent(content);
                 const existingFile = existingFileMap.get(relativePath);
 
                 if (existingFile && existingFile.hash === fileHash) {
-                    const existingPatterns = existingIndex.patterns.filter(p => p.file === relativePath);
+                    const existingPatterns = existingIndex.patterns.filter(p => slashed(p.file) === relativePath);
                     return { patterns: existingPatterns, fileInfo: existingFile };
                 }
 
@@ -207,17 +207,14 @@ export class PatternIndexer {
             const absolute = path.resolve(root, file);
             const relative = path.relative(root, absolute);
             if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return [];
-            return [relative.split(path.sep).join('/')];
+            return [slashed(relative)];
         }));
-        const patterns = existingIndex.patterns.filter(pattern => !changed.has(pattern.file));
-        const files = existingIndex.files.filter(file => !changed.has(file.path));
+        const patterns = existingIndex.patterns.filter(pattern => !changed.has(slashed(pattern.file)));
+        const files = existingIndex.files.filter(file => !changed.has(slashed(file.path)));
 
         for (const relativePath of changed) {
             const absolutePath = path.join(root, relativePath);
-            const supported = this.config.extensions.includes(path.extname(relativePath).toLowerCase());
-            const included = micromatch.isMatch(relativePath.replace(/\\/g, '/'), this.config.include, { dot: false });
-            const excluded = micromatch.isMatch(relativePath.replace(/\\/g, '/'), this.config.exclude, { dot: true });
-            if (!supported || !included || excluded) continue;
+            if (!this.covers(relativePath)) continue;
             try {
                 const content = await fs.readFile(absolutePath, 'utf-8');
                 const filePatterns = await this.extractPatterns(absolutePath, content);
@@ -278,61 +275,35 @@ export class PatternIndexer {
     // Private helpers
     // -------------------------------------------------------------------------
 
+    /** Whether the index holds this file, by its path from the root: the same files a full build finds. */
+    covers(relativePath: string): boolean {
+        const file = relativePath.replace(/\\/g, '/');
+        return this.config.extensions.includes(path.extname(file).toLowerCase())
+            && micromatch.isMatch(file, this.config.include, { dot: false })
+            && !micromatch.isMatch(file, this.excluded(), { dot: true });
+    }
+
+    private excluded(): string[] {
+        return this.config.indexTests ? this.config.exclude : [...this.config.exclude, '**/*.test.*', '**/*.spec.*', '**/__tests__/**'];
+    }
+
     private async findFiles(): Promise<string[]> {
         const patterns = this.config.include
             .map(p => this.config.extensions.map(ext => (p.endsWith('*') ? `${p}${ext}` : p)))
             .flat();
 
-        const exclude = [...this.config.exclude];
-        if (!this.config.indexTests) {
-            exclude.push('**/*.test.*', '**/*.spec.*', '**/__tests__/**');
-        }
-
         // Never into a linked folder (utils/scanner.ts walkFiles).
         return walkFiles(directoriesAsGlobs(this.rootDir, patterns), {
             cwd: this.rootDir,
             absolute: true,
-            ignore: withDirectoryForms(exclude),
+            ignore: withDirectoryForms(this.excluded()),
             expandDirectories: false,
             gitignore: true,
         });
     }
 
     private async extractPatterns(filePath: string, content: string): Promise<PatternEntry[]> {
-        const ext = path.extname(filePath).toLowerCase();
-        const { rootDir, config } = this;
-
-        if (ext === '.py') return extractPythonPatterns(filePath, content, rootDir, config.minNameLength);
-        if (ext === '.go') return extractGoPatterns(filePath, content, rootDir);
-        if (ext === '.rs') return extractRustPatterns(filePath, content, rootDir);
-        if (ext === '.java' || ext === '.kt' || ext === '.cs') return extractJVMStylePatterns(filePath, content, rootDir);
-
-        if (['.ts', '.tsx', '.js', '.jsx'].includes(ext)) {
-            const patterns: PatternEntry[] = [];
-            const relativePath = path.relative(this.rootDir, filePath);
-            const sourceFile = ts.createSourceFile(
-                filePath, content, ts.ScriptTarget.Latest, true, this.getScriptKind(filePath)
-            );
-            const visit = (node: ts.Node) => {
-                const pattern = nodeToPattern(node, sourceFile, relativePath, content, config.minNameLength);
-                if (pattern) patterns.push(pattern);
-                ts.forEachChild(node, visit);
-            };
-            visit(sourceFile);
-            return patterns;
-        }
-
-        return extractGenericCPatterns(filePath, content);
-    }
-
-    private getScriptKind(filePath: string): ts.ScriptKind {
-        switch (path.extname(filePath).toLowerCase()) {
-            case '.ts': return ts.ScriptKind.TS;
-            case '.tsx': return ts.ScriptKind.TSX;
-            case '.js': return ts.ScriptKind.JS;
-            case '.jsx': return ts.ScriptKind.JSX;
-            default: return ts.ScriptKind.TS;
-        }
+        return patternsOf(filePath, content, this.rootDir, this.config.minNameLength);
     }
 
     private calculateStats(
@@ -353,13 +324,52 @@ export class PatternIndexer {
     }
 }
 
+/**
+ * What `content` declares (functions, classes, types, constants), read as the file `filePath` by its extension. Pure:
+ * the content need not be on disk, so a briefing can read what an agent is about to write.
+ */
+export function patternsOf(filePath: string, content: string, rootDir: string, minNameLength = DEFAULT_CONFIG.minNameLength): PatternEntry[] {
+    return declarations(filePath, content, rootDir, minNameLength).map(p => ({ ...p, file: slashed(p.file) }));
+}
+
+/** A path as the index keeps it, on every system: an entry must be found again by the file it came from. */
+function slashed(file: string): string {
+    return file.split(path.sep).join('/');
+}
+
+function declarations(filePath: string, content: string, rootDir: string, minNameLength: number): PatternEntry[] {
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.py') return extractPythonPatterns(filePath, content, rootDir, minNameLength);
+    if (ext === '.go') return extractGoPatterns(filePath, content, rootDir);
+    if (ext === '.rs') return extractRustPatterns(filePath, content, rootDir);
+    if (ext === '.java' || ext === '.kt' || ext === '.cs') return extractJVMStylePatterns(filePath, content, rootDir);
+    if (['.ts', '.tsx', '.js', '.jsx'].includes(ext)) {
+        const patterns: PatternEntry[] = [];
+        const relativePath = path.relative(rootDir, filePath);
+        const sourceFile = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKind(ext));
+        const visit = (node: ts.Node) => {
+            const pattern = nodeToPattern(node, sourceFile, relativePath, content, minNameLength);
+            if (pattern) patterns.push(pattern);
+            ts.forEachChild(node, visit);
+        };
+        visit(sourceFile);
+        return patterns;
+    }
+    return extractGenericCPatterns(filePath, content);
+}
+
+function scriptKind(ext: string): ts.ScriptKind {
+    return { '.tsx': ts.ScriptKind.TSX, '.js': ts.ScriptKind.JS, '.jsx': ts.ScriptKind.JSX }[ext] ?? ts.ScriptKind.TS;
+}
+
 // ---------------------------------------------------------------------------
 // Standalone utilities (re-exported through pattern-index/index.ts)
 // ---------------------------------------------------------------------------
 
 export async function savePatternIndex(index: PatternIndex, outputPath: string): Promise<void> {
     await fs.mkdir(path.dirname(outputPath), { recursive: true });
-    await fs.writeFile(outputPath, JSON.stringify(index, null, 2), 'utf-8');
+    // One line: indented, each number of each vector takes a line of its own, and the file is over twice the size to read.
+    await fs.writeFile(outputPath, JSON.stringify(index), 'utf-8');
 }
 
 export async function loadPatternIndex(indexPath: string): Promise<PatternIndex | null> {

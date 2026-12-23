@@ -86,6 +86,14 @@ describe('checkRules', () => {
         expect(result.failures).toEqual([]);
     });
 
+    it('places a rule for a whole folder on every file in it, and counts one that only mentions the folder', () => {
+        write('AGENTS.md', '- Every file in `src/` must call `register()` at the end.\n- Build output from `src/` must go through `bundleAssets()`.\n');
+        write('src/b.ts', 'export const b = 2;\n');
+        const result = check();
+        expect(result.rules.map(r => [r.line, r.state])).toEqual([[1, 'not-checked']]);
+        expect(result.unplaced).toBe(1);
+    });
+
     it('takes the agent\'s answer as the agent\'s, with a quote from the change, until the file changes', () => {
         write('src/jobs/sync.ts', 'export async function sync(db: Db) {\n  await withLock(db);\n  return db.read();\n}\n');
         const { id } = lockRule(check());

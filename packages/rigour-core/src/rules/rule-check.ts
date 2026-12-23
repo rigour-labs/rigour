@@ -62,7 +62,7 @@ export interface RuleCheckInput {
 export interface RuleCheck {
     failures: Failure[];
     rules: RuleStatus[];
-    /** Rules that stop work and name no file or code, so nothing here can tell whether this change is their business. */
+    /** Rules that stop work and say too little of where they apply (no file or code, or only a folder like `src/` in passing) to tell whether this change is their business. */
     unplaced: number;
     /** Must rules the base has and this checkout no longer does: the change took them out or reworded them, which a person should see. */
     dropped?: Array<{ source: string; line?: number; text: string }>;
@@ -173,6 +173,12 @@ function withOverrides(found: Found[], accepted: Map<string, RuleOverride>): Pic
     return { failures, rules };
 }
 
+/** Whether a rule is one this change may break, with nothing in it to say so: it names no file or code, or only a broad folder the change is in. */
+function tooGeneral(rule: RepoRule, change: Change): boolean {
+    const covered = change.files.filter(f => ruleCovers(rule, f));
+    return howChecked(rule) === 'nothing' ? covered.length > 0 : covered.some(f => rule.paths.some(p => namesFile(p, f)));
+}
+
 /** Checks the change against the team's written rules (`gates.team_rules`). */
 export function checkRules(input: RuleCheckInput): RuleCheck {
     if (input.config.gates.team_rules?.enabled === false || input.files.length === 0) return { failures: [], rules: [], unplaced: 0 };
@@ -183,7 +189,7 @@ export function checkRules(input: RuleCheckInput): RuleCheck {
     const found = rules.map(rule => checkRule(input, rule, change, answer)).filter((f): f is Found => !!f);
     const checked = withOverrides(found, countedOverrides(input.cwd, input.trustedRef));
     if (input.own) keep(input.cwd, found, checked.rules);
-    return { ...checked, unplaced: rules.filter(r => r.requirement && howChecked(r) === 'nothing' && change.files.some(f => ruleCovers(r, f))).length };
+    return { ...checked, unplaced: rules.filter(r => r.requirement && tooGeneral(r, change) && !checked.rules.some(s => s.id === r.id)).length };
 }
 
 /** A rule file the change edits, by name: only then is the base read a second time. */

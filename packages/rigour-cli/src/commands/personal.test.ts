@@ -95,6 +95,19 @@ describe('the switch for a repository', () => {
     });
 });
 
+describe('a personal setup', () => {
+    it('builds the code index, in the git directory, so the first briefing can name code that exists already', async () => {
+        fakeClaude();
+        fs.mkdirSync(path.join(repo, 'src'));
+        fs.writeFileSync(path.join(repo, 'src/money.ts'), 'export function formatMoney() {}\n');
+        git('add', '-A');
+        git('commit', '-qm', 'money');
+        expect(await setupCommand(repo, { semantic: false })).toBe(0);
+        expect(JSON.parse(fs.readFileSync(path.join(repo, '.git/rigour/patterns.json'), 'utf8')).patterns.map((p: { name: string }) => p.name)).toEqual(['formatMoney']);
+        expect(git('status', '--porcelain')).toBe('');
+    });
+});
+
 describe('the guard on a machine-level hook', () => {
     /** The command a project hook becomes in the user-level Claude settings. */
     const guarded = (command: string): string => JSON.parse(asUserLevel({ path: '.claude/settings.json', content: JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }] } }) }).content).hooks.UserPromptSubmit[0].hooks[0].command;

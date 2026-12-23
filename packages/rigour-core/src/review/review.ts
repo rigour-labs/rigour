@@ -138,7 +138,7 @@ export interface ReviewResult {
      * found by its words, what the agent that wrote the change says, or not checked (rules/rule-check.ts).
      */
     rules?: RuleStatus[];
-    /** Must rules that name no file or code, so nothing matched them to this change: counted, never as checked. */
+    /** Must rules that say too little of where they apply to match them to this change: counted, never as checked. */
     rulesUnplaced?: number;
     /** Must rules the base has that this change took out or reworded (rules/rule-check.ts): said, for the person reviewing it. */
     rulesDropped?: Array<{ source: string; line?: number; text: string }>;

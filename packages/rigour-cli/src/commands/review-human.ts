@@ -202,7 +202,7 @@ function printQuietLines(result: ReviewResult, notes: boolean): void {
     if (outside) groups.push({ line: `Not shown: ${outside} issue${outside === 1 ? '' : 's'} on lines this change did not touch${leftOutByCheck(result.outsideChangeByCheck)}.` });
     if (result.report?.stats?.deep?.skipped) groups.push({ line: `Deep review skipped: ${result.report.stats.deep.skipped}.` });
     if (result.baseUnknown) groups.push({ line: 'Compared with no base: HEAD already holds this diff, so findings on its lines were not checked against the code before it. Pass --base to compare.' });
-    if (result.rulesUnplaced) groups.push({ line: `Not matched to this change: ${result.rulesUnplaced} must rule${result.rulesUnplaced === 1 ? '' : 's'} of your team that name${result.rulesUnplaced === 1 ? 's' : ''} no file or code (rigour rules).` });
+    if (result.rulesUnplaced) groups.push({ line: `Not matched to this change: ${result.rulesUnplaced} must rule${result.rulesUnplaced === 1 ? '' : 's'} of your team that ${result.rulesUnplaced === 1 ? 'does' : 'do'} not say clearly enough where ${result.rulesUnplaced === 1 ? 'it applies' : 'they apply'} (rigour rules).` });
     if (result.dismissed) groups.push({ line: `Dismissed earlier as not a bug: ${result.dismissed}.` });
     if (result.muted) groups.push({ line: `Muted: ${result.muted} from checks this repository usually dismisses (rigour precision).` });
     let open = false;

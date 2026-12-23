@@ -63,7 +63,7 @@ describe('rigour review, as a person reads it', () => {
         expect(text).toContain('AGENTS.md:4  Every job must take the lock.');
         expect(text).toContain('The agent that wrote this says so itself; no one else checked: 1');
         expect(text).toContain('src/a.ts:2  the lock is taken first');
-        expect(text).toContain('Not matched to this change: 2 must rules of your team that name no file or code (rigour rules).');
+        expect(text).toContain('Not matched to this change: 2 must rules of your team that do not say clearly enough where they apply (rigour rules).');
     });
 
     it('offers a broken rule to a person to accept, and names a rule the change took out', () => {

@@ -271,9 +271,13 @@ export function splitRules(source: string, text: string): RepoRule[] {
 /** Folders that hold most of a repository: naming one beside something narrower does not make every change the rule's business. */
 const BROAD_FOLDER = /^(?:packages|apps|crates|modules|src|libs?|tests?|docs|examples|internal|templates|components)\/?$/;
 
+/** "Every file in `src/`": the rule says itself that the whole folder is its business. */
+const WHOLE_FOLDER = /\b(?:every|each|all|any|no)\b[^.`]{0,60}\b(?:in|under|inside|within)\s+`(?:\.\/)?([\w-]+)\//gi;
+
 /** The paths that say which change a rule is about. */
 export function placingPaths(rule: RepoRule): string[] {
-    const narrow = rule.paths.filter(p => !BROAD_FOLDER.test(p));
+    const whole = new Set([...rule.text.matchAll(WHOLE_FOLDER)].map(m => m[1]));
+    const narrow = rule.paths.filter(p => !BROAD_FOLDER.test(p) || whole.has(p.replace(/\/$/, '')));
     return narrow.length || rule.symbols.length ? narrow : rule.paths;
 }
 

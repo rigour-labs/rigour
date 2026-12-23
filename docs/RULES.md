@@ -33,7 +33,7 @@ follows its wording again.
 | --- | --- | --- |
 | **By its words** | It bans something by name and the sentence ends there: "Never use `console.log`", "Use `safeParse()`, never `JSON.parse()`", "Never import `lodash`", "Never commit `.env`" | Exact for that name: a break is an added line that uses it. An alias or another way to do the same thing is not seen. |
 | **By asking the agent** | It names a file, folder or identifier the change touches, but needs judgement: "Every job in `src/jobs/` must take `withLock()` before its first read" | The agent's own word. It must quote a line of the change that Rigour finds there, but the agent wrote the change and can be wrong. It is shown as the agent's answer, never as a check. |
-| **Not at all** | It names nothing Rigour can match to a change: "Every feature must have tests" | None, unless a person sets it to `stop` (the agent is then asked on every code change), or the [AI reviewer](./REVIEWER.md) is on. |
+| **Not at all** | It names nothing Rigour can match to a change: "Every feature must have tests", or only a folder as wide as `src/` in passing. The review counts these | None, unless a person sets it to `stop` (the agent is then asked on every code change), or the [AI reviewer](./REVIEWER.md) is on. |
 
 A condition or an exception anywhere in a rule ("in handlers", "unless", "except in tests"), or a heading above it that
 names one part of the code, leaves it to the second way: its words alone could stop a change it was never meant for.
