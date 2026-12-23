@@ -41,12 +41,12 @@ function personPrompt(here: PlanHere, outside: Outside[]): string {
     ].join('\n');
 }
 
-function refusal(here: PlanHere, outside: Outside[], asked: boolean): string {
+function refusal(event: AgentEvent, here: PlanHere, outside: Outside[], asked: boolean): string {
     const names = outside.map(o => o.file);
     if (!asked) return `Not written: the person said no to changing ${someOf(names)} under the plan for ${here.branch}. Do without it, or tell them why the plan cannot be done without it.`;
     return [
         `Not written: ${outside.map(why).join('; ')}. The plan a person approved for ${here.branch}: "${here.plan.content.goal}".`,
-        'The person has been asked. They answer here, in Studio (rigour studio), or in their terminal (rigour answer). Go on with the rest of the plan meanwhile, and do not write it another way.',
+        `The person has been asked. They answer ${event.tool === 'cursor' ? '' : 'here, '}in Studio (rigour studio) or in their terminal (rigour answer): tell them so. Go on with the rest of the plan meanwhile, and do not write it another way.`,
         `When one reason needs several files, ask for all of them at once: rigour plan add ${names[0]} <others> --why "<reason>".`,
     ].join('\n');
 }
@@ -64,14 +64,14 @@ function warned(event: AgentEvent, here: PlanHere, outside: Outside[]): Say | un
 
 function stopOutside(event: AgentEvent, here: PlanHere, outside: Outside[]): Say | undefined {
     if (here.plan.settings.guard === 'warn') return warned(event, here, outside);
-    if (outside.every(o => o.refused)) return { deny: refusal(here, outside, false) };
+    if (outside.every(o => o.refused)) return { deny: refusal(event, here, outside, false) };
     if (canAskPerson(event) && event.call && event.session) {
         const call = event.call;
         changeSession(here.top, event.session, session => { session.asked[call] = outside.map(o => o.file); });
         return { ask: personPrompt(here, outside) };
     }
     const question = askForFiles(here, outside.map(o => o.file));
-    return { deny: refusal(here, outside, !!question), ...(question ? showQuestions(event) : {}) };
+    return { deny: refusal(event, here, outside, !!question), ...(question ? showQuestions(event) : {}) };
 }
 
 /** The step of each file this session has not edited yet. */

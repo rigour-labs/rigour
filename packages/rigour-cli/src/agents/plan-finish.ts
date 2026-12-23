@@ -4,8 +4,9 @@
  * terminal is never held by a plan: it is theirs.
  */
 import { createHash } from 'crypto';
-import { agentRunning, changePlan, clearStopAttempts, endIfMerged, finishPlan, nextStopAttempt, planInForce, someOf, STOP_MAX_ATTEMPTS, type PlanFinish } from '@rigour-labs/core';
+import { agentRunning, changePlan, changeSession, clearStopAttempts, endIfMerged, finishPlan, nextStopAttempt, planInForce, someOf, STOP_MAX_ATTEMPTS, type PlanFinish } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
+import { holdsCounter } from './plan-say.js';
 
 /** The stop hook is given two minutes in all, and the review runs first. */
 const STOP_PROOF_MS = 45_000;
@@ -40,11 +41,12 @@ function toPerson({ here, waiting, finish, size }: PlanFinish): string {
 }
 
 /** Said to the person once per result, not at every turn's end. */
-function onceToPerson(done: PlanFinish): string {
+function onceToPerson(stop: Stop, done: PlanFinish): string {
     const text = toPerson(done);
     const said = createHash('sha256').update(text).digest('hex').slice(0, 12);
     if (!text || done.here.plan.finishSaid === said) return '';
     changePlan(done.here.top, done.here.branch, plan => { plan.finishSaid = said; });
+    if (done.waiting.length) changeSession(done.here.top, stop.session, session => { session.shown.push(...done.waiting.map(q => q.id)); });
     return text;
 }
 
@@ -68,11 +70,11 @@ export async function planAtStop(stop: Stop, review: () => Promise<string>): Pro
         const done = await finishPlan(stop.cwd, { session: stop.session, proofMs: STOP_PROOF_MS });
         if (!done) return reply;
         // Counted with the review's own blocks: the two together never hold an agent longer than one of them would.
-        const counter = `${stop.session}:plan`;
+        const counter = holdsCounter(stop.session, done.here);
         const attempt = reply || done.hold.length ? nextStopAttempt(done.here.top, counter) : 0;
         if (!attempt) clearStopAttempts(done.here.top, counter);
         if (done.hold.length && attempt <= STOP_MAX_ATTEMPTS) return joined(stop, reply, toAgent(done, attempt), '');
-        return joined(stop, reply, '', onceToPerson(done));
+        return joined(stop, reply, '', onceToPerson(stop, done));
     } catch (error) {
         process.stderr.write(`Rigour could not judge the plan at the finish: ${error instanceof Error ? error.message : String(error)}\n`);
         return reply;

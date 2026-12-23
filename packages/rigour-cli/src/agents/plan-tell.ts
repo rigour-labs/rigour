@@ -1,8 +1,8 @@
 /** The approved plan put in front of the agent again: at each prompt, after its context was shortened, and for a helper. */
-import { changePlan, changeSession, endIfMerged, planInForce, planReminder, planSession, stepOf, type PlanHere } from '@rigour-labs/core';
+import { changePlan, changeSession, clearStopAttempts, endIfMerged, planInForce, planReminder, planSession, stepOf, type PlanHere } from '@rigour-labs/core';
 import type { AgentEvent } from './event.js';
 import { joinSays, type Part } from './moments.js';
-import { planAt, showQuestions } from './plan-say.js';
+import { holdsCounter, planAt, showQuestions } from './plan-say.js';
 
 /** "Approve and clear the context" starts a new session at once: on the main branch the plan goes with it. */
 const CLEARED_WITHIN_MS = 2 * 60_000;
@@ -15,15 +15,17 @@ function inHand(event: AgentEvent, here: PlanHere): number | undefined {
 }
 
 /** What a person decided since, said once. */
-function news(here: PlanHere): string[] {
+function news(event: AgentEvent, here: PlanHere): string[] {
     const told = here.plan.news;
-    if (told.length) changePlan(here.top, here.branch, plan => { plan.news = plan.news.filter(line => !told.includes(line)); });
+    if (!told.length) return told;
+    changePlan(here.top, here.branch, plan => { plan.news = plan.news.filter(line => !told.includes(line)); });
+    clearStopAttempts(here.top, holdsCounter(event.session, here)); // what they decided is work the finish may hold for again
     return told;
 }
 
 export const planAtPrompt: Part = event => {
     const here = planAt(event);
-    return joinSays([here ? { context: [...news(here), planReminder(here, inHand(event, here))] } : {}, showQuestions(event) ?? {}]);
+    return joinSays([here ? { context: [...news(event, here), planReminder(here, inHand(event, here))] } : {}, showQuestions(event) ?? {}]);
 };
 
 /** A session's start. After its context was shortened or cleared, what it was told about each file is gone too. */

@@ -158,7 +158,10 @@ describe('the finish', () => {
         const s = await start('claude');
         await s.edit('src/sync/job.mjs', RULE);
         list(s, [{ behaviour: 'a busy queue is skipped', step: 'extra', where: 'src/sync/job.mjs:4' }]);
-        await stop(s);
+        for (let i = 0; i < 3; i++) await stop(s);
+        const { code } = openQuestions(s.dir)[0];
+        expect((await stop(s)).person).toContain(`Answer yes ${code} or no ${code}.`);
+        expect((await s.prompt('ok')).person).toBe('');
         answerQuestion(s.dir, openQuestions(s.dir)[0].id, { answer: 'no', by: 'pat@example.com', via: 'studio' });
         expect((await s.prompt('go on')).agent).toContain('said no to "a busy queue is skipped"');
         expect((await stop(s)).held).toContain('the person said no to it. Take it out.');

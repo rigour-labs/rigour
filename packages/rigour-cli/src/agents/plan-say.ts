@@ -10,6 +10,9 @@ export function planAt(event: AgentEvent, at = event.cwd): PlanHere | undefined 
     return here && !hookProfileConflict(here.top) ? here : undefined;
 }
 
+/** What the finish counts its holds under: a new plan starts again, and so does a person's decision (plan-tell.ts). */
+export const holdsCounter = (session: string, here: PlanHere): string => `${session}:plan:${here.plan.id}`;
+
 /** A question as the person reads it in the chat, with the code that answers it. Never put into what the agent reads. */
 const askLine = (q: Question): string => `Rigour asks: ${q.ask}\n${q.evidence.map(line => `  ${line}`).join('\n')}\nAnswer yes ${q.code} or no ${q.code} here, or in Studio (rigour studio).`;
 
