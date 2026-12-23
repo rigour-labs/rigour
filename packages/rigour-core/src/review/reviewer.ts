@@ -763,10 +763,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         progress(`Rigour reviewer: reviewing ${head.slice(0, 9)} against ${base} (${scope}: ${why}; ${reviews.count} human review(s), written by ${[...authors].join(', ') || 'a person'}) with ${reviewers.join(', ')}`);
         if (route.record) progress(`Rigour reviewer: route: ${route.record.line}`);
         if (added?.tools && !(orchestrate && passes.length === 0)) {
-            // In an empty folder: a server's command must not pick up a program or a setting from the change under review.
-            const empty = path.join(work, 'mcp');
-            fs.mkdirSync(empty);
-            const served = await serveHostTools(added.tools, empty);
+            const served = await serveHostTools(added.tools);
             if ('problem' in served) return none('unavailable', served.problem, { reviewers, scope, why, pr: pr?.number });
             hostTools = served;
             const without = reviewers.filter(name => !TAKES_HOST_TOOLS.has(name));
@@ -1057,9 +1054,9 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         return { ...withRecord(accounted, verdict, false), spentUsd: spentUsd() };
     } finally {
         pool?.close();
-        hostTools?.close();
         fs.rmSync(work, { recursive: true, force: true });
         unregisterWork();
+        await hostTools?.close();
     }
 }
 

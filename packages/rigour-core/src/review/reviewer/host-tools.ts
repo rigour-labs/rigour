@@ -12,6 +12,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import fs from 'fs';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { COMMAND_ENV, connectMcp, MCP_VERSION, type McpClient, type McpServer, type McpTool } from './mcp-client.js';
 
@@ -48,7 +49,7 @@ export interface HostTools {
     call(name: string, args: Record<string, unknown>): Promise<{ text: string; failed: boolean }>;
     /** Calls made so far, by tool. */
     calls: Record<string, number>;
-    close(): void;
+    close(): Promise<void>;
 }
 
 /** The host's file, checked: `{ "mcpServers": { "<name>": { "url" | "command", …, "allow": ["<tool>"] } } }`, `${NAME}` read from the environment. */
@@ -102,16 +103,25 @@ function safeUrl(text: string): boolean {
 }
 
 /** Connects to the servers and serves their allowed tools to this review's judges, or says why not: a tool that is missing, or that changes things. */
-export async function serveHostTools(config: HostToolsConfig, cwd: string): Promise<HostTools | { problem: string }> {
+export async function serveHostTools(config: HostToolsConfig): Promise<HostTools | { problem: string }> {
     const clients = new Map<string, McpClient>();
-    const closeAll = () => { for (const client of clients.values()) client.close(); };
+    // The commands start in an empty folder of their own: none may pick up a program or a setting from the change under review.
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-mcp-'));
+    const closeAll = async () => {
+        await Promise.all([...clients.values()].map(client => client.close()));
+        try {
+            fs.rmSync(empty, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        } catch {
+            // Windows keeps a folder a program still runs in: an empty one left in the temporary folder never costs the review
+        }
+    };
     const tools: HostTool[] = [];
     const unmarked: string[] = [];
     // Every server at once: each can take seconds to start.
     const problems = await Promise.all(Object.entries(config.servers).map(async ([server, { allow, ...how }]) => {
         let listed: McpTool[];
         try {
-            const client = await connectMcp(how, cwd);
+            const client = await connectMcp(how, empty);
             clients.set(server, client);
             listed = await client.list();
         } catch (error) {
@@ -128,7 +138,7 @@ export async function serveHostTools(config: HostToolsConfig, cwd: string): Prom
     }));
     const problem = problems.find(Boolean);
     if (problem) {
-        closeAll();
+        await closeAll();
         return { problem };
     }
     tools.sort((a, b) => a.name.localeCompare(b.name) || a.server.localeCompare(b.server)); // the servers answer in any order
@@ -158,10 +168,10 @@ export async function serveHostTools(config: HostToolsConfig, cwd: string): Prom
     const { port } = server.address() as { port: number };
     return {
         url: `http://127.0.0.1:${port}/mcp`, key, tools, unmarked: unmarked.sort(), call, calls,
-        close: () => {
+        close: async () => {
             server.close();
             server.closeAllConnections();
-            closeAll();
+            await closeAll();
         },
     };
 }
