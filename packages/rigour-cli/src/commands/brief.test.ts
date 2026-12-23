@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readThread } from '@rigour-labs/core';
+import { readThread, updateAutomaticIndexForFiles } from '@rigour-labs/core';
 import { briefCommand, briefFileArgumentRefusal, hooksBriefCommand, hooksBriefFileCommand } from './brief.js';
 import { hooksCheckCommand, hooksInitCommand } from './hooks.js';
 
@@ -124,6 +124,20 @@ describe('the edit hook', () => {
             '2. Usually changes together with `src/web/page.ts`: `src/web/page.test.ts` (2 of 2 commits). Check whether your change needs them too. (git log of `src/web/page.ts`, last 2 commits)',
             '3. `src/web`: The source code for the web front end (.github/copilot-instructions.md)',
         ]);
+    });
+
+    it('says what an edit writes that exists already, on the first edit of a file and on a later one, and nothing for an edit that declares nothing new', async () => {
+        const helper = 'export function formatMoney(cents: number): string {\n    return `$${(cents / 100).toFixed(2)}`;\n}\n';
+        write('src/utils/money.ts', helper);
+        await updateAutomaticIndexForFiles(repo, ['src/utils/money.ts']);
+        const say = async (session: string, tool_input: object) => {
+            const out = await hooksBriefFileCommand(JSON.stringify({ cwd: repo, session_id: session, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(repo, 'src/receipt.ts'), ...tool_input } }), '/');
+            return out ? JSON.parse(out).hookSpecificOutput.additionalContext as string : '';
+        };
+        expect(await say('r1', { content: `import x from 'x';\n${helper}` })).toContain('`formatMoney(cents: number): string` in src/utils/money.ts:1');
+        expect(await say('r2', { new_string: 'const total = 1;' })).toBe('');
+        expect(await say('r2', { new_string: 'total += 1;' })).toBe('');
+        expect(await say('r2', { edits: [{ new_string: 'x' }, { new_string: helper }] })).toMatch(/^Rigour, on this edit of src\/receipt\.ts: `formatMoney` looks like it exists already/);
     });
 
     it('places a file being created in a new folder, and says nothing for a file of another repository inside this one', async () => {

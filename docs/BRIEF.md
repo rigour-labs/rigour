@@ -9,11 +9,15 @@ On a repository Rigour has no record of yet, the briefing is built from what the
 builds and tests, its contributor and agent rules summarized, and what git history says about the task's files (see
 [A repository with no record yet](#a-repository-with-no-record-yet)).
 
+It also says what Rigour already keeps and an agent would otherwise have to ask for: [code that exists
+already](#code-that-exists-already) and [the notes earlier agents saved](#notes-agents-saved).
+
 ```text
 Rigour briefing for PROJ-123: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.
 1. [must] Every job in `src/jobs/` must take `withLock()` before its first read; a job that reads first double-sends. (AGENTS.md)
 2. src/jobs/retry.ts: Bound the retry window at both ends: `updated_at` between since and until. (learned in PR #12)
 3. [settled] settled against, do not do or raise it: Wrap `retryJob` in a second try/catch. (learned in PR #14)
+4. Already in this codebase; look here before writing your own: `withBackoff(run, tries)` in src/lib/backoff.ts:8. (the code index, checked just now)
 ```
 
 ## Two moments
@@ -21,9 +25,11 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
 - **The first edit of a file** (the main one). The first time a session edits a file, the agent is told what the team
   asks of that file: the requirement rules that name it or its folder, the lessons learned on it, then those a person
   widened to its folder or to the whole repository (`rigour learn-reviews --scope <id> --to folder|repo`, see
-  [the reviewer](./REVIEWER.md)), the points settled against on it; then, where those leave room, the file's recent
+  [the reviewer](./REVIEWER.md)), the points settled against on it, a saved note about it; then, where those leave
+  room, the file's recent
   fixes and the files that usually change with it (from git history), and the guidance rules that name it. At most
-  three, each cited; nothing when nothing applies. Once per file per session. This is when the task's files are known,
+  three, each cited; nothing when nothing applies. Once per file per session. Beside those three, on this edit or a
+  later one: the code that exists already, when the edit writes it again. This is when the task's files are known,
   and so when a briefing can be specific.
 - **The start of a session.** From the session's first prompt, up to ten items for the task as a whole. At that moment
   often only the goal's words are known, so this briefing is the thinner of the two.
@@ -40,10 +46,16 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
    lessons live in the checkout (`.rigour/review-lessons.json`), so a throwaway worktree briefs with none until
    `rigour learn-reviews` runs there (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
 3. Points the team settled against, so the agent neither does them nor raises them.
-4. How the repository builds and tests (one item).
-5. Past fixes on the task's files, and the files that usually change with them (from git history).
-6. Guidance rules that name the task's files.
-7. The repository's own rules for any task, summarized: up to four.
+4. Code that exists already for the task (one item, up to three functions, hooks or classes).
+5. Notes agents saved about the task: up to two, marked `[note]`.
+6. How the repository builds and tests (one item).
+7. Past fixes on the task's files, and the files that usually change with them (from git history).
+8. Guidance rules that name the task's files.
+9. The titles of the other saved notes (one item).
+10. The repository's own rules for any task, summarized: up to four.
+
+When there is more to say than fits, the end of this list is what goes: a note or a past fix never takes the place of
+a rule or a lesson.
 
 At most `brief.max_items` (default and ceiling 10). A rules file is read one rule per top-level bullet, numbered
 item or paragraph, never cut mid-sentence. A block under 40 characters is a rule only when it has three words or more
@@ -58,6 +70,62 @@ is briefed only for a task in that folder. When nothing applies, the briefing is
 A lesson is cited by the pull requests it was learned in. With a [team database](./TEAM_DATABASE.md), one a teammate
 approved or rejected also says who, by the display name the team database holds, never a login or an email:
 `(learned in PR #12, approved by Jane D. (team))`; "a teammate" when the administrator set no name.
+
+## Code that exists already
+
+The pattern index (`rigour setup` builds it, `rigour index` rebuilds it, every edit updates it) lists the repository's
+functions, hooks, components and classes. A briefing reads it in two places:
+
+- **For the task's goal.** What the goal names: the identifier itself (`formatMoney`), or all the words of its name
+  side by side in any form ("format the money", "money formatting"). Words scattered over the goal name nothing.
+- **For an edit.** What the edit declares that its file does not have yet. The same name exported elsewhere is enough
+  when the name is specific (`formatMoney`, not `run`); a similar name only when the two bodies are nearly the same.
+  Claude Code is told beside the edit it is making, so it can change it, not before it thought of it.
+
+```text
+Rigour, on this edit of src/receipt.ts: `formatMoneyAmount` looks like it exists already (nearly the same code): `formatMoney(cents: number): string` in src/utils/money.ts:2. Reuse it if it does what you need, instead of a second one. (the code index, checked just now)
+```
+
+It is a pointer, never a block. Only code other files can call is named: not a test's helper, a type or a constant,
+nor a name three or more files export (`run`, `GET`), which is a convention rather than a helper.
+
+**A missing or old index.** Without an index (a fresh clone or worktree where `rigour setup` has not run since) the
+briefing says nothing about code, and an agent's first checked edit builds one. Before a session's first briefing (`rigour brief` and `rigour_brief` too), files changed since they were indexed, such as by a
+pull, are read again, up to 200 of them; past that the index is used as it is until `rigour index`. Every hit is looked
+up in its file before it is said, so a helper that was deleted or renamed is never named, and one that moved is cited
+where it is now.
+
+**What it misses.** It compares names and code, not meaning: a goal in other words ("show the price in dollars" for
+`formatMoney`) finds nothing, nor does a copy under an unrelated name. On the 15 intents of
+`scripts/eval/pattern-intent.json`, all worded differently from the code, it finds 2. `rigour_check_pattern` with an
+`intent` searches by meaning when semantic search is installed; the briefing does not. Replayed on this repository's
+own history (every function added since 6.11.1, against the code as it was then), it spoke for 32 of 2,141 new
+functions, 8 of them functions that had only moved. Class methods, and the languages the index does not read, are not
+in it.
+
+## Notes agents saved
+
+What an agent saved with `rigour_remember`, for this repository or for all of yours (`scope: user`), reaches the next
+agent's briefing without it calling `rigour_recall`:
+
+- a note that names a file of the task, its folder or an identifier the goal or the edit uses, or that shares two or
+  more words with the goal, is given: up to two for a task, one for a file, cut to its first sentences when it is long;
+- the others are named by title in one line, since a note is often worded differently from the task. The agent reads
+  one with `rigour_recall`.
+
+```text
+3. [note] Wrap partner calls in withRetry; never hand-roll backoff. ("retry_policy", saved by an agent here on 2026-12-01)
+4. Other saved notes, by title: `money_units`, `date_handling`. Read one that fits this task with rigour_recall (key). (saved by agents)
+```
+
+**A note is not a lesson.** A lesson was confirmed by a person or by what happened after a merge; a note is what one
+agent wrote down. So a note is marked `[note]` with who saved it and when, comes after the team's own word, never blocks,
+and the briefing's first line says to check it against the code. The two are kept apart where they are stored, too:
+nothing is moved or merged, and `rigour_recall` and `rigour_forget` work on the same notes as before. A note holding
+a credential is not served, nor one that is JSON (state an agent saved for itself), nor user notes under
+`RIGOUR_USER_MEMORY=off`. Notes live in the checkout, as lessons do: a throwaway worktree has none of its own. A note
+shared with the team (`scope: team`) reaches the briefing on the machine that saved it; a teammate's agent still gets
+it from `rigour_recall`.
 
 ## A repository with no record yet
 
@@ -123,6 +191,12 @@ as the scan alone, before every edit. When the team's own word on a file leaves 
 the last 2,000 commits: on Vite (10,061 commits, 3,061 files) that `git log` takes about 0.25 s, and `rigour brief`
 with a goal takes about 2 to 2.5 s end to end on a shared machine (7.5.1 took 1.5 to 2.4 s there), most of it starting Node.
 
+An edit that declares no function or class does not open the index and costs what it did. One that does reads it.
+Measured on this repository (762 indexed files, 6,800 entries, median of 7 runs, on a machine where the scan alone takes
+about 860 ms): an edit that declares a function takes 160 to 220 ms more than before, with or without vectors in the
+index. A session's first prompt takes 0.3 to 0.6 s more, once, and about a second more again when 150 files changed since
+the last session.
+
 ## Off, and the kill switch
 
 `rigour setup` installs the briefing hooks (the prompt hook, and `--brief` on the credential-scan hook) unless it is
@@ -133,7 +207,7 @@ run with `--no-brief`; `rigour hooks init` installs them only with `--brief`. Wh
 ## What it is not
 
 It is deterministic and local: no model call, nothing uploaded. It only says what the team's own rules and verified
-lessons, the repository's manifests and its git history say; it does not invent advice. Whether a briefing makes an agent's work need fewer review rounds is not yet
+lessons, the notes agents saved, the repository's code, manifests and git history say; it does not invent advice. Whether a briefing makes an agent's work need fewer review rounds is not yet
 measured on live use; see the release note.
 
 A briefing knows the task's files only when they are given, the branch has changed them, or the goal names them. At
