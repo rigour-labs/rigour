@@ -56,7 +56,7 @@ async function wordOn(event: AgentEvent, root: string, session: Session, target:
     const file = inRepository(root, target.file);
     const { off, lessons } = file ? await briefSettings(root) : { off: true, lessons: undefined };
     if (off || !file) return '';
-    const briefing = briefFile(root, file, { session: event.session, agent: event.tool, written: target.written, later, ...(lessons ? { lessons } : {}) });
+    const briefing = briefFile(root, file, { session: event.session, agent: event.tool, written: target.written, later, ...(event.helper ? {} : { given: session.memory.given }), ...(lessons ? { lessons } : {}) });
     if (briefing.items.length && !event.helper) session.tell({ given: briefing.items.map(item => item.id) });
     return fileBriefingText(briefing);
 }

@@ -165,9 +165,9 @@ function list(cwd: string, json?: boolean, includeBots?: boolean): void {
 
 function printLesson(l: ReviewLesson): void {
     const label = { verified: chalk.green('lesson   '), candidate: chalk.yellow('candidate'), rejected: chalk.red('rejected '), dropped: chalk.dim('not a rule') };
-    const from = lessonPrs(l).map(pr => `#${pr}`).join(', ') || correctionOf(l) || 'no pull request';
+    const from = lessonPrs(l).map(pr => `#${pr}`).join(', ') || correctionOf(l) || (l.habit ? 'a habit of the team' : 'no pull request');
     const by = chalk.dim(`${l.promotedBy ? ` [${l.promotedBy}]` : ''}${l.scope ? ` [${l.scope === 'repo' ? 'every change' : 'its folder'}]` : ''}`);
-    console.log(`${label[l.state]} ${chalk.dim(l.id)} ${l.file || '(no file)'}: ${l.text}${by} ${chalk.dim(`(${from})`)}`);
+    console.log(`${label[l.state]} ${chalk.dim(l.id)} ${l.file || l.habit?.files || '(no file)'}: ${l.text}${by} ${chalk.dim(`(${from})`)}`);
     const pending = pendingDecision(l);
     if (pending) console.log(chalk.yellow(`          ${pendingReason(pending, l)}`));
     if (l.suggestedText) console.log(chalk.cyan(`          corrected wording (${l.suggestedWhy ?? 'reworded'}): ${l.suggestedText}`) + chalk.dim(`  take it: rigour learn-reviews --use-wording ${l.id}`));

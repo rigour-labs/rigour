@@ -7,6 +7,7 @@ import { briefingText, briefTask, goalMeaning, refreshAutomaticIndex, shortBrief
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { briefSettings, gitOut, repositoryTopOf, type BriefSettings } from './brief-settings.js';
 import type { AgentEvent } from './event.js';
+import { lookForHabitsInBackground } from './habits-look.js';
 import type { Part } from './moments.js';
 import { branchSays, namesSomething, startsNewWork } from './new-task.js';
 import type { Say } from './say.js';
@@ -39,6 +40,7 @@ const branchWords = (branch?: string): string => (branch && !SHARED_BRANCH.test(
 async function briefFor(event: AgentEvent, here: Here, work: { goal?: string; lead?: string; again?: boolean }): Promise<Say | undefined> {
     const { root, settings, session, branch } = here;
     await fetchTeamInBackground(root); // for the next one: the prompt never waits for the network
+    lookForHabitsInBackground(root); // nor for a look at every file
     await refreshAutomaticIndex(root).catch(() => 0); // what a pull brought since the last briefing counts too
     const meaning = await goalMeaning(root, work.goal);
     const briefing = briefTask(root, {
