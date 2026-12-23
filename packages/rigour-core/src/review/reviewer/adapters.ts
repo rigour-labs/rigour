@@ -12,7 +12,7 @@ import path from 'path';
 import { defaultExec, type Exec } from './exec.js';
 import { claudeRunCost } from './claude-cost.js';
 import { MIN_RUN_USD } from './caps.js';
-import { claudeSandbox, CODEX_RUN_CODE, codexWritable, runCodePlatformRefusal, type SandboxPlace } from './judge-sandbox.js';
+import { claudeSandbox, CODEX_RUN_CODE, codexWritable, LINUX_FLOOR, runCodePlatformRefusal, type SandboxPlace } from './judge-sandbox.js';
 
 export type ReviewerName = 'claude' | 'cursor' | 'codex' | 'api';
 export type Vendor = 'anthropic' | 'cursor' | 'openai' | 'google' | 'other';
@@ -165,7 +165,10 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             return `claude ${found?.[0] ?? '(version unknown)'}: memory isolation unverified and every built-in tool loaded (needs ${CLAUDE_MEMORY_ISOLATION} or later)`;
         },
         answer: stdout => claudeAnswer(stdout),
-        runCodeRefusal: version => runCodePlatformRefusal() ?? (atLeast(version, CLAUDE_MEMORY_ISOLATION) ? undefined : `its sandbox is verified on Claude Code ${CLAUDE_MEMORY_ISOLATION} or later, and this is ${version?.trim() || 'an unknown version'}`),
+        runCodeRefusal: version => {
+            const floor = process.platform === 'linux' ? LINUX_FLOOR.claude : CLAUDE_MEMORY_ISOLATION;
+            return atLeast(version, floor) ? runCodePlatformRefusal('claude') : `its sandbox is verified on Claude Code ${floor} or later${process.platform === 'linux' ? ' on Linux' : ''}, and this is ${version?.trim() || 'an unknown version'}`;
+        },
     },
     cursor: {
         vendor: 'cursor',
@@ -202,7 +205,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             const file = path.join(dir, 'AGENTS.md');
             return fs.existsSync(file) ? `codex also reads ${file}` : undefined;
         },
-        runCodeRefusal: () => runCodePlatformRefusal(),
+        runCodeRefusal: version => process.platform === 'linux' && !atLeast(version, LINUX_FLOOR.codex) ? `its sandbox is verified on codex-cli ${LINUX_FLOOR.codex} or later on Linux, and this is ${version?.trim() || 'an unknown version'}` : runCodePlatformRefusal('codex'),
         args: (prompt, model, options) => ['exec', ...(options?.runCode ? [...CODEX_RUN_CODE, ...codexWritable(options.place)] : CODEX_READ_ONLY), ...(options?.codexConfig ?? []), '--json', ...(model ? ['--model', model] : []), '-c', `model_reasoning_effort=${options?.reasoning ?? 'high'}`, prompt],
         // `codex exec --json` streams events; the last text-bearing one carries the answer.
         // Warnings arrive as `error` items with a `message`, not `text`, so they are never taken for the answer.

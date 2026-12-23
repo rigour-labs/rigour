@@ -1,0 +1,62 @@
+name: run_code sandbox
+
+# What a judge's commands can reach with run_code on, tried with the real Claude Code and Codex against a stand-in for
+# the model (scripts/run-code-sandbox.mjs): no login, nothing spent. Only when something that confines them changes.
+on:
+  pull_request:
+    branches: [ main, next, dev ]
+    paths:
+      - .github/workflows/run-code-sandbox.yml
+      - scripts/run-code-sandbox.mjs
+      - packages/rigour-core/src/review/reviewer/adapters.ts
+      - packages/rigour-core/src/review/reviewer/copy-pool.ts
+      - packages/rigour-core/src/review/reviewer/judge-*.ts
+      - packages/rigour-core/src/review/reviewer/run-code.ts
+      - packages/rigour-core/src/review/reviewer/throwaway-copy.ts
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-code-sandbox-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  sandbox:
+    name: Sandbox (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-24.04, ubuntu-24.04-arm, macos-latest ]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @rigour-labs/core build
+      - name: The judges' CLIs, at the versions docs/REVIEWER.md names
+        run: npm install --global @anthropic-ai/claude-code@2.1.357 @openai/codex@0.180.0
+      - name: Bubblewrap and socat
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y bubblewrap socat
+      - name: Without the AppArmor rule, both judges are refused, with the fix
+        if: runner.os == 'Linux'
+        run: |
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          node scripts/run-code-sandbox.mjs --refused "Ubuntu's AppArmor allows it with one rule"
+      - name: The AppArmor rule docs/REVIEWER.md gives
+        if: runner.os == 'Linux'
+        run: |
+          sed -n '/^abi <abi\/4.0>,$/,/^}$/p' docs/REVIEWER.md | sudo tee /etc/apparmor.d/bwrap
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+      - run: node scripts/run-code-sandbox.mjs

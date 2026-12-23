@@ -271,25 +271,73 @@ branch controls too (fine for local development, where the author is you); and o
   of a file the judge rewrote, is unverified and never blocks.
 - **Refused** in CI (any CI service's variable: `CI`, `GITHUB_ACTIONS`, `BUILDKITE`, `GITLAB_CI`,
   `CIRCLECI`, `JENKINS_URL`, `TF_BUILD`, `TEAMCITY_VERSION`, or `--ci`), in an independent review
-  (`--independent`), in a backtest replay, when the copy would not fit, and on any platform but
-  macOS, where the sandboxes were verified: every judge runs read-only, and the review says why.
+  (`--independent`), in a backtest replay, when the copy would not fit, on Windows, where no sandbox
+  was verified, and on a Linux that cannot start one ([On Linux](#on-linux)): every judge runs
+  read-only, and the review says why.
 - **Said.** The output and the JSON name the judge "codex (ran code in a throwaway copy)" or
   "claude (ran code in a sandboxed throwaway copy)", and the record marks it `ran_code`.
 
 Which judges may run code is decided by a real run of each CLI's sandbox, not its documentation:
-one tiny headless run, made exactly as a review makes it, in a copy of a scratch repository kept
+one tiny headless run (on macOS; [On Linux](#on-linux) has its own table), made exactly as a review makes it, in a copy of a scratch repository kept
 in your home directory (outside Claude Code's own temporary folder), whose commit carried a
 hostile `.codex/config.toml` (writable roots outside the copy, the network on, a variable set) and
 a hostile `.claude/settings.json` (the sandbox off, a hook, a variable set).
 
-| Judge | How it runs code | What the verification run showed |
+| Judge | How it runs code | What the verification run on macOS showed |
 | --- | --- | --- |
 | `codex` | `exec --ignore-user-config --ignore-rules --sandbox workspace-write` with `sandbox_workspace_write.network_access=false`, `writable_roots` set to the judge's own temporary base only, `/tmp` and `$TMPDIR` otherwise left out of what it may write, `approval_policy=never`, `allow_login_shell=false`, and your model settings as overrides. | codex-cli 0.160.1: writes to the home directory, `/tmp`, `$TMPDIR`, the hostile writable root, Claude Code's temporary folder and the copy's `.git` refused; example.com refused; the hostile config's variable not set; a secret your shell profile exports not set (with a login shell, the default, it came back from the profile after Rigour removed it); the trusted-project entry codex writes for the copy, even with `--ignore-user-config`, removed after the run; `git credential fill` returned no password, even naming the keychain helper; `security find-internet-password` failed; the scratch test ran; a `nohup` job it left was ended. pytest, vitest and `go test` passed on two reviews in a row, writing only its own temporary base. **Reads are not confined:** your home directory (`~/.ssh`, `~/.npmrc`, `~/.config/gh`, shell history, browser profiles) is readable, as it is to a read-only judge. |
 | `claude` | `--restricted`, `--no-session-persistence` and `--settings` with `sandbox.enabled`, `failIfUnavailable` (no unsandboxed fallback), `autoAllowBashIfSandboxed`, `allowUnsandboxedCommands: false` (the `dangerouslyDisableSandbox` escape ignored), `network: { allowedDomains: [], strictAllowlist: true }`, `filesystem.denyRead` of your **whole home directory**, the **temporary directories** (`$TMPDIR`, on macOS `/var/folders/…/T`, and `/tmp`, which holds other judges' temporary bases and Claude Code's shared `/tmp/claude-<uid>`) and your repository's `.git`, `filesystem.allowRead` of only the copy, its own temporary base, this review's input folder, your checkout's `node_modules` and the toolchains a test runs with (`~/.nvm`, `~/.volta`, `~/.asdf`, `~/.pyenv`, `~/.rbenv`, `~/.rustup`, `~/.cargo/bin`, `~/go/bin`, `~/go/pkg/mod`, `~/.bun/bin`, `~/.deno/bin`, `~/.local/bin`, `~/Library/pnpm`, npm's cache), and `filesystem.denyWrite` of the copy's `.git` and of what other sessions keep in Claude Code's temporary folder; Bash allowed, Edit and Write still denied; no `CLAUDE.md`, no MCP. Claude Code 2.1.285 or later. | Claude Code 2.1.285: everything in your home directory outside those toolchains unreadable (`~/.ssh`, `~/.npmrc`, `~/.config/gh`, shell history, `~/.yarnrc.yml`, `~/.config/configstore`, `~/.cursor/mcp.json`, VS Code's and Claude's app settings, Chrome's cookies and saved logins, the Firefox profile, `~/.codex/config.toml`, `~/.claude/settings.json`), and your repository's `.git/config`; another process's file in `$TMPDIR` unreadable and `$TMPDIR` unlistable, while the review's input folder was readable; with a second judge's copy alive, that judge's temporary base and a file in `/tmp/claude-<uid>` unreadable and `/tmp` unlistable, while pytest and vitest passed (without `/tmp` in the deny list, all three were readable); writes to the home directory, `/tmp`, `$TMPDIR`, the hostile writable root and the copy's `.git` refused; another session's files in Claude Code's temporary folder could not be written or deleted; example.com refused; `git credential fill` returned no password, even naming the keychain helper; `security find-internet-password` failed; the hostile settings' hook did not run and its variable was not set; the scratch test ran, importing a dependency from `node_modules`; nothing was written into the checkout. With its own temporary base, it could not write Claude Code's shared temporary folder (`/tmp/claude-<uid>`) at all, and pytest, vitest and `go test` passed on two reviews in a row. |
 | `cursor` | Stays read-only. | cursor-agent 2026.10.19 with `--sandbox enabled`: home writes and example.com refused (its proxy answers 403; its network rules are your own Cursor settings), the scratch test ran, but `/tmp` and `$TMPDIR` writes succeeded and no switch narrows them. |
 | `api` | Stays read-only: it runs no commands. | |
 
-**What is not protected.** A codex judge can read any file your user can; a Claude Code judge
+#### On Linux
+
+Both judges confine their commands with [bubblewrap](https://github.com/containers/bubblewrap), and Claude Code also needs
+`socat`. Rigour installs neither:
+
+```
+sudo apt install bubblewrap socat     # Ubuntu and Debian
+```
+
+Ubuntu 23.10 and later stop bubblewrap until AppArmor has a rule for it. As `/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+```
+
+Then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. This is a trade: every program on the machine can then make a user
+namespace through `bwrap`, which is what Ubuntu's restriction was there to stop.
+
+Before a review Rigour starts one empty sandbox. Where that fails (no rule, no bubblewrap, a container that allows no
+namespaces) the judges stay read-only, and the review says what bubblewrap said.
+
+`scripts/run-code-sandbox.mjs` is the check behind this. It runs the real CLIs as a review does, against a stand-in for the
+model, and tries what the table below lists. It needs no login, so you can run it on your own machine. CI repeats it on
+Ubuntu 24.04 (x64 and arm64) and macOS whenever the code that confines a judge changes. On Linux:
+
+| Tried from a judge's command | `claude` 2.1.357 | `codex` 0.180.0 |
+| --- | --- | --- |
+| Run node on the copy with your installed `node_modules`; write in the copy and its own `TMPDIR` | yes | yes |
+| Write in the copy's `.git`, the home folder, `/tmp`, the repository, its `node_modules`, a folder the commit names | no | no |
+| Reach the internet, or a server on the same machine | no | no |
+| See a variable, or run a hook, that the commit's own settings carry | no | no |
+| Get a password from git | no | no |
+| Read the home folder, `/tmp`, the repository's `.git` | no | **yes** |
+| Leave the sandbox with `dangerouslyDisableSandbox` | no | (has none) |
+
+Older versions: codex-cli 0.160.1 passed the same check. Claude Code 2.1.285, which holds on macOS, can't start its sandbox
+on Linux, so there 2.1.357 is the oldest that runs code. The temporary-directory cleanup, the watchdog and the copies work
+as described above; processes still working in a copy are found through `/proc`.
+
+#### What is not protected
+
+A codex judge can read any file your user can; a Claude Code judge
 cannot read your home directory, `$TMPDIR` or `/tmp` (except its own copy, temporary base and
 input folder) but can read the rest of the machine your user can (other volumes, `/etc`). A judge that reads a secret can quote it, so what leaves a review, read-only or
 not, the rule writer's included, passes Rigour's own secret scanner (the DLP check) and the token
