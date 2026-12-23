@@ -1032,6 +1032,20 @@ describe('the routing switches together', () => {
         expect((await run(routed({ max_runs_per_day: 40 }))).seen.prompts).toEqual([]); // and that one is the answer from then on
     });
 
+    it('still owes the whole of a cut review after a small push took its place', async () => {
+        big();
+        const cut = await run(routed({ max_runs_per_day: 1 }));
+        const { needs } = cut.result.mode!.route!;
+        fs.appendFileSync(path.join(repo, 'src/load0.ts'), 'export const added = 1;\n');
+        git('commit', '-qam', 'small');
+        const small = await run(routed({ max_runs_per_day: 2 }));
+        expect(small.result).toMatchObject({ scope: 'delta', mode: { route: { needs } } });
+        const room = await run(routed({ max_runs_per_day: 40 }));
+        expect(room.result).toMatchObject({ cached: false, scope: 'full', why: 'the caps cut the last review short' });
+        expect(room.seen.prompts.length).toBeGreaterThan(1);
+        expect(room.result.mode?.route?.needs).toBeUndefined();
+    });
+
     it("never answers for another commit's same content from a review the caps cut short", async () => {
         big();
         await run(routed({ max_usd_per_review: 0.02 }));
