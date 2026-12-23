@@ -11,7 +11,7 @@ import { execFileSync } from 'child_process';
 import chalk from 'chalk';
 import path from 'path';
 import { decider } from './git-identity.js';
-import { acceptSuggestedText, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
+import { acceptSuggestedText, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 
 export interface LearnReviewsOptions {
@@ -26,6 +26,9 @@ export interface LearnReviewsOptions {
     list?: boolean;
     /** With --list: also list candidates only review bots raised (hidden by default, and counted). */
     includeBots?: boolean;
+    /** Write the team's lessons to this file, for a review on GitHub; `own`: without the team database's. */
+    export?: string;
+    own?: boolean;
     json?: boolean;
     /** Rewrite each new point as the rule behind it with the team's reviewer CLI (memory, never training). */
     rules?: boolean;
@@ -48,6 +51,7 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
     if (options.notARule) return decide(cwd, options.notARule, 'not-a-rule', options.why);
     if (options.takeBack) return decide(cwd, options.takeBack, 'took-back', options.why);
     if (options.list) return list(cwd, options.json, options.includeBots);
+    if (options.export) return exportTo(cwd, options.export, options.own);
     if (options.useWording) return useWording(cwd, options.useWording);
     if (options.scope) return scope(cwd, options.scope, options.to, options.why);
     if (options.compile) return compile(cwd, options.json);
@@ -90,6 +94,11 @@ function skippedCount(skipped: Record<string, number | undefined>): number {
 function skippedWhy(skipped: Record<string, number | undefined>): string {
     const parts = Object.entries(skipped).filter(([, n]) => n).sort((a, b) => b[1]! - a[1]!).map(([why, n]) => `${why} ${n}`);
     return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
+function exportTo(cwd: string, file: string, own?: boolean): void {
+    const done = exportLessons(cwd, file, { own });
+    console.log(chalk.green(`✔ Wrote ${done.lessons} review lesson(s), ${done.verified} verified, to ${file}${done.own ? ' (without the team database)' : ''}.`));
 }
 
 function list(cwd: string, json?: boolean, includeBots?: boolean): void {

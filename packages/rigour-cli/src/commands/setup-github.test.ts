@@ -70,6 +70,22 @@ describe('rigour setup --github', () => {
         expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toContain('review.trusted_bots lists github-actions[bot]');
     });
 
+    it('--reviewer writes the full reviewer for a judge rigour.yml lists, and says why it cannot otherwise', async () => {
+        const review = () => fs.readFileSync(path.join(cwd, '.github/workflows/rigour-review.yml'), 'utf8');
+        const setup = (reviewer: string) => setupGithubCommand(cwd, { rigourVersion: '7.1.0', force: true, reviewer });
+        const said = () => vi.mocked(console.error).mock.calls.flat().join('\n');
+        // The default judge is claude, with no rigour.yml at all.
+        expect(await setup('claude')).toBe(0);
+        expect(review()).toContain('secrets.CLAUDE_CODE_OAUTH_TOKEN');
+        expect(await setup('api')).toBe(2);
+        expect(said()).toContain('review.reviewer.reviewers in rigour.yml does not list api');
+        fs.writeFileSync(path.join(cwd, 'rigour.yml'), 'version: 1\nreview:\n  reviewer:\n    reviewers: [api]\n    api: { url: "https://models.example.com/v1", model: m-1, key_env: MODEL_KEY }\n');
+        expect(await setup('api')).toBe(0);
+        expect(review()).toContain('MODEL_KEY: ${{ secrets.MODEL_KEY }}');
+        expect(await setup('codex')).toBe(2);
+        expect(said()).toContain('the judges a GitHub runner can sign in are claude and api');
+    });
+
     it('refuses a version that is not exact', async () => {
         expect(await setupGithubCommand(cwd, { rigourVersion: 'latest' })).toBe(2);
         expect(fs.existsSync(path.join(cwd, '.github'))).toBe(false);

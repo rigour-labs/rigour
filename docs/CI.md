@@ -159,6 +159,7 @@ rigour setup --github                      # write them; commit them yourself
 rigour setup --github --open-pr            # commit them on a branch off the default branch and open a pull request (needs gh)
 rigour setup --github --enforce            # the review fails the job on FAIL or ERROR (a required check)
 rigour setup --github --check-run          # findings as check run annotations instead of inline comments
+rigour setup --github --reviewer claude    # run the full reviewer on each pull request (see below)
 rigour setup --github --install-scripts    # let the project's install scripts run in the review job (see the warning below)
 ```
 
@@ -227,7 +228,7 @@ package manager has other settings that name programs. That is why the advisory 
 
 | File | Runs on | Permissions | What it does |
 | --- | --- | --- | --- |
-| `rigour-review.yml` | every `pull_request` push | `contents: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
+| `rigour-review.yml` | every `pull_request` push | `contents: read`, `actions: read`, `pull-requests: write` (and `checks: write` with `--check-run`) | The [review below](#the-workflow): `fetch-depth: 0`, the pinned install first, the project's install with its scripts off (advisory only: none with `--enforce`), `--independent` and the enforce step with `--enforce`, then `review-post`. |
 | `rigour-learn.yml` | each push to the default branch (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | Finds the pull requests the push merged, then `rigour learn-reviews --pr N` and `rigour outcomes --pr N --outcomes`, then `rigour team sync` when a team database is configured. Restores and keeps `.rigour/review-lessons.json` and `.rigour/outcomes.json` in `actions/cache`. |
 | `rigour-outcomes.yml` | nightly (and by hand) | `contents: read`, `pull-requests: read`, `checks: read` | `rigour learn-reviews --limit 50` and `rigour outcomes --last 50 --outcomes`, then the same team sync, with the same cache. |
 
@@ -263,6 +264,7 @@ by the `# rigour:workflow <kind>` line the command writes first, or by what it r
 | Name | Kind | Used by | What |
 | --- | --- | --- | --- |
 | `RIGOUR_API_KEY` | secret | review | The model review's provider key ([above](#what-the-pull-request-check-does)). |
+| `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, or the `api` judge's | secret | review, with `--reviewer` | The reviewer's login ([below](#the-full-reviewer-on-a-pull-request)). |
 | `RIGOUR_TEAM_DATABASE_URL` | secret | learn, outcomes | The [team database](./TEAM_DATABASE.md) URL with the bot's own login. |
 | `RIGOUR_TEAM_DATABASE_URL_COMMAND` | variable | learn, outcomes | Instead of the secret: a command that prints the URL (a secret manager's CLI on the runner). |
 | `RIGOUR_ORGANIZATION_ID`, `RIGOUR_TEAM_ID`, `RIGOUR_ACTOR_ID` | variables | learn, outcomes | The bot's membership row. |
@@ -273,6 +275,50 @@ Give the bot a login and a membership of its own with the role `member`, never a
 `member` its sync receives the team's promoted lessons and decisions on this repository's review lessons; its own
 decisions are held, since only an `sme` or `owner` shares one, so what it learns stays a candidate until a person
 decides. Without a database URL the step says "No team database configured" and does nothing.
+
+### The team's lessons on a pull request
+
+The learn and nightly workflows leave what the team knows for the review: after their database sync they run `rigour
+learn-reviews --export` and upload the file as the `rigour-lessons` artifact, kept 30 days. It holds the lessons and
+the points the team rejected, the team database's decisions included, and no one's name. The review job downloads it
+before anything the pull request controls runs and reads it through `RIGOUR_REVIEW_LESSONS`, so a model review knows
+what a developer's own does and the database's password never reaches a pull request's job.
+
+The review takes the file only from a run on this repository's default branch that no pull request started. It is an
+artifact and not the learning cache because a pull request's own runs can save a cache under the same name, and its
+review would restore that one first. When there is no file, or GitHub does not answer, the review says so and goes on
+without the lessons.
+
+**On a public repository** anyone signed in to GitHub can download an artifact, so there the file holds only what the
+repository's own pull requests taught (`--own`), never what came from the team database.
+
+With `--independent`, a `.rigour/review-lessons.json` that git tracks is read as of the merge base: a pull request
+cannot commit a lesson that steers its own review.
+
+### The full reviewer on a pull request
+
+By default the workflow's model review is one pass with a provider key. `rigour setup --github --reviewer <judge>`
+runs the [reviewer](./REVIEWER.md) in its place, with the settings in `rigour.yml` (its panel, second look and caps):
+
+| `--reviewer` | Secret | What runs |
+| --- | --- | --- |
+| `claude` | `CLAUDE_CODE_OAUTH_TOKEN` (a Claude plan's token, from `claude setup-token`) or `ANTHROPIC_API_KEY` | Claude Code at one pinned version, read-only. `review.reviewer.reviewers` lists `claude`, the default. |
+| `api` | the one `review.reviewer.api.key_env` names | The model API in `review.reviewer.api`. `review.reviewer.reviewers` lists `api`. |
+
+The judge reads text and code a pull request's author wrote, which may try to steer it. So it runs in a job of its
+own, `judge`, whose GitHub token can only read, and a second job, `review`, posts the report and enforces it without
+ever holding the model's login. **Require `review`**: it runs even when `judge` failed, and then fails for want of a
+report. A pull request from a fork gets no secrets, so the reviewer does not run there and the log says so.
+
+What differs from a developer's machine:
+
+- Every push is a full review: the runner keeps no earlier verdict to build on. `max_usd_per_review` holds; the daily
+  caps count only what one run spends.
+- Judges `rigour.yml` lists that the runner does not have are skipped and named. A team floor that needs a second one
+  (`mode: full`, a required panel) makes the review `ERROR`, never a quiet pass.
+- No judge runs the change's code (`run_code`).
+- Claude Code's file tools can read any file the runner's user can, its own login included. Rigour removes that login
+  from what it prints and posts, which narrows the risk and does not end it: give the token to nothing else.
 
 ## The workflow
 

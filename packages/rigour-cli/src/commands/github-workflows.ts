@@ -18,11 +18,17 @@
  */
 import { isSafeBranchName } from './github-default-branch.js';
 import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
-import { RIGOUR_CLI, RIGOUR_NODE, installRigour, rigourStep, setupSteps } from './github-workflow-steps.js';
+import { CLAUDE_DIR, RIGOUR_CLI, RIGOUR_NODE, USE_LESSONS, downloadReport, fetchLessons, installClaude, installRigour, rigourStep, setupSteps, uploadReport } from './github-workflow-steps.js';
 
 export type WorkflowKind = 'review' | 'learn' | 'outcomes';
 /** The project's package manager, as its lockfile says (`yarn-berry`: a yarn.lock with `__metadata`). */
 export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'yarn-berry';
+
+/**
+ * The judge the full reviewer runs on GitHub: Claude Code, signed in with a Claude plan's token or an API key, or the
+ * model API `review.reviewer.api` names, whose key is in the environment variable (and secret) `keyEnv`.
+ */
+export type WorkflowReviewer = { judge: 'claude' } | { judge: 'api'; keyEnv: string };
 
 export interface WorkflowOptions {
     /** The exact @rigour-labs/cli version every workflow installs. */
@@ -35,6 +41,8 @@ export interface WorkflowOptions {
     install?: PackageManager;
     /** Run the project's install scripts too (off by default): the pull request's own code then runs in the review job. */
     installScripts?: boolean;
+    /** Run the full reviewer (docs/REVIEWER.md) in place of the single model pass, when its login is set as a secret. */
+    reviewer?: WorkflowReviewer;
     /** The repository's default branch, for the learn workflow's push filter (its job checks it either way). */
     defaultBranch: string;
 }
@@ -70,6 +78,7 @@ const INSTALLS: Record<PackageManager, { safe: string; scripts: string; env?: Re
 export function githubWorkflows(options: WorkflowOptions): GeneratedWorkflow[] {
     if (!EXACT_VERSION.test(options.version)) throw new Error(`"${options.version}" is not an exact version (X.Y.Z): pin the release you tested, never latest`);
     if (options.enforce && options.installScripts) throw new Error('--install-scripts cannot go with --enforce: an enforcing review installs nothing from the pull request, so it can be a required check');
+    if (options.reviewer?.judge === 'api' && !/^[A-Z][A-Z0-9_]*$/.test(options.reviewer.keyEnv)) throw new Error(`review.reviewer.api.key_env is ${JSON.stringify(options.reviewer.keyEnv)}, and a GitHub secret's name is upper case letters, digits and _`);
     if (!isSafeBranchName(options.defaultBranch)) throw new Error(`${JSON.stringify(options.defaultBranch)} is not a plain branch name: the learn workflow's push filter names the default branch`);
     return [
         { kind: 'review', path: WORKFLOW_PATHS.review, content: reviewWorkflow(options) },
@@ -91,7 +100,10 @@ function reviewAbout(o: WorkflowOptions): string[] {
     return [
         'Reviews each pull request and posts what it finds. A fork\'s pull request gets no secrets and a read-only token:',
         'the deterministic checks still run and the job summary still says why. Never switch to pull_request_target.',
-        'RIGOUR_API_KEY reaches the review step only.',
+        ...(o.reviewer
+            ? [`The reviewer (${o.reviewer.judge === 'claude' ? 'Claude Code' : 'the model API rigour.yml names'}) runs in a job that can read and never write; a second job posts what it found.`,
+                `${reviewerLogins(o.reviewer).join(' or ')} reaches the review step only. Without it, the deterministic checks run alone.`]
+            : ['RIGOUR_API_KEY reaches the review step only.']),
         ...(o.enforce
             ? ['Enforcing: nothing from the pull request is installed or run before Rigour. Without node_modules the review',
                 'reads the lockfile for imports, and the typed checks do not run: readiness shows them as not verified, and they',
@@ -118,16 +130,29 @@ function reviewWorkflow(o: WorkflowOptions): string {
         'on:',
         '  pull_request:',
         '',
-        'permissions:',
-        '  contents: read # check out the code',
-        '  pull-requests: write # the summary comment (and inline comments)',
-        ...(o.checkRun ? ['  checks: write # the check run with annotations'] : []),
+        ...(o.reviewer ? ['permissions: {} # each job names its own'] : ['permissions:', ...READ_PERMISSIONS, ...writePermissions(o)]),
         '',
         'concurrency:',
         '  group: rigour-review-${{ github.event.pull_request.number }}',
         '  cancel-in-progress: true # a new push stops the review of the old one',
         '',
         'jobs:',
+        ...(o.reviewer ? reviewerJobs(o, o.reviewer) : singleJob(o)),
+        '',
+    ].join('\n');
+}
+
+const READ_PERMISSIONS = ['  contents: read # check out the code', "  actions: read # the team's lessons, left by rigour-learn.yml"];
+
+function writePermissions(o: WorkflowOptions): string[] {
+    return ['  pull-requests: write # the summary comment (and inline comments)', ...(o.checkRun ? ['  checks: write # the check run with annotations'] : [])];
+}
+
+const indented = (lines: string[]) => lines.map(line => `    ${line}`);
+
+/** One job: the deterministic checks, and one model pass when RIGOUR_API_KEY is set. */
+function singleJob(o: WorkflowOptions): string[] {
+    return [
         '  review:',
         '    runs-on: ubuntu-latest',
         '    timeout-minutes: 30',
@@ -136,15 +161,65 @@ function reviewWorkflow(o: WorkflowOptions): string {
         '      RIGOUR_PROVIDER: claude # used only when the RIGOUR_API_KEY secret is set',
         "      RIGOUR_MODEL: '' # empty: the provider's default model; name one to control cost",
         '    steps:',
-        ...setupSteps(),
-        ...installRigour(),
-        // Enforcing, nothing the pull request controls is installed (see the header): no project install at all.
-        ...(o.install && !o.enforce ? projectInstall(o.install, !!o.installScripts) : []),
+        ...beforeReview(o),
         ...reviewStep(!!o.enforce),
         ...postStep(o),
         ...(o.enforce ? enforceStep() : []),
-        '',
-    ].join('\n');
+    ];
+}
+
+/** Up to the review: Rigour, then the lessons, then (advisory only) the project's dependencies, which may run its programs. */
+function beforeReview(o: WorkflowOptions, judge: string[] = []): string[] {
+    return [
+        ...setupSteps(),
+        ...installRigour(),
+        ...judge,
+        ...fetchLessons(),
+        // Enforcing, nothing the pull request controls is installed (see the header): no project install at all.
+        ...(o.install && !o.enforce ? projectInstall(o.install, !!o.installScripts) : []),
+    ];
+}
+
+/**
+ * The full reviewer: the judge reads the pull request's text and code, which may be written to steer it, so its job's
+ * token can only read. The `review` job writes, and runs even when the first one failed: GitHub counts a skipped
+ * required check as passed, and a review that never finished must not be one.
+ */
+function reviewerJobs(o: WorkflowOptions, reviewer: WorkflowReviewer): string[] {
+    const version = ['    env:', `      RIGOUR_VERSION: '${o.version}' # PIN: change it on purpose`];
+    return [
+        '  judge:',
+        '    runs-on: ubuntu-latest',
+        '    timeout-minutes: 60',
+        '    permissions:',
+        ...indented([...READ_PERMISSIONS, '  pull-requests: read # its description and human reviews']),
+        ...version,
+        '    steps:',
+        ...beforeReview(o, reviewer.judge === 'claude' ? installClaude() : []),
+        ...reviewStep(!!o.enforce, reviewer),
+        ...uploadReport(REPORT_FILE),
+        '  review: # the one to require: it posts, and fails when there is no report',
+        '    needs: judge',
+        '    if: ${{ !cancelled() }}',
+        '    runs-on: ubuntu-latest',
+        '    timeout-minutes: 10',
+        '    permissions:',
+        ...indented(['  contents: read # check out the code', ...writePermissions(o)]),
+        ...version,
+        '    steps:',
+        ...setupSteps(),
+        ...installRigour(),
+        ...downloadReport('${{ runner.temp }}'),
+        ...postStep(o),
+        ...(o.enforce ? enforceStep() : []),
+    ];
+}
+
+const REPORT_FILE = '${{ runner.temp }}/rigour-review.json';
+
+/** The secrets a judge signs in with, any one of them enough. */
+function reviewerLogins(reviewer: WorkflowReviewer): string[] {
+    return reviewer.judge === 'claude' ? ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'] : [reviewer.keyEnv];
 }
 
 function projectInstall(manager: PackageManager, scripts: boolean): string[] {
@@ -157,16 +232,44 @@ function projectInstall(manager: PackageManager, scripts: boolean): string[] {
     ];
 }
 
-function reviewStep(enforce: boolean): string[] {
-    return rigourStep('Review the change', [
-        '          RIGOUR_API_KEY: ${{ secrets.RIGOUR_API_KEY }}',
-        '          BASE_REF: ${{ github.base_ref }}',
-    ], [
-        `          args=(review --base "origin/\${BASE_REF}" --json${enforce ? ' --independent' : ''})`,
+/** With the full reviewer: its login, and a token that can only read, for the pull request's description and human reviews. */
+function reviewerArgs(reviewer: WorkflowReviewer): { env: string[]; run: string[] } {
+    const logins = reviewerLogins(reviewer);
+    return {
+        env: [...logins.map(name => `          ${name}: \${{ secrets.${name} }}`), '          GH_TOKEN: ${{ github.token }}'],
+        run: [
+            ...(reviewer.judge === 'claude' ? [`          export PATH="${CLAUDE_DIR}/bin:$PATH"`] : []),
+            // An empty variable is still a login to a CLI: unset, it falls to the one that is set.
+            `          for v in ${logins.join(' ')}; do [ -n "\${!v}" ] || unset -v "$v"; done`,
+            `          if [ -n "${logins.map(name => `\${${name}:-}`).join('')}" ]; then`,
+            '            args+=(--reviewer)',
+            '          else',
+            `            echo "::notice::No ${logins.join(' or ')} secret in this run (a fork's pull request gets none): the reviewer did not run."`,
+            '          fi',
+        ],
+    };
+}
+
+/** The single model pass, when a provider key is set. */
+const ONE_PASS = {
+    env: ['          RIGOUR_API_KEY: ${{ secrets.RIGOUR_API_KEY }}'],
+    run: [
         '          if [ -n "$RIGOUR_API_KEY" ]; then',
         '            args+=(--deep --provider "$RIGOUR_PROVIDER")',
         '            [ -n "$RIGOUR_MODEL" ] && args+=(--model-name "$RIGOUR_MODEL")',
         '          fi',
+    ],
+};
+
+function reviewStep(enforce: boolean, reviewer?: WorkflowReviewer): string[] {
+    const model = reviewer ? reviewerArgs(reviewer) : ONE_PASS;
+    return rigourStep('Review the change', [
+        ...model.env,
+        '          BASE_REF: ${{ github.base_ref }}',
+    ], [
+        USE_LESSONS,
+        `          args=(review --base "origin/\${BASE_REF}" --json${enforce ? ' --independent' : ''})`,
+        ...model.run,
         '          code=0',
         `          ${RIGOUR_CLI} "\${args[@]}" > "$RUNNER_TEMP/rigour-review.json" || code=$?`,
         '          echo "rigour review exited $code"',

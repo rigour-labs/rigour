@@ -12,6 +12,7 @@
  * settled. Every piece of evidence stays on the lesson. Lessons stay in the
  * repository's .rigour/ folder and are sent nowhere except to the user's own model.
  */
+import { spawnSync } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -23,6 +24,7 @@ import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
 import { isCi } from '../utils/ci.js';
 import { sharedStateDir } from '../utils/local-state.js';
+import { readStateFile } from '../review/trusted-state.js';
 
 const STORE = path.join('.rigour', 'review-lessons.json');
 const MAX_TEXT = 220;
@@ -506,10 +508,28 @@ export function readLessons(cwd: string): ReviewLesson[] {
     return team?.decisions.length ? foldTeamDecisions(stored, team, lessonState) : stored;
 }
 
+/** Stores this process reads as a trusted commit has them (trustLessonsAt), by path; `null` where that commit has none. */
+const trustedStores = new Map<string, string | null>();
+
+/**
+ * An independent review reads the lessons as its base has them, never as the change left them: a pull request that
+ * commits `.rigour/review-lessons.json` could otherwise tell its own judge that a finding is settled. Only for a store
+ * git tracks: one it does not is this machine's own, and RIGOUR_REVIEW_LESSONS names a file outside the change.
+ */
+export function trustLessonsAt(cwd: string, ref: string): void {
+    const store = lessonsPath(cwd);
+    if (store !== path.join(cwd, STORE)) return;
+    const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', STORE], { cwd, stdio: 'ignore' }).status === 0;
+    const atBase = readStateFile(cwd, STORE, ref);
+    if (tracked || atBase !== null) trustedStores.set(path.resolve(store), atBase);
+}
+
 /** What this clone learned and decided: the store alone. */
 export function readStoredLessons(cwd: string): ReviewLesson[] {
     try {
-        const parsed = JSON.parse(fs.readFileSync(lessonsPath(cwd), 'utf8'));
+        const store = lessonsPath(cwd);
+        const trusted = trustedStores.get(path.resolve(store));
+        const parsed = JSON.parse(trusted === undefined ? fs.readFileSync(store, 'utf8') : trusted ?? '{}');
         return Array.isArray(parsed?.lessons) ? parsed.lessons.map(reclassified) : [];
     } catch {
         return [];

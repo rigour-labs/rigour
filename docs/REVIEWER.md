@@ -908,11 +908,13 @@ git email set in the checkout, the decision is refused. Each finding names its l
   runs a model and never dismisses: that is a person's call.
 - In a fix round, `rigour review --scope` shows what changed beyond the points the review raised.
 
-## Where it does not run
+## On a pull request in GitHub Actions
 
-The [pull request check](./CI.md) reviews with a model key in CI and does not run the reviewer: the agent
-CLIs the judges use are on your machine, not on the CI runner. Run the panel before pushing
-(`on_push: wait`, or `rigour review --reviewer --full` before asking for a human review).
+The [pull request check](./CI.md) runs the reviewer only when a team asks for it, with `rigour setup --github
+--reviewer`: a judge on GitHub's runner needs a login of its own ([The full reviewer on a pull
+request](./CI.md#the-full-reviewer-on-a-pull-request)). Without it, the check makes one model pass when it has a
+provider key, and none otherwise: run the panel before pushing (`on_push: wait`, or `rigour review --reviewer --full`
+before asking for a human review).
 
 ## Upgrading
 
