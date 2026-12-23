@@ -11,6 +11,8 @@ interface Family {
     block: boolean;
     /** Quote characters that open a string. */
     quotes: string;
+    /** One quote opens a string and the other a name: neither is rewritten as the other. */
+    quotesDiffer?: boolean;
     /** Indentation says which block a line is in. */
     indent?: boolean;
     js?: boolean;
@@ -22,7 +24,7 @@ const PYTHON: Family = { line: ['#'], block: false, quotes: '\'"', indent: true 
 const HASH: Family = { line: ['#'], block: false, quotes: '\'"' };
 const YAML: Family = { ...HASH, indent: true };
 const CSS: Family = { line: [], block: true, quotes: '\'"' };
-const SQL: Family = { line: ['--'], block: true, quotes: '\'"' };
+const SQL: Family = { line: ['--'], block: true, quotes: '\'"', quotesDiffer: true };
 const FAMILIES: Record<string, Family> = {
     ...Object.fromEntries(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'].map(ext => [ext, JS])),
     ...Object.fromEntries(['.java', '.kt', '.go', '.rs', '.c', '.h', '.cc', '.cpp', '.hpp', '.cs', '.swift', '.scala', '.dart'].map(ext => [ext, C])),
@@ -31,6 +33,8 @@ const FAMILIES: Record<string, Family> = {
     '.css': CSS, '.scss': { ...CSS, line: ['//'] }, '.less': { ...CSS, line: ['//'] }, '.sql': SQL,
 };
 const CLOSERS = new Set([')', ']', '}']);
+/** What a line may start with and still go on with the one before: the semicolon in front of it separates the two. */
+const GOES_ON = /^[([`/+-]/;
 const NAME = /^[A-Za-z_$][\w$]*$/;
 /** After one of these a `/` opens a regular expression, not a division. */
 const BEFORE_REGEX = /^(?:[(,=:[!&|?{};+\-*%~^<>]|return|typeof|case|in|of)$/;
@@ -97,7 +101,7 @@ function tokenAt(text: string, at: number, family: Family, before: string): { to
     if (family.quotes.includes(ch)) {
         const quote = family === PYTHON && text.startsWith(ch.repeat(3), at) ? ch.repeat(3) : ch;
         const end = stringEnd(text, at, quote);
-        return { token: plainString(text.slice(at, end), quote), end };
+        return { token: family.quotesDiffer ? text.slice(at, end) : plainString(text.slice(at, end), quote), end };
     }
     let end = at + 1;
     if (/[\w$]/.test(ch)) end = at + /^[\w$]+/.exec(text.slice(at, at + 400))![0].length;
@@ -156,7 +160,7 @@ function jsPlain(read: string[]): string[] {
         } else if (token === ')') parens.pop();
         else if (token === '{') parens.push(false);
         else if (token === '}') parens.pop();
-        else if (token === ';' && !parens.at(-1)) drop.add(i);
+        else if (token === ';' && !parens.at(-1) && !GOES_ON.test(read[i + 1] ?? '')) drop.add(i);
     });
     return read.flatMap((token, i) => {
         if (drop.has(i)) return [];

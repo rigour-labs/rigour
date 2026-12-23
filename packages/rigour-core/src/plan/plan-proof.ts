@@ -16,6 +16,7 @@ import { EXEMPT } from '../goal/goal.js';
 import { removeWorktreeOnTermination } from '../review/reviewer/throwaway-worktree.js';
 import { ProjectFacts } from '../semantic/project-facts.js';
 import { scratchDir } from '../utils/scratch-dir.js';
+import { KEPT_FROM } from './confined.js';
 import type { PlanDiff } from './plan-diff.js';
 import { isAnyTest } from './plan-guard.js';
 import { runnerFor, runTests, testsCalled, type RunResults, type TestResult } from './plan-runners.js';
@@ -114,6 +115,7 @@ function withChange(ref: TestRef, runs: Runs): Verdict | undefined {
     if (after.state === 'pass') return undefined;
     if (after.state === 'missing') return { state: 'fails', note: `no test called "${ref.name}" ran in ${ref.file}` };
     if (after.state === 'skip') return { state: 'fails', note: `"${ref.name}" is skipped` };
+    if (KEPT_FROM.test(after.message)) return { state: 'not-run', note: `"${ref.name}" needs the network, a login or files outside the repository, which a proof run does not get: ${firstLine(after.message)}` };
     const here = seen(runs.here.get(ref.file), ref);
     if ('state' in here && here.state === 'pass') return { state: 'not-run', note: `"${ref.name}" passes in your checkout and not in a clean copy of it, so it could not be tried without the change` };
     return { state: 'fails', note: `"${ref.name}" fails with the change: ${firstLine(after.message)}` };

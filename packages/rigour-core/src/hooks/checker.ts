@@ -82,7 +82,7 @@ async function resolveFile(filePath: string, cwd: string): Promise<{ absPath: st
         return null;
     }
     const content = await fs.readFile(absPath, 'utf-8');
-    const relPath = path.relative(cwd, absPath);
+    const relPath = path.relative(cwd, absPath).split(path.sep).join('/'); // as git and every other finding names it
     return { absPath, relPath, content };
 }
 

@@ -95,7 +95,10 @@ describe.each(['claude', 'codex', 'cursor'] as const)('a round of fixes in %s', 
         await s.edit('src/sync/label.mjs', LABEL.replace("'Not synced'", "'Paused by an admin'"));
         const { held, person } = await stop(s);
         expect(held).toBe('');
-        if (tool !== 'cursor') expect(person).toContain('"Paused by an admin" (src/sync/label.mjs:2)');
+        // Cursor's finish has no line for the person: the agent passes it on at their next message, once.
+        const told = tool === 'cursor' ? (await s.prompt('go on')).agent : person;
+        expect(told).toContain('"Paused by an admin" (src/sync/label.mjs:2)');
+        if (tool === 'cursor') expect((await s.prompt('go on')).agent).not.toContain('Paused by an admin');
         expect(planRecord(s.dir)!.finish!.sentences.map(at => at.text)).toContain('Paused by an admin');
     }, LONG);
 

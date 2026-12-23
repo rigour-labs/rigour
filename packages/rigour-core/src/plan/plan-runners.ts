@@ -1,6 +1,6 @@
 /**
  * Runs named tests with the project's own runner and reads what each did: vitest, jest, Node's own and pytest. Only
- * what is installed runs, never a download. What could not run says why, and is never taken for a pass or a failure.
+ * what is installed runs, never a download, and with less than the person's own shell has (confined.ts). What could not run says why, and is never taken for a pass or a failure.
  */
 import { execa } from 'execa';
 import fs from 'fs';
@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { ProjectFacts } from '../semantic/project-facts.js';
 import { installedBin } from '../utils/installed-bin.js';
+import { confined, withoutSecrets, type Command } from './confined.js';
 
 export interface TestResult { name: string; state: 'pass' | 'fail' | 'skip'; message: string }
 /** A test file's results; `message` when the file itself did not load. */
@@ -26,7 +27,9 @@ export function runnerFor(top: string, file: string): Runner | { notRun: string 
     let text = '';
     try { text = fs.readFileSync(path.join(top, file), 'utf8'); } catch { return { notRun: `${file} is not there` }; }
     if (/['"]node:test['"]/.test(text)) return { name: 'node', dir };
-    for (const name of ['vitest', 'jest'] as const) if (installedBin(path.join(top, dir), path.resolve(top), name)) return { name, dir };
+    // The package's own choice before what is installed above it: a workspace can hold both.
+    const known = ['vitest', 'jest'] as const;
+    for (const name of [...known.filter(name => facts.declares(file, name)), ...known]) if (installedBin(path.join(top, dir), path.resolve(top), name)) return { name, dir };
     return { notRun: 'neither vitest nor jest is installed here' };
 }
 
@@ -36,8 +39,6 @@ function pythonOf(top: string): string {
     const own = [process.env.VIRTUAL_ENV, path.join(top, '.venv'), path.join(top, 'venv')].filter((dir): dir is string => !!dir).map(dir => path.join(dir, ...bin)).find(file => fs.existsSync(file));
     return own ?? (process.platform === 'win32' ? 'python' : 'python3');
 }
-
-interface Command { bin: string; args: string[]; env?: Record<string, string> }
 
 /** `top` is the person's checkout, whose installed tools serve the copy at `root`. */
 function commandFor(runner: Runner, at: { top: string; root: string }, files: string[], report: string): Command | undefined {
@@ -62,9 +63,11 @@ export async function runTests(runner: Runner, at: { top: string; root: string }
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-tests-'));
     const report = path.join(folder, 'report');
     try {
-        const command = commandFor(runner, at, files, report);
-        if (!command) return { notRun: `${runner.name} is not installed here` };
-        const run = await execa(command.bin, command.args, { cwd: path.join(at.root, runner.dir), env: { ...process.env, CI: '1', FORCE_COLOR: '0', NODE_TEST_CONTEXT: undefined, ...command.env }, timeout: timeoutMs, reject: false, stdin: 'ignore' });
+        const plain = commandFor(runner, at, files, report);
+        if (!plain) return { notRun: `${runner.name} is not installed here` };
+        const cwd = path.join(at.root, runner.dir);
+        const command = confined(plain, { root: at.root, cwd, tmp: folder });
+        const run = await execa(command.bin, command.args, { cwd, extendEnv: false, env: { ...withoutSecrets(), TMPDIR: folder, TEMP: folder, TMP: folder, CI: '1', FORCE_COLOR: '0', NODE_TEST_CONTEXT: undefined, ...command.env }, timeout: timeoutMs, reject: false, stdin: 'ignore' });
         if (run.timedOut) return { notRun: `the tests took longer than ${Math.round(timeoutMs / 1000)} s` };
         const text = fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : '';
         if (!text.trim()) return { notRun: `${runner.name} gave no result: ${`${run.stderr ?? ''}\n${run.stdout ?? ''}`.trim().split('\n')[0]?.slice(0, 200) || 'it did not start'}` };

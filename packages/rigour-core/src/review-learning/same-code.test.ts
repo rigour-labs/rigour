@@ -13,6 +13,7 @@ const FORMATTED: Array<[string, string, string, string]> = [
     ['a quote inside a regular expression', 'a.ts', "const q = /['\"]/g\nconst a = 'x'", 'const q = /[\'"]/g;\nconst a = "x";'],
     ['black', 'a.py', "from a import c, b\nimport os\ndef f(x):\n  return g(x, 'y')  # note\n", 'import os\nfrom a import (\n    b,\n    c,\n)\n\n\ndef f(x):\n    return g(\n        x,\n        "y",\n    )\n'],
     ['gofmt', 'a.go', 'if x{\nreturn 1 }', 'if x {\n\treturn 1\n}'],
+    ['a semicolon moved to the next line', 'a.ts', 'a();\n[1].map(b)', 'a()\n;[1].map(b)'],
     ['a stylesheet', 'a.css', "a{color:red;background:url('x')}", 'a {\n  color: red;\n  background: url("x");\n}'],
     ['an unknown language', 'a.zig', 'a  b', 'a\nb'],
 ];
@@ -26,6 +27,8 @@ const CHANGED: Array<[string, string, string, string]> = [
     ['a YAML level', 'a.yml', 'a:\n  b: 1\n  c: 2\n', 'a:\n  b: 1\nc: 2\n'],
     ['expansion in a shell', 'a.sh', "echo '$HOME'", 'echo "$HOME"'],
     ['another import', 'a.ts', "import a from 'a';", "import a from 'b';"],
+    ['a semicolon that ends a call before a bracket', 'a.ts', 'a()\n(b())', 'a();\n(b())'],
+    ['a SQL name for a string', 'a.sql', "SELECT 'name' FROM people", 'SELECT "name" FROM people'],
     ['a template string', 'a.ts', 'f(`a${b}`)', 'f(`a${c}`)'],
 ];
 

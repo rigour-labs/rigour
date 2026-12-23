@@ -24,7 +24,7 @@ export function repositoryStatePath(cwd: string, name: string, keepOlder?: OldCo
 /** Whether a file is in what the repository keeps for all its worktrees: the shared git directory's state, or the main checkout's `.rigour/`. */
 export function inRepositoryState(cwd: string, file: string): boolean {
     const repository = repositoryOf(cwd);
-    if (!repository?.linked) return false;
+    if (!repository) return false;
     const target = path.resolve(cwd, file);
     return [path.join(repository.common, 'rigour'), ...(repository.main ? [path.join(repository.main, '.rigour')] : [])].some(dir => holdsFile(dir, target));
 }
@@ -32,6 +32,7 @@ export function inRepositoryState(cwd: string, file: string): boolean {
 /** The copies each checkout had, and each folder of one: in its git directory, else as a version before that left it in `.rigour/`. */
 function oldCopies(repository: Repository, name: string): string[] {
     const { common, main, here, inside } = repository;
+    const target = path.join(common, 'rigour', name); // the one copy now: never taken for the main checkout's old one
     const checkouts: GitPlace[] = [...(main ? [{ gitDir: common, top: main }] : []), ...linkedWorktrees(common)];
     return checkouts.flatMap(({ gitDir, top }) => {
         const state = path.join(gitDir, 'rigour');
@@ -39,7 +40,7 @@ function oldCopies(repository: Repository, name: string): string[] {
         const asked = top === here.top && inside ? [path.join('in', inside)] : [];
         return [...new Set(['', ...folders, ...asked])].map(folder => {
             const kept = path.join(state, folder, name);
-            return fs.existsSync(kept) ? kept : path.join(top, path.relative('in', folder || 'in'), '.rigour', name);
+            return kept !== target && fs.existsSync(kept) ? kept : path.join(top, path.relative('in', folder || 'in'), '.rigour', name);
         });
     });
 }

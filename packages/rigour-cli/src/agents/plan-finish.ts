@@ -26,14 +26,14 @@ function toAgent({ here, hold, waiting }: PlanFinish, attempt?: number): string 
 const MAX_SENTENCES = 12;
 
 /** What the person reads when the agent finishes: only what they may want to act on. */
-function toPerson({ here, waiting, finish, size }: PlanFinish): string {
+function toPerson({ here, waiting, finish, size }: PlanFinish, codes = true): string {
     const proven = here.plan.behaviours.filter(b => b.proof?.state === 'proven').length;
     const extras = here.plan.behaviours.filter(b => b.step === 'extra').length;
     const lines = [
         ...(size ? [size] : []),
         ...(here.plan.behaviours.length ? [`${here.plan.behaviours.length} new behaviour(s), ${proven} proven by a test run with and without the change${extras ? `, ${extras} that the plan did not ask for` : ''}.`] : []),
         ...finish.open.map(line => `Open: ${line}`),
-        ...waiting.map(q => `Waiting for you: ${q.ask} Answer yes ${q.code} or no ${q.code}.`),
+        ...waiting.map(q => `Waiting for you: ${q.ask} Answer ${codes ? `yes ${q.code} or no ${q.code}` : 'in Studio (rigour studio) or with rigour answer'}.`),
         ...(finish.notDone.length ? [`Not done yet: ${finish.notDone.join('; ')}`] : []),
         ...(finish.sentences.length ? [`New words people will read: ${someOf(finish.sentences.map(s => `"${s.text}" (${s.file}:${s.line})`), MAX_SENTENCES)}`] : []),
     ];
@@ -42,10 +42,16 @@ function toPerson({ here, waiting, finish, size }: PlanFinish): string {
 
 /** Said to the person once per result, not at every turn's end. */
 function onceToPerson(stop: Stop, done: PlanFinish): string {
-    const text = toPerson(done);
+    const inCursor = stop.tool === 'cursor';
+    const text = toPerson(done, !inCursor);
     const said = createHash('sha256').update(text).digest('hex').slice(0, 12);
     if (!text || done.here.plan.finishSaid === said) return '';
-    changePlan(done.here.top, done.here.branch, plan => { plan.finishSaid = said; });
+    changePlan(done.here.top, done.here.branch, plan => {
+        plan.finishSaid = said;
+        // Cursor's finish has no line for the person: the agent passes it on at their next message, without the codes that answer for them.
+        if (inCursor) plan.news.push(`Tell the person this once, at the start of your reply, in full:\n${text}`);
+    });
+    if (inCursor) return '';
     if (done.waiting.length) changeSession(done.here.top, stop.session, session => { session.shown.push(...done.waiting.map(q => q.id)); });
     return text;
 }

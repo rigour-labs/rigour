@@ -23,6 +23,7 @@ function rigourHooksIn(file: string): Record<string, string[]> {
 
 /** `command`: the hook subcommand that was run, not one written for Cursor by its `--tool`. */
 export function cursorHasItsOwn(command: string, event: AgentEvent): boolean {
+    if (command === 'push') return false; // Cursor's own hooks have none
     if (command === 'check' && CHECKED_BY_CURSORS.has(event.name)) return false;
     const root = repositoryTopOf(event.cwd) ?? event.cwd;
     const files = [path.join(root, '.cursor', 'hooks.json'), ...(enabledHere(root) ? [path.join(agentHome(), '.cursor', 'hooks.json')] : [])];
