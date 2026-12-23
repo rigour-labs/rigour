@@ -1,0 +1,109 @@
+/**
+ * Runs named tests with the project's own runner and reads what each did: vitest, jest, Node's own and pytest. Only
+ * what is installed runs, never a download. What could not run says why, and is never taken for a pass or a failure.
+ */
+import { execa } from 'execa';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { ProjectFacts } from '../semantic/project-facts.js';
+import { installedBin } from '../utils/installed-bin.js';
+
+export interface TestResult { name: string; state: 'pass' | 'fail' | 'skip'; message: string }
+/** A test file's results; `message` when the file itself did not load. */
+export interface FileResult { tests: TestResult[]; message?: string }
+export type RunResults = { files: Map<string, FileResult> } | { notRun: string };
+
+type RunnerName = 'vitest' | 'jest' | 'node' | 'pytest';
+export interface Runner { name: RunnerName; /** Where it runs, from the repository's top. */ dir: string }
+
+/** The runner a test file belongs to, or why there is none. */
+export function runnerFor(top: string, file: string): Runner | { notRun: string } {
+    if (file.endsWith('.py')) return { name: 'pytest', dir: '' };
+    if (!/\.[cm]?[jt]sx?$/.test(file)) return { notRun: `Rigour does not know how to run ${path.posix.basename(file)}` };
+    const facts = new ProjectFacts(top);
+    const dir = path.relative(top, facts.packageDir(file) ?? top).split(path.sep).join('/');
+    let text = '';
+    try { text = fs.readFileSync(path.join(top, file), 'utf8'); } catch { return { notRun: `${file} is not there` }; }
+    if (/['"]node:test['"]/.test(text)) return { name: 'node', dir };
+    for (const name of ['vitest', 'jest'] as const) if (installedBin(path.join(top, dir), path.resolve(top), name)) return { name, dir };
+    return { notRun: 'neither vitest nor jest is installed here' };
+}
+
+/** The Python that has the project's packages: its own environment first. */
+function pythonOf(top: string): string {
+    const bin = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
+    const own = [process.env.VIRTUAL_ENV, path.join(top, '.venv'), path.join(top, 'venv')].filter((dir): dir is string => !!dir).map(dir => path.join(dir, ...bin)).find(file => fs.existsSync(file));
+    return own ?? (process.platform === 'win32' ? 'python' : 'python3');
+}
+
+interface Command { bin: string; args: string[]; env?: Record<string, string> }
+
+/** `top` is the person's checkout, whose installed tools serve the copy at `root`. */
+function commandFor(runner: Runner, at: { top: string; root: string }, files: string[], report: string): Command | undefined {
+    const cwd = path.join(at.root, runner.dir);
+    const named = files.map(file => path.relative(cwd, path.join(at.root, file)));
+    if (runner.name === 'pytest') {
+        // The copy's code before an installed one: a project installed in place would answer with the checkout's.
+        const paths = [at.root, path.join(at.root, 'src'), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
+        return { bin: pythonOf(at.top), args: ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', `--junitxml=${report}`, ...named], env: { PYTHONPATH: paths, PYTHONDONTWRITEBYTECODE: '1' } };
+    }
+    if (runner.name === 'node') {
+        const tsx = named.some(file => /\.[cm]?tsx?$/.test(file)) && installedBin(cwd, at.root, 'tsx') ? ['--import', 'tsx'] : [];
+        return { bin: process.execPath, args: [...tsx, '--test', '--test-reporter=junit', `--test-reporter-destination=${report}`, ...named] };
+    }
+    const bin = installedBin(cwd, at.root, runner.name);
+    if (!bin) return undefined;
+    return { bin, args: runner.name === 'vitest' ? ['run', '--reporter=json', `--outputFile=${report}`, ...named] : ['--json', `--outputFile=${report}`, '--runTestsByPath', ...named] };
+}
+
+export async function runTests(runner: Runner, at: { top: string; root: string }, files: string[], timeoutMs: number): Promise<RunResults> {
+    if (timeoutMs < 1000) return { notRun: 'there was no time left' };
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-tests-'));
+    const report = path.join(folder, 'report');
+    try {
+        const command = commandFor(runner, at, files, report);
+        if (!command) return { notRun: `${runner.name} is not installed here` };
+        const run = await execa(command.bin, command.args, { cwd: path.join(at.root, runner.dir), env: { ...process.env, CI: '1', FORCE_COLOR: '0', NODE_TEST_CONTEXT: undefined, ...command.env }, timeout: timeoutMs, reject: false, stdin: 'ignore' });
+        if (run.timedOut) return { notRun: `the tests took longer than ${Math.round(timeoutMs / 1000)} s` };
+        const text = fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : '';
+        if (!text.trim()) return { notRun: `${runner.name} gave no result: ${`${run.stderr ?? ''}\n${run.stdout ?? ''}`.trim().split('\n')[0]?.slice(0, 200) || 'it did not start'}` };
+        return { files: runner.name === 'vitest' || runner.name === 'jest' ? readJson(text, at.root) : readJunit(text, files) };
+    } finally {
+        fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    }
+}
+
+const real = (file: string): string => { try { return fs.realpathSync.native(file); } catch { return path.resolve(file); } };
+
+/** Jest's report, which vitest writes too. */
+function readJson(text: string, root: string): Map<string, FileResult> {
+    const report = JSON.parse(text) as { testResults?: Array<{ name: string; message?: string; assertionResults?: Array<{ fullName: string; status: string; failureMessages?: string[] }> }> };
+    return new Map((report.testResults ?? []).map(file => [path.relative(real(root), real(file.name)).split(path.sep).join('/'), {
+        tests: (file.assertionResults ?? []).map(test => ({ name: test.fullName.trim(), state: test.status === 'passed' ? 'pass' as const : test.status === 'failed' ? 'fail' as const : 'skip' as const, message: (test.failureMessages ?? []).join('\n') })),
+        ...(file.message ? { message: file.message } : {}),
+    }]));
+}
+
+const unescape = (text: string): string => text.replace(/&#(x?)([0-9a-f]+);/gi, (_, hex: string, code: string) => String.fromCodePoint(parseInt(code, hex ? 16 : 10)))
+    .replace(/&(lt|gt|quot|apos);/g, (_, name: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'" })[name]!).replace(/&amp;/g, '&');
+
+/** A JUnit report (pytest, Node). Neither names the file of a test the same way, so each file gets every result. */
+function readJunit(text: string, files: string[]): Map<string, FileResult> {
+    const tests = [...text.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map(([, attributes, body = '']): TestResult => {
+        const name = unescape(/\bname="([^"]*)"/.exec(attributes)?.[1] ?? '');
+        const failed = /<(?:failure|error)\b/.test(body);
+        return { name, state: failed ? 'fail' : /<skipped\b/.test(body) ? 'skip' : 'pass', message: failed ? unescape(body.replace(/<[^>]+>/g, ' ')) + unescape(/\bmessage="([^"]*)"/.exec(body)?.[1] ?? '') : '' };
+    });
+    // A file that does not load is a failed test that carries the file's name.
+    const broken = tests.filter(t => t.state === 'fail' && files.some(file => t.name.endsWith(path.posix.basename(file)) || t.name.endsWith(file.replace(/\.py$/, '').replace(/\//g, '.')) || t.name.endsWith(path.posix.basename(file, '.py'))));
+    return new Map(files.map(file => [file, { tests: tests.filter(t => !broken.includes(t)), ...(broken.length ? { message: `the test file did not load: ${broken.map(t => t.message.replace(/\s+/g, ' ').trim()).join('; ')}` } : {}) }]));
+}
+
+/** The tests a name means: by its whole name, its own title, or each case of a table. */
+export function testsCalled(found: FileResult | undefined, name: string): TestResult[] {
+    const wanted = name.replace(/^.*::/, '').trim();
+    const all = found?.tests ?? [];
+    const exact = all.filter(t => t.name === wanted);
+    return exact.length ? exact : all.filter(t => t.name.endsWith(` ${wanted}`) || t.name.startsWith(`${wanted}[`) || t.name.includes(wanted));
+}

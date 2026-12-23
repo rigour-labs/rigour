@@ -162,7 +162,7 @@ async function record(root: string, head: string, target: Target, calls: string[
 }
 
 /** The base worktree has no installed packages: link the head's node_modules into it. */
-function linkDependencies(head: string, base: string): void {
+export function linkDependencies(head: string, base: string): void {
     const walk = (dir: string, depth: number): void => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             const from = path.join(dir, entry.name);

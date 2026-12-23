@@ -46,6 +46,7 @@ import { checkPatternCommand } from './commands/check-pattern.js';
 import { learnCommand } from './commands/learn.js';
 import { securityAuditCommand } from './commands/security-audit.js';
 import { createFirewallCommand } from './commands/firewall.js';
+import { createPlanCommand } from './commands/plan.js';
 import { teamCommand } from './commands/team.js';
 import { createSkillsCommand } from './commands/skills.js';
 import { checkForUpdates } from './utils/version.js';
@@ -71,6 +72,7 @@ program.addCommand(deepCommand);
 program.addCommand(teamCommand);
 program.addCommand(createSkillsCommand());
 program.addCommand(createFirewallCommand());
+program.addCommand(createPlanCommand());
 
 program
     .name('rigour')

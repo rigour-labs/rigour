@@ -35,14 +35,15 @@ export function recordToolStart(repo: string, id: string, now = Date.now()): voi
 
 /**
  * After the call: the files it wrote (absolute paths), changed or new in the working tree and written since it started.
- * Undefined when no start was recorded for it (the hook before the call did not run). The record is used once.
+ * Undefined when no start was recorded for it (the hook before the call did not run). The record is used once, unless
+ * `keep` leaves it for the next reader of the same call.
  */
-export function filesWrittenSince(repo: string, id: string): string[] | undefined {
+export function filesWrittenSince(repo: string, id: string, keep = false): string[] | undefined {
     const file = startFile(repo, id);
     let start: number;
     try {
         start = Number(fs.readFileSync(file, 'utf8'));
-        fs.rmSync(file, { force: true });
+        if (!keep) fs.rmSync(file, { force: true });
     } catch {
         return undefined;
     }

@@ -150,6 +150,20 @@ export function excludeSharedStateDir(cwd: string): boolean {
     return true;
 }
 
+/** The checkout holding `at` (a folder, or a file that may not exist yet): its top and its branch, undefined on a detached head. */
+export function checkoutOf(at: string): { top: string; branch?: string; gitDir: string } | undefined {
+    const place = gitPlace(at);
+    if (!place) return undefined;
+    try {
+        const branch = /^ref: refs\/heads\/(.+?)\s*$/.exec(fs.readFileSync(path.join(place.gitDir, 'HEAD'), 'utf8'))?.[1];
+        // A repository that keeps its refs in a table writes `.invalid` here: only git can say.
+        const named = branch === '.invalid' ? spawnSync('git', ['symbolic-ref', '--short', '-q', 'HEAD'], { cwd: place.top, encoding: 'utf8', timeout: 5000 }).stdout?.trim() : branch;
+        return { ...place, ...(named ? { branch: named } : {}) };
+    } catch {
+        return place;
+    }
+}
+
 /** The git directory every worktree of the repository shares (`commondir` names it from a linked worktree's own). */
 export function commonGitDir(cwd: string): string | undefined {
     const place = gitPlace(cwd);

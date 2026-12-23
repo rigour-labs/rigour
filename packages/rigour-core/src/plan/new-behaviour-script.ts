@@ -1,0 +1,111 @@
+/** New behaviour in JavaScript and TypeScript (new-behaviour.ts), found on the syntax tree. */
+import ts from 'typescript';
+import type { FileChange, Found, SignalKind } from './new-behaviour.js';
+
+const LIMIT_NAME = /(?:max|min|limit|timeout|ttl|retr(?:y|ies)|attempts?|delay|interval|threshold|batch|cap|expir\w*|debounce|throttle)/i;
+const CONSTANT = /^[A-Z][A-Z0-9_]+$/;
+
+interface Tree { source: ts.SourceFile; change: FileChange; found: Found[] }
+
+export function scriptSignals(change: FileChange, file: string): Found[] {
+    const kind = /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const tree: Tree = { source: ts.createSourceFile(file, change.lines.join('\n'), ts.ScriptTarget.Latest, true, kind), change, found: [] };
+    visit(tree, tree.source, undefined);
+    return tree.found;
+}
+
+const lineOf = (tree: Tree, at: number): number => tree.source.getLineAndCharacterOfPosition(at).line + 1;
+
+function add(tree: Tree, node: ts.Node, kind: SignalKind, text: string, within?: string): void {
+    const line = lineOf(tree, node.getStart(tree.source));
+    if (tree.change.added.has(line) && !tree.change.took(text) && !tree.change.renamed(line)) tree.found.push({ line, last: lineOf(tree, node.getEnd()), kind, text, ...(within ? { within } : {}) });
+}
+
+type Named = ts.FunctionLikeDeclaration | ts.ClassDeclaration;
+const isNamed = (node: ts.Node): node is Named => ts.isClassDeclaration(node) || ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && !!node.body);
+
+/** The name a function is known by, and the statement that declares it. */
+function declared(node: Named): { name: string; holder: ts.Node } | undefined {
+    if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return node.name ? { name: node.name.getText(), holder: node } : undefined;
+    const variable = node.parent;
+    if (!ts.isVariableDeclaration(variable) || !ts.isIdentifier(variable.name)) return undefined;
+    return { name: variable.name.text, holder: variable.parent.parent };
+}
+
+function isPublic(holder: ts.Node, node: Named): boolean {
+    const modifiers = ts.canHaveModifiers(holder) ? ts.getModifiers(holder) ?? [] : [];
+    if (ts.isMethodDeclaration(node)) return !modifiers.some(m => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword) && !node.name.getText().startsWith('#') && ts.isClassDeclaration(node.parent);
+    return modifiers.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
+}
+
+/** Whether the change made this function: its first line is new, and no line it took out declared the name. */
+function isNew(tree: Tree, name: string, holder: ts.Node): boolean {
+    const line = lineOf(tree, holder.getStart(tree.source));
+    const nameLine = tree.change.lines.slice(line - 1, line + 2).findIndex(text => text.includes(name)) + line;
+    return tree.change.added.has(nameLine) && !['function ', 'const ', 'let ', 'class ', 'async '].some(before => tree.change.took(`${before}${name}`));
+}
+
+function visit(tree: Tree, node: ts.Node, within: string | undefined): void {
+    if (isNamed(node)) {
+        const at = declared(node);
+        if (at && isNew(tree, at.name, at.holder)) return newFunction(tree, node, at);
+        return ts.forEachChild(node, child => visit(tree, child, at?.name ?? within));
+    }
+    signalAt(tree, node, within);
+    ts.forEachChild(node, child => visit(tree, child, within));
+}
+
+/** A new function is one behaviour: its own when others can call it, else when something in it decides. */
+function newFunction(tree: Tree, node: Named, at: { name: string; holder: ts.Node }): void {
+    const line = lineOf(tree, at.holder.getStart(tree.source));
+    const last = lineOf(tree, at.holder.getEnd());
+    const inside: Tree = { ...tree, found: [] };
+    ts.forEachChild(node, child => visit(inside, child, undefined));
+    if (isPublic(at.holder, node)) tree.found.push({ line, last, kind: 'public function', text: at.name });
+    else if (inside.found.some(f => f.kind !== 'default')) tree.found.push({ line, last, kind: inside.found[0].kind, text: at.name });
+}
+
+function signalAt(tree: Tree, node: ts.Node, within: string | undefined): void {
+    if (ts.isIfStatement(node)) return add(tree, node, leaves(node.thenStatement) ? 'early return' : 'condition', `if (${node.expression.getText()})`, within);
+    if (ts.isCaseClause(node)) return add(tree, node, 'condition', `case ${node.expression.getText()}`, within);
+    if (ts.isParameter(node) && node.initializer) return add(tree, node, 'default', node.getText(), within);
+    if (ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node)) return limitAt(tree, node, within);
+    if (ts.isBinaryExpression(node)) return defaultAt(tree, node, within);
+    if (ts.isPropertyAccessExpression(node) && node.expression.getText() === 'process.env') return add(tree, node, 'flag', node.getText(), within);
+    if (ts.isCallExpression(node)) callAt(tree, node, within);
+}
+
+/** Whether a branch ends what it is in: a return, a throw, the next turn of a loop. */
+function leaves(node: ts.Statement): boolean {
+    const last = ts.isBlock(node) ? node.statements.at(-1) : node;
+    return !!last && (ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isContinueStatement(last) || ts.isBreakStatement(last));
+}
+
+/** A number, or one worked out from numbers (`5 * 60_000`). */
+function isNumber(node: ts.Expression): boolean {
+    if (ts.isNumericLiteral(node)) return true;
+    return ts.isBinaryExpression(node) && isNumber(node.left) && isNumber(node.right);
+}
+
+function limitAt(tree: Tree, node: ts.VariableDeclaration | ts.PropertyAssignment, within: string | undefined): void {
+    const name = node.name.getText();
+    if (node.initializer && isNumber(node.initializer) && (LIMIT_NAME.test(name) || (CONSTANT.test(name) && ts.isVariableDeclaration(node)))) add(tree, node, 'limit', node.getText(), within);
+}
+
+/** `x ?? 'main'`: a fallback that says something. An empty one (`?? ''`, `?? []`) only keeps the types straight. */
+function defaultAt(tree: Tree, node: ts.BinaryExpression, within: string | undefined): void {
+    if (node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return;
+    const text = node.right.getText();
+    if ((ts.isStringLiteral(node.right) && text.length > 2) || (ts.isNumericLiteral(node.right) && text !== '0') || text === 'true') add(tree, node, 'default', node.getText(), within);
+}
+
+function callAt(tree: Tree, node: ts.CallExpression, within: string | undefined): void {
+    const called = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+    const name = called.getText();
+    const first = node.arguments[0];
+    const text = node.getText();
+    const at = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node;
+    if (/^(?:option|addOption|requiredOption)$/.test(name) && first && /['"`]-/.test(first.getText())) add(tree, at, 'flag', first.getText(), within);
+    else if (name === 'timeout' && first && isNumber(first)) add(tree, at, 'limit', text, within);
+    else if (name === 'filter' && within && first && (ts.isArrowFunction(first) || ts.isIdentifier(first)) && first.getText() !== 'Boolean' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === 'length')) add(tree, at, 'filter', text.slice(text.lastIndexOf('.filter')), within);
+}

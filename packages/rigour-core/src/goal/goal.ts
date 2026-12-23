@@ -42,16 +42,25 @@ const HEADINGS: Array<[RegExp, Section]> = [
     [/^invariants?$/, 'invariants'],
 ];
 
-/** The section a line opens, if it is a heading (`## Scope`, `**Scope**`, `Scope:` alone on a line); `null` for another heading. */
-function headingOf(line: string): Section | null | undefined {
+/** A heading line: `## Scope`, `**Scope**`, or `Scope:` alone on a line (`marked` false: it may be a stray label). */
+export function headingLine(line: string): { text: string; marked: boolean } | undefined {
     const markdown = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
     const bold = /^\s{0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*$/.exec(line);
     const label = /^\s{0,3}([A-Za-z][A-Za-z -]{1,30}):\s*$/.exec(line);
     const text = (markdown ?? bold ?? label)?.[1];
-    if (!text) return undefined;
-    const name = text.replace(/[:*_`]/g, '').trim().toLowerCase();
+    return text ? { text, marked: !!(markdown ?? bold) } : undefined;
+}
+
+/** A heading's words as they are compared: lower case, without its marks. */
+export const headingName = (text: string): string => text.replace(/[:*_`]/g, '').trim().toLowerCase();
+
+/** The section a line opens, if it is a heading; `null` for another heading. */
+function headingOf(line: string): Section | null | undefined {
+    const heading = headingLine(line);
+    if (!heading) return undefined;
+    const name = headingName(heading.text);
     for (const [pattern, section] of HEADINGS) if (pattern.test(name)) return section;
-    return markdown || bold ? null : undefined; // another heading ends the section; a stray "Label:" line does not
+    return heading.marked ? null : undefined; // another heading ends the section; a stray "Label:" line does not
 }
 
 const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+?)\s*$/;
@@ -67,7 +76,7 @@ const FILE_EXTENSIONS = new Set(['ts', 'tsx', 'mts', 'cts', 'js', 'mjs', 'cjs', 
  * `exists` (the repository's file names) knows it, so `package.json` is a file and `res.json` is a member access. A URL
  * or an app route (`https://host/checkout?x=1`, `/app/dashboard`) is never a file of the repository.
  */
-function isPath(token: string, exists?: (name: string) => boolean): boolean {
+export function isPath(token: string, exists?: (name: string) => boolean): boolean {
     if (/:\/\//.test(token) || token.startsWith('/') || !/^[\w.@/*?[\]{}!,+()$~-]+$/.test(token)) return false;
     if (/[/*?[\]{}]/.test(token)) return true;
     const extension = /\.([A-Za-z0-9]{1,8})$/.exec(token)?.[1];
@@ -117,14 +126,14 @@ export function hasCheckableGoal(goal: Goal): boolean {
 }
 
 /** Whether a file is covered by a declared path: a glob, a folder (with or without a trailing slash), or the file itself. */
-function covers(pattern: string, file: string): boolean {
+export function covers(pattern: string, file: string): boolean {
     if (/[*?[\]{}]/.test(pattern)) return micromatch.isMatch(file, pattern, { dot: true });
     const folder = pattern.replace(/\/+$/, '');
     return file === folder || file.startsWith(`${folder}/`);
 }
 
 /** Tests, snapshots, lockfiles, changelogs and release notes follow the code they belong to: never scope drift on their own. */
-const EXEMPT = [/(^|\/)(__tests__|tests?|spec|__snapshots__)\//, /\.(test|spec)\.[A-Za-z0-9]+$/, /\.snap$/,
+export const EXEMPT = [/(^|\/)(__tests__|tests?|spec|__snapshots__)\//, /\.(test|spec)\.[A-Za-z0-9]+$/, /\.snap$/,
     /(^|\/)(CHANGELOG|CHANGES|HISTORY|RELEASE_NOTES)(\.md)?$/i, /(^|\/)(releases|release-notes)\/[^/]+\.md$/, /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|poetry\.lock|go\.sum|Gemfile\.lock|composer\.lock|bun\.lockb)$/];
 
 /**

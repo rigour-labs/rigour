@@ -27,6 +27,7 @@ import {
     sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, Logger, type Config,
 } from '@rigour-labs/core';
 import { gitCommonDir } from '../enabled-marker.js';
+import { planAtStop } from '../agents/plan-finish.js';
 
 export type StopTool = 'claude' | 'cursor';
 
@@ -49,6 +50,11 @@ export async function hooksStopCommand(tool: StopTool, stdin: string, fallbackCw
         process.stderr.write(`Rigour stop review: ${conflict}\n`);
         return '';
     }
+    // The plan a person approved, when there is one, judges the finish with the review (agents/plan-finish.ts).
+    return planAtStop({ tool, cwd, session }, () => reviewAtStop(tool, cwd, session));
+}
+
+async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promise<string> {
     // A turn that changed nothing since the last review has nothing new to say: no repeated list.
     let config: Config | undefined;
     try {

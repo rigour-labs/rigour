@@ -1,0 +1,144 @@
+/**
+ * An edit outside the plan a person approved is stopped before it runs. Where the agent's own prompt can ask the person
+ * (Claude Code), it does, and the call running afterwards is their yes; elsewhere it is refused, and the question waits
+ * for them in the chat, Studio or a terminal. The first edit of a file in a session is told which step it is for.
+ */
+import path from 'path';
+import {
+    allowFiles, askForFiles, changePlan, changeSession, fileReminder, inEarlierPlan, outsidePlan, personOf, planPlace, planSession, roundSize, sizeNotice, someOf,
+    type Outside, type PlanHere,
+} from '@rigour-labs/core';
+import { filesWrittenSince } from '../commands/shell-writes.js';
+import type { AgentEvent } from './event.js';
+import { joinSays, type Part } from './moments.js';
+import { planAt, showQuestions } from './plan-say.js';
+import { canAskPerson, type Say } from './say.js';
+
+/** A session's edits between two looks at the round's size: a git call is not made on every edit. */
+const EDITS_BETWEEN = 5;
+const MS_BETWEEN = 60_000;
+/** git moves files between commits by these: what they write is not the agent's edit. */
+const GIT_MOVES = /\bgit\s+(?:-\S+\s+)*(?:merge|pull|rebase|checkout|switch|stash|cherry-pick|revert|restore|reset|am|worktree|clone)\b/;
+
+interface Placed { here: PlanHere; files: string[] }
+
+/** The event's files under the plan of the checkout each is in, named from its top. */
+function placed(event: AgentEvent, files: string[]): Placed[] {
+    const byTop = Map.groupBy(files, file => planPlace(file)?.top ?? '');
+    return [...byTop].flatMap(([top, own]) => {
+        const here = top ? planAt(event, top) : undefined;
+        return here ? [{ here, files: own.map(file => path.relative(top, file).split(path.sep).join('/')) }] : [];
+    });
+}
+
+const why = (o: Outside): string => (o.excluded ? `${o.file} is what the plan leaves out ("${o.excluded}")` : `${o.file} is not in the plan`);
+
+/** What the person reads in the agent's own prompt. */
+function personPrompt(here: PlanHere, outside: Outside[]): string {
+    const earlier = outside.filter(o => inEarlierPlan(here, o.file)).map(o => o.file);
+    return [
+        `Rigour: ${outside.map(why).join('; ')}. You approved it for ${here.branch}: "${here.plan.content.goal}".`,
+        ...(earlier.length ? [`An earlier plan of this branch had ${someOf(earlier)}; this one replaced it.`] : []),
+        `Yes lets the AI change ${outside.length === 1 ? 'it' : 'them'} for the rest of this plan. No keeps ${outside.length === 1 ? 'it' : 'them'} out.`,
+    ].join('\n');
+}
+
+function refusal(here: PlanHere, outside: Outside[], asked: boolean): string {
+    const names = outside.map(o => o.file);
+    if (!asked) return `Not written: the person said no to changing ${someOf(names)} under the plan for ${here.branch}. Do without it, or tell them why the plan cannot be done without it.`;
+    return [
+        `Not written: ${outside.map(why).join('; ')}. The plan a person approved for ${here.branch}: "${here.plan.content.goal}".`,
+        'The person has been asked. They answer here, in Studio (rigour studio), or in their terminal (rigour answer). Go on with the rest of the plan meanwhile, and do not write it another way.',
+        `When one reason needs several files, ask for all of them at once: rigour plan add ${names[0]} <others> --why "<reason>".`,
+    ].join('\n');
+}
+
+/** Says it once per file and session where the team chose to be told and not stopped. */
+function warned(event: AgentEvent, here: PlanHere, outside: Outside[]): Say | undefined {
+    const key = (o: Outside) => `${here.plan.id}:outside:${o.file}`;
+    const { given } = planSession(here.top, event.session);
+    const fresh = outside.filter(o => !given.includes(key(o)));
+    if (!fresh.length) return undefined;
+    changeSession(here.top, event.session, session => { session.given.push(...fresh.map(key)); });
+    const said = `${fresh.map(why).join('; ')} ("${here.plan.content.goal}").`;
+    return { context: [`${said} Say why you change it, or leave it.`], toPerson: `Rigour: ${said}` };
+}
+
+function stopOutside(event: AgentEvent, here: PlanHere, outside: Outside[]): Say | undefined {
+    if (here.plan.settings.guard === 'warn') return warned(event, here, outside);
+    if (outside.every(o => o.refused)) return { deny: refusal(here, outside, false) };
+    if (canAskPerson(event) && event.call && event.session) {
+        const call = event.call;
+        changeSession(here.top, event.session, session => { session.asked[call] = outside.map(o => o.file); });
+        return { ask: personPrompt(here, outside) };
+    }
+    const question = askForFiles(here, outside.map(o => o.file));
+    return { deny: refusal(here, outside, !!question), ...(question ? showQuestions(event) : {}) };
+}
+
+/** The step of each file this session has not edited yet. */
+function firstEdits(event: AgentEvent, here: PlanHere, files: string[]): Say | undefined {
+    if (!event.session) return undefined;
+    const key = (file: string) => `${here.plan.id}:${file}`;
+    const { given } = planSession(here.top, event.session);
+    const fresh = files.filter(file => !given.includes(key(file)));
+    if (!fresh.length) return undefined;
+    changeSession(here.top, event.session, session => { session.given.push(...fresh.map(key)); });
+    const lines = fresh.slice(0, 3).map(file => fileReminder(here, file)).filter(Boolean);
+    return lines.length ? { context: lines } : undefined;
+}
+
+/** Before an edit. */
+export const guardEdit: Part = event => {
+    // In plan mode nothing of the repository is written but the plan's own file.
+    if (event.mode === 'plan') return undefined;
+    return joinSays(placed(event, event.files).map(({ here, files }) => {
+        const outside = outsidePlan(here, files, () => event.written);
+        return (outside.length ? stopOutside(event, here, outside) : firstEdits(event, here, files)) ?? {};
+    }));
+};
+
+/** The round's size, looked at now and then, said when it passes what a person reviews well. */
+function sizeSay(event: AgentEvent, here: PlanHere): Say | undefined {
+    if (!event.session) return undefined;
+    const due = changeSession(here.top, event.session, session => {
+        const first = !session.measured;
+        const now = Date.now();
+        session.edits++;
+        if (first) session.measured = now;
+        if (first || (session.edits < EDITS_BETWEEN && now - session.measured < MS_BETWEEN)) return false;
+        session.edits = 0;
+        session.measured = now;
+        return true;
+    });
+    const size = due ? roundSize(here) : undefined;
+    const notice = size && sizeNotice(here.plan, size);
+    if (!size || !notice) return undefined;
+    changePlan(here.top, here.branch, plan => { plan.sizeSaid = { from: size.from, level: notice.level }; });
+    return { context: [notice.text], toPerson: `Rigour: ${notice.text}` };
+}
+
+/** After an edit: a call that ran after its question is the person's yes to what it asked. */
+export const afterEdit: Part = event => joinSays(placed(event, event.files).map(({ here, files }, i) => {
+    const asked = i === 0 && event.call && event.session ? planSession(here.top, event.session).asked[event.call] : undefined;
+    if (asked && files.some(file => asked.includes(file))) {
+        allowFiles(here, asked, { by: personOf(here.top), via: 'chat' });
+        changeSession(here.top, event.session, session => { delete session.asked[event.call!]; });
+        return joinSays([{ context: [`The person said yes: ${someOf(asked)} is part of the plan now.`] }, sizeSay(event, here) ?? {}]);
+    }
+    return sizeSay(event, here) ?? {};
+}));
+
+/** After a command: what it wrote outside the plan, and the question a `rigour plan` command put to the person. */
+export const afterCommand: Part = event => {
+    const command = event.command ?? '';
+    if (/\bplan\b/.test(command) && /rigour|bin\.js/.test(command)) return showQuestions(event);
+    const here = GIT_MOVES.test(command) ? undefined : planAt(event);
+    const call = event.call ?? event.session;
+    const written = here && call ? filesWrittenSince(here.top, call, true) : undefined;
+    if (!here || !written?.length) return undefined;
+    const outside = outsidePlan(here, written.map(file => path.relative(here.top, file).split(path.sep).join('/')));
+    if (!outside.length) return sizeSay(event, here);
+    const names = outside.map(o => o.file);
+    return { context: [`That command wrote ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${someOf(names, 5).replace(/,/g, '')} --why "<reason>".`] };
+};

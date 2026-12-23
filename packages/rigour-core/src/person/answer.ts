@@ -3,6 +3,7 @@
  * carried out by the kind it is about. One way in, so an answer does the same thing from every place.
  */
 import { type Decision, type DecisionKind } from './decisions.js';
+import { extraAnswered, planAnswered } from '../plan/approve-plan.js';
 import { openQuestions, settleQuestion, type Question } from './questions.js';
 
 export type Given = Pick<Decision, 'answer' | 'by' | 'via' | 'note'>;
@@ -10,7 +11,10 @@ export type Given = Pick<Decision, 'answer' | 'by' | 'via' | 'note'>;
 /** What an answer changes, run before it is recorded: one that fails leaves the question open. Returns what it did, in a few words. */
 type Effect = (cwd: string, question: Question, given: Given) => string | undefined;
 
-const EFFECTS: Partial<Record<DecisionKind, Effect>> = {};
+const EFFECTS: Partial<Record<DecisionKind, Effect>> = {
+    plan: planAnswered,
+    'plan-extra': extraAnswered,
+};
 
 /** Carries out and records a person's answer; the caller has made sure a person gave it. */
 export function answerQuestion(cwd: string, id: string, given: Given): { question: Question; decision: Decision; did?: string } {

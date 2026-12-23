@@ -31,6 +31,7 @@ import {
 import { loadHookConfig, writeHookLog } from './hooks-stop.js';
 import { recordToolStart, toolCallId } from './shell-writes.js';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
+import { planAtPush } from '../agents/plan-finish.js';
 import { HEAD_PUSH, pushedCredentialLines, pushedCredentials, type PushedRange } from './push-history.js';
 
 /** The typed checks' time limit at push: a minute, since a person waits on it. */
@@ -111,6 +112,8 @@ async function gateRun(repo: string, pushed: PushedRange, config: Config): Promi
         // learning never blocks a push
     }
     await gates(repo, base, branch.mainRef, config, out, historyFiles);
+    // The plan a person approved, when there is one (agents/plan-finish.ts); git's own hook runs it for a person's push too.
+    out.lines.push(...await planAtPush(repo, pushed === HEAD_PUSH));
     return { failures: out, branch };
 }
 
