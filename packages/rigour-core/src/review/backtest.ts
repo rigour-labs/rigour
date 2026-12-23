@@ -277,8 +277,10 @@ async function collectItems(worktree: string, round: LedgerRound, config: Config
     if (!reviewer) return { items };
     const judgeHome = path.join(path.dirname(worktree), 'judge-home');
     const judges = backtestJudgeHomes(judgeHome);
-    const result = await runReviewer(worktree, round.base, config, exec, progress, { pr: round.pr, reviewsBefore: reviewsHiddenFrom(round), blind: round.pr === undefined, trigger: 'backtest', force: true, judgeHomes: judges.homes, ...(prompt ? { choice: { prompt }, findEverything: true } : {}), ...reviewerInputs(review) });
+    const result = await runReviewer(worktree, round.base, config, exec, progress, { pr: round.pr, reviewsBefore: reviewsHiddenFrom(round), blind: round.pr === undefined, trigger: 'backtest', force: true, judgeHomes: judges.homes, ...(prompt ? { choice: { prompt }, findEverything: true, orchestrator: false } : {}), ...reviewerInputs(review) });
     if (result.outcome === 'unavailable' || result.outcome === 'skipped') return { items, reviewerError: result.reason ?? result.outcome };
+    // The orchestrator, where the team requires it, gives its judges the steps whatever is asked: not the prompt this round is for.
+    if (prompt === 'short' && result.mode?.prompt !== 'short') return { items, reviewerError: 'the team requires the orchestrator, which always uses the numbered steps' };
     const judgesNotIsolated = notIsolated(result.record, judgeHome, judges.notIsolated);
     // The reviewer behind each catch is part of the score, so the gate is `reviewer:<name>`.
     const asReviewerItem = (item: OpenItem, blocking: boolean, shown = blocking): BacktestItem => {

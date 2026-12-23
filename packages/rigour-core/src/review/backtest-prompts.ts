@@ -74,13 +74,14 @@ function scoreOf(prompt: Prompt, rounds: Array<{ round: LedgerRound; result: Rou
 /** How often two equal prompts would split the points only one of them raised at least this unevenly (a two-sided sign test). */
 function chanceOf(a: number, b: number): number {
     const n = a + b;
-    let ways = 1;
+    // Each split's probability in logarithms: 2^n and the ways to split both pass what a number holds near a thousand points.
+    let log = (1 - n) * Math.LN2;
     let tail = 0;
     for (let k = 0; k <= Math.min(a, b); k++) {
-        tail += ways;
-        ways = (ways * (n - k)) / (k + 1);
+        tail += Math.exp(log);
+        log += Math.log((n - k) / (k + 1));
     }
-    return Math.min(1, tail / 2 ** (n - 1));
+    return Math.min(1, tail);
 }
 
 const WHAT: Record<Prompt, string> = { steps: 'the numbered steps', short: 'the short prompt' };

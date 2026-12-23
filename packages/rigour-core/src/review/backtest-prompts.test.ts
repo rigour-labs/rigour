@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { comparePrompts, formatPrompts } from './backtest-prompts.js';
+import { installFakeJudges } from './reviewer/__tests__/judge-fakes.js';
 import type { BacktestItem, BacktestOptions, Ledger } from './backtest.js';
 
 let repo: string;
@@ -16,6 +17,9 @@ beforeEach(() => {
     fs.writeFileSync(path.join(repo, 'a.ts'), 'export const a = 1;\n');
     git('add', '-A');
     git('commit', '-qm', 'one');
+    git('checkout', '-qb', 'change');
+    fs.writeFileSync(path.join(repo, 'a.ts'), 'export const a = 2;\n');
+    git('commit', '-qam', 'two');
     commit = git('rev-parse', 'HEAD');
 });
 afterEach(() => { fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
@@ -62,3 +66,26 @@ it('counts blocks on code a person approved, and leaves out a round one prompt g
     expect(approved).toMatchObject({ rounds: 1, points: 0, scores: [{ falseBlocks: 1 }, { falseBlocks: 1 }], left_out: [{ round: 'r1', why: 'the numbered steps: the plan is used up' }] });
     expect(formatPrompts(approved)).toContain('No point to compare on');
 });
+
+it('finds no winner in one point of a thousand', async () => {
+    const many: Ledger = { rounds: [{ id: 'r1', commit, base: 'main', must_not_flag: [], points: Array.from({ length: 1101 }, (_, p) => ({ id: `P${p}`, point: 'p', file: 'a.ts', lines: [p + 1, p + 1] })) }] };
+    const report = await compare(many, async (_tree, _round, _config, prompt) => ({ items: Array.from({ length: 1101 }, (_, p) => p).filter(p => (p < 551) === (prompt === 'steps')).map(p => found('x', { line: p + 1 })) }));
+    expect(report.scores.map(s => s.raised.length)).toEqual([551, 550]);
+    expect(report.better).toBeUndefined();
+});
+
+it('gives the judges each prompt whole, never divided by the orchestrator, and leaves out a round where it must be', async () => {
+    const judges = installFakeJudges();
+    try {
+        const config = (orchestrator: string) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'], orchestrator } } });
+        const real = (orchestrator: string) => comparePrompts(repo, config(orchestrator), ledger(1), { configNow: true });
+        expect((await real('on')).rounds).toBe(1);
+        const [steps, short] = judges.runs().map(run => run.prompt);
+        expect(steps).toContain('1. Prior points.');
+        expect(steps).not.toContain('Do step(s)');
+        expect(short).toContain('working in whatever order you find best');
+        expect((await real('required')).left_out).toEqual([{ round: 'r1', why: 'the short prompt: the team requires the orchestrator, which always uses the numbered steps' }]);
+    } finally {
+        judges.remove();
+    }
+}, 60_000);
