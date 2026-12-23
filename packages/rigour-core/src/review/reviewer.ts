@@ -23,6 +23,7 @@ import os from 'os';
 import path from 'path';
 import type { Config } from '../types/index.js';
 import { runApiJudge } from './reviewer/api-judge.js';
+import { leaveCheckoutOffPath } from '../utils/command-path.js';
 import { ADAPTERS, apiVendor, isReviewerName, resolveAdapter, selectReviewers, vendorsOf, type Installed, type ReviewMode, type ReviewerName, type RunTrace, type Spend, type Tokens } from './reviewer/adapters.js';
 import { defaultExec, GH_TIMEOUT_MS, githubEnv, type Exec, type Progress } from './reviewer/exec.js';
 import { bodyAsOf, findPullRequest, ghFor, humanReviews, linesChanged, mergesBaseIn, rulesText, sha, type HumanReviews, type PullRequest } from './reviewer/inputs.js';
@@ -247,6 +248,7 @@ const MAX_DELTA_LINES = 400;
 
 /** The reviewer, and one anonymous usage event for what it did (only when the person opted in to telemetry). */
 export async function runReviewer(cwd: string, base: string, config: Config, exec: Exec = defaultExec, progress: Progress = message => process.stderr.write(`${message}\n`), options: ReviewerOptions = {}): Promise<ReviewerResult> {
+    leaveCheckoutOffPath(cwd);
     // Nothing a judge said leaves unredacted: a failed run's reason quotes its output, and so can a progress line.
     const result = redactedResult(withoutPrMarked(await review(cwd, base, config, exec, message => progress(redactDeep(message).value), options), options));
     const trigger = options.trigger ?? (options.reviewsBefore ? 'backtest' : 'review');

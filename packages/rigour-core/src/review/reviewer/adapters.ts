@@ -9,6 +9,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { leaveCheckoutOffPath } from '../../utils/command-path.js';
 import { defaultExec, type Exec } from './exec.js';
 import { claudeRunCost } from './claude-cost.js';
 import { MIN_RUN_USD } from './caps.js';
@@ -263,10 +264,11 @@ const EXTRA_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', path.join(os.home
 /**
  * The newest installed copy of the adapter's CLI, or undefined when none is. Several copies are
  * common (an old global npm install first on PATH, a current one from Homebrew), and the old one
- * refuses current models, so the version decides, not PATH order.
+ * refuses current models, so the version decides, not PATH order. Never a copy the checkout carries (command-path.ts).
  */
 export async function resolveAdapter(adapter: Adapter, cwd: string, exec: Exec): Promise<Installed | undefined> {
     if (adapter.binary === 'api') return undefined; // never a binary: reviewer.ts installs it from review.reviewer.api
+    leaveCheckoutOffPath(cwd);
     const names = process.platform === 'win32' ? [`${adapter.binary}.cmd`, `${adapter.binary}.exe`, adapter.binary] : [adapter.binary];
     const dirs = [...(process.env.PATH ?? '').split(path.delimiter), ...EXTRA_BIN_DIRS].filter(Boolean);
     const candidates = new Set<string>();
