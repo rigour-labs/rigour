@@ -70,6 +70,7 @@ describe('rigour review, as a person reads it', () => {
         const text = show(result({ status: 'FAIL', findings: [finding(1, { id: 'team-rule' })], rulesDropped: [{ source: 'AGENTS.md', line: 3, text: 'Never use eval.' }] }));
         expect(text).toContain('right to break it here? a person can accept it: rigour dismiss');
         expect(text).not.toContain('not a bug?');
+        expect(text).not.toContain('Dismiss it once');
         expect(text).toContain('This change takes out or rewords 1 must rule of your team:');
     });
 

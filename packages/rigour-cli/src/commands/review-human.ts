@@ -90,7 +90,8 @@ function printFindings(result: ReviewResult, all: boolean): void {
             : `    not a bug? rigour dismiss ${findingKey(f)} --reason "…"`));
     }
     if (!all && count > SHOWN) console.log(chalk.dim(`\n  …and ${count - SHOWN} more: rigour review --all`));
-    console.log(chalk.dim('\n  Wrong? Dismiss it once and it never comes back.\n'));
+    // A team's rule is not a wrong finding: a person accepts a break of it, line by line.
+    console.log(result.findings.every(f => f.id === TEAM_RULE) ? '' : chalk.dim('\n  Wrong? Dismiss it once and it never comes back.\n'));
 }
 
 const uncheckedRules = (result: ReviewResult) => (result.rules ?? []).filter(r => r.state === 'not-checked');
