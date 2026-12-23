@@ -47,6 +47,9 @@ describe('what the host adds for the judges', () => {
         const [one, two] = [repository('x/api'), folder('y/api')];
         fs.writeFileSync(path.join(one, 'new.ts'), 'x\n');
         expect(good({ related: [one, two] }).related).toEqual([{ name: 'api', dir: one }, { name: 'api-2', dir: two }]);
+        const inner = path.join(repository('z/web'), 'inner'); // a folder of a repository, not its root: the commit is not this folder's alone
+        fs.mkdirSync(inner);
+        expect(good({ related: [inner] }).related).toEqual([{ name: 'inner', dir: inner }]);
     });
 
     it('refuses what it cannot read, or a folder that is more than a repository, instead of reviewing without it', () => {

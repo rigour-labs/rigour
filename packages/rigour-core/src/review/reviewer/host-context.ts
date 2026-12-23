@@ -87,7 +87,8 @@ function realOr(p: string): string {
 function cleanCommit(dir: string): string | undefined {
     const git = (...args: string[]) => execFileSync('git', gitCommandLine(args), { cwd: dir, env: gitEnvironment(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 20_000 }).trim();
     try {
-        if (fs.realpathSync(git('rev-parse', '--show-toplevel')) !== dir || git('status', '--porcelain')) return undefined;
+        // Its path below the root, empty at the root: two spellings of one path (Windows' short names) are never compared.
+        if (git('rev-parse', '--show-prefix') || git('status', '--porcelain')) return undefined;
         return git('rev-parse', 'HEAD');
     } catch {
         return undefined;
