@@ -74,5 +74,14 @@ describe('breaksIn', () => {
         expect(breaks(rule, "import react from '@vitejs/plugin-react'")).toBe(false);
         expect(breaks('Never import `requests`.', 'import requests', 'a.py')).toBe(true);
         expect(breaks('Never import `lodash`.', "import get from 'lodash/get';")).toBe(true);
+        expect(breaks('Never import `lodash`.', "const _ = require('lodash');")).toBe(true);
+        expect(breaks('Never import `lodash`.', "// import lodash from 'lodash';")).toBe(false);
+        expect(breaks('Never import `lodash`.', `const example = "import lodash from 'lodash'";`)).toBe(false);
+    });
+
+    it('keeps a name as the rule writes it: a pattern, a leading underscore', () => {
+        expect(names('**Never** commit `*.pem`.')).toEqual(['path:*.pem']);
+        expect(breaksIn({ kind: 'path', name: '*.pem' }, 'certs/server.pem', [{ line: 1, text: 'x' }])).toHaveLength(1);
+        expect(names('Never call `_reset()`.')).toEqual(['code:_reset']);
     });
 });

@@ -40,7 +40,7 @@ const COMMIT_BAN = new RegExp(`${LEAD}${NEGATIVE}\\s+(?:ever\\s+)?${COMMIT_VERB}
 const INSTEAD = new RegExp(`^\\W*(?:always\\s+|you must\\s+|must\\s+)?(?:use|import|call|prefer)\\s+(?:the\\s+)?${NAME}${NOUN}\\s*(?:,|[-–—])?\\s*(?:and\\s+)?(?:instead of|rather than|over|not|never(?:\\s+use)?)\\s+(?:the\\s+|a\\s+|raw\\s+)?(${NAMES})(${NOUN})${END}`, 'i');
 
 const namesIn = (list: string): string[] => [...list.matchAll(/`([^`]+)`/g)].map(m => m[1].trim());
-const isPath = (name: string): boolean => /^(?:\.\/)?[\w@.*~-]+(?:\/[\w@.*~-]*)+$/.test(name) || /^\.?[\w-]+\.[a-z]{2,5}$/i.test(name) || /^\.[a-z][\w.-]*$/i.test(name);
+const isPath = (name: string): boolean => /^(?:\.\/)?[\w@.*~-]+(?:\/[\w@.*~-]*)+$/.test(name) || /^\.?[\w*-]+\.[a-z]{2,5}$/i.test(name) || /^\.[a-z][\w.-]*$/i.test(name);
 /** Words of a language that are also words of English: matched only where the language uses them as code. */
 const KEYWORDS: Record<string, { files: RegExp; use: RegExp }> = {
     any: { files: /\.[cm]?tsx?$/, use: /(?::\s*|<|\bas\s+|\|\s*|,\s*)any\b(?!\s*[:(])|\bany\[\]/ },
@@ -91,7 +91,8 @@ function headingNarrows(headings: string[] | undefined): boolean {
 
 /** What the rule bans in so many words; empty when its words alone cannot settle it. */
 export function readBans(rule: { text: string; headings?: string[] }): Bans {
-    const plain = rule.text.replace(/\*{1,3}|(?<!\w)_{1,3}(?=\w)|(?<=\w)_{1,3}(?!\w)/g, '').replace(/[’]/g, "'");
+    // Emphasis comes off the prose only: `*.pem` and `_private` are names as written.
+    const plain = rule.text.replace(/`[^`]*`|\*{1,3}|(?<!\w)_{1,3}(?=\w)|(?<=\w)_{1,3}(?!\w)/g, m => (m[0] === '`' ? m : '')).replace(/[’]/g, "'");
     const none: Bans = { bans: [], complete: false };
     // One condition anywhere may govern all of it ("Never use `x`. Exception: the CLI.").
     if (headingNarrows(rule.headings) || CONDITION.test(plain.replace(/`[^`]*`/g, '`x`'))) return none;
@@ -122,13 +123,17 @@ function usesCode({ name, call }: Ban, line: string, file: string): boolean {
     return new RegExp(`(?<![\\w$.:])${escaped(name)}${call ? '\\s*\\(' : '(?![\\w$]|\\s*\\??:(?!:))'}`).test(code);
 }
 
-const usesModule = (name: string, line: string, file: string): boolean =>
-    new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\\(?\\s*|\\brequire\\s*\\(\\s*)['"]${escaped(name)}(?:/[^'"]*)?['"]`).test(line)
-    || file.endsWith('.py') && new RegExp(`^\\s*(?:from|import)\\s+${escaped(name)}(?:[\\s.,]|$)`).test(line);
+/** The import itself, and not one shown in a comment or a string: with strings emptied, the line still reads as an import. */
+function usesModule(name: string, line: string, file: string): boolean {
+    const code = codeOf(line, file);
+    if (file.endsWith('.py')) return new RegExp(`^\\s*(?:from|import)\\s+${escaped(name)}(?:[\\s.,]|$)`).test(code);
+    return /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)''/.test(code)
+        && new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\\(?\\s*|\\brequire\\s*\\(\\s*)['"]${escaped(name)}(?:/[^'"]*)?['"]`).test(line);
+}
 
 /** Whether `file` is the one a rule names: the file itself, one under the folder, or one its glob matches. */
 function pathMatches(name: string, file: string): boolean {
-    if (name.includes('*')) return micromatch.isMatch(file, name, { dot: true });
+    if (name.includes('*')) return micromatch.isMatch(name.includes('/') ? file : path.posix.basename(file), name, { dot: true });
     if (name.endsWith('/')) return file.startsWith(name) || file.includes(`/${name}`);
     return file === name || file.startsWith(`${name}/`) || (!name.includes('/') && path.posix.basename(file) === name);
 }

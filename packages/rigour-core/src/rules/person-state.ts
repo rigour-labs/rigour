@@ -19,7 +19,7 @@ const FILE = 'rule-decisions.json';
 export interface PersonState {
     /** Keys of the broken rules a person accepted here, with their reason in .rigour/rule-overrides.json. */
     overrides: string[];
-    /** Rule id to the mode a person set here. */
+    /** Rule id to the mode a person set here, or `default` when they put it back to its wording. */
     modes: Record<string, string>;
 }
 

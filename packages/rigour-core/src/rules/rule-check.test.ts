@@ -184,6 +184,20 @@ describe('a rule\'s mode', () => {
         expect(check().failures).toMatchObject([{ certainty: 'proven' }]);
     });
 
+    it('keeps the stricter mode the base has when the change takes the line out, until a person puts the rule back', () => {
+        const { id } = readAllRepoRules(repo).find(r => r.text.startsWith('Prefer small'))!;
+        git('checkout', '-q', 'main');
+        write('rigour.yml', `rules:\n  ${id}:\n    mode: stop\n`);
+        git('add', '-A');
+        git('commit', '-qm', 'stop on it');
+        git('checkout', '-q', '-B', 'work');
+        fs.rmSync(path.join(repo, 'rigour.yml'));
+        const mode = () => readAllRepoRules(repo).find(r => r.id === id)!.mode;
+        expect(mode()).toBe('stop');
+        rememberMode(repo, id, null);
+        expect(mode()).toBe('warn');
+    });
+
     it('asks about a rule that names nothing once a person sets it to stop', () => {
         write('src/b.ts', 'export const b = 2;\n');
         const { id } = readAllRepoRules(repo).find(r => r.text.startsWith('Every feature'))!;

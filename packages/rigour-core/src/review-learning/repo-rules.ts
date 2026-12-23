@@ -74,7 +74,7 @@ export function readRepoRules(cwd: string, ref?: string): RepoRule[] {
 /** The same, with the rules a person turned off: for listing and setting them, never for checking a change. */
 export function readAllRepoRules(cwd: string, ref?: string): RepoRule[] {
     const rules = rulesAsWritten(cwd, ref);
-    const modes = modesFor(cwd, ref, new Set(rules.filter(r => r.requirement).map(r => r.id)));
+    const modes = modesFor(cwd, ref, new Set(rules.filter(r => r.requirement).map(r => r.id)), rules.length > 0);
     return rules.map(rule => {
         const chosen = modes.get(rule.id);
         const mode = chosen ?? (rule.requirement ? 'stop' : 'warn');
