@@ -64,7 +64,7 @@ import { hintIn, judgeFailureHint, withFailureHint } from './reviewer/judge-fail
 import { judgeIsolation, withJudgeHome, type JudgeHomes, type JudgeIsolation } from './reviewer/judge-isolation.js';
 import { offlineReviewerRefusal } from './reviewer/reviewer-endpoint.js';
 import { ghOfflineRefusal } from '../utils/github-offline.js';
-import { checkoutAddressRefusal } from './config-at-base.js';
+import { apiAddressRefusal } from './config-at-base.js';
 import { appliedProfile } from '../utils/profile.js';
 import { appendTaskEvent } from '../task/thread.js';
 import type { CoveredLesson } from './settled-checks.js';
@@ -315,13 +315,10 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     };
     for (const name of candidates) {
         if (name === 'api') {
-            // The API judge is installed when the team configured it and the key it names is set. Offline, its url and
-            // key_env must be the base's too, unless the config was already read at a trusted ref (config-at-base.ts).
+            // The API judge is installed when the team configured it and the key it names is set. Offline and in CI, its url
+            // and key_env must be the base's too, unless the config was already read at a trusted ref (config-at-base.ts).
             const api = settings.api;
-            const refused = api ? checkoutAddressRefusal(repoRoot, options.trustedRef ? undefined : { ref: runCodeBase(repoRoot, head, baseSha) }, {
-                setting: 'review.reviewer.api.url and key_env', url: api.url, value: `${api.url} ${api.key_env}`,
-                pick: config => config.review?.reviewer?.api ? `${config.review.reviewer.api.url} ${config.review.reviewer.api.key_env}` : undefined,
-            }) : undefined;
+            const refused = api && !options.trustedRef ? apiAddressRefusal(repoRoot, runCodeBase(repoRoot, head, baseSha), api, isCi(options.ci)) : undefined;
             if (refused) skip(name, `api: ${refused}`);
             else if (api && process.env[api.key_env]) installed.set('api', { binary: 'api', version: api.model });
             continue;

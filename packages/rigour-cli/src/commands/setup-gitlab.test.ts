@@ -80,6 +80,14 @@ fi`);
         expect(JSON.parse(read(`checkout/${REPORT}`)).status).toBe('PASS');
     });
 
+    it("read the merge request's own head in a merged results pipeline, whose lines the comments use", () => {
+        standIns('{"status":"PASS"}');
+        run(jobs()['rigour-review']);
+        expect(read('log')).not.toContain('git checkout');
+        run(jobs()['rigour-review'], { CI_MERGE_REQUEST_SOURCE_BRANCH_SHA: 'abc123' });
+        expect(read('log')).toMatch(/git checkout --quiet --detach abc123\ngit fetch /);
+    });
+
     it("read the target branch from the merge request's project in a fork's pipeline", () => {
         standIns('{"status":"PASS"}');
         run(jobs()['rigour-review'], { CI_PROJECT_ID: '77' });

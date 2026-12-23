@@ -71,6 +71,8 @@ function reviewScript(o: GitlabOptions): string[] {
         'set -euo pipefail',
         'unset -v RIGOUR_GITLAB_TOKEN # only rigour-post needs it: scope it to the rigour environment',
         ...INSTALL_RIGOUR,
+        '# A merged results pipeline checks out a merge with the target branch, whose lines are not the merge request\'s.',
+        'if [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-}" ]; then git checkout --quiet --detach "$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA"; fi',
         "# A fork's own copy of the target branch may be old: read the one the merge request is into.",
         'from=origin; [ "$CI_MERGE_REQUEST_PROJECT_ID" = "$CI_PROJECT_ID" ] || from="$CI_MERGE_REQUEST_PROJECT_URL.git"',
         `git fetch --quiet "$from" "+refs/heads/${branch}:refs/remotes/origin/${branch}"`,

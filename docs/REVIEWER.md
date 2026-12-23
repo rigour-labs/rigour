@@ -328,6 +328,9 @@ review:
     reasoning: { api: medium, codex: medium }   # reasoning effort where a judge takes one
 ```
 
+In CI, `url` and `key_env` must be what `rigour.yml` has at the review's base: the job holds the key, and a pull request
+must not choose where it goes. A change to either is used once it is merged.
+
 Rigour runs the loop itself. The first message carries the review's inputs inline (the diff, the
 human reviews, the description, the team knowledge, the hints; a very large diff is cut with a note),
 so a model that never calls a tool still has what it needs; the tools (`read_file`, `search`,
