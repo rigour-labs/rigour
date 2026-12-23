@@ -3,7 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { getDefaultIndexPath, patternsOf } from '../pattern-index/indexer.js';
+import { patternsOf } from '../pattern-index/declarations.js';
+import { getDefaultIndexPath } from '../pattern-index/indexer.js';
 import { readAgentEvents } from '../review/effectiveness.js';
 import { briefFile, briefingText, buildBriefing, fileBriefingText } from './briefing.js';
 import { existingCodeForEdit, existingCodeForGoal, mayDeclare } from './existing-code.js';
@@ -36,27 +37,41 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
+/** What a task is told the code already has, by name; undefined when it is told nothing of the kind. */
+const named = (goal: string) => existingCodeForGoal(repo, goal).find(i => i.kind === 'code');
+const likely = (goal: string) => existingCodeForGoal(repo, goal).find(i => i.kind === 'likely');
+
 describe('code that exists already, for a task', () => {
     it("names what the goal's words name, by the identifier or by its words side by side in any form, with where it is", () => {
         for (const goal of ['format the money on the receipt', 'the receipt needs money formatting', 'use formatMoney on the receipt']) {
-            expect(existingCodeForGoal(repo, goal)?.text, goal).toBe('Already in this codebase; look here before writing your own: `formatMoney(cents: number): string` in src/utils/money.ts:2 ("Cents as dollars, for showing to a customer.").');
+            expect(named(goal)?.text, goal).toBe('Already in this codebase; look here before writing your own: `formatMoney(cents: number): string` in src/utils/money.ts:2 ("Cents as dollars, for showing to a customer.").');
         }
         expect(briefingText(buildBriefing(repo, { goal: 'format the money on the receipt' }))).toContain('`formatMoney(cents: number): string` in src/utils/money.ts:2');
     });
 
     it('says nothing when the words are only scattered over the goal, when one word is shared, or for a goal in other words', () => {
-        expect(existingCodeForGoal(repo, 'change the date format, then ask the customer again for the money')).toBeUndefined();
-        expect(existingCodeForGoal(repo, 'show the money')).toBeUndefined();
-        expect(existingCodeForGoal(repo, 'show the price in dollars')).toBeUndefined(); // the case it misses: another word for it
+        expect(named('change the date format, then ask the customer again for the money')).toBeUndefined();
+        expect(named('show the money')).toBeUndefined();
+        expect(named('show the price in dollars')).toBeUndefined();
+    });
+
+    it('lists by file what may do it under other words, as candidates to look at, and nothing when no name comes near', () => {
+        expect(likely('show the price in dollars')?.text).toBe('This codebase may have it already. Candidates, by their names only and not checked; open the ones that sound right before writing your own:\n   src/utils/money.ts: formatMoney\n  ');
+        expect(likely('format the money on the receipt')).toBeUndefined(); // named above, not said twice
+        for (const goal of ['play a sound when a message arrives', 'fix the typo', 'ok thanks', '']) expect(existingCodeForGoal(repo, goal), goal).toEqual([]);
+        const briefing = briefingText(buildBriefing(repo, { goal: 'show the price in dollars' }));
+        expect(briefing).toMatch(/\d\. This codebase may have it already[^]*formatMoney\n {3}\(the code index\)/);
+        fs.rmSync(path.join(repo, 'src/utils/money.ts'));
+        expect(likely('show the price in dollars')).toBeUndefined();
     });
 
     it('never names what its file no longer declares, and cites where it is now, not where the index saw it', () => {
         write('src/utils/money.ts', `// moved down\n\n\n${MONEY}`);
-        expect(existingCodeForGoal(repo, 'format the money')?.text).toContain('src/utils/money.ts:5');
+        expect(named('format the money')?.text).toContain('src/utils/money.ts:5');
         write('src/utils/money.ts', 'export function toDollars() {}\n// formatMoney was here\n');
-        expect(existingCodeForGoal(repo, 'format the money')).toBeUndefined();
+        expect(named('format the money')).toBeUndefined();
         fs.rmSync(path.join(repo, 'src/utils/money.ts'));
-        expect(existingCodeForGoal(repo, 'format the money')).toBeUndefined();
+        expect(named('format the money')).toBeUndefined();
     });
 
     it('says nothing without an index, with a broken one, or for a name half the repository declares', () => {
@@ -64,11 +79,11 @@ describe('code that exists already, for a task', () => {
         write('src/b/run.ts', 'export function runTask() {}\n');
         write('src/c/run.ts', 'export function runTask() {}\n');
         index('src/a/run.ts', 'src/b/run.ts', 'src/c/run.ts');
-        expect(existingCodeForGoal(repo, 'run the task')).toBeUndefined();
+        expect(named('run the task')).toBeUndefined();
         fs.writeFileSync(getDefaultIndexPath(repo), '{ not json');
-        expect(existingCodeForGoal(repo, 'format the money')).toBeUndefined();
+        expect(existingCodeForGoal(repo, 'format the money')).toEqual([]);
         fs.rmSync(getDefaultIndexPath(repo));
-        expect(existingCodeForGoal(repo, 'format the money')).toBeUndefined();
+        expect(existingCodeForGoal(repo, 'format the money')).toEqual([]);
     });
 });
 
@@ -77,29 +92,66 @@ describe('code that exists already, for an edit', () => {
 
     it('names a helper the edit writes again: the same name, or a similar one with nearly the same body', () => {
         const same = existingCodeForEdit(repo, 'src/receipt.ts', copy('formatMoney'))!;
-        expect(same.item.text).toBe('`formatMoney` looks like it exists already (the same name and nearly the same code): `formatMoney(cents: number): string` in src/utils/money.ts:2. Reuse it if it does what you need, instead of a second one.');
-        const similar = existingCodeForEdit(repo, 'src/receipt.ts', copy('formatMoneyAmount'))!;
+        expect(same.item.text).toBe('`formatMoney` exists already (the same name and the same code): `formatMoney(cents: number): string` in src/utils/money.ts:2. Use that one instead of a second copy; if you are moving it, take it out there.');
+        const edited = copy('formatMoneyAmount').replace("'-'", "'minus '").replace('/ 100', '/ 1000');
+        const similar = existingCodeForEdit(repo, 'src/receipt.ts', edited)!;
         expect(similar).toMatchObject({ planned: 'formatMoneyAmount', existing: 'formatMoney in src/utils/money.ts:2' });
         expect(similar.item.text).toContain('(nearly the same code)');
         // Private in its new file, as copies often are.
         expect(existingCodeForEdit(repo, 'src/receipt.ts', copy('formatMoney').replace('export ', ''))?.existing).toBe('formatMoney in src/utils/money.ts:2');
     });
 
-    it('says nothing for a similar name with another body, another name for the same body, an edit of the helper itself, a test, or text that declares nothing', () => {
+    it('says nothing for a similar name with another body, an edit of the helper itself, a test, or text that declares nothing', () => {
         const other = 'export function formatMoneyInput(input: HTMLInputElement) { input.addEventListener("blur", () => { input.value = input.value.trim(); }); }\n';
         expect(existingCodeForEdit(repo, 'src/receipt.ts', other)).toBeUndefined();
-        expect(existingCodeForEdit(repo, 'src/receipt.ts', copy('toDisplayPrice'))).toBeUndefined(); // the case it misses: a copy under an unrelated name
         expect(existingCodeForEdit(repo, 'src/utils/money.ts', copy('formatMoney'))).toBeUndefined();
         expect(existingCodeForEdit(repo, 'src/receipt.test.ts', copy('formatMoney'))).toBeUndefined();
         write('src/receipt.ts', copy('formatMoney'));
         expect(existingCodeForEdit(repo, 'src/receipt.ts', copy('formatMoney'))).toBeUndefined(); // the file has it already: not new
         expect(mayDeclare('return total * 100;')).toBe(false);
-        for (const text of ['const unique = <T>(items: T[]) => [...new Set(items)];', 'const pick = async (id: string) => load(id);', 'def pick(id):', 'func Pick(id string) {']) expect(mayDeclare(text), text).toBe(true);
+        for (const text of ['const unique = <T>(items: T[]) => [...new Set(items)];', 'const pick = async (id: string) => load(id);', 'def pick(id):', 'func Pick(id string) {', '  private pick = async () => {\n    return this.load();\n  };', '  private async pick({\n    id,\n  }: {\n    id: string;\n  }): Promise<Item> {']) expect(mayDeclare(text), text).toBe(true);
+    });
+
+    it('names a copy under any name, word for word or with its variables renamed, and says when it must be exported first', () => {
+        const copied = existingCodeForEdit(repo, 'src/receipt.ts', copy('toDisplayPrice'))!;
+        expect(copied.item.text).toBe('`toDisplayPrice` exists already (the same code): `formatMoney(cents: number): string` in src/utils/money.ts:2. Use that one instead of a second copy; if you are moving it, take it out there.');
+        const renamed = copy('toDisplayPrice').replaceAll('cents', 'amount').replaceAll('sign', 'prefix').replaceAll("'", '"').replaceAll(';', '');
+        expect(existingCodeForEdit(repo, 'src/receipt.ts', renamed)?.item.text).toContain('(the same code with other variable names)');
+        write('src/utils/money.ts', MONEY.replace('export ', ''));
+        index('src/utils/money.ts');
+        expect(existingCodeForEdit(repo, 'src/receipt.ts', copy('toDisplayPrice'))?.item.text).toContain('It is not exported: export it, or move it where both can use it');
+        // The original changed since: no longer the same code.
+        write('src/utils/money.ts', MONEY.replace('100', '1000'));
+        expect(existingCodeForEdit(repo, 'src/receipt.ts', copy('toDisplayPrice'))).toBeUndefined();
+    });
+
+    it('finds a copied method in a piece of a class, in each language, and stays silent for methods that only share a name', () => {
+        const pieces: Array<[string, string, string]> = [
+            ['src/a.ts', 'class Cart {\nBODY\n}\n', '    totalInCents(lines: Line[]): number {\n        let sum = 0;\n        for (const line of lines) { if (line.active) sum += line.price * line.quantity; }\n        return Math.round(sum);\n    }'],
+            ['app/a.py', 'class Cart:\nBODY\n', '    def total_in_cents(self, lines):\n        total = 0\n        for line in lines:\n            if line.active:\n                total += line.price * line.quantity\n        return round(total)'],
+            ['pkg/a.go', 'package pkg\n\nBODY\n', 'func (c *Cart) TotalInCents(lines []Line) int {\n\tsum := 0\n\tfor _, line := range lines {\n\t\tif line.Active {\n\t\t\tsum += line.Price * line.Quantity\n\t\t}\n\t}\n\treturn sum\n}'],
+            ['app/a.rb', 'class Cart\nBODY\nend\n', '  def total_in_cents(lines)\n    total = 0\n    lines.each do |line|\n      total += line.price * line.quantity if line.active\n    end\n    total.round(2)\n  end'],
+            ['app/A.php', '<?php\nclass Cart {\nBODY\n}\n', '    public function totalInCents(array $lines): int\n    {\n        $sum = 0;\n        foreach ($lines as $line) { if ($line->active) { $sum += $line->price * $line->quantity; } }\n        return round($sum);\n    }'],
+        ];
+        for (const [file, whole, body] of pieces) {
+            write(file, whole.replace('BODY', () => body));
+            index(file);
+            const other = file.replace(/([aA])\.(\w+)$/, 'order.$2');
+            const copyOf = (text: string) => text.replace(/totalInCents|total_in_cents|TotalInCents/, m => m.replace(/total/i, t => (t === 'Total' ? 'Whole' : 'whole')));
+            const found = existingCodeForEdit(repo, other, copyOf(body));
+            expect(found?.item.text, file).toContain('(the same code)');
+            expect(found?.existing.toLowerCase(), file).toContain(file.toLowerCase());
+            expect(existingCodeForEdit(repo, other, copyOf(body).replace(/\bline\b/g, 'row').replace(/\blines\b/g, 'items'))?.item.text, file).toContain('other variable names');
+        }
+        // The same method name in another class, with its own code.
+        write('src/a.ts', pieces[0][1].replace('BODY', () => pieces[0][2]).replace('class', 'export class'));
+        index('src/a.ts');
+        expect(existingCodeForEdit(repo, 'src/order.ts', '    totalInCents(): number {\n        return this.quote.then(q => q.grossAmount - q.discountAmount).catch(() => this.fallbackTotal);\n    }')).toBeUndefined();
     });
 
     it("is told on the file's first edit and on a later one, and recorded as a reuse suggestion", () => {
         const first = fileBriefingText(briefFile(repo, 'src/receipt.ts', { session: 's1', written: copy('formatMoney') }));
-        expect(first).toMatch(/^Rigour, on this edit of src\/receipt\.ts: `formatMoney` looks like it exists already/);
+        expect(first).toMatch(/^Rigour, on this edit of src\/receipt\.ts: `formatMoney` exists already/);
         expect(briefFile(repo, 'src/receipt.ts', { session: 's1', later: true, written: 'export const TAX = 2;\n' }).items).toEqual([]);
         expect(briefFile(repo, 'src/receipt.ts', { session: 's1', later: true, written: copy('formatMoney') }).items).toHaveLength(1);
         expect(readAgentEvents(repo).filter(e => e.type === 'reuse_suggested').map(e => [e.planned, e.existing, e.action])).toEqual([

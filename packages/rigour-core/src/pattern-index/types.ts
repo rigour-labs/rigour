@@ -95,6 +95,13 @@ export interface PatternEntry {
     /** Is this pattern exported? */
     exported: boolean;
 
+    /** The class, module or type a method belongs to. */
+    container?: string;
+
+    /** What a function's body is apart from its name and layout, and apart from its variables' names too (fingerprint.ts). Absent on a body too small to compare. */
+    bodyHash?: string;
+    shapeHash?: string;
+
     /** How many files import this pattern */
     usageCount: number;            // How many files import this?
 
@@ -112,6 +119,15 @@ export interface PatternEntry {
 export interface PatternIndex {
     /** Index format version */
     version: string;
+
+    /** Names this writing of the index, for what is made from it (lookup.ts). */
+    id?: string;
+
+    /** When the build that read every file began: a file read again before then is in it as it was read (index-changes.ts). */
+    changesUntil?: string;
+
+    /** What of the changes added since is in it too: which log, and how far. */
+    folded?: { log: string; upTo: number };
 
     /** Version of the text its embeddings were built from (embeddings.ts EMBEDDING_TEXT_VERSION). */
     embeddingTextVersion?: number;
@@ -156,10 +172,10 @@ export interface IndexedFile {
  * Configuration for the pattern indexer.
  */
 export interface PatternIndexConfig {
-    /** Directories to index (defaults to src/) */
+    /** Globs of files to index (every code file git lists when absent) */
     include: string[];
 
-    /** Directories to exclude */
+    /** Globs of files to leave out, in place of the usual dependency and build folders */
     exclude: string[];
 
     /** File extensions to index */
@@ -212,7 +228,7 @@ export interface PatternMatch {
     pattern: PatternEntry;
 
     /** How the match was determined */
-    matchType: 'exact' | 'fuzzy' | 'signature' | 'semantic';
+    matchType: 'exact' | 'code' | 'fuzzy' | 'signature' | 'semantic';
 
     /** Confidence score 0-100 */
     confidence: number;

@@ -4,6 +4,7 @@
  * was imported as is in the file it came from.
  */
 import ts from 'typescript';
+import { isExported } from '../../utils/export-modifier.js';
 import { bindingOf } from './scope.js';
 import { unwrapExpression } from './rows.js';
 import type { Flow } from './shape.js';
@@ -87,14 +88,14 @@ function exportedFrom(statement: ts.Node, name: string, flow: Flow): ts.Node | u
 }
 
 function exportedBy(top: ts.Statement, name: string): ts.Node | undefined {
-    if (ts.isFunctionDeclaration(top)) return exported(top) && (isDefault(top) ? 'default' : top.name?.text) === name ? top : undefined;
+    if (ts.isFunctionDeclaration(top)) return isExported(top) && (isDefault(top) ? 'default' : top.name?.text) === name ? top : undefined;
     if (ts.isVariableStatement(top)) return exportedVariable(top, name);
     if (ts.isExportAssignment(top)) return name === 'default' && ts.isIdentifier(top.expression) ? bindingOf(top.expression)?.declaration : undefined;
     return ts.isExportDeclaration(top) ? exportListed(top, name) : undefined;
 }
 
 function exportedVariable(top: ts.VariableStatement, name: string): ts.Node | undefined {
-    return exported(top) ? top.declarationList.declarations.find(d => ts.isIdentifier(d.name) && d.name.text === name) : undefined;
+    return isExported(top) ? top.declarationList.declarations.find(d => ts.isIdentifier(d.name) && d.name.text === name) : undefined;
 }
 
 /** `export { local as name }` (not a re-export from another module). */
@@ -103,10 +104,6 @@ function exportListed(top: ts.ExportDeclaration, name: string): ts.Node | undefi
     const specifier = top.exportClause.elements.find(element => element.name.text === name);
     const local = specifier && (specifier.propertyName ?? specifier.name);
     return local && ts.isIdentifier(local) ? bindingOf(local)?.declaration : undefined;
-}
-
-function exported(node: ts.Statement): boolean {
-    return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword);
 }
 
 function isDefault(node: ts.Statement): boolean {

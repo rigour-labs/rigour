@@ -66,13 +66,14 @@ file it names as its target (`> a.ts`, `tee a.ts`) is.
    lessons live in the checkout (`.rigour/review-lessons.json`), so a throwaway worktree briefs with none until
    `rigour learn-reviews` runs there (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
 3. Points the team settled against, so the agent neither does them nor raises them.
-4. Code that exists already for the task (one item, up to three functions, hooks or classes).
+4. Code that exists already for the task (one item, up to three functions, hooks, classes or methods).
 5. Notes agents saved about the task: up to two, marked `[note]`.
 6. How the repository builds and tests (one item).
-7. Past fixes on the task's files, and the files that usually change with them (from git history).
-8. Guidance rules that name the task's files.
-9. The titles of the other saved notes (one item).
-10. The repository's own rules for any task, summarized: up to four.
+7. Code that may exist already under other words (one item, candidates by file).
+8. Past fixes on the task's files, and the files that usually change with them (from git history).
+9. Guidance rules that name the task's files.
+10. The titles of the other saved notes (one item).
+11. The repository's own rules for any task, summarized: up to four.
 
 When there is more to say than fits, the end of this list is what goes: a note or a past fix never takes the place of
 a rule or a lesson.
@@ -93,35 +94,63 @@ approved or rejected also says who, by the display name the team database holds,
 
 ## Code that exists already
 
-The pattern index (`rigour setup` builds it, `rigour index` rebuilds it, every edit updates it) lists the repository's
-functions, hooks, components and classes. A briefing reads it in two places:
+The pattern index (`rigour setup` builds it, `rigour index` rebuilds it, every edit updates it) lists what the
+repository declares: functions, hooks, components, classes and the methods of each class, in TypeScript, JavaScript
+(`.mjs` and `.cjs` too), the `<script>` of Vue and Svelte files, Python, Go, Rust, Java, Kotlin, C#, Ruby and PHP. It
+holds every code file git tracks or would add, wherever it is, except tests, dependencies (`node_modules`, `vendor`),
+`dist`, and files over 1 MB; a generated or minified file is listed with nothing in it. A briefing reads it in three
+places:
 
-- **For the task's goal.** What the goal names: the identifier itself (`formatMoney`), or all the words of its name
-  side by side in any form ("format the money", "money formatting"). Words scattered over the goal name nothing.
-- **For an edit.** What the edit declares that its file does not have yet. The same name exported elsewhere is enough
-  when the name is specific (`formatMoney`, not `run`); a similar name only when the two bodies are nearly the same.
-  Claude Code is told beside the edit it is making, so it can change it, not before it thought of it.
+- **For what the task names.** The identifier itself (`formatMoney`), or all the words of its name side by side in any
+  form ("format the money", "money formatting"). Words scattered over the goal name nothing.
+- **For a task in other words.** "Show the price in dollars" does not name `formatMoney`, so a short list of candidates
+  is given, by file (at most 8 files, 32 names), for the agent to judge. They are picked by the words of their names,
+  files and comments, common synonyms (price, amount, money; fetch, get, load) and closeness to the files the task
+  names. With [semantic search](./QUICK_START.md) installed and the index embedded, what is alike in meaning comes first.
+  When nothing stands out there is no list.
+- **For an edit.** What the edit declares that its file does not have yet. The same code is enough under any name, also
+  with its variables renamed. Otherwise the same name exported elsewhere, when the name is specific (`formatMoney`, not
+  `run`) and is not a class's method; a similar name only when the two bodies are nearly the same. Claude Code is told
+  beside the edit it is making, so it can change it, not before it thought of it.
 
 ```text
-Rigour, on this edit of src/receipt.ts: `formatMoneyAmount` looks like it exists already (nearly the same code): `formatMoney(cents: number): string` in src/utils/money.ts:2. Reuse it if it does what you need, instead of a second one. (the code index, checked just now)
+4. This codebase may have it already. Candidates, by their names only and not checked; open the ones that sound right before writing your own:
+   src/utils/money.ts: formatMoney, roundToCents
+   src/billing/invoice.ts: Invoice.totalText
+   (the code index)
 ```
 
-It is a pointer, never a block. Only code other files can call is named: not a test's helper, a type or a constant,
-nor a name three or more files export (`run`, `GET`), which is a convention rather than a helper.
+```text
+Rigour, on this edit of src/receipt.ts: `toDisplayPrice` exists already (the same code with other variable names): `formatMoney(cents: number): string` in src/utils/money.ts:2. Use that one instead of a second copy; if you are moving it, take it out there. (the code index, checked just now)
+```
+
+It is a pointer, never a block. Only code other files can call is named: not a test's or an example's, a type or a
+constant, nor a name three or more files export (`run`, `GET`), which is a convention rather than a helper. A method is
+named only when its name is specific: a `render`, `handle` or `toString` in every class says nothing. A copy is named
+even when the original is not exported, and the line says so.
+
+**The same code.** Two bodies are compared without their comments, layout, quotes, semicolons and the function's own
+name, and once more with their parameters and local variables numbered. A body under 25 tokens is not compared: a
+getter or a one-line delegation is alike by nature.
+
+**What an edit costs.** The index is kept in the checkout's git directory (`.git/rigour/`). An edit adds what it
+changed to a small file beside `patterns.json`, whatever the size of the repository, and what the agent is about to write
+is compared with a short list made for that. `patterns.json` itself is written again, whole, once about 1 MB was added.
+The vectors of semantic search are in a file of their own, read only by a search. New code gets its vector in the
+background, from a process the next session's first briefing starts; until then it is found by its words alone.
 
 **A missing or old index.** Without an index (a fresh clone or worktree where `rigour setup` has not run since) the
-briefing says nothing about code, and an agent's first checked edit builds one. Before a session's first briefing (`rigour brief` and `rigour_brief` too), files changed since they were indexed, such as by a
-pull, are read again, up to 200 of them; past that the index is used as it is until `rigour index`. Every hit is looked
-up in its file before it is said, so a helper that was deleted or renamed is never named, and one that moved is cited
-where it is now.
+briefing says nothing about code, and an agent's first checked edit builds one. An index an earlier version of Rigour
+wrote is read again whole, once, by the first briefing or edit. Before a session's first briefing (`rigour brief` and
+`rigour_brief` too), files changed since they were indexed, such as by a pull, are read again, up to 200 of them; past
+that the index is used as it is until `rigour index`. What is said to exist is looked up in its file first, so a helper
+that was deleted or renamed is never named, and one that moved is cited where it is now.
 
-**What it misses.** It compares names and code, not meaning: a goal in other words ("show the price in dollars" for
-`formatMoney`) finds nothing, nor does a copy under an unrelated name. On the 15 intents of
-`scripts/eval/pattern-intent.json`, all worded differently from the code, it finds 2. `rigour_check_pattern` with an
-`intent` searches by meaning when semantic search is installed; the briefing does not. Replayed on this repository's
-own history (every function added since 6.11.1, against the code as it was then), it spoke for 32 of 2,141 new
-functions, 8 of them functions that had only moved. Class methods, and the languages the index does not read, are not
-in it.
+**What it misses.** Without the on-device model it knows words, not meaning. On the 15 intents of
+`scripts/eval/pattern-intent.json`, all worded differently from the code, the list holds the right function for 11, and
+on the 15 tasks of `reworded-tasks.json` for 8 (`node scripts/eval/reworded-tasks.mjs`). On large public repositories
+expect less: asked 15 new tasks in other words, it listed the right function for 4. A copy that was changed in more
+than its names, a function without a name of its own (a callback), and an accessor or a constructor are not found.
 
 ## Notes agents saved
 
@@ -213,11 +242,12 @@ as the scan alone, before every edit. When the team's own word on a file leaves 
 the last 2,000 commits: on Vite (10,061 commits, 3,061 files) that `git log` takes about 0.25 s, and `rigour brief`
 with a goal takes about 2 to 2.5 s end to end on a shared machine (7.5.1 took 1.5 to 2.4 s there), most of it starting Node.
 
-An edit that declares no function or class does not open the index and costs what it did. One that does reads it.
-Measured on this repository (762 indexed files, 6,800 entries, median of 7 runs, on a machine where the scan alone takes
-about 860 ms): an edit that declares a function takes 160 to 220 ms more than before, with or without vectors in the
-index. A prompt that starts a task takes 0.3 to 0.6 s more, and about a second more again when 150 files changed since
-the last one; any other prompt only reads what the session was told.
+An edit that declares no function or class does not open the index and costs what it did. One that does looks it up in
+about 25 ms, on this repository, Rails and Cal.com alike. After an edit the index takes the file in: 25 to 30 ms on Rails
+and Cal.com (19,600 and 13,600 entries), 90 ms here, and up to 150 ms where the file itself is large; the size of the
+repository, and vectors in the index, add nothing (median of 9 runs). A prompt that starts a task takes 0.3 to 0.6 s
+more, and about a second more again when 150 files changed since the last one; any other prompt only reads what the
+session was told. Building the index takes 3 s here, 2.5 s on Rails and 6.5 s on Cal.com (4,466 files), once.
 
 ## Off, and the kill switch
 

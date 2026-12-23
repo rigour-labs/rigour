@@ -50,9 +50,10 @@ export interface BriefingItem {
     /**
      * rule: the repository's rules files (whole when it names the task's paths, else summarized); lesson and settled: the
      * team's review record; note: what an agent saved, which no person confirmed; code: what the codebase already has;
+     * likely: what it may have, by its words or its meaning, for the agent to judge;
      * commands: how the repository builds and tests; fix and co-change: the task's files in git history.
      */
-    kind: 'rule' | 'lesson' | 'settled' | 'note' | 'code' | 'commands' | 'fix' | 'co-change';
+    kind: 'rule' | 'lesson' | 'settled' | 'note' | 'code' | 'likely' | 'commands' | 'fix' | 'co-change';
     /** What to do, in the team's words (a rule's text, a lesson's rule), or what the repository's files and history say. */
     text: string;
     /** Where it came from: the rules file (and line), the pull requests a lesson was learned and proven on, the manifests, the git log. */
@@ -74,6 +75,8 @@ export interface BriefingInput {
     goal?: string;
     /** The files the task will touch, when known; otherwise the branch's own changes and the files the goal names. */
     files?: string[];
+    /** The goal's vector from the on-device model (goalMeaning), where the index was embedded by it. */
+    meaning?: number[];
     lessons?: LessonMode;
     limit?: number;
     /** Ids of items the agent was given already: left out, and what comes after them takes their place. */
@@ -85,8 +88,8 @@ export interface BriefingInput {
 /**
  * The briefing for a task in this checkout: requirement rules first (a break of one blocks later), then the team's
  * verified lessons, then the points the team settled against; then the code that exists already for it and the notes
- * agents saved about it; then what the repository itself says (how it builds and tests, past fixes on the task's files
- * and the files that change with them); then guidance rules for the task's files, the titles of the other saved notes,
+ * agents saved about it; then what the repository itself says (how it builds and tests), the code that may exist already
+ * under other words, past fixes on the task's files and the files that change with them; then guidance rules for the task's files, the titles of the other saved notes,
  * then the repository's own rules for any task, summarized; `limit` items at most.
  */
 export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing {
@@ -107,7 +110,8 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
     const settled = rejectedForDiff(cwd, shape);
     const reached = files.slice(0, input.files?.length ? HISTORY_FILES_GIVEN : HISTORY_FILES_GUESSED);
     const commands = commandsItem(cwd, files);
-    const code = existingCodeForGoal(cwd, pickBy);
+    const existing = existingCodeForGoal(cwd, pickBy, { files: input.files ?? [], ...(input.meaning ? { meaning: input.meaning } : {}) });
+    const [code, likely] = ['code', 'likely'].map(kind => existing.filter(i => i.kind === kind));
     // The files a goal only guesses at are too many to pick notes by: a note must be about the goal, or the given files.
     const notes = noteItems(cwd, { goal: pickBy, files: input.files ?? [] }, TASK_NOTES);
     const all: BriefingItem[] = [
@@ -117,9 +121,10 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
             return { kind: 'lesson' as const, text: describeLesson({ ...view, prs: [] }), cite: lessonCite(l), id: `lesson:${l.id}` };
         }),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
-        ...(code ? [code] : []),
+        ...code,
         ...notes,
         ...(commands ? [commands] : []),
+        ...likely,
         ...historyItems(cwd, reached, history),
         ...rules.filter(r => !r.requirement).map(ruleItem),
     ];

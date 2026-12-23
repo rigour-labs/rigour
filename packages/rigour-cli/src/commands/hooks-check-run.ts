@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'crypto';
 import {
-    appendTaskEvent, countUsage, recordAgentWrites, recordInteractionEvidence, updateAutomaticIndexForFiles,
+    appendTaskEvent, countUsage, indexEditedFiles, recordAgentWrites, recordInteractionEvidence,
 } from '@rigour-labs/core';
 import type { HookCheckerResult } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
@@ -63,7 +63,7 @@ function recordCheck({ root, files, result }: RepoCheck, blocked: boolean, { age
     return [
         Promise.resolve().then(() => recordAgentWrites(root, files)), // as the agent left them: a person's later change is a lesson
         Promise.resolve().then(() => appendTaskEvent(root, { kind: 'edit-check', ...(session ? { session } : {}), ...(named ? { agent: named } : {}), files, findings: result.failures.length, status: result.status })),
-        updateAutomaticIndexForFiles(root, files),
+        indexEditedFiles(root, files),
         recordEditCatches(root, result, files),
         recordInteractionEvidence(root, {
             tool: 'rigour_hooks_check', requestId, phase: 'response', outcome,

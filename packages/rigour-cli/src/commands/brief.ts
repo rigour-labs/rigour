@@ -5,7 +5,7 @@
  */
 import { spawnSync } from 'child_process';
 import chalk from 'chalk';
-import { briefingText, briefTask, ghOfflineRefusal, isGitRepository, refreshAutomaticIndex } from '@rigour-labs/core';
+import { briefingText, briefTask, ghOfflineRefusal, goalMeaning, isGitRepository, refreshAutomaticIndex } from '@rigour-labs/core';
 import { briefSettings, repositoryTopOf } from '../agents/brief-settings.js';
 import { readAgentEvent } from '../agents/event.js';
 import { atMoment } from '../agents/moments.js';
@@ -23,7 +23,9 @@ export async function briefCommand(start: string, goal: string | undefined, opti
     }
     await refreshAutomaticIndex(cwd).catch(() => 0); // an index that cannot be refreshed is read as it is
     const files = options.files?.split(',').map(f => f.trim()).filter(Boolean);
-    const briefing = briefTask(cwd, { goal: goal?.trim() || pullRequestGoal(cwd), ...(files?.length ? { files } : {}), limit: max, agent: 'cli', ...(lessons ? { lessons } : {}) });
+    const asked = goal?.trim() || pullRequestGoal(cwd);
+    const meaning = await goalMeaning(cwd, asked);
+    const briefing = briefTask(cwd, { goal: asked, ...(meaning ? { meaning } : {}), ...(files?.length ? { files } : {}), limit: max, agent: 'cli', ...(lessons ? { lessons } : {}) });
     // One briefing, rendered once: the JSON carries the same items and the very text the plain output prints.
     const text = briefingText(briefing);
     if (options.json) console.log(JSON.stringify({ ...briefing, text }, null, 2));

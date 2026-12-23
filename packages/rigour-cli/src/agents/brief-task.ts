@@ -3,7 +3,7 @@
  * (new-task.ts), again once its context was shortened, and, in short, when a subagent starts. What a session was told
  * already is not told twice (session-memory.ts), and nothing is said when nothing is new.
  */
-import { briefingText, briefTask, refreshAutomaticIndex, shortBriefingText } from '@rigour-labs/core';
+import { briefingText, briefTask, goalMeaning, refreshAutomaticIndex, shortBriefingText } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { briefSettings, gitOut, repositoryTopOf, type BriefSettings } from './brief-settings.js';
 import type { AgentEvent } from './event.js';
@@ -38,8 +38,9 @@ const branchWords = (branch?: string): string => (branch && !SHARED_BRANCH.test(
 async function briefFor(event: AgentEvent, here: Here, work: { goal?: string; lead?: string; again?: boolean }): Promise<Say | undefined> {
     const { root, settings, session, branch } = here;
     await refreshAutomaticIndex(root).catch(() => 0); // what a pull brought since the last briefing counts too
+    const meaning = await goalMeaning(root, work.goal);
     const briefing = briefTask(root, {
-        goal: work.goal, limit: settings.max, session: event.session, agent: event.tool, given: work.again ? new Set() : session.memory.given,
+        goal: work.goal, ...(meaning ? { meaning } : {}), limit: settings.max, session: event.session, agent: event.tool, given: work.again ? new Set() : session.memory.given,
         ...(settings.lessons ? { lessons: settings.lessons } : {}),
     });
     session.tell(...(work.again ? [] : [{ goal: (work.goal ?? branchWords(branch)).slice(0, 2000), ...(branch ? { branch } : {}) }]), { given: briefing.items.map(item => item.id) });
