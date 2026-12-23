@@ -5,7 +5,7 @@
  */
 
 /** The hooks that read an agent's payload on stdin. */
-const PAYLOAD_HOOKS = new Set(['brief', 'brief-file', 'stop', 'push', 'check']);
+const PAYLOAD_HOOKS = new Set(['run', 'brief', 'brief-file', 'stop', 'push', 'check']);
 
 export interface HookTarget {
     /** The folder whose profile applies. */
@@ -24,7 +24,7 @@ export async function hookTarget(args: string[], cwd: string, env: NodeJS.Proces
     return { dir: hookRepository(stdin, args.includes('--if-enabled'), env, cwd), stdin };
 }
 
-function readsPayload(args: string[]): boolean {
+export function readsPayload(args: string[]): boolean {
     if (args[0] !== 'hooks' || !PAYLOAD_HOOKS.has(args[1])) return false;
     if (args.includes('--help') || args.includes('-h')) return false; // help is printed at once, never after stdin ends
     if (args[1] === 'push') return !args.includes('--git'); // git's pre-push sends refs, not a payload
@@ -34,13 +34,13 @@ function readsPayload(args: string[]): boolean {
 
 /**
  * The repository a hook runs for: with `--if-enabled`, the agent's project directory first (where that guard looks);
- * then the payload's cwd; else where the hook started.
+ * then the payload's cwd (Cursor names its workspace's folders instead); else where the hook started.
  */
 export function hookRepository(payload: string, ifEnabled: boolean, env: NodeJS.ProcessEnv, fallback: string): string {
     if (ifEnabled && env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
     try {
-        const cwd = JSON.parse(payload || '{}')?.cwd;
-        if (typeof cwd === 'string' && cwd) return cwd;
+        const { cwd, workspace_roots: roots } = JSON.parse(payload || '{}') ?? {};
+        for (const dir of [cwd, Array.isArray(roots) ? roots[0] : undefined]) if (typeof dir === 'string' && dir) return dir;
     } catch {
         // not JSON: no cwd in it
     }

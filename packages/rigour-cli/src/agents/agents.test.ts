@@ -1,6 +1,6 @@
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { patchedFiles } from './apply-patch.js';
+import { patchedFiles, patchParts } from './apply-patch.js';
 import { readAgentEvent, type AgentTool } from './event.js';
 import { replyTo } from './say.js';
 
@@ -29,6 +29,10 @@ describe('one shape for every agent\'s hook', () => {
         expect(read({ ...claude, hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: 'a.ts' } })).toMatchObject({ moment: 'other', files: [] });
     });
 
+    it('reads Cursor about to shorten its context as a start that lost it', () => {
+        expect(read({ ...cursor, hook_event_name: 'preCompact', trigger: 'auto' })).toMatchObject({ moment: 'start', source: 'compact' });
+    });
+
     it('knows Cursor running a hook written for Claude Code', () => {
         expect(read({ ...cursor, hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: {} }, 'claude').tool).toBe('cursor');
     });
@@ -39,6 +43,7 @@ describe('one shape for every agent\'s hook', () => {
     });
 
     it('finds every file of a Codex patch, a rename by both names', () => {
+        expect(patchParts(PATCH).filter(part => part.written)).toEqual([{ file: 'src/a.ts', written: 'const a = 1;' }, { file: 'src/b.ts', written: 'export const b = 2;' }]);
         expect(patchedFiles(PATCH)).toEqual({ files: ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts'], written: 'const a = 1;\nexport const b = 2;' });
     });
 });
@@ -64,6 +69,22 @@ describe('the answer, in each agent\'s own words', () => {
     it('keeps what is for the person out of what the agent reads', () => {
         const reply = said(read({ ...claude, hook_event_name: 'UserPromptSubmit', prompt: 'x' }), { context: ['brief'], toPerson: 'answer: yes 4821' });
         expect(reply).toEqual({ systemMessage: 'answer: yes 4821', hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'brief' } });
+    });
+
+    it('after a call ran, a refusal is what the agent must put right', () => {
+        const after = (told: AgentTool) => read({ ...claude, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'x' } }, told);
+        for (const told of ['claude', 'codex'] as const) expect(said(after(told), { deny: 'undo it', context: ['more'] })).toEqual({ decision: 'block', reason: 'undo it', hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'more' } });
+        expect(said(read({ ...cursor, hook_event_name: 'postToolUse', tool_name: 'Write', tool_input: {} }), { deny: 'undo it' })).toEqual({ additional_context: 'undo it' });
+    });
+
+    it('a hook written for Claude Code can refuse in Cursor too, and an answer nobody needs is not an "allow"', () => {
+        expect(said(read({ ...cursor, hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: {} }), { deny: 'no' })).toMatchObject({ permission: 'deny' });
+        expect(replyTo(inCursor, {})).toBe('');
+    });
+
+    it('what the person is told and the agent may read reaches Cursor\'s person at a prompt; what it may not read never does', () => {
+        const prompt = read({ ...cursor, hook_event_name: 'beforeSubmitPrompt', prompt: 'x' });
+        expect(said(prompt, { notice: 'a key?', toPerson: 'yes 4821' })).toEqual({ continue: true, user_message: 'a key?' });
     });
 
     it('says nothing when there is nothing to say, and never more than a tool passes on', () => {
