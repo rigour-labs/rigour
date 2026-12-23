@@ -63,6 +63,21 @@ describe('new behaviour in a script', () => {
         expect(changed('src/a.ts', before, before.replace('save(job)', "save(job, job.name ?? '', job.tags ?? [])"))).toEqual([]);
     });
 
+    it('a skip written as a choice of nothing is one; an old condition with a part taken out is not', () => {
+        const before = 'function a(q: Q) {\n    if (q.on && q.ready) go(q);\n    const jobs = q.next();\n}\n';
+        expect(kinds(changed('src/a.ts', before, before.replace('q.next()', 'q.busy ? [] : q.next()')))).toEqual(['3 condition']);
+        expect(changed('src/a.ts', before, before.replace('q.on && ', '').replace('q.ready', 'q.on && (q.ready)'))).toEqual([]);
+        expect(changed('src/a.ts', before, before.replace('if (q.on && q.ready)', 'const open = q.on && q.ready;\n    if (open)'))).toEqual([]);
+        expect(changed('src/a.ts', before.replace('q.on && q.ready', 'q.jobs.length === 0'), before.replace('q.on && q.ready', '!q.jobs.length'))).toEqual([]);
+        expect(changed('src/a.ts', before.replace('q.on &&', 'q.on && q.old &&'), before)).toEqual([]);
+        expect(kinds(changed('src/a.ts', before, before.replace('q.ready', 'q.ready && !q.busy')))).toEqual(['2 condition']);
+    });
+
+    it('a log line, an empty default and a flag that is off are not behaviour', () => {
+        const before = 'function a(q: Q) {\n    go(q);\n}\n';
+        expect(changed('src/a.ts', before, "function a(q: Q, tags: string[] = [], dry = false) {\n    if (q.slow) console.log('slow');\n    go(q);\n}\n")).toEqual([]);
+    });
+
     it('a condition on something else is new even when it looks like the old one', () => {
         const before = 'function a(q: Q) {\n    if (q.done) return;\n    log(q.done);\n}\n';
         expect(kinds(changed('src/a.ts', before, before.replace('if (q.done)', 'if (q.busy)')))).toEqual(['2 early return']);

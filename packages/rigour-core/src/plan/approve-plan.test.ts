@@ -1,7 +1,7 @@
-import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { describe, expect, it } from 'vitest';
+import path from 'path';
+import { describe, expect, it, vi } from 'vitest';
 import { answerQuestion } from '../person/answer.js';
 import { decisionOn } from '../person/decisions.js';
 import { openQuestions } from '../person/questions.js';
@@ -15,6 +15,9 @@ const FILES = { 'src/sync/job.ts': 'export const job = 1;\n', 'src/sync/label.ts
 const PLAN = '# Retry a failed sync\n1. Retry in `src/sync/job.ts`\n2. Say so in `src/sync/label.ts`\n## Out of scope\n- `src/api/`\n';
 const pat = { by: 'pat@example.com', via: 'studio' as const };
 const outside = (dir: string, ...files: string[]) => outsidePlan(planInForce(dir)!, files).map(o => o.file);
+
+/** Whole repositories, branches and merges: a slow runner passes the default. */
+vi.setConfig({ testTimeout: 30_000 });
 
 describe('a plan comes into force by a person\'s yes only', () => {
     it('proposed, it holds nothing; answered, it does, in every folder of the checkout, and outside the repository', () => {

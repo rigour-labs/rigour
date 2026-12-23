@@ -31,6 +31,10 @@ const READ_ONLY = /\b(?:follow(?:s|ing)?|like|see|mirror(?:s|ing)?|similar to|sa
 const KEEP_OUT_BEFORE = /(?:\b(?:do(?:es)? not|don['’]t|never|won['’]t|without|not)\s+(?:be\s+)?(?:touch|chang|edit|modif|alter|rewrit)\w*|\bleav(?:e|es|ing))\b[^.;]*$/i;
 const KEEP_OUT_AFTER = /^[^.;,]{0,24}\b(?:unchanged|untouched|alone|as (?:it )?is|out of (?:it|this))\b/i;
 
+/** Files known by a name that has no extension the goal check would read as one. */
+const NAMED_FILE = /^(?:(?:Dockerfile|Makefile|Procfile|Gemfile|Rakefile|Jenkinsfile|Justfile|LICENSE|CODEOWNERS)(?:\.\w+)?|\.(?:env|git|docker|editor|eslint|prettier|npm|nvm|node|babel|browserslist|stylelint)[\w.-]*)$/;
+const isFile = (name: string): boolean => isPath(name) || NAMED_FILE.test(name);
+
 interface Named { token: string; ticked: boolean; before: string; after: string }
 
 /** Every word or backticked run of a line that could be a path, with what stands before and after it. */
@@ -42,7 +46,7 @@ function candidates(line: string): Named[] {
     });
     for (const m of rest.matchAll(/[^\s,;()[\]"'<>|]+/g)) {
         const token = m[0].replace(/^[*_]+(?=[\w.])|[*_.:!?]+$/g, '');
-        if (/[./\\]/.test(token)) found.push({ token, ticked: false, before: line.slice(0, m.index), after: line.slice(m.index + m[0].length) });
+        if (/[./\\]/.test(token) || NAMED_FILE.test(token)) found.push({ token, ticked: false, before: line.slice(0, m.index), after: line.slice(m.index + m[0].length) });
     }
     return found;
 }
@@ -59,10 +63,10 @@ function fromTop(token: string, top: string): string | undefined {
 /** What a bare file name means: the file at the top, else the few files called that, else a new one anywhere. */
 function byName(name: string, repo: RepoFiles, ticked: boolean): string[] {
     if (repo.files.has(name)) return [name];
-    if (!isPath(name) || /^(?:res|req|response|request|data|this)\./.test(name)) return []; // `res.json` is a call
+    if (!isFile(name) || (/^\.\w+$/.test(name) && !NAMED_FILE.test(name)) || /^(?:res|req|response|request|data|this)\./.test(name)) return []; // `.ts` is a kind of file, `res.json` a call
     const called = [...repo.files].filter(file => file.endsWith(`/${name}`));
     if (called.length > MAX_MEANT) return [];
-    return called.length ? called : ticked ? [`**/${name}`] : [];
+    return called.length ? called : NAMED_FILE.test(name) ? [name] : ticked || !/\.js$/.test(name) ? [`**/${name}`] : []; // "Node.js" is no file
 }
 
 /** What a path with folders means: itself, or the few places in the repository it is the end of. */
@@ -71,7 +75,7 @@ function byPath(named: string, repo: RepoFiles): string[] {
     const first = plain.split('/')[0];
     if (/[*?{[]/.test(named)) return [repo.folders.has(first) || /[*?{[]/.test(first) ? named : `**/${named}`];
     if (repo.files.has(plain) || repo.folders.has(plain)) return [plain];
-    const looksWritten = /\/$/.test(named) || isPath(path.posix.basename(plain));
+    const looksWritten = /\/$/.test(named) || isFile(path.posix.basename(plain));
     if (repo.folders.has(first)) return looksWritten || !path.posix.basename(plain).includes('.') ? [plain] : [];
     const ends = [...repo.files, ...repo.folders].filter(at => at.endsWith(`/${plain}`));
     if (ends.length) return ends.length > MAX_MEANT ? [] : ends;
@@ -83,7 +87,7 @@ function byPath(named: string, repo: RepoFiles): string[] {
 
 function meant(token: string, repo: RepoFiles, ticked: boolean): string[] {
     const named = /\s/.test(token) ? undefined : fromTop(token, repo.top);
-    if (!named || (!isPath(named) && !repo.files.has(named))) return [];
+    if (!named || (!isFile(named) && !repo.files.has(named))) return [];
     return named.includes('/') ? byPath(named, repo) : byName(named, repo, ticked);
 }
 

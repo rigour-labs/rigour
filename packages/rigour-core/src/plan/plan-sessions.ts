@@ -17,9 +17,10 @@ interface Session {
     asked: Record<string, string[]>;
     /** Questions shown to the person in this chat, by id. */
     shown: string[];
-    /** The files edited since the round was last measured. */
-    edits: number;
-    measured: number;
+    /** The round's size when it was last measured, and what the session has written since: git is asked again only when the two could pass the mark. */
+    size: { lines: number; files: number };
+    wrote: number;
+    touched: string[];
 }
 
 const usable = (read: unknown): Record<string, Session> | undefined => {
@@ -27,7 +28,7 @@ const usable = (read: unknown): Record<string, Session> | undefined => {
     return all && typeof all === 'object' ? all as Record<string, Session> : undefined;
 };
 const readAll = (cwd: string): Record<string, Session> => readPersonFile(cwd, FILE, usable, {});
-const empty = (): Session => ({ at: '', given: [], asked: {}, shown: [], edits: 0, measured: 0 });
+const empty = (): Session => ({ at: '', given: [], asked: {}, shown: [], size: { lines: 0, files: 0 }, wrote: 0, touched: [] });
 
 export const planSession = (cwd: string, id: string): Session => readAll(cwd)[id] ?? empty();
 

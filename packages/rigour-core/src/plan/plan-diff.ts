@@ -55,11 +55,20 @@ export function planDiff(here: PlanHere): PlanDiff | undefined {
     const ownLines = own === undefined ? undefined : new Set(addedLines(own).map(at => `${at.file}\u0000${at.line}`));
     const ownFiles = own === undefined ? undefined : new Set(changedFiles(own));
     const mine = (file: string) => (!ownFiles || ownFiles.has(file)) && !wasThere(here, file);
-    const removed = Object.fromEntries(Object.entries(removedByFile(diff)).filter(([file]) => mine(file)).map(([file, blocks]) => [file, blocks.flatMap(b => b.text)]));
+    const cut = [...Object.entries(removedByFile(diff)).map(([file, blocks]) => [file, blocks.flatMap(b => b.text)] as const), ...deletedFiles(diff)];
+    const removed = Object.fromEntries(cut.filter(([file]) => mine(file)));
     return {
         base: upstream ?? base, removed, files: changedFiles(diff).filter(mine),
         added: addedLines(diff).filter(at => mine(at.file) && (!ownLines || ownLines.has(`${at.file}\u0000${at.line}`))),
     };
+}
+
+/** The contents of the files a diff deletes: code that went from one file to another went from somewhere. */
+function deletedFiles(diff: string): Array<readonly [string, string[]]> {
+    return diff.split(/^(?=diff --git )/m).filter(part => /^\+\+\+ \/dev\/null$/m.test(part)).map(part => {
+        const file = /^--- a\/(.+)$/m.exec(part)?.[1] ?? '';
+        return [file, part.slice(part.indexOf('\n@@')).split('\n').filter(line => line.startsWith('-')).map(line => line.slice(1))] as const;
+    });
 }
 
 /** Every file a diff changes, adds, removes or renames, a renamed one by both names. */
@@ -101,6 +110,12 @@ function linesIn(file: string): number {
     } catch {
         return 0;
     }
+}
+
+/** Whether a round of about this size could have passed the next mark: the marks are the settings, then each doubling. */
+export function nearsMark(plan: ApprovedPlan, about: { lines: number; files: number }): boolean {
+    const level = plan.sizeSaid ? plan.sizeSaid.level * 2 : 1;
+    return about.lines > plan.settings.lines * level || about.files > plan.settings.files * level;
 }
 
 /** What to say about a round that has passed the size a person can review well; undefined when that was said already. */

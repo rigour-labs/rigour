@@ -66,14 +66,50 @@ function newFunction(tree: Tree, node: Named, at: { name: string; holder: ts.Nod
 }
 
 function signalAt(tree: Tree, node: ts.Node, within: string | undefined): void {
+    if (ts.isIfStatement(node) && onlySays(node.thenStatement)) return;
+    if (ts.isIfStatement(node) && namesOld(tree, node.expression)) return;
+    if (ts.isIfStatement(node) && partsOf(node.expression).every(part => tree.change.tested(part.getText()))) return; // an old condition with a part taken out
+    if (ts.isConditionalExpression(node) && within && isEmpty(node.whenTrue) && !isEmpty(node.whenFalse) && !ts.isSpreadElement(node.parent.parent)) return add(tree, node, 'condition', node.getText(), within);
     if (ts.isIfStatement(node)) return add(tree, node, leaves(node.thenStatement) ? 'early return' : 'condition', `if (${node.expression.getText()})`, within);
     if (ts.isCaseClause(node)) return add(tree, node, 'condition', `case ${node.expression.getText()}`, within);
-    if (ts.isParameter(node) && node.initializer) return add(tree, node, 'default', node.getText(), within);
+    if (ts.isParameter(node) && node.initializer && saysSomething(node.initializer)) return add(tree, node, 'default', node.getText(), within);
     if (ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node)) return limitAt(tree, node, within);
     if (ts.isBinaryExpression(node)) return defaultAt(tree, node, within);
     if (ts.isPropertyAccessExpression(node) && node.expression.getText() === 'process.env') return add(tree, node, 'flag', node.getText(), within);
     if (ts.isCallExpression(node)) callAt(tree, node, within);
 }
+
+/** A branch that only writes a log line changes what is printed for the developer, not what the code does. */
+function onlySays(node: ts.Statement): boolean {
+    const only = ts.isBlock(node) ? (node.statements.length === 1 ? node.statements[0] : undefined) : node;
+    return !!only && ts.isExpressionStatement(only) && ts.isCallExpression(only.expression) && /^(?:console\.\w+|(?:this\.)?(?:log|logger|debug|progress)(?:\.\w+)?)$/i.test(only.expression.expression.getText());
+}
+
+/** `if (isEmpty)` where the change only gave an old condition that name. */
+function namesOld(tree: Tree, node: ts.Expression): boolean {
+    const name = ts.isPrefixUnaryExpression(node) ? node.operand : node;
+    if (!ts.isIdentifier(name)) return false;
+    const means = new RegExp(`\\b(?:const|let)\\s+${name.text.replace(/\$/g, '\\$')}\\s*=\\s*(.+?);?\\s*$`);
+    const value = tree.change.lines.map(line => means.exec(line)?.[1]).find(Boolean);
+    return !!value && tree.change.tested(value);
+}
+
+/** The parts of a condition joined by `&&` and `||`; none for a condition of one part. */
+function partsOf(node: ts.Expression): ts.Expression[] {
+    const parts = (at: ts.Expression): ts.Expression[] => {
+        const inner = ts.isParenthesizedExpression(at) ? at.expression : at;
+        const joins = ts.isBinaryExpression(inner) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(inner.operatorToken.kind);
+        return joins ? [...parts(inner.left), ...parts(inner.right)] : [inner];
+    };
+    const all = parts(node);
+    return all.length > 1 ? all : [node.parent as ts.Expression];
+}
+
+/** `busy ? [] : next()`: nothing when it holds, so the condition is a skip. `job ? job.id : undefined` only keeps the types straight. */
+const isEmpty = (node: ts.Expression): boolean => /^(?:\[\]|\{\}|null|undefined|false|0)$/.test(node.getText());
+
+/** A default with a value in it. An empty one (`''`, `[]`, `{}`, `0`, `false`) only keeps the types straight. */
+const saysSomething = (node: ts.Expression): boolean => (ts.isStringLiteral(node) && node.text !== '') || (isNumber(node) && node.getText() !== '0') || node.kind === ts.SyntaxKind.TrueKeyword;
 
 /** Whether a branch ends what it is in: a return, a throw, the next turn of a loop. */
 function leaves(node: ts.Statement): boolean {
@@ -92,11 +128,9 @@ function limitAt(tree: Tree, node: ts.VariableDeclaration | ts.PropertyAssignmen
     if (node.initializer && isNumber(node.initializer) && (LIMIT_NAME.test(name) || (CONSTANT.test(name) && ts.isVariableDeclaration(node)))) add(tree, node, 'limit', node.getText(), within);
 }
 
-/** `x ?? 'main'`: a fallback that says something. An empty one (`?? ''`, `?? []`) only keeps the types straight. */
+/** `x ?? 'main'`. */
 function defaultAt(tree: Tree, node: ts.BinaryExpression, within: string | undefined): void {
-    if (node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return;
-    const text = node.right.getText();
-    if ((ts.isStringLiteral(node.right) && text.length > 2) || (ts.isNumericLiteral(node.right) && text !== '0') || text === 'true') add(tree, node, 'default', node.getText(), within);
+    if (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && saysSomething(node.right)) add(tree, node, 'default', node.getText(), within);
 }
 
 function callAt(tree: Tree, node: ts.CallExpression, within: string | undefined): void {

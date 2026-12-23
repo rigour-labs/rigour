@@ -33,6 +33,7 @@ To see it all in about 15 seconds, run `npx @rigour-labs/cli demo`.
 | Scoring Rigour on a public benchmark beside other review tools (for people working on Rigour) | [Public benchmark](./PUBLIC_BENCHMARK.md) |
 | What an agent is told about the team before it writes | [The briefing](./BRIEF.md) |
 | How a change is held to the rules your team wrote | [Rules your team wrote](./RULES.md) |
+| How an agent is held to the plan a person approved, and what it has to prove at the finish | [The approved plan](./PLAN.md) |
 | Whether a change stays inside the goal its pull request declares | [The goal check](./GOAL.md) |
 | What happened after a pull request merged: CI, later fixes, reverts | [Outcomes](./OUTCOMES.md) |
 | What happened to one task, across agents, checks, pushes and reviews | [The task thread](./THREAD.md) |

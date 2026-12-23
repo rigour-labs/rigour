@@ -73,6 +73,13 @@ describe('plans written other ways', () => {
         expect(parse('1. Bump the zod dependency to v4').files).toEqual(['package.json']);
     });
 
+    it('reads files without a known extension, and a plan without steps as one step', () => {
+        const plan = parse('Document the port in README.md and .env.example, for .ts files too, and set it in the Dockerfile.');
+        expect(plan.files).toEqual(['README.md', '.env.example', 'Dockerfile']);
+        expect(parse('Turn on strict in tsconfig.json (Vue.js stays).').files).toEqual(['**/tsconfig.json']);
+        expect(plan.steps).toMatchObject([{ id: 1, files: plan.files }]);
+    });
+
     it('does not take a branch, a media type, a version, a URL, a method or "and/or" for a file', () => {
         const plan = parse('- Use `application/json` and/or text on `origin/main`, Node.js 22.13, `res.json`, https://example.com/a/b.ts, `/api/sync`, read/write, `@scope/pkg`');
         expect(plan.files).toEqual([]);

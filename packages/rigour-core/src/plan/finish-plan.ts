@@ -8,7 +8,7 @@ import { openQuestions, type Question } from '../person/questions.js';
 import { covers } from '../goal/goal.js';
 import { askForBehaviour } from './approve-plan.js';
 import { account } from './plan-behaviours.js';
-import { planDiff, roundSize, type PlanDiff } from './plan-diff.js';
+import { planDiff, roundSize, sizeNotice, type PlanDiff } from './plan-diff.js';
 import { isAnyTest, outsidePlan } from './plan-guard.js';
 import { prove } from './plan-proof.js';
 import { newSentences } from './new-sentences.js';
@@ -24,6 +24,8 @@ export interface PlanFinish {
     /** Questions only the person can answer. */
     waiting: Question[];
     finish: Finish;
+    /** Said once: the round has passed the size a person reviews well. */
+    size?: string;
 }
 
 /** The person's open questions about this plan. */
@@ -83,12 +85,14 @@ export async function finishPlan(at: string, options: { session?: string; proofM
     const tested = hasTests(here.top);
     const hold = [...outsideLines(here, diff, waiting), ...missingLines(missing), ...behaviours.map(b => needs(b, tested)).filter((line): line is string => !!line)];
     const size = roundSize(here);
+    const big = size && sizeNotice(here.plan, size);
     const finish: Finish = {
         at: new Date().toISOString(), open: [...hold, ...behaviours.map(b => unsettled(b, tested)).filter((line): line is string => !!line)],
         waiting: waiting.map(q => q.ask), notDone: stepsNotDone(here, diff.files), sentences: newSentences(here.top, diff), lines: size?.lines ?? 0, files: size?.files ?? 0,
     };
     const plan = changePlan(here.top, here.branch, stored => {
         stored.finish = finish;
+        if (size && big) stored.sizeSaid = { from: size.from, level: big.level };
         // What came in while the tests ran stays: a new entry, a person's answer. An entry whose lines are gone goes.
         stored.behaviours = stored.behaviours.flatMap(b => {
             const done = behaviours.find(d => d.behaviour === b.behaviour);
@@ -96,5 +100,5 @@ export async function finishPlan(at: string, options: { session?: string; proofM
             return [{ ...done, ...(b.yes ? { yes: b.yes } : {}), ...(b.no ? { no: b.no } : {}) }];
         });
     });
-    return { here: { ...here, plan: plan ?? here.plan }, hold: here.plan.settings.guard === 'warn' ? [] : hold, waiting, finish };
+    return { here: { ...here, plan: plan ?? here.plan }, hold: here.plan.settings.guard === 'warn' ? [] : hold, waiting, finish, ...(big ? { size: big.text } : {}) };
 }

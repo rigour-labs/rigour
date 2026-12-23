@@ -164,13 +164,14 @@ export function parsePlan(text: string, repo: RepoFiles): PlanContent {
     const drafts = reader.steps.length ? reader.steps : reader.others;
     reader.dependencies(drafts);
     const files = reader.planned.size ? [...reader.planned] : [...reader.fromGoal];
-    const steps = drafts.map((step, i) => {
+    const read = drafts.map((step, i) => {
         const proof = proofFor(step, i + 1, reader.proofs);
         return { id: i + 1, text: step.text, files: [...step.planned], ...(proof ? { proof } : {}) };
     });
     // A file the plan both changes and mentions under "not included" is planned: the note is about what is done in it.
     const notIncluded = reader.excluded.map(e => ({ text: e.text, paths: e.paths.filter(p => !files.includes(p)) }));
-    const goal = reader.title.trim() || reader.goalText.split(/(?<=[.!?])\s/)[0] || steps[0]?.text || '';
+    const goal = reader.title.trim() || reader.goalText.split(/(?<=[.!?])\s/)[0] || read[0]?.text || '';
+    const steps = read.length ? read : [{ id: 1, text: cut(goal, MAX_GOAL), files, ...(reader.proofs[0] ? { proof: reader.proofs[0] } : {}) }]; // a plan without steps is one
     return { goal: cut(goal, MAX_GOAL), steps, files, notIncluded, adds: ADDS.test(text), text };
 }
 

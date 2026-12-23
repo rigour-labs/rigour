@@ -6,7 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import {
-    allowFiles, askForFiles, changePlan, changeSession, fileReminder, inEarlierPlan, outsidePlan, personOf, planPlace, planSession, roundSize, sizeNotice, someOf,
+    allowFiles, askForFiles, changePlan, changeSession, fileReminder, inEarlierPlan, nearsMark, outsidePlan, personOf, planPlace, planSession, roundSize, sizeNotice, someOf,
     type Outside, type PlanHere,
 } from '@rigour-labs/core';
 import { filesWrittenSince } from '../commands/shell-writes.js';
@@ -15,9 +15,6 @@ import { joinSays, type Part } from './moments.js';
 import { planAt, showQuestions } from './plan-say.js';
 import { canAskPerson, type Say } from './say.js';
 
-/** A session's edits between two looks at the round's size: a git call is not made on every edit. */
-const EDITS_BETWEEN = 5;
-const MS_BETWEEN = 60_000;
 /** git moves files between commits by these: what they write is not the agent's edit. */
 const GIT_MOVES = /\bgit\s+(?:-\S+\s+)*(?:merge|pull|rebase|checkout|switch|stash|cherry-pick|revert|restore|reset|am|worktree|clone)\b/;
 
@@ -99,22 +96,19 @@ export const guardEdit: Part = event => {
     }));
 };
 
-/** The round's size, looked at now and then, said when it passes what a person reviews well. */
-function sizeSay(event: AgentEvent, here: PlanHere): Say | undefined {
+/** Says once when the round passes what a person reviews well. git is asked only when what was written could have passed it. */
+function sizeSay(event: AgentEvent, here: PlanHere, files: string[], written: string): Say | undefined {
     if (!event.session) return undefined;
-    const due = changeSession(here.top, event.session, session => {
-        const first = !session.measured;
-        const now = Date.now();
-        session.edits++;
-        if (first) session.measured = now;
-        if (first || (session.edits < EDITS_BETWEEN && now - session.measured < MS_BETWEEN)) return false;
-        session.edits = 0;
-        session.measured = now;
-        return true;
+    const about = changeSession(here.top, event.session, session => {
+        session.wrote += written.split('\n').length;
+        session.touched = [...new Set([...session.touched, ...files])];
+        return { lines: session.size.lines + session.wrote, files: session.size.files + session.touched.length };
     });
-    const size = due ? roundSize(here) : undefined;
-    const notice = size && sizeNotice(here.plan, size);
-    if (!size || !notice) return undefined;
+    const size = nearsMark(here.plan, about) ? roundSize(here) : undefined;
+    if (!size) return undefined;
+    changeSession(here.top, event.session, session => { Object.assign(session, { size: { lines: size.lines, files: size.files }, wrote: 0, touched: [] }); });
+    const notice = sizeNotice(here.plan, size);
+    if (!notice) return undefined;
     changePlan(here.top, here.branch, plan => { plan.sizeSaid = { from: size.from, level: notice.level }; });
     return { context: [notice.text], toPerson: `Rigour: ${notice.text}` };
 }
@@ -125,9 +119,9 @@ export const afterEdit: Part = event => joinSays(placed(event, event.files).map(
     if (asked && files.some(file => asked.includes(file))) {
         allowFiles(here, asked, { by: personOf(here.top), via: 'chat' });
         changeSession(here.top, event.session, session => { delete session.asked[event.call!]; });
-        return joinSays([{ context: [`The person said yes: ${someOf(asked)} is part of the plan now.`] }, sizeSay(event, here) ?? {}]);
+        return joinSays([{ context: [`The person said yes: ${someOf(asked)} is part of the plan now.`] }, sizeSay(event, here, files, event.written) ?? {}]);
     }
-    return sizeSay(event, here) ?? {};
+    return sizeSay(event, here, files, event.written) ?? {};
 }));
 
 /** After a command: what it wrote outside the plan, and the question a `rigour plan` command put to the person. */
@@ -138,8 +132,9 @@ export const afterCommand: Part = event => {
     const call = event.call ?? event.session;
     const written = here && call ? filesWrittenSince(here.top, call, true) : undefined;
     if (!here || !written?.length) return undefined;
-    const outside = outsidePlan(here, written.map(file => path.relative(here.top, file).split(path.sep).join('/')), file => fs.readFileSync(path.join(here.top, file), 'utf8'));
-    if (!outside.length) return sizeSay(event, here);
+    const files = written.map(file => path.relative(here.top, file).split(path.sep).join('/'));
+    const outside = outsidePlan(here, files, file => fs.readFileSync(path.join(here.top, file), 'utf8'));
+    if (!outside.length) return sizeSay(event, here, files, '');
     const names = outside.map(o => o.file);
     return { context: [`That command wrote ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${someOf(names, 5).replace(/,/g, '')} --why "<reason>".`] };
 };

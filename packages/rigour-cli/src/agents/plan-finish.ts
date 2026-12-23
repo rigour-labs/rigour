@@ -25,10 +25,11 @@ function toAgent({ here, hold, waiting }: PlanFinish, attempt?: number): string 
 const MAX_SENTENCES = 12;
 
 /** What the person reads when the agent finishes: only what they may want to act on. */
-function toPerson({ here, waiting, finish }: PlanFinish): string {
+function toPerson({ here, waiting, finish, size }: PlanFinish): string {
     const proven = here.plan.behaviours.filter(b => b.proof?.state === 'proven').length;
     const extras = here.plan.behaviours.filter(b => b.step === 'extra').length;
     const lines = [
+        ...(size ? [size] : []),
         ...(here.plan.behaviours.length ? [`${here.plan.behaviours.length} new behaviour(s), ${proven} proven by a test run with and without the change${extras ? `, ${extras} that the plan did not ask for` : ''}.`] : []),
         ...finish.open.map(line => `Open: ${line}`),
         ...waiting.map(q => `Waiting for you: ${q.ask} Answer yes ${q.code} or no ${q.code}.`),

@@ -34,6 +34,8 @@ export interface FileChange {
     added: Set<number>;
     /** Whether exactly this was taken out by the same change: it moved. */
     took: (text: string) => boolean;
+    /** Whether a condition it took out had this part. */
+    tested: (part: string) => boolean;
     /** Whether a line is one the change took out under other names, which the file no longer has. */
     renamed: (line: number) => boolean;
 }
@@ -41,11 +43,13 @@ export interface FileChange {
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 const NOT_PRODUCT = /\.d\.[cm]?ts$|(^|\/)[^/]+\.config\.[cm]?[jt]s$|\.stories\.[jt]sx?$|(^|\/)(?:migrations?|benchmarks?|examples?|docs?|fixtures?|dist|build|out|vendor|[\w-]+-dist)\//;
 
+const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
+/** Two ways to write one check read the same: `x.length === 0` and `!x.length`, `n > 0` and `n`. */
+const even = (text: string): string => flat(text).replace(/([\w$.\])]+) ?===? ?0\b/g, '!$1').replace(/ ?(?:>|!==?) ?0\b/g, '');
 const KEYWORDS = new Set(['if', 'else', 'elif', 'return', 'throw', 'raise', 'continue', 'break', 'case', 'for', 'while', 'in', 'of', 'not', 'and', 'or', 'is', 'null', 'None', 'undefined', 'true', 'false', 'True', 'False', 'typeof', 'await', 'new', 'const', 'let', 'export', 'def', 'async', 'function']);
 const WORD = /[A-Za-z_$][\w$]*/g;
 /** Code with its names taken out, so the same line under other names reads the same. */
 const shapeOf = (text: string): string => text.trim().replace(WORD, word => (KEYWORDS.has(word) ? word : '_')).replace(/\s+/g, ' ');
-const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 export function newBehaviour(top: string, diff: PlanDiff): Signal[] {
     const everywhere = flat(Object.values(diff.removed).flat().join('\n'));
@@ -60,7 +64,8 @@ export function newBehaviour(top: string, diff: PlanDiff): Signal[] {
             return []; // taken out since
         }
         const lines = text.split(/\r?\n/);
-        const change: FileChange = { lines, added: new Set(added.map(at => at.line)), took: code => everywhere.includes(flat(code)), renamed: renames(lines, text, diff.removed[file] ?? []) };
+        const tests = even((diff.removed[file] ?? []).filter(before => /\bif\b|&&|\|\|/.test(before)).join('\n'));
+        const change: FileChange = { lines, added: new Set(added.map(at => at.line)), took: code => everywhere.includes(flat(code)) || (code.startsWith('if (') && tests.includes(even(code))), tested: part => tests.includes(even(part)), renamed: renames(lines, text, diff.removed[file] ?? []) };
         return oneForNewFile(change, fold(file, change, read(change, file)));
     });
 }
