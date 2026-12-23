@@ -142,9 +142,10 @@ rigour review --base origin/main --reviewer --json --context-file facts.md --rel
 - **`--related`** is a checkout of another repository, once per repository, for the contracts a change shares with it: who
   calls an API, what a response holds. Judges open those files as they need them. Nothing is written there.
 
-Every judge gets both, in the review, a panel's cross-examination and the second look. Findings stay about the reviewed
+Every judge gets both in everything it is asked: the review, a follow-up, a panel's cross-examination, the second look. Findings stay about the reviewed
 repository: only code quoted from its checkout can block, and a quote from a related one never does. The same facts and the
-same clean commits reuse a stored verdict; anything else is reviewed again. A path that can't be read ends the review with
+same clean commits reuse a stored verdict, and let a new push be reviewed by its new commits alone. New facts, another
+commit or a folder with changes in it mean the whole branch is reviewed again, since they can matter to any of it. A path that can't be read ends the review with
 no verdict, instead of a review that quietly knew less.
 
 Only the command names them, never `rigour.yml`, since the change under review can edit that file. Two things are yours to

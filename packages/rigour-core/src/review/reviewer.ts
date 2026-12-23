@@ -401,6 +401,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const added = options.context ? readHostContext(repoRoot, options.context) : undefined;
     if (added && 'problem' in added) return none('unavailable', added.problem, { reviewers, ...(pr ? { pr: pr.number } : {}) });
     if (added) modeRecord = { ...modeRecord, context: hostContextRecord(added) };
+    const hostKey = hostContextKey(added);
     const stateRoot = options.stateRoot ?? cwd;
     // Dismissals count only where the team allows them; otherwise the file, if any, is ignored.
     const dismissals = settings.dismissals ? readReviewDismissals(stateRoot) : [];
@@ -441,7 +442,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // A delta verdict never answers a full request; a full one answers either.
     const coverageOn = config.review?.coverage !== false;
     const reviewPointsOn = config.review?.review_points !== false;
-    const inputsKey = sha([PROMPT_VERSION, rules, body, goalText, reviews.key, JSON.stringify([coverageOn, reviewPointsOn, settings.mode, settings.panel, settings.judges, settings.escalate, settings.panel_max_items, settings.cross_models, settings.models, candidates, orchestrate ? SPECIALISTS_KEY : '']), [...installed].map(([n, i]) => `${n} ${i.version}`).join(';'), ...switchKeys, ...hostContextKey(added)]);
+    const inputsKey = sha([PROMPT_VERSION, rules, body, goalText, reviews.key, JSON.stringify([coverageOn, reviewPointsOn, settings.mode, settings.panel, settings.judges, settings.escalate, settings.panel_max_items, settings.cross_models, settings.models, candidates, orchestrate ? SPECIALISTS_KEY : '']), [...installed].map(([n, i]) => `${n} ${i.version}`).join(';'), ...switchKeys, ...hostKey]);
     // A review the caps cut short is not the answer, nor what a delta builds on, once they leave room for all of it.
     const cutShort = previous ? store.readJson<{ inputs?: { mode?: ModeRecord } }>(previous.verdict)?.inputs?.mode?.route?.needs : undefined;
     const owesWhole = !!cutShort && roomFor(cutShort, { spent: store.spend(), caps });
@@ -472,7 +473,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     // Full or delta. It depends on who judges, since other judges review the whole change, so the route asks it of each choice.
     const versionsOf = (names: ReviewerName[]) => names.map(name => `${name} ${installed.get(name)!.version}`).join(';');
     // What changes the instructions themselves; the context pack changes with every commit, so it is in the fingerprint, not here.
-    const rulesHashOf = (names: ReviewerName[]) => sha([versionsOf(names), PROMPT_VERSION, rules, body, reviews.key, ...switchKeys]);
+    const rulesHashOf = (names: ReviewerName[]) => sha([versionsOf(names), PROMPT_VERSION, rules, body, reviews.key, ...switchKeys, ...hostKey]);
     const mergedBase = await mergesBaseIn(cwd, baseSha, exec);
     const linesSince = previousIsAncestor ? await linesChanged(cwd, previous!.head, 'HEAD', exec) : 0;
     const sinceDiff = previousIsAncestor ? (await exec('git', ['diff', `${previous!.head}..HEAD`], { cwd, timeoutMs: GH_TIMEOUT_MS })).stdout : '';
@@ -482,7 +483,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         if (previous.head !== head && !previousIsAncestor) return `last reviewed commit ${previous.head.slice(0, 9)} is not an ancestor (rebase or amend)`;
         if (mergedBase) return `HEAD merges ${base}`;
         if (previous.reviewsKey !== reviews.key) return 'a human review changed';
-        if (previous.rulesHash !== rulesHashOf(names)) return 'prompt, rules or reviewers changed';
+        if (previous.rulesHash !== rulesHashOf(names)) return added ? "prompt, rules, reviewers or the host's context changed" : 'prompt, rules or reviewers changed';
         if (owesWhole) return 'the caps cut the last review short';
         if (previous.chain >= MAX_DELTAS) return `${previous.chain} delta reviews since the last full one`;
         if (linesSince > MAX_DELTA_LINES) return `delta over ${MAX_DELTA_LINES} lines`;
@@ -931,7 +932,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
             // One follow-up run for the units the answer left out, inside the caps; what it finds counts like any finding.
             if (noRoomForOneMore()) return undefined;
             const judge = reviewers[0];
-            const ask = followUpPrompt(repoRoot, head.slice(0, 9), diffFile, missing);
+            const ask = withHost(followUpPrompt(repoRoot, head.slice(0, 9), diffFile, missing));
             progress(`Rigour reviewer: ${missing.length} changed unit(s) not accounted for; asking ${judge} about them`);
             const run = await runJudge(judge, ask, modelFor(judge));
             const answer = answerOf(judge, run.stdout);

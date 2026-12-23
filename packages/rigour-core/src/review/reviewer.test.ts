@@ -1597,6 +1597,26 @@ describe('what the host adds for the judges', () => {
         expect((await review(listed())).seen.prompts).toHaveLength(1);
     });
 
+    it('reviews the whole branch again when it changes, and only the new commits when it does not', async () => {
+        const push = () => {
+            fs.appendFileSync(path.join(repo, 'src/job.ts'), '// more\n');
+            git('add', '-A');
+            git('commit', '-qm', 'more');
+        };
+        await review(listed());
+        push();
+        expect((await review(listed())).result.scope).toBe('delta');
+        push();
+        fs.writeFileSync(facts, 'CI: another job failed\n');
+        expect((await review(listed())).result).toMatchObject({ scope: 'full', why: "prompt, rules, reviewers or the host's context changed" });
+    });
+
+    it('reaches the follow-up about what an answer left out', async () => {
+        const { seen } = await review(ConfigSchema.parse({ version: 1, review: { coverage: true, reviewer: { enabled: true, reviewers: ['claude'], max_usd_per_day: 1000 } } }), { force: true });
+        expect(seen.prompts).toHaveLength(2);
+        expect(seen.prompts[1]).toContain(`${path.basename(api)}: ${api} (at `);
+    });
+
     it('never lets code quoted from outside the checkout block', async () => {
         const outside = { ...LOCK, file: path.relative(repo, path.join(api, 'client.ts')), quote: 'export const send = () => job();' };
         const { result } = await review(listed(), { force: true }, [outside]);
