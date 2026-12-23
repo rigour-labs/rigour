@@ -15,6 +15,9 @@
  *   Rust   — std/core/alloc crates, Cargo.toml deps, use/extern crate statements
  *   Java   — java/javax/jakarta stdlib, build.gradle + pom.xml deps, import statements
  *   Kotlin — kotlin/kotlinx stdlib, Gradle deps, import statements
+ *
+ * In Ruby, C#, Java and Kotlin a manifest cannot prove an import wrong, so what it does not explain is a note
+ * (used-elsewhere.ts).
  */
 
 import { Gate, GateContext } from '../base.js';
@@ -33,6 +36,7 @@ import { discoverWorkspacePackages, loadPackageJson, workspaceManifests } from '
 import { lockedPackages, MAX_LOCKFILE_BYTES } from './lockfile-packages.js';
 import { repoReader } from './repo-reader.js';
 import { unreadPackageExtends } from './tsconfig-paths.js';
+import { ProjectImports } from './used-elsewhere.js';
 
 /** A tsconfig bigger than this is not one. */
 const TSCONFIG_BYTES = 8 * 1024 * 1024;
@@ -104,6 +108,8 @@ export class HallucinatedImportsGate extends Gate {
         const projectFiles = new Set(resolutionFiles.map(f => f.replace(/\\/g, '/')));
         const jsContext = await this.jsContext(context.cwd, projectFiles, hallucinated, { untrusted: context.untrusted, trustedRef: context.trustedRef });
 
+        const project = new ProjectImports(context.cwd);
+
         for (const file of analyzableFiles) {
             try {
                 const fullPath = path.join(context.cwd, file);
@@ -123,16 +129,16 @@ export class HallucinatedImportsGate extends Gate {
                         checkGoImports(content, file, context.cwd, projectFiles, hallucinated);
                         break;
                     case 'ruby':
-                        checkRubyImports(content, file, context.cwd, projectFiles, hallucinated);
+                        checkRubyImports(content, file, context.cwd, projectFiles, hallucinated, project);
                         break;
                     case 'csharp':
-                        checkCSharpImports(content, file, context.cwd, projectFiles, hallucinated);
+                        checkCSharpImports(content, file, context.cwd, projectFiles, hallucinated, project);
                         break;
                     case 'rust':
                         checkRustImports(content, file, context.cwd, projectFiles, hallucinated);
                         break;
                     case 'java':
-                        checkJavaKotlinImports(content, file, ext, context.cwd, projectFiles, hallucinated);
+                        checkJavaKotlinImports(content, file, ext, context.cwd, projectFiles, hallucinated, project);
                         break;
                 }
             } catch (e) { }
