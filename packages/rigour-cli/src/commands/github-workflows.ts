@@ -18,7 +18,7 @@
  */
 import { isSafeBranchName } from './github-default-branch.js';
 import { learnWorkflow, outcomesWorkflow } from './github-workflow-learning.js';
-import { CLAUDE_DIR, RIGOUR_CLI, RIGOUR_NODE, USE_LESSONS, downloadReport, fetchLessons, installClaude, installRigour, rigourStep, setupNode, setupSteps, uploadReport } from './github-workflow-steps.js';
+import { CLAUDE_DIR, PULL_REQUEST_HEAD, RIGOUR_CLI, RIGOUR_NODE, USE_LESSONS, downloadReport, fetchLessons, installClaude, installRigour, restoreVerdict, rigourStep, saveVerdict, setupNode, setupSteps, uploadReport } from './github-workflow-steps.js';
 
 export type WorkflowKind = 'review' | 'learn' | 'outcomes';
 /** The project's package manager, as its lockfile says (`yarn-berry`: a yarn.lock with `__metadata`). */
@@ -173,9 +173,9 @@ function singleJob(o: WorkflowOptions): string[] {
 }
 
 /** Up to the review: Rigour, then the lessons, then (advisory only) the project's dependencies, which may run its programs. */
-function beforeReview(o: WorkflowOptions, judge: string[] = []): string[] {
+function beforeReview(o: WorkflowOptions, judge: string[] = [], ref?: string): string[] {
     return [
-        ...setupSteps(),
+        ...setupSteps(ref),
         ...installRigour(),
         ...judge,
         ...fetchLessons(),
@@ -191,6 +191,8 @@ function beforeReview(o: WorkflowOptions, judge: string[] = []): string[] {
  */
 function reviewerJobs(o: WorkflowOptions, reviewer: WorkflowReviewer): string[] {
     const version = ['    env:', `      RIGOUR_VERSION: '${o.version}' # PIN: change it on purpose`];
+    // An enforcing review builds on nothing a pull request's own runs could have written: each push is read whole.
+    const builds = !o.enforce;
     return [
         '  judge:',
         '    runs-on: ubuntu-latest',
@@ -199,9 +201,11 @@ function reviewerJobs(o: WorkflowOptions, reviewer: WorkflowReviewer): string[] 
         ...indented([...READ_PERMISSIONS, '  pull-requests: read # its description and human reviews']),
         ...version,
         '    steps:',
-        ...beforeReview(o, reviewer.judge === 'claude' ? installClaude() : []),
+        ...beforeReview(o, reviewer.judge === 'claude' ? installClaude() : [], builds ? PULL_REQUEST_HEAD : undefined),
+        ...(builds ? restoreVerdict() : []),
         ...reviewStep(!!o.enforce, reviewer),
         ...uploadReport(REPORT_FILE),
+        ...(builds ? saveVerdict() : []),
         '  review: # the one to require: it posts, and fails when there is no report',
         '    needs: judge',
         '    if: ${{ !cancelled() }}',

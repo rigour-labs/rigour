@@ -321,8 +321,14 @@ report. A pull request from a fork gets no secrets, so the reviewer does not run
 
 What differs from a developer's machine:
 
-- Every push is a full review: the runner keeps no earlier verdict to build on. `max_usd_per_review` holds; the daily
-  caps count only what one run spends.
+- **An advising review builds on the last push's.** The first push is reviewed whole. A later one reads only the
+  commits since, with the findings still open, under the same rules as on a developer's machine: whole again after a
+  rebase, a new human review, a changed description or rule, four such reviews in a row, or more than 400 changed
+  lines. The verdict is kept in GitHub's cache under the pull request's number, and for this the job checks out the
+  pull request's head, not GitHub's merge of it into the base.
+- **An enforcing one (`--enforce`) reads every push whole.** A pull request's own runs can write its cache, so a
+  verdict from there may be forged and never decides a check.
+- `max_usd_per_review` holds; the daily caps count only what one run spends.
 - Judges `rigour.yml` lists that the runner does not have are skipped and named. A team floor that needs a second one
   (`mode: full`, a required panel) makes the review `ERROR`, never a quiet pass.
 - No judge runs the change's code (`run_code`).
@@ -505,9 +511,10 @@ by the file.
 
 **A bundle is only as trustworthy as whoever can write the cache that carries it.** A pull request's cache scope is
 written by that pull request's own workflow runs, so a bundle restored there may be forged. Use it to save an agent's
-time, never to decide a check: an enforcing run (`--independent`) and every review in CI read neither acks nor a
-stored verdict, imported or not, and readiness shows the model review as "not verified (stored verdict not trusted in
-enforcing run)" (or "in CI"), never as passed. Do not restore it in an enforcing workflow. For a cloud agent's own
+time, never to decide a check. An enforcing run (`--independent`) reads neither acks nor a stored verdict, imported
+or not, and readiness shows the model review as "not verified (stored verdict not trusted in enforcing run)", never as
+passed; a review in CI without the reviewer does the same ("in CI"). A reviewer that runs in CI to advise builds on
+the verdict ([above](#the-full-reviewer-on-a-pull-request)). Do not restore it in an enforcing workflow. For a cloud agent's own
 runs, carry it with `actions/cache`, keyed by branch and commit, in a directory of its own: never cache
 `${{ runner.temp }}/rigour`, where the workflows install Rigour and `node`, since a pull request's run could then
 save a changed install for the next run to execute.

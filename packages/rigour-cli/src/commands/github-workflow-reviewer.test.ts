@@ -49,7 +49,7 @@ describe('the team\'s lessons on GitHub', () => {
             expect(stepOf(job, 'Share them').with.name).toBe('rigour-lessons');
         }
         for (const options of [{}, { enforce: true }, { reviewer: { judge: 'claude' as const } }]) {
-            expect(JSON.stringify(doc('review', options))).not.toMatch(/TEAM_DATABASE|actions\/cache/);
+            expect(JSON.stringify(doc('review', options))).not.toMatch(/TEAM_DATABASE|rigour-learning-/);
         }
     });
 
@@ -154,6 +154,21 @@ describe('the full reviewer on GitHub', () => {
         expect(stepOf(judge, 'Review the change').env.OPENROUTER_API_KEY).toBe('${{ secrets.OPENROUTER_API_KEY }}');
         expect(JSON.stringify(judge)).not.toMatch(/claude-code|ANTHROPIC/);
         expect(() => doc('review', { reviewer: { judge: 'api', keyEnv: 'key }}' } })).toThrow(/a GitHub secret's name/);
+    });
+
+    it('builds on the last push\'s verdict when it only advises, and reads each push whole when it enforces', () => {
+        const advisory = doc('review', { reviewer: claude, install: 'npm' }).jobs.judge.steps;
+        const names = advisory.map((s: any) => String(s.name ?? s.uses));
+        expect(advisory[0].with.ref).toBe('${{ github.event.pull_request.head.sha }}');
+        const [restore, build, review, keep, save] = ['Get what the last push', 'Build on it', 'Review the change', 'Keep what this review', 'Save it'].map(n => names.findIndex((name: string) => name.startsWith(n)));
+        expect([restore, build, review, keep, save]).toEqual([restore, build, review, keep, save].sort((a, b) => a - b));
+        expect(restore).toBeGreaterThan(0);
+        // By pull request, and never where Rigour is installed: a later run would execute what this one saved.
+        for (const step of [advisory[restore], advisory[save]]) expect(step.with).toMatchObject({ path: '${{ runner.temp }}/rigour-state', key: 'rigour-review-state-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}' });
+        const enforcing = doc('review', { reviewer: claude, enforce: true }).jobs.judge;
+        expect(JSON.stringify(enforcing)).not.toMatch(/actions\/cache|review-import|head\.sha/);
+        // No reviewer, no verdict to keep: as before.
+        expect(JSON.stringify(doc('review'))).not.toMatch(/actions\/cache|review-import|head\.sha/);
     });
 
     it('installs Claude Code outside the checkout with no script run, at one exact version', () => {

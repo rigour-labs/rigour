@@ -78,11 +78,12 @@ export function rigourStep(name: string, env: string[], run: string[], extra: st
     ];
 }
 
-/** Checkout and Node. */
-export function setupSteps(): string[] {
+/** Checkout and Node. `ref`: what to check out in place of the event's own commit (a pull request's: it merged into its base). */
+export function setupSteps(ref?: string): string[] {
     return [
         `      - uses: ${CHECKOUT}`,
         '        with:',
+        ...(ref ? [`          ref: ${ref}`] : []),
         '          fetch-depth: 0 # the review and the learning read history',
         '          persist-credentials: false',
         ...setupNode(),
@@ -194,6 +195,46 @@ export function downloadReport(dir: string): string[] {
         '        with:',
         `          name: ${REPORT}`,
         `          path: ${dir}`,
+    ];
+}
+
+/** The reviewer's last verdict on a pull request, in a directory of its own: never the install's, which a later run would execute. */
+const STATE_DIR = '${{ runner.temp }}/rigour-state';
+const STATE_FILE = `${STATE_DIR}/review-state.json`;
+const STATE_KEY = 'rigour-review-state-${{ github.event.pull_request.number }}-';
+/** The branch the verdict is kept under. One name for every pull request: the cache key tells them apart. */
+const STATE_BRANCH = 'rigour-review';
+export const PULL_REQUEST_HEAD = '${{ github.event.pull_request.head.sha }}';
+
+/**
+ * What the last push's review found, so this one reads only what changed since. The next push builds on the verdict
+ * when its commit is an ancestor of this one (a merge into the base never is, so the job checks out the head itself).
+ * GitHub keeps a cache a pull request's run saved to that pull request, whose own workflow can write it: for a review
+ * that decides nothing, never an enforcing one.
+ */
+export function restoreVerdict(): string[] {
+    return [
+        '      - name: Get what the last push\'s review found',
+        `        uses: ${CACHE_RESTORE}`,
+        '        with:',
+        `          path: ${STATE_DIR}`,
+        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}`,
+        `          restore-keys: ${STATE_KEY}`,
+        ...rigourStep('Build on it', [], [
+            `          git switch --quiet -C ${STATE_BRANCH}`,
+            `          ${RIGOUR_CLI} review-import --if-present "${STATE_FILE}" || echo "::notice::The last review could not be read: this one reads the whole change."`,
+        ]),
+    ];
+}
+
+export function saveVerdict(): string[] {
+    return [
+        ...rigourStep('Keep what this review found for the next push', [], [`          ${RIGOUR_CLI} review-export --bundle "${STATE_FILE}"`]),
+        '      - name: Save it',
+        `        uses: ${CACHE_SAVE}`,
+        '        with:',
+        `          path: ${STATE_DIR}`,
+        `          key: ${STATE_KEY}${PULL_REQUEST_HEAD}`,
     ];
 }
 
