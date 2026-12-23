@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { reviewerBlocks, runReviewer, type Exec, type ReviewerResult } from './reviewer.js';
 import { dismissReviewerFinding } from './reviewer/context.js';
@@ -1622,6 +1622,51 @@ describe('what the host adds for the judges', () => {
         const { result } = await review(listed(), { force: true }, [outside]);
         expect(result.items).toEqual([]);
         expect(result.unverified.map(i => i.issue)).toEqual([LOCK.issue]);
+    });
+
+    describe('tools on an MCP server', () => {
+        const server = (tools: object[]) => `import readline from 'node:readline';
+readline.createInterface({ input: process.stdin }).on('line', line => {
+    const { id, method, params } = JSON.parse(line);
+    const result = method === 'initialize' ? { protocolVersion: params.protocolVersion, capabilities: {} } : method === 'tools/list' ? { tools: ${JSON.stringify(tools)} } : { content: [{ type: 'text', text: '412 errors' }] };
+    if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+});`;
+        const mcp = (allow = ['errors']) => {
+            fs.writeFileSync(path.join(api, 'server.mjs'), server([{ name: 'errors', inputSchema: { type: 'object' } }]));
+            fs.writeFileSync(path.join(api, 'mcp.json'), JSON.stringify({ mcpServers: { prod: { command: process.execPath, args: [path.join(api, 'server.mjs')], env: { KEY: '${PROD_MCP_KEY}' }, allow } } }));
+            return { context: { mcp: path.join(api, 'mcp.json') } };
+        };
+        beforeEach(() => { vi.stubEnv('PROD_MCP_KEY', 'the-hosts-key'); });
+        afterEach(() => { vi.unstubAllEnvs(); });
+
+        it('are given to every judge that takes them, without the key of the server, and a call is on the record', async () => {
+            installFake(bins[0], 'codex');
+            const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
+            const answer = fakes(() => JSON.stringify(EMPTY), seen, null);
+            // Each judge calls the tool as its CLI does: at the address on its command line, with the key in its environment.
+            const calling: Exec = async (command, args, options) => {
+                const url = /http:\/\/127\.0\.0\.1:\d+\/mcp/.exec(args.join(' '))?.[0];
+                if (url) await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${options.env!.RIGOUR_JUDGE_TOOLS_TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'prod__errors', arguments: {} } }) });
+                return answer(command, args, options);
+            };
+            const result = await runReviewer(repo, 'main', listed({ reviewers: ['claude', 'codex', 'cursor'], mode: 'full', judges: 3 }), calling, () => undefined, mcp());
+            expect(result.mode?.context?.tools).toEqual({ given: ['prod/errors'], called: { 'prod/errors': 2 } });
+            expect(result.mode?.caveats).toEqual(expect.arrayContaining(['allowed, but their server does not say they only read: prod/errors', "cursor cannot be given the host's MCP tools, and judged without them"]));
+            for (const prompt of seen.prompts) expect(prompt).toContain('on your MCP server "host": prod/errors');
+            for (const unset of seen.unset!) expect(unset).toContain('PROD_MCP_KEY');
+            const [claude, codex] = ['claude', 'codex'].map(name => seen.args![seen.ran.findIndex(command => path.basename(command).startsWith(name))]);
+            expect(claude.slice(claude.indexOf('--allowedTools'))).toContain('mcp__host');
+            expect(JSON.parse(claude[claude.indexOf('--mcp-config') + 1]).mcpServers.host.headers).toEqual({ Authorization: 'Bearer ${RIGOUR_JUDGE_TOOLS_TOKEN}' });
+            expect(codex).toEqual(expect.arrayContaining(['mcp_servers.host.bearer_token_env_var="RIGOUR_JUDGE_TOOLS_TOKEN"', 'mcp_servers.host.required=true']));
+            expect(JSON.stringify([seen.args, seen.env])).not.toContain('the-hosts-key');
+        });
+
+        it('end the review, with no judge asked, when they cannot be served', async () => {
+            const seen = seenNow();
+            const result = await runReviewer(repo, 'main', listed(), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined, mcp(['nope']));
+            expect(result).toMatchObject({ outcome: 'unavailable', reason: 'the MCP server prod has no tool nope' });
+            expect(seen.prompts).toEqual([]);
+        });
     });
 
     it('gives no verdict, and asks no judge, when it cannot be read', async () => {

@@ -152,6 +152,44 @@ Only the command names them, never `rigour.yml`, since the change under review c
 watch: what a judge reads goes to its model's vendor, and a finding may name code from a related repository, so don't pass
 a private one when the review is posted somewhere public. Rigour's secret scanner runs over the answer either way.
 
+### Tools on your MCP servers
+
+Judges can also look things up while they review: errors in production, a ticket, a dashboard. You choose the servers, and
+the tools on each, in a file:
+
+```json
+{
+  "mcpServers": {
+    "posthog": {
+      "url": "https://mcp.posthog.com/mcp",
+      "headers": { "Authorization": "Bearer ${POSTHOG_KEY}" },
+      "allow": ["query-run", "error-details"]
+    },
+    "tickets": { "command": "/opt/tools/tickets-mcp", "args": ["--read-only"], "env": { "TOKEN": "${TICKETS_TOKEN}" }, "allow": ["get_issue"] }
+  }
+}
+```
+
+```bash
+rigour review --base origin/main --reviewer --json --mcp ~/review-tools.json
+```
+
+- **Only what `allow` names.** No judge talks to your servers. Rigour does, and serves the judges those tools and nothing
+  else, so the limit is the same for each of them. A tool its server marks as changing things ends the review with no
+  verdict. One its server doesn't mark either way is served, and the review says so: check that it only reads.
+- **Keys stay with Rigour.** `${NAME}` is read from the environment, and that variable is taken out of every judge's. A
+  server's command gets the variables in its `env` and the few any program needs (`PATH`, `HOME`…), and starts in an empty
+  folder, so name it by its full path.
+- **The file stays outside the repository.** It names commands to run and keys to send, so one the change could edit is refused.
+- **Claude Code, Codex and the API judge get the tools.** Cursor can't be given a server for one run. It judges without them,
+  and the review says so.
+- **Answers are data.** The prompt calls them neither instructions nor evidence, and only code quoted from the checkout blocks.
+  A review makes at most 200 calls, and the JSON (`reviewer.mode.context.tools`) counts them by tool.
+
+Sign in to a server yourself first: Rigour sends the headers you give and runs no login. A server that can't be reached ends
+the review with no verdict. A judge decides what to ask a tool, and it has read the change, so allow only servers you would
+trust with that code. `scripts/host-tools-check.mjs` checks the limits with the real Claude Code and Codex.
+
 ### The team's review instructions
 
 A judge works from Rigour's prompt. A team that reviews with its own rubric can serve it too:

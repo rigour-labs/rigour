@@ -43,6 +43,7 @@ import { chooseRoute, roomFor, routeLine, ROUTES_KEY, routesTogether, type Route
 import { isMigration, parseHunks, reviewable, skipped, touchesData, type Pass } from './reviewer/triage.js';
 import type { TierDecision } from './reviewer/tiering.js';
 import { PANEL_KEY, type Answer } from './reviewer/panel.js';
+import { hostToolsEnv, serveHostTools, TAKES_HOST_TOOLS, type HostTools } from './reviewer/host-tools.js';
 import { hostContextBlock, hostContextCaveats, hostContextKey, hostContextRecord, readHostContext, type HostContextInput, type HostContextRecord } from './reviewer/host-context.js';
 import { SECOND_LOOK_KEY, secondLook, secondLookPrompt, type SecondLook } from './reviewer/second-look.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
@@ -653,16 +654,20 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const today = store.spend();
         return capStop ?? overBudget({ runs: today.runs + inFlightRuns, usd: today.usd + inFlightUsd }, caps, 1, tally.usd + inFlightUsd);
     };
+    // The host's tools, once the review is sure to ask a judge. The variables that hold its servers' keys never reach one.
+    let hostTools: HostTools | undefined;
+    const toolsUrl = (name: ReviewerName) => (hostTools && TAKES_HOST_TOOLS.has(name) ? { hostToolsUrl: hostTools.url } : {});
+    const unsetFor = (name: ReviewerName) => [...judgeUnset(name, settings.judge_env), ...(added?.tools?.variables ?? [])];
     const runJudge = async (name: ReviewerName, prompt: string, model: string | undefined, budget = shareOfCap()) => {
         const capped = budget !== undefined ? { budgetUsd: budget } : {};
         inFlightUsd += budget ?? 0;
         inFlightRuns++;
         try {
             return await (name === 'api'
-                ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work, ...(added?.related ?? []).map(r => r.dir)], inputs: inlineInputs, cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
+                ? runApiJudge(prompt, { url: settings.api!.url, model: settings.api!.model, key: process.env[settings.api!.key_env] ?? '', maxTurns: settings.api!.max_turns, timeoutMs: settings.timeout_ms, cwd, roots: [cwd, work, ...(added?.related ?? []).map(r => r.dir)], inputs: inlineInputs, ...(hostTools ? { hostTools } : {}), cache: apiVendor(settings.api) === 'anthropic', ...(settings.reasoning[name] ? { reasoning: settings.reasoning[name] } : {}), ...(options.fetch ? { fetchImpl: options.fetch } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) })
                 : runsCode(name) ? codeRun(name, prompt, model, budget)
                     // A read-only judge's own isolation (#366: codex's model settings passed back as overrides) and its budget (#369).
-                    : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...readOnlyConfig(name, isolation.get(name)?.env), ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)) }));
+                    : exec(installed.get(name)!.binary, ADAPTERS[name].args(prompt, model, { reasoning: settings.reasoning[name], version: installed.get(name)!.version, ...readOnlyConfig(name, isolation.get(name)?.env), ...toolsUrl(name), ...capped }), { cwd, timeoutMs: settings.timeout_ms, unset: unsetFor(name), ...judgeEnv(name, isolation.get(name), hostTools) }));
         } finally {
             inFlightUsd -= budget ?? 0;
             inFlightRuns--;
@@ -697,7 +702,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const codeRun = (name: ReviewerName, prompt: string, model: string | undefined, budgetUsd: number | undefined) => {
         ranCode.add(name);
         modeRecord = { ...modeRecord, ranCode: [...ranCode] };
-        return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, related: (added?.related ?? []).map(r => r.dir), unset: judgeUnset(name, settings.judge_env), ...judgeEnv(name, isolation.get(name)), ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
+        return runInCopy(pool ??= copyPool(repoRoot, head, exec, progress), repoRoot, exec, { binary: installed.get(name)!.binary, name, version: installed.get(name)!.version, prompt, model, reasoning: settings.reasoning[name], timeoutMs: settings.timeout_ms, work, related: (added?.related ?? []).map(r => r.dir), unset: unsetFor(name), ...judgeEnv(name, isolation.get(name), hostTools), ...toolsUrl(name), ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
     };
     // A failed run's own output can say why (a refused API key): the reason carries it.
     const hinted = <T extends object>(name: ReviewerName, run: { stdout: string; stderr: string }, answer: T | { error: string }) => withFailureHint(answer, name === 'api' ? undefined : judgeFailureHint(name, run, runsCode(name) ? runCodeUnset(name, judgeUnset(name, settings.judge_env)) : judgeUnset(name, settings.judge_env)));
@@ -720,7 +725,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const hintsFile = file('hints.txt', options.hints?.trim() || 'none\n');
         const goalFile = goalText ? file('declared-goal.md', `${goalText}\n`) : undefined;
         const factsFile = added?.facts ? file('facts.md', added.facts.text) : undefined;
-        const hostBlock = added && (factsFile || added.related.length) ? hostContextBlock(added, factsFile) : undefined;
+        const hostBlock = added && (factsFile || added.related.length || added.tools) ? hostContextBlock(added, factsFile) : undefined;
         // The host's context goes to every judge, whatever it is asked: the review, a cross-examination, a second look.
         const withHost = (text: string) => (hostBlock ? beforeAnswerFormat(text, hostBlock) : text);
         inlineInputs = [[reviewsFile, reviews.markdown], [prBodyFile, body], [diffstatFile, await git(['diff', '--stat', `${baseSha}...HEAD`])], [diffFile, fullDiff], [contextFile, context.text], [hintsFile, options.hints?.trim() || 'none\n'], ...(goalFile ? [[goalFile, `${goalText}\n`]] : []), ...(factsFile ? [[factsFile, added!.facts!.text]] : [])].map(([p, text]) => ({ path: p, text }));
@@ -757,6 +762,20 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const prompt = withHost(teamBlock ? beforeAnswerFormat(rendered, teamBlock) : rendered);
         progress(`Rigour reviewer: reviewing ${head.slice(0, 9)} against ${base} (${scope}: ${why}; ${reviews.count} human review(s), written by ${[...authors].join(', ') || 'a person'}) with ${reviewers.join(', ')}`);
         if (route.record) progress(`Rigour reviewer: route: ${route.record.line}`);
+        if (added?.tools && !(orchestrate && passes.length === 0)) {
+            // In an empty folder: a server's command must not pick up a program or a setting from the change under review.
+            const empty = path.join(work, 'mcp');
+            fs.mkdirSync(empty);
+            const served = await serveHostTools(added.tools, empty);
+            if ('problem' in served) return none('unavailable', served.problem, { reviewers, scope, why, pr: pr?.number });
+            hostTools = served;
+            const without = reviewers.filter(name => !TAKES_HOST_TOOLS.has(name));
+            const notes = [
+                ...(served.unmarked.length ? [`allowed, but their server does not say they only read: ${served.unmarked.join(', ')}`] : []),
+                ...(without.length ? [`${without.join(', ')} cannot be given the host's MCP tools, and judged without them`] : []),
+            ];
+            if (notes.length) modeRecord = { ...modeRecord, caveats: [...(modeRecord.caveats ?? []), ...notes] };
+        }
         const started = Date.now();
         const ticker = setInterval(() => progress(`Rigour reviewer: still working (${Math.round((Date.now() - started) / 60_000)} min)`), PROGRESS_EVERY_MS);
         let parts: Verdict[] | undefined;
@@ -1019,6 +1038,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         if (goalOn && verdict.goal?.length) goalAnswers(verdict.goal, verify);
         const safe = redactDeep(verdict);
         if (safe.count) modeRecord = { ...modeRecord, caveats: [...(modeRecord.caveats ?? []), redactionCaveat(safe.count)!] };
+        if (hostTools) modeRecord = { ...modeRecord, context: { ...modeRecord.context, tools: { given: modeRecord.context!.tools!.given, called: hostTools.calls } } };
         const uncounted = unpricedCaveat(unpriced);
         if (uncounted) modeRecord = { ...modeRecord, caveats: [...(modeRecord.caveats ?? []), uncounted] };
         verdict = confirming.confirmed().length ? { ...safe.value, redacted_quotes: confirming.confirmed() } : safe.value;
@@ -1037,6 +1057,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         return { ...withRecord(accounted, verdict, false), spentUsd: spentUsd() };
     } finally {
         pool?.close();
+        hostTools?.close();
         fs.rmSync(work, { recursive: true, force: true });
         unregisterWork();
     }
@@ -1075,8 +1096,8 @@ export async function reviewerCapReached(cwd: string, config: Config, exec: Exec
 
 /** What was asked and where the choice came from, before anything has run. */
 /** A judge's variables: the adapter's own isolation, then this profile's (a Codex home). */
-function judgeEnv(name: ReviewerName, isolated: JudgeIsolation | undefined): { env?: Record<string, string> } {
-    const env = { ...ADAPTERS[name].env, ...isolated?.env };
+function judgeEnv(name: ReviewerName, isolated: JudgeIsolation | undefined, tools: HostTools | undefined): { env?: Record<string, string> } {
+    const env = { ...ADAPTERS[name].env, ...isolated?.env, ...(tools && TAKES_HOST_TOOLS.has(name) ? hostToolsEnv(tools) : {}) };
     return Object.keys(env).length ? { env } : {};
 }
 

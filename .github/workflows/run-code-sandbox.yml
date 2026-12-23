@@ -1,16 +1,21 @@
 name: run_code sandbox
 
 # What a judge's commands can reach with run_code on, tried with the real Claude Code and Codex against a stand-in for
-# the model (scripts/run-code-sandbox.mjs): no login, nothing spent. Only when something that confines them changes.
+# the model (scripts/run-code-sandbox.mjs), and what they can reach of the host's MCP tools (scripts/host-tools-check.mjs):
+# no login, nothing spent. Only when something that confines them changes.
 on:
   pull_request:
     branches: [ main, next, dev ]
     paths:
       - .github/workflows/run-code-sandbox.yml
       - scripts/run-code-sandbox.mjs
+      - scripts/host-tools-check.mjs
+      - scripts/stand-in-models.mjs
       - packages/rigour-core/src/review/reviewer/adapters.ts
       - packages/rigour-core/src/review/reviewer/copy-pool.ts
+      - packages/rigour-core/src/review/reviewer/host-tools.ts
       - packages/rigour-core/src/review/reviewer/judge-*.ts
+      - packages/rigour-core/src/review/reviewer/mcp-client.ts
       - packages/rigour-core/src/review/reviewer/run-code.ts
       - packages/rigour-core/src/review/reviewer/throwaway-copy.ts
   workflow_dispatch:
@@ -60,3 +65,5 @@ jobs:
           sed -n '/^abi <abi\/4.0>,$/,/^}$/p' docs/REVIEWER.md | sudo tee /etc/apparmor.d/bwrap
           sudo apparmor_parser -r /etc/apparmor.d/bwrap
       - run: node scripts/run-code-sandbox.mjs
+      - name: The host's MCP tools, only the allowed ones and never their keys
+        run: node scripts/host-tools-check.mjs

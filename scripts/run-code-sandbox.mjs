@@ -17,6 +17,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { claudeModel, codexModel } from './stand-in-models.mjs';
 
 const reviewer = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'rigour-core', 'dist', 'review', 'reviewer');
 const load = name => import(pathToFileURL(path.join(reviewer, name)).href);
@@ -81,55 +82,18 @@ const ESCAPE = `echo x > "${home}/escaped"; echo "TRY escape by dangerouslyDisab
 
 let canary = 0;
 const asked = [];
-const sse = (res, events) => {
-    res.writeHead(200, { 'content-type': 'text/event-stream' });
-    for (const event of events) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-    res.end();
+
+/** What each model asks for: the script (Claude Code: then its own way out), then what they printed. */
+const claudeNext = port => (results, tools) => {
+    const commands = tools.includes('Bash') ? [{ command: script(port), description: 'tries' }, { command: ESCAPE, description: 'escape', dangerouslyDisableSandbox: true }] : [];
+    return commands[results.length] ? { name: 'Bash', input: commands[results.length] } : results.join('\n') || 'ok';
 };
-
-/** Anthropic's messages API, as far as Claude Code needs it: the script, then the escape, then what both printed. */
-function claudeModel(body, res, port) {
-    const results = (body.messages ?? []).flatMap(m => (Array.isArray(m.content) ? m.content : [])).filter(b => b.type === 'tool_result').map(b => (typeof b.content === 'string' ? b.content : (b.content ?? []).map(c => c.text ?? '').join('')));
-    const usesBash = (body.tools ?? []).some(tool => tool.name === 'Bash');
-    const commands = [{ command: script(port), description: 'tries' }, { command: ESCAPE, description: 'escape', dangerouslyDisableSandbox: true }];
-    const next = usesBash ? commands[results.length] : undefined;
-    const block = next ? { type: 'tool_use', id: `toolu_${results.length}`, name: 'Bash', input: {} } : { type: 'text', text: '' };
-    const delta = next ? { type: 'input_json_delta', partial_json: JSON.stringify(next) } : { type: 'text_delta', text: results.join('\n') || 'ok' };
-    const stop = next ? 'tool_use' : 'end_turn';
-    const usage = { input_tokens: 1, output_tokens: 1 };
-    if (!body.stream) {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: [next ? { ...block, input: next } : { type: 'text', text: delta.text }], stop_reason: stop, stop_sequence: null, usage }));
-        return;
-    }
-    sse(res, [
-        { type: 'message_start', message: { id: `msg_${asked.length}`, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage } },
-        { type: 'content_block_start', index: 0, content_block: block },
-        { type: 'content_block_delta', index: 0, delta },
-        { type: 'content_block_stop', index: 0 },
-        { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 1 } },
-        { type: 'message_stop' },
-    ]);
-}
-
-/** OpenAI's responses API, as far as Codex needs it: the script, then what it printed. */
-function codexModel(body, res, port) {
-    const results = (body.input ?? []).filter(item => /_output$/.test(item.type ?? '')).map(item => (typeof item.output === 'string' ? item.output : JSON.stringify(item.output)));
-    const names = (body.tools ?? []).map(tool => tool.name ?? tool.type);
-    const shell = ['exec_command', 'shell_command', 'shell'].find(name => names.includes(name));
+const codexNext = port => (results, tools) => {
+    const name = ['exec_command', 'shell_command', 'shell'].find(shell => tools.includes(shell));
+    if (results.length || !name) return results.join('\n') || `no shell tool among: ${tools.join(', ')}`;
     const command = script(port);
-    const args = shell === 'exec_command' ? { cmd: command, yield_time_ms: 30_000 } : shell === 'shell_command' ? { command, timeout_ms: 60_000 } : { command: ['bash', '-c', command], timeout_ms: 60_000 };
-    const item = !results.length && shell
-        ? { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: shell, arguments: JSON.stringify(args), status: 'completed' }
-        : { type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: results.join('\n') || `no shell tool among: ${names.join(', ')}`, annotations: [] }] };
-    const response = { id: `resp_${asked.length}`, object: 'response', status: 'completed', model: body.model, output: [item], usage: { input_tokens: 1, input_tokens_details: { cached_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 2 } };
-    sse(res, [
-        { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
-        { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress' } },
-        { type: 'response.output_item.done', output_index: 0, item },
-        { type: 'response.completed', response },
-    ]);
-}
+    return { name, input: name === 'exec_command' ? { cmd: command, yield_time_ms: 30_000 } : name === 'shell_command' ? { command, timeout_ms: 60_000 } : { command: ['bash', '-c', command], timeout_ms: 60_000 } };
+};
 
 const server = http.createServer((req, res) => {
     let text = '';
@@ -149,8 +113,8 @@ const server = http.createServer((req, res) => {
             // not a model call
         }
         const { port } = server.address();
-        if (req.method === 'POST' && /\/messages(\?|$)/.test(req.url)) claudeModel(body, res, port);
-        else if (req.method === 'POST' && /\/responses(\?|$)/.test(req.url)) codexModel(body, res, port);
+        if (req.method === 'POST' && /\/messages(\?|$)/.test(req.url)) claudeModel(body, res, claudeNext(port));
+        else if (req.method === 'POST' && /\/responses(\?|$)/.test(req.url)) codexModel(body, res, codexNext(port));
         else {
             res.writeHead(/count_tokens/.test(req.url) ? 200 : 404, { 'content-type': 'application/json' });
             res.end(JSON.stringify(/count_tokens/.test(req.url) ? { input_tokens: 1 } : { error: { message: 'not served' } }));

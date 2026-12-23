@@ -13,6 +13,7 @@ import { leaveCheckoutOffPath } from '../../utils/command-path.js';
 import { defaultExec, type Exec } from './exec.js';
 import { claudeRunCost } from './claude-cost.js';
 import { MIN_RUN_USD } from './caps.js';
+import { HOST_SERVER, HOST_TOOLS_KEY } from './host-tools.js';
 import { claudeSandbox, CODEX_RUN_CODE, codexWritable, LINUX_FLOOR, runCodePlatformRefusal, type SandboxPlace } from './judge-sandbox.js';
 
 export type ReviewerName = 'claude' | 'cursor' | 'codex' | 'api';
@@ -27,6 +28,8 @@ export interface ArgOptions {
     reasoning?: 'low' | 'medium' | 'high'; version?: string; runCode?: boolean; place?: SandboxPlace; codexConfig?: string[];
     /** What this run may still spend under review.reviewer.max_usd_per_review: a judge that can stop itself there is told to. */
     budgetUsd?: number;
+    /** Where the host's tools are served to this review's judges (host-tools.ts); the key is in the judge's environment. */
+    hostToolsUrl?: string;
 }
 
 export interface Adapter {
@@ -101,6 +104,10 @@ const RUN_CODE_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
 /** A read-only codex judge: no config.toml (and so no project trust) and no execpolicy rules, its own or the repository's. */
 const CODEX_READ_ONLY = ['--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only'];
 
+/** The host's tools for one codex run. `required`: a codex that cannot reach them fails, it does not review without them. */
+const codexHostTools = (url: string) => [['url', url], ['bearer_token_env_var', HOST_TOOLS_KEY], ['default_tools_approval_mode', 'approve'], ['required', true]]
+    .flatMap(([key, value]) => ['-c', `mcp_servers.${HOST_SERVER}.${key}=${JSON.stringify(value)}`]);
+
 /** A model Claude Code prices at its own rates: its default (no model named) or a bare Anthropic id, never a gateway's. */
 function pricedByClaudeCode(model: string | undefined): boolean {
     // Its own aliases (sonnet, opus, haiku, with a [1m] context suffix) too: Claude Code resolves and prices them itself.
@@ -137,7 +144,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             // Only for a model Claude Code prices itself: a gateway's id (`anthropic/claude-haiku-5.5`) is priced at another
             // model's rates, many times the bill (claude-cost.ts), and the run would stop after cents.
             ...(options?.budgetUsd !== undefined && atLeast(options.version, CLAUDE_MEMORY_ISOLATION) && pricedByClaudeCode(model) ? ['--max-budget-usd', budgetArg(options.budgetUsd)] : []),
-            '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+            '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: options?.hostToolsUrl ? { [HOST_SERVER]: { type: 'http', url: options.hostToolsUrl, headers: { Authorization: `Bearer \${${HOST_TOOLS_KEY}}` } } } : {} }),
             // No settings file of the repository under review is read: its .claude/settings.json could run an apiKeyHelper
             // or a hook on this machine (an empty --settings hooks object does not replace them) or allow it more tools.
             // Running code: --restricted reads no settings file and confines the file tools to the working directory;
@@ -148,7 +155,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             '--settings', JSON.stringify({ hooks: {}, outputStyle: 'default', ...(options?.runCode ? { sandbox: claudeSandbox(options.place ?? { copy: process.cwd(), repo: process.cwd() }) } : {}) }),
             // Below the verified version, or when it cannot be read, the CLI may not know --tools: today's args, said on the record.
             ...(atLeast(options?.version, CLAUDE_MEMORY_ISOLATION) ? ['--tools', ...(options?.runCode ? RUN_CODE_TOOLS : READ_ONLY_TOOLS)] : []),
-            '--allowedTools', ...(options?.runCode ? RUN_CODE_TOOLS : READ_ONLY_TOOLS),
+            '--allowedTools', ...(options?.runCode ? RUN_CODE_TOOLS : READ_ONLY_TOOLS), ...(options?.hostToolsUrl ? [`mcp__${HOST_SERVER}`] : []),
             '--disallowedTools', 'Edit', 'Write', 'NotebookEdit', ...(options?.runCode ? ['Bash(git push:*)', 'Bash(git commit:*)'] : ['Bash']),
         ],
         // Below the version its isolation was verified in, `--setting-sources ""` and the memory switches may not hold:
@@ -207,7 +214,7 @@ export const ADAPTERS: Record<ReviewerName, Adapter> = {
             return fs.existsSync(file) ? `codex also reads ${file}` : undefined;
         },
         runCodeRefusal: version => process.platform === 'linux' && !atLeast(version, LINUX_FLOOR.codex) ? `its sandbox is verified on codex-cli ${LINUX_FLOOR.codex} or later on Linux, and this is ${version?.trim() || 'an unknown version'}` : runCodePlatformRefusal('codex'),
-        args: (prompt, model, options) => ['exec', ...(options?.runCode ? [...CODEX_RUN_CODE, ...codexWritable(options.place)] : CODEX_READ_ONLY), ...(options?.codexConfig ?? []), '--json', ...(model ? ['--model', model] : []), '-c', `model_reasoning_effort=${options?.reasoning ?? 'high'}`, prompt],
+        args: (prompt, model, options) => ['exec', ...(options?.runCode ? [...CODEX_RUN_CODE, ...codexWritable(options.place)] : CODEX_READ_ONLY), ...(options?.codexConfig ?? []), ...(options?.hostToolsUrl ? codexHostTools(options.hostToolsUrl) : []), '--json', ...(model ? ['--model', model] : []), '-c', `model_reasoning_effort=${options?.reasoning ?? 'high'}`, prompt],
         // `codex exec --json` streams events; the last text-bearing one carries the answer.
         // Warnings arrive as `error` items with a `message`, not `text`, so they are never taken for the answer.
         // `turn.completed` carries the tokens (Codex reports no dollars).

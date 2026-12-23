@@ -40,6 +40,15 @@ function model(turns: Array<{ tools?: Array<{ name: string; args: object }>; tex
 const options = (fetchImpl: typeof fetch, extra: Partial<Parameters<typeof runApiJudge>[1]> = {}) => ({ url: 'https://example.test/v1', model: 'some-model', key: 'k', maxTurns: 10, timeoutMs: 30_000, cwd: repo, roots: [repo, work], fetchImpl, ...extra });
 
 describe('the API judge', () => {
+    it("offers the host's tools beside its own, and gives the model what one said", async () => {
+        const { fetchImpl, seen } = model([{ tools: [{ name: 'prod__errors', args: { path: 'a.ts' } }] }, { text: 'done' }]);
+        const hostTools = { tools: [{ name: 'prod__errors', server: 'prod', tool: 'errors', description: 'Errors', inputSchema: { type: 'object' } }], call: async (name: string, args: object) => ({ text: `${name} ${JSON.stringify(args)}: 412`, failed: false }) };
+        const answer: ApiJudgeAnswer = JSON.parse((await runApiJudge('review this', options(fetchImpl, { hostTools }))).stdout);
+        expect(seen[0].tools.map((t: any) => t.function.name)).toEqual(['read_file', 'search', 'list_dir', 'git', 'prod__errors']);
+        expect(seen[1].messages.at(-1).content).toBe('prod__errors {"path":"a.ts"}: 412');
+        expect(answer.trace.calls).toMatchObject([{ tool: 'prod__errors', target: '{"path":"a.ts"}' }]);
+    });
+
     it('runs the tools the model asks for inside the checkout and the inputs, then returns its answer with the usage and the trace', async () => {
         const { fetchImpl, seen } = model([
             { tools: [{ name: 'read_file', args: { path: path.join(work, 'full.diff') } }, { name: 'read_file', args: { path: 'src/job.ts', start_line: 2, end_line: 2 } }] },

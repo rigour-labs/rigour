@@ -325,6 +325,7 @@ program
     .option('--blind', 'With --reviewer: review the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed; also RIGOUR_REVIEWER_BLIND=1)')
     .option('--context-file <path>', 'With --reviewer: a file of facts for every judge (CI results, a ticket, production numbers): background, never evidence')
     .option('--related <dir>', 'With --reviewer: a checkout of a related repository every judge may read, never write (repeat it for more)', (dir: string, dirs: string[] = []) => [...dirs, dir])
+    .option('--mcp <path>', 'With --reviewer: a file naming MCP servers and, for each, the read-only tools every judge may call')
     .option('--status', 'What the background reviewer has done for this branch: running, last verdict, open items')
     .option('--all', 'Show every finding, not the first five, and the readiness table: what was verified, check by check')
     .option('--notes', 'List the notes that never block')

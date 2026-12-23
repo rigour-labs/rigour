@@ -11,6 +11,7 @@ import path from 'path';
 import { execa } from 'execa';
 import type { RunTrace } from './adapters.js';
 import { GIT_SUBCOMMANDS, gitCommandLine, gitEnvironment, gitRefusal } from './api-judge-git.js';
+import type { HostTools } from './host-tools.js';
 
 export type Reasoning = 'low' | 'medium' | 'high';
 
@@ -36,6 +37,8 @@ export interface ApiJudgeOptions {
     cache?: boolean;
     /** What the run may spend (review.reviewer.max_usd_per_review): it stops once the API's reported cost reaches it. */
     maxUsd?: number;
+    /** The host's tools (host-tools.ts), called in this process. */
+    hostTools?: Pick<HostTools, 'tools' | 'call'>;
 }
 
 export interface ApiJudgeRun { exitCode: number; stdout: string; stderr: string }
@@ -65,6 +68,7 @@ const overCap = (cap: number | undefined, cost: number | undefined) => cap !== u
 export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<ApiJudgeRun> {
     const fetchImpl = o.fetchImpl ?? fetch;
     const deadline = Date.now() + o.timeoutMs;
+    const tools = [...TOOLS, ...(o.hostTools?.tools ?? []).map(({ name, description, inputSchema }) => ({ type: 'function', function: { name, description, parameters: inputSchema } }))];
     const messages: any[] = [{ role: 'system', content: SYSTEM }, { role: 'user', content: withInputs(prompt, o.inputs ?? []) }];
     const usage: RunTrace['usage'] = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
     const calls: RunTrace['calls'] = [];
@@ -79,7 +83,7 @@ export async function runApiJudge(prompt: string, o: ApiJudgeOptions): Promise<A
         const send = () => fetchImpl(`${o.url.replace(/\/$/, '')}/chat/completions`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', authorization: `Bearer ${o.key}` },
-            body: JSON.stringify({ model: o.model, messages, tools: TOOLS, tool_choice: 'auto', max_tokens: MAX_OUTPUT_TOKENS, ...(o.reasoning ? { reasoning_effort: o.reasoning } : {}), ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }),
+            body: JSON.stringify({ model: o.model, messages, tools, tool_choice: 'auto', max_tokens: MAX_OUTPUT_TOKENS, ...(o.reasoning ? { reasoning_effort: o.reasoning } : {}), ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }),
             signal: controller.signal,
         });
         let response: Response;
@@ -203,6 +207,7 @@ async function runTool(call: any, o: ApiJudgeOptions): Promise<{ tool: string; t
         const run = await execa('git', gitCommandLine(gitArgs), { cwd: o.cwd, reject: false, maxBuffer: 16 * 1024 * 1024, env: gitEnvironment(), extendEnv: false });
         return { tool: 'Bash', target: `git ${gitArgs.join(' ')}`, result: clip(run.stdout || run.stderr) };
     }
+    if (o.hostTools?.tools.some(tool => tool.name === name)) return { tool: name, target: JSON.stringify(args).slice(0, 200), result: (await o.hostTools.call(name, args)).text };
     return { tool: name, target: '', result: `refused: no tool named ${name}` };
 }
 
