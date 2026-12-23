@@ -39,6 +39,7 @@ import { baseRunCode, runCodeBase } from './reviewer/run-code-base.js';
 import { changedUnits, coverageStep, followUpPrompt, unaccounted, unitLabel, unitsText, type ChangedUnit, type Coverage } from './reviewer/coverage.js';
 import { BASELINE_MIN_SINGLES, focusBlock, formatLedger, ledger, passLimit, runPasses, SPECIALISTS, SPECIALISTS_KEY, splitNeeds } from './reviewer/orchestrator.js';
 import { isMigration, MAX_PARTS, parseHunks, planPasses, reviewable, skipped, touchesData, triage, type Pass } from './reviewer/triage.js';
+import { PANEL_KEY } from './reviewer/panel.js';
 import { chooseTier, type TierDecision } from './reviewer/tiering.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
 import { resolveSwitch } from '../switches.js';
@@ -400,8 +401,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const fromBase = baseRunCode(repoRoot, runCodeBase(repoRoot, head, baseSha, options.trustedRef), settings.run_code);
         return fromBase.refused ?? copySizeRefusal(repoRoot, head, fromBase.maxMb, orchestrate ? MAX_COPIES : 1);
     });
-    // In the fingerprint only when set: with both off, every key is what it was before these switches existed.
-    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : [])];
+    // In the fingerprint only when set: with these off, every key is what it was before they existed.
+    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.panel ? [PANEL_KEY] : [])];
     // The goal the description declares, for step 12: only what a model must judge (goal/goal.ts proves the rest), only with the goal check on.
     const goalOn = resolveSwitch('goal', config, options.goal).enabled;
     const goalItems = goalOn ? modelGoalItems(parseGoal(body)) : [];
