@@ -3,6 +3,7 @@ packages:
   - 'apps/*'
 allowBuilds:
   esbuild: true
+  onnxruntime-node: false # only downloads GPU files; pnpm 11 stops the install without an answer here
   protobufjs: true
   sharp: true
   sqlite3: true

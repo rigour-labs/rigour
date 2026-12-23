@@ -1542,8 +1542,8 @@ describe('a second look at what would block', () => {
     const looking = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], second_look: 'on', ...extra } } });
     const isLook = (prompt: string) => prompt.includes('Try to disprove each one');
     /** The review raises `findings`; the second look answers each by its issue. */
-    const run = async (config: ReturnType<typeof looking>, findings: object[], answers: Record<string, object | 'fail'>, options = {}) => {
-        const seen = seenNow();
+    const run = async (config: ReturnType<typeof looking>, findings: object[], answers: Record<string, object | 'fail'>, options = {}, installed?: string[]) => {
+        const seen: Seen = { ...seenNow(), installed };
         const reply = () => {
             const prompt = seen.prompts.at(-1)!;
             if (!isLook(prompt)) return JSON.stringify({ ...EMPTY, findings });
@@ -1602,8 +1602,8 @@ describe('a second look at what would block', () => {
         const entries = (await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries();
         expect(entries).toEqual([expect.objectContaining({ judge: 'claude', held: 1, disproved: 1 })]);
         // Listed and not installed: the judge that reviewed looks again, and its word on itself is no record.
-        fs.rmSync(path.join(bins[0], process.platform === 'win32' ? 'cursor-agent.cmd' : 'cursor-agent'));
-        const alone = await run(two, [LOCK], { [LOCK.issue]: refuted });
+        // By what answers, not by deleting the fake: a machine with its own cursor-agent has another copy to find.
+        const alone = await run(two, [LOCK], { [LOCK.issue]: refuted }, {}, ['claude']);
         expect(alone.result.mode?.secondLook).toEqual({ asked: 1, disproved: 1 });
         expect((await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries()).toHaveLength(1);
     });

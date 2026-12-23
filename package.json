@@ -28,7 +28,7 @@
     "verify:release": "node scripts/verify-release-readiness.mjs",
     "publish:packages": "node scripts/publish-packages.mjs",
     "test:docs": "node --test scripts/docs/config-reference.test.mjs",
-    "test:benchmark": "node --import tsx --test scripts/public-benchmark/scoring.test.mjs scripts/public-benchmark/review.test.mjs scripts/public-benchmark/run.test.mjs",
+    "test:benchmark": "node --import tsx --test scripts/public-benchmark/scoring.test.mjs scripts/public-benchmark/review.test.mjs scripts/public-benchmark/run.test.mjs scripts/real-judge-check.test.mjs",
     "docs:config": "node scripts/docs/config-reference.mjs --write",
     "benchmark:public": "node scripts/public-benchmark/run.mjs",
     "learning-report": "node scripts/learning-report/run.mjs",
