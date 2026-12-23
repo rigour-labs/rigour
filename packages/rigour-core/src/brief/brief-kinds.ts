@@ -12,6 +12,8 @@ export interface BriefKinds {
     /** Saved by an agent, not confirmed by a person. Absent in records from before briefings held them, as is `code`. */
     notes?: number;
     code?: number;
+    /** Notes a person approved for the team. */
+    approved?: number;
 }
 
 /** The kind of each briefing item, counted. */
@@ -22,6 +24,7 @@ export function briefKinds(items: Array<{ kind: string }>): BriefKinds {
         else if (kind === 'fix' || kind === 'co-change') kinds.history++;
         else if (kind === 'commands') kinds.commands++;
         else if (kind === 'note') kinds.notes = (kinds.notes ?? 0) + 1;
+        else if (kind === 'approved') kinds.approved = (kinds.approved ?? 0) + 1;
         else if (kind === 'code') kinds.code = (kinds.code ?? 0) + 1;
         else kinds.rules++;
     }
@@ -46,6 +49,7 @@ export function briefToldText(items: number, rules: number, kinds: Partial<Brief
             kinds.rules ? count(kinds.rules, 'rule') : '',
             kinds.lessons ? count(kinds.lessons, 'lesson') : '',
             kinds.history ? `${kinds.history} from git history` : '',
+            kinds.approved ? count(kinds.approved, 'approved note') : '',
             kinds.notes ? count(kinds.notes, 'saved note') : '',
             kinds.code ? 'code that already exists' : '',
             kinds.commands ? 'the build and test commands' : '',

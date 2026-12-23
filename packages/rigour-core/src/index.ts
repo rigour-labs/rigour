@@ -141,6 +141,7 @@ export { recordFixLessons, fixLessonSubject, fixLessonPrefix, FILES_TO_VALIDATE 
 export { recordInteractionEvidence, countInteractionEvidence, listLessons, listKnowledgeLessons, getApplicableLessons, isTrustedLesson, transitionLesson, getRepositoryId, shareMemoryLesson, queueLocalLessonsForTeam } from './storage/index.js';
 export { rankMemories, rankByMeaning, memoryText, SEMANTIC_FLOOR, RECALL_LIMIT, type MemoryEntry, type MemoryScope, type RankedMemory, type Ranked } from './memory/recall.js';
 export { changeNotes, memoryFile, olderNotes, readMemoryStore, savedNotes, userMemoryEnabled, type MemoryStore } from './memory/store.js';
+export { approvedNotes } from './storage/approved-notes.js';
 export type { ApplicableLessons, InteractionEvidence, LessonRecord, LessonState, LessonVisibility, LocalLessonImportOptions, LocalLessonImportResult } from './storage/index.js';
 export {
   loadTeamConfiguration,
