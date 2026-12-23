@@ -1,8 +1,7 @@
 /**
  * What the team already knows, handed to every judge so a review starts from it instead of from
  * nothing: the verified review lessons and the repository rules for the files the change touches,
- * the findings the team settled (dismissed as not a bug, or refuted with evidence in an earlier
- * round on a file nothing has changed since), and the docs that name the changed code. Built
+ * the findings the team settled (dismissed as not a bug), and the docs that name the changed code. Built
  * deterministically, without a model; its hash is part of the verdict's fingerprint, so a new
  * lesson or dismissal is never answered by a verdict cached before it.
  *
@@ -20,7 +19,6 @@ import { rulesForDiff } from '../../review-learning/repo-rules.js';
 import { reviewedKeys } from '../ledger.js';
 import type { RouterPolicy } from '../../deep/router.js';
 import { textSimilarity } from './consensus.js';
-import type { PanelItem } from './panel.js';
 import { defaultExec, GH_TIMEOUT_MS, type Exec } from './exec.js';
 import { VerdictStore } from './store.js';
 import type { OpenItem, ServedRule } from './verdict.js';
@@ -54,10 +52,6 @@ function dismissReviewItem(cwd: string, item: OpenItem, reason: string, by: stri
     const entries = readReviewDismissals(cwd);
     if (entries.some(e => e.id === item.id)) return true;
     entries.push({ id: item.id, ...(item.file ? { file: item.file } : {}), ...(item.line ? { line: item.line } : {}), class: item.class, issue: item.issue, reason, at, ...(by ? { by } : {}) });
-    // The findings the judges grouped under it (same-cause.ts) were shown with it: dismissed with it, or one would block next time.
-    for (const { id, file, line, issue } of item.locations ?? []) {
-        if (id && issue && !entries.some(e => e.id === id)) entries.push({ id, file, ...(line ? { line } : {}), class: item.class, issue, reason, at, ...(by ? { by } : {}) });
-    }
     sharedStateDir(cwd);
     fs.writeFileSync(path.join(cwd, REVIEW_DISMISSALS), JSON.stringify({ entries }, null, 2));
     return true;
@@ -92,9 +86,6 @@ export interface ContextInput {
     lessons?: LessonMode;
     /** The pull request under review: lessons learned only from it are its own reviews, which the judge already reads. */
     pr?: number;
-    /** The previous verdict's panel decisions, and the files changed since it. */
-    previousPanel: PanelItem[] | undefined;
-    touched: Set<string>;
     /** Docs that name the changed code (relatedDocs). */
     docs: Array<{ doc: string; names: string[] }>;
     /** Findings Rigour's checks already report on this change, one line each. */
@@ -196,9 +187,7 @@ export function buildContext(input: ContextInput): { text: string; key: string; 
     if (input.checks.length) sections.push(settledSection(input.checks));
     const rejected = input.lessons === 'off' ? [] : rejectedForDiff(input.cwd, input.diff).map(l => `- this team decided against: ${l.text}${decidedAgainst(l)}`);
     const dismissed = input.dismissals.slice(-MAX_SETTLED).map(d => `- dismissed as not a bug${d.by ? ` by ${d.by}` : ''}: ${where(d)} [${d.class}] ${d.issue} (reason: ${d.reason})`);
-    const refuted = (input.previousPanel ?? []).filter(p => p.status === 'dropped' && !!p.item.file && !input.touched.has(p.item.file)).slice(0, MAX_SETTLED)
-        .map(p => `- refuted with evidence in the last round: ${where(p.item)} [${p.item.class}] ${p.item.issue} (${(p.cross ?? []).find(c => c.call === 'refute')?.evidence ?? 'evidence in the previous verdict'})`);
-    if (dismissed.length || refuted.length || rejected.length) sections.push(`## Settled: do not raise these again unless the code now shows something new\n${[...rejected, ...dismissed, ...refuted].join('\n')}`);
+    if (dismissed.length || rejected.length) sections.push(`## Settled: do not raise these again unless the code now shows something new\n${[...rejected, ...dismissed].join('\n')}`);
 
     const docs = input.docs;
     if (docs.length) sections.push(`## Docs that describe the changed code (read one when its claim matters to a finding)\n${docs.map(d => `- ${d.doc} (names ${d.names.join(', ')})`).join('\n')}`);

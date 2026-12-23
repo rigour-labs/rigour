@@ -27,7 +27,7 @@ const outcomes = (n: number) => {
 describe('what the learning loop did, for opt-in telemetry', () => {
     it('says each switch\'s state and which layer set it, team or personal', () => {
         const usage = learningUsage(cwd, ConfigSchema.parse({ version: 1, review: { goal: 'required' } }));
-        expect(usage).toMatchObject({ switch_goal: 'required', switch_goal_set_by: 'team', switch_outcomes: 'off', switch_orchestrator: 'off' });
+        expect(usage).toMatchObject({ switch_goal: 'required', switch_goal_set_by: 'team', switch_outcomes: 'off' });
         expect(usage).not.toHaveProperty('outcomes_merged'); // no records: nothing about outcomes
     });
 

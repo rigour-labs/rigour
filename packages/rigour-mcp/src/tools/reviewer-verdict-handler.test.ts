@@ -31,23 +31,23 @@ describe('rigour_reviewer_verdict', () => {
         expect(await answer()).toMatchObject({ branch: 'feature', verdict: null, next: expect.stringContaining('rigour review --reviewer') });
     });
 
-    it('lists the confirmed items as the work and the disputed ones as not work', async () => {
-        reviewStatus.mockResolvedValue({ branch: 'feature', last: { head, mode: 'full', at: 'now', open: [LOCK], disputed: [{ ...LOCK, id: 'ffff000011', issue: 'maybe slow' }], ran: { asked: 'panel', ran: 'panel', source: 'team' } } });
+    it('lists the open items as the work', async () => {
+        reviewStatus.mockResolvedValue({ branch: 'feature', last: { head, mode: 'full', at: 'now', open: [LOCK], ran: { asked: 'full', ran: 'full', source: 'team' } } });
         const result = await answer();
-        expect(result.verdict).toMatchObject({ current: true, ran: { ran: 'panel' }, fix: [{ id: 'abcdef0123', issue: 'returns before the lock', consequence: 'two runs send the same email', judges: 'claude+codex' }], disputed_not_work: [{ issue: 'maybe slow' }] });
+        expect(result.verdict).toMatchObject({ current: true, ran: { ran: 'full' }, fix: [{ id: 'abcdef0123', issue: 'returns before the lock', consequence: 'two runs send the same email', judges: 'claude+codex' }] });
         expect(result.next).toContain('only they can dismiss it');
     });
 
-    it('names every other place a finding is at, with what a judge found there, so the fix reaches each one', async () => {
-        const also = [{ file: 'src/send.ts', line: 41, issue: 'the dedupe misses an edited row', id: 'ffff000022' }];
-        reviewStatus.mockResolvedValue({ branch: 'feature', last: { head, mode: 'full', at: 'now', open: [{ ...LOCK, locations: also }, LOCK], disputed: [] } });
+    it('names every other place a finding is at, so the fix reaches each one', async () => {
+        const also = [{ file: 'src/send.ts', line: 41 }];
+        reviewStatus.mockResolvedValue({ branch: 'feature', last: { head, mode: 'full', at: 'now', open: [{ ...LOCK, locations: also }, LOCK] } });
         const { fix } = (await answer()).verdict;
         expect(fix[0].also).toEqual(also);
         expect(fix[1]).not.toHaveProperty('also');
     });
 
     it('warns when the verdict is for an earlier commit', async () => {
-        reviewStatus.mockResolvedValue({ branch: 'feature', last: { head: '0'.repeat(40), mode: 'delta', at: 'then', open: [LOCK], disputed: [] } });
+        reviewStatus.mockResolvedValue({ branch: 'feature', last: { head: '0'.repeat(40), mode: 'delta', at: 'then', open: [LOCK] } });
         const result = await answer();
         expect(result.verdict.current).toBe(false);
         expect(result.next).toContain('for an earlier commit');

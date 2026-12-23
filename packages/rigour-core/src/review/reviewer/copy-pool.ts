@@ -1,8 +1,8 @@
 /**
- * The copies one review's judges run code in: at most two, whatever the number of orchestrated passes. A pass takes a
+ * The copies one review's judges run code in: at most two, however many runs it makes. A run takes a
  * free copy, reset to the reviewed commit with nothing the last judge wrote, or makes one while there are fewer than
- * two; otherwise it waits. Why two: disk stays bounded at twice one copy however many passes run (the disk is often
- * nearly full), two passes still run at once, and a reset copy keeps each pass's scratch files from the next. After each
+ * two; otherwise it waits. Why two: disk stays bounded at twice one copy however many runs there are (the disk is
+ * often nearly full), two judges still run at once, and a reset copy keeps each run's scratch files from the next. After each
  * run the judge and everything it started are ended (judge-processes.ts); when the review ends, or Rigour is
  * interrupted, every copy is removed with what each CLI kept under its path (cli-leftovers.ts).
  */

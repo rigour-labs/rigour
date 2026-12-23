@@ -23,7 +23,7 @@ Rigour has two ways to put a model on a change. They are separate features.
 | Credentials | An API key, or none for a local model | The CLIs' existing logins; no API key |
 | Turned on by | `--deep`, `--pro`, `--max` or `-k` on the run | `--reviewer` on the run, or `review.reviewer.enabled` in `rigour.yml` |
 | Reads human review comments | No | Yes, checks every point against the code |
-| Several judges, panel voting | No, one model | Yes (`--full`, `--panel`) |
+| Several judges | No, one model | Yes (`--full`) |
 | Runs in CI | Yes: the GitHub Action passes your key | No: the agent CLIs are on your machine, not the runner |
 
 Use model review in CI and wherever you have a key but no agent CLIs. Use the reviewer on a

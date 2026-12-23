@@ -10,7 +10,6 @@ import { reviewStatus } from './reviewer/background.js';
 import { selectReviewers, vendorsOf } from './reviewer/adapters.js';
 import { account, attachServedRules, carryResolved, changedLinesOf, checkoutSearch, checkoutVerifier, mergeVerdicts, parseVerdict, type LabelledPoint, type PriorPoint, type Verdict } from './reviewer/verdict.js';
 import { recordIntact, recordLines } from './reviewer/record.js';
-import { BASELINE_MIN_SINGLES, ledger, passLimit } from './reviewer/orchestrator.js';
 import { VerdictStore } from './reviewer/store.js';
 import { readThread } from '../task/thread.js';
 
@@ -489,7 +488,7 @@ describe('the reviewer', () => {
         });
     }
 
-    it('names the share as the reason when one of three judges stops at it, and keeps the panel unavailable rather than a quieter one', async () => {
+    it('names the share as the reason when one of three judges stops at it, and keeps the review unavailable rather than a quieter one', async () => {
         const seen = seenNow();
         const budgets: number[] = [];
         const panel = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'api'], mode: 'full', judges: 3, max_usd_per_review: 3, api: { url: 'https://example.test/v1', model: 'some-model', key_env: 'TEST_JUDGE_KEY' } } } });
@@ -616,12 +615,12 @@ describe('the reviewer', () => {
     it('says what was asked and that nothing ran when a review ends early, with why a judge is missing', async () => {
         const seen = { ...seenNow(), installed: ['claude'] }; // cursor is listed but not installed
         const unreadable: Exec = async (command, args, options) => command === 'gh' && args[0] === 'pr' ? { exitCode: 1, stdout: '', stderr: 'gh auth login required' } : fakes(() => '', seen)(command, args, options);
-        const result = await runReviewer(repo, 'main', config, unreadable, () => undefined, { choice: { mode: 'full', panel: true } });
+        const result = await runReviewer(repo, 'main', config, unreadable, () => undefined, { choice: { mode: 'full' } });
         expect(result).toMatchObject({ outcome: 'unavailable', reviewers: ['claude'] });
-        expect(result.mode).toMatchObject({ asked: 'panel', ran: 'none', source: 'flag', degraded: expect.stringContaining('not installed: cursor-agent') });
+        expect(result.mode).toMatchObject({ asked: 'full', ran: 'none', source: 'flag', degraded: expect.stringContaining('not installed: cursor-agent') });
 
-        const early = await runReviewer(repo, 'main', config, fakes(() => '', { ...seenNow(), installed: [] }), () => undefined, { choice: { mode: 'full', panel: true } });
-        expect(early).toMatchObject({ outcome: 'unavailable', mode: { asked: 'panel', ran: 'none', source: 'flag' } }); // before any judge was found
+        const early = await runReviewer(repo, 'main', config, fakes(() => '', { ...seenNow(), installed: [] }), () => undefined, { choice: { mode: 'full' } });
+        expect(early).toMatchObject({ outcome: 'unavailable', mode: { asked: 'full', ran: 'none', source: 'flag' } }); // before any judge was found
     });
 
     it('never answers --full with the cached delta verdict for the same commit; a cached full verdict still answers it', async () => {
@@ -654,267 +653,12 @@ describe('the reviewer', () => {
     });
 });
 
-describe('the orchestrator', () => {
-    const finding = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', input: 'two runs', consequence: 'two emails', quote: 'return 1;', severity: 'blocking' };
-    /** Which pass a prompt is: its part file for an orchestrated pass, 'single' for one judge's whole review. */
-    const passOf = (prompt: string) => /Your part of the diff is in\n(\S+)/.exec(prompt)?.[1]?.split(/[\\/]/).pop() ?? 'single';
-    /** Answers by pass: a reply, 'fail' for a run that gives no answer, or 'fail-paid' for one that reports $0.70 and no answer. */
-    const judge = (seen: Seen, replies: Record<string, string>) => () => {
-        const reply = replies[passOf(seen.prompts.at(-1)!)] ?? JSON.stringify(EMPTY);
-        if (reply === 'fail') return { exitCode: 1, stdout: '', stderr: 'crashed' };
-        if (reply === 'fail-paid') return { exitCode: 1, stdout: JSON.stringify({ result: '', total_cost_usd: 0.7 }), stderr: 'crashed' };
-        return reply;
-    };
-    /** A one-minute timeout holds a claude pass to 30,000 characters (passLimit), so a modest change is over it. */
-    const TIMEOUT = 60_000;
-    const orch = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'], timeout_ms: TIMEOUT, ...extra } } });
-    const store = async () => (await VerdictStore.open(repo, fakes(() => '', seenNow())))!;
-    /** About 2,800 characters of reads in each of `files` new files, each name its own: 24 is over the limit and splits in three parts of whole files. */
-    function bigChange(files = 24) {
-        for (let f = 0; f < files; f++) {
-            fs.writeFileSync(path.join(repo, `src/load${f}.ts`), `${Array.from({ length: 30 }, (_, i) => `export async function load${f}x${i}(db) { return db.query('select * from orders${f} where id = ${i}'); }`).join('\n')}\n`);
-        }
-        git('add', '-A');
-        git('commit', '-qm', 'big');
-    }
-    /** What the plan said a split needs, from a review's record. */
-    const needsOf = (result: ReviewerResult) => Number(/split needs (\d+) chars/.exec(result.mode?.specialists?.plan ?? '')?.[1]);
-    /** Credit the ledger by `chars`: one orchestrated review that gave its runs that much less than one judge would have had. */
-    const credit = async (chars: number) => (await store()).recordCost({ at: new Date().toISOString(), mode: 'orchestrator', lines: 1, projectedSingleChars: chars, actualChars: 0, actualUsd: 0, runs: 0 });
-
-    it('reviews a small change in one combined pass, with only the parts triage picked and its slice of the diff', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', config, fakes(judge(seen, {}), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts.map(passOf)).toEqual(['part-1.diff']);
-        expect(seen.prompts[0]).toContain('you do these: earlier human review points; correctness: merge impact');
-        expect(seen.prompts[0]).not.toContain('production cost: every read');
-        // Each part's own steps, as this prompt numbers them: src/job.ts touches no data, so there is no journey to ask for.
-        expect(seen.prompts[0]).toContain('Do step(s) 1 (Prior points), 2 (Review the diff), 3 (Redundancy), 5 (Merge impact), 6 (Sibling parity) above, fully.');
-        expect(result.mode).toMatchObject({ asked: 'orchestrator', ran: 'orchestrator', specialists: { selected: ['prior-points', 'correctness', 'cleanup'], missing: [], passes: [{ specialists: ['prior-points', 'correctness', 'cleanup'] }] } });
-        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'orchestrator', runs: 1, actualUsd: 1.5 });
-    });
-
-    it('runs no model on a change with nothing for it to review: no run, no spend, and the review credits the ledger', async () => {
-        git('checkout', '-q', 'main');
-        git('checkout', '-qb', 'locks');
-        fs.writeFileSync(path.join(repo, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
-        git('add', '-A');
-        git('commit', '-qm', 'locks');
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', config, fakes(judge(seen, {}), seen, null), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts).toEqual([]);
-        expect(result).toMatchObject({ outcome: 'passed', mode: { ran: 'orchestrator', specialists: { selected: [], passes: [], none: 'nothing for the model reviewer to review' } } });
-        expect(result.record).toBeDefined();
-        const kept = await store();
-        expect(kept.spend().runs).toBe(0);
-        expect(kept.costs().at(-1)).toMatchObject({ mode: 'orchestrator', runs: 0, actualChars: 0, actualUsd: 0, projectedChars: 0 });
-        expect(kept.costs().at(-1)!.projectedSingleChars).toBeGreaterThan(0);
-    });
-
-    it('keeps a change over the judge\'s limit one pass with an empty ledger, and says what a split would need', async () => {
-        bigChange();
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', orch(), fakes(judge(seen, {}), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts.map(passOf)).toEqual(['part-1.diff']);
-        expect(result.mode?.specialists?.plan).toMatch(/^over the judge's limit; ledger 0 chars, split needs \d+ chars: one pass$/);
-        expect(result.mode?.specialists?.limit).toEqual({ judge: 'claude', chars: passLimit('claude', TIMEOUT) });
-    });
-
-    it('runs one pass, whatever the ledger holds, for a change that would need more than three parts', async () => {
-        bigChange(40);
-        await credit(10_000_000);
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', orch(), fakes(judge(seen, {}), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts.map(passOf)).toEqual(['part-1.diff']);
-        const needs = Number(/^over the judge's limit; needs (\d+) parts > 3: one pass$/.exec(result.mode?.specialists?.plan ?? '')?.[1]);
-        expect(needs).toBeGreaterThan(3);
-    });
-
-    for (const othersMs of [0, 300]) {
-        it(`never asks a pass again that stopped at its share: it is a part not reviewed, and the others' verdicts stand (others done after ${othersMs} ms)`, async () => {
-            bigChange();
-            await credit(10_000_000);
-            const seen = seenNow();
-            const budgets: Record<string, number[]> = {};
-            const base = fakes(judge(seen, {}), seen);
-            const exec: Exec = async (command, args, options) => {
-                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
-                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
-                const out = await base(command, args, options);
-                if (!claude) return out;
-                const pass = passOf(args.find(a => a.includes('Your part of the diff is in')) ?? '');
-                const budget = Number(args[args.indexOf('--max-budget-usd') + 1]);
-                (budgets[pass] ??= []).push(budget);
-                if (pass === 'part-1.diff' && budgets[pass].length === 1) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: budget + 0.2 }), stderr: '' };
-                if (pass !== 'part-1.diff') await new Promise(resolve => setTimeout(resolve, othersMs));
-                return { exitCode: 0, stdout: JSON.stringify({ type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.1 }), stderr: '' };
-            };
-            const result = await runReviewer(repo, 'main', orch({ max_usd_per_review: 3 }), exec, () => undefined, { orchestrator: true, force: true });
-            const passes = Object.keys(budgets).length;
-            expect(passes).toBeGreaterThan(1);
-            expect(budgets['part-1.diff']).toHaveLength(1); // its share, once
-            // More than half of the parts came back: the review stands on them, and says which part was not reviewed.
-            expect(result.outcome).toBe('passed');
-            expect(result.mode?.specialists?.missing).toHaveLength(1);
-            expect(result.mode?.degraded).toContain('not reviewed');
-        }, 60_000);
-    }
-
-    it('records whether each pass read beyond its slice: true outside it, false inside it, null without a trace', async () => {
-        fs.writeFileSync(path.join(repo, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n'); // changed, and in no slice: no model reviews a lockfile
-        git('add', '-A');
-        git('commit', '-qm', 'lock');
-        const tracing = (file: string | undefined): Exec => {
-            const base = fakes(() => JSON.stringify(EMPTY), seenNow());
-            return async (command, args, options) => {
-                if (path.basename(command).replace(/\.(cmd|exe)$/, '') !== 'claude' || args[0] === '--version' || file === undefined) return base(command, args, options);
-                const read = { type: 'assistant', message: { id: 'm-1', usage: {}, content: [{ type: 'tool_use', id: '1', name: 'Read', input: { file_path: path.join(repo, file) } }] } };
-                return { exitCode: 0, stdout: [read, { type: 'result', result: JSON.stringify(EMPTY), total_cost_usd: 0.1 }].map(e => JSON.stringify(e)).join('\n'), stderr: '' };
-            };
-        };
-        const beyond = async (file: string | undefined) => (await runReviewer(repo, 'main', config, tracing(file), () => undefined, { orchestrator: true, force: true })).mode?.specialists?.passes[0].readBeyondSlice;
-        expect(await beyond('pnpm-lock.yaml')).toBe(true);
-        expect(await beyond('src/job.ts')).toBe(false);
-        expect(await beyond(undefined)).toBeNull();
-    });
-
-    it('splits by hunk only when the ledger covers it: one unit short is one pass; covered, every part within the limit, and a point two parts raise is one item', async () => {
-        bigChange();
-        const first = await runReviewer(repo, 'main', orch(), fakes(judge(seenNow(), {}), seenNow()), () => undefined, { orchestrator: true, force: true });
-        const needs = needsOf(first);
-        const held = ledger((await store()).costs(), undefined).credit;
-        await credit(needs - 1 - held);
-        const short = seenNow();
-        const one = await runReviewer(repo, 'main', orch(), fakes(judge(short, {}), short), () => undefined, { orchestrator: true, force: true });
-        expect(short.prompts).toHaveLength(1);
-        expect(one.mode?.specialists?.plan).toContain(`ledger ${needs - 1} chars, split needs ${needs} chars: one pass`);
-        await credit(1 - ledger((await store()).costs(), undefined).credit + (needs - 1));
-        const seen = seenNow();
-        const both = JSON.stringify({ ...EMPTY, findings: [finding] });
-        const result = await runReviewer(repo, 'main', orch(), fakes(judge(seen, { 'part-1.diff': both, 'part-2.diff': both }), seen), () => undefined, { orchestrator: true, force: true });
-        const passes = result.mode!.specialists!.passes;
-        expect(passes.length).toBeGreaterThan(1);
-        for (const pass of passes) expect(pass.chars).toBeLessThanOrEqual(passLimit('claude', TIMEOUT));
-        expect(seen.prompts.map(passOf).sort()).toEqual(passes.map((_, i) => `part-${i + 1}.diff`).sort());
-        expect(result.items).toHaveLength(1); // the same point from two parts is one item
-    });
-
-    it('runs one combined pass, not one judge, when the caps leave one run but not every part', async () => {
-        bigChange();
-        await credit(10_000_000);
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', orch({ max_runs_per_day: 2 }), fakes(judge(seen, {}), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts.map(passOf)).toEqual(['part-1.diff']);
-        expect(result.mode).toMatchObject({ ran: 'orchestrator', specialists: { plan: expect.stringMatching(/^the caps leave one run, not \d+: one pass$/) } });
-    });
-
-    it('falls back to one judge when the pass gives no verdict, and records one cost row with both runs, the failed one\'s dollars included', async () => {
-        const seen = seenNow();
-        const before = (await store()).costs().length;
-        const result = await runReviewer(repo, 'main', config, fakes(judge(seen, { 'part-1.diff': 'fail-paid' }), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts.map(passOf)).toEqual(['part-1.diff', 'single']);
-        expect(result.mode).toMatchObject({ asked: 'orchestrator', ran: 'single', specialists: { fallback: '0 of 1 passes returned' } });
-        expect(result.outcome).toBe('passed');
-        const rows = (await store()).costs();
-        expect(rows).toHaveLength(before + 1);
-        expect(rows.at(-1)).toMatchObject({ mode: 'orchestrator', runs: 2, actualUsd: 2.2 });
-        expect(result.spentUsd).toBe(2.2); // what --json reports as spent_usd: the failed pass and the fallback
-        expect(rows.at(-1)!.actualChars).toBeGreaterThan(rows.at(-1)!.projectedSingleChars); // the failed pass lowers the ledger
-    });
-
-    it('runs the fallback once: no retry and no spare judge', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', config, fakes(judge(seen, { 'part-1.diff': 'fail', single: 'fail' }), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts.map(passOf)).toEqual(['part-1.diff', 'single']);
-        expect(result.outcome).toBe('unavailable');
-        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'orchestrator', runs: 2 });
-    });
-
-    it('is unavailable when the pass gives no verdict and the caps leave no run for one judge', async () => {
-        const seen = seenNow();
-        const result = await runReviewer(repo, 'main', orch({ max_runs_per_day: 1 }), fakes(judge(seen, { 'part-1.diff': 'fail' }), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts).toHaveLength(1);
-        expect(result.outcome).toBe('unavailable');
-        expect(result.reason).toContain('0 of 1 passes returned, and the caps leave no run for one judge');
-    });
-
-    it('freezes the baseline once: later reviews of any kind never move it', async () => {
-        const kept = await store();
-        for (let i = 0; i < 20; i++) kept.recordCost({ at: '', mode: 'single', lines: 10, projectedSingleChars: 1000, actualChars: 1000, actualUsd: 1, runs: 1 });
-        const frozen = kept.freezeBaseline(BASELINE_MIN_SINGLES);
-        expect(frozen).toMatchObject({ usdPerChar: 0.001, singles: 20 });
-        for (let i = 0; i < 250; i++) kept.recordCost({ at: '', mode: 'orchestrator', lines: 10, projectedSingleChars: 1000, actualChars: 10, actualUsd: 0.5, runs: 1 });
-        expect(kept.costs().some(c => c.mode === 'single')).toBe(false);
-        expect(kept.freezeBaseline(BASELINE_MIN_SINGLES)).toEqual(frozen);
-    });
-
-    it('runs when the team turns it on, with no flag, and keeps a required one on against --no-orchestrator, unavailable when the caps are reached', async () => {
-        const team = (orchestrator: 'on' | 'required', extra = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'], orchestrator, ...extra } } });
-        const on = seenNow();
-        expect((await runReviewer(repo, 'main', team('on'), fakes(judge(on, {}), on), () => undefined, { force: true })).mode).toMatchObject({ asked: 'orchestrator', source: 'team' });
-        const required = seenNow();
-        const kept = await runReviewer(repo, 'main', team('required'), fakes(judge(required, {}), required), () => undefined, { force: true, orchestrator: false });
-        expect(kept.mode).toMatchObject({ ran: 'orchestrator' });
-        expect(kept.mode?.refused).toContain('review orchestrator off (flag) refused: rigour.yml sets review.reviewer.orchestrator: required');
-        // Required, and the caps already spent: unavailable, never a quieter review.
-        const first = seenNow();
-        await runReviewer(repo, 'main', team('required', { max_runs_per_day: 1 }), fakes(judge(first, {}), first), () => undefined, { force: true });
-        const spent = seenNow();
-        const none = await runReviewer(repo, 'main', team('required', { max_runs_per_day: 1 }), fakes(judge(spent, {}), spent), () => undefined, { force: true });
-        expect(none.outcome).toBe('unavailable');
-        expect(spent.prompts).toEqual([]);
-        // Required, and the pass gives no verdict: unavailable, no single-judge fallback run.
-        const few = seenNow();
-        const short = await runReviewer(repo, 'main', team('required'), fakes(judge(few, { 'part-1.diff': 'fail' }), few), () => undefined, { force: true });
-        expect(short.outcome).toBe('unavailable');
-        expect(short.reason).toBe('0 of 1 passes returned, and rigour.yml requires the orchestrator: every part or no verdict (not reviewed: prior-points, correctness, cleanup)');
-        expect(few.prompts).toHaveLength(1);
-    });
-
-    it('under required, reviews every part or gives no verdict, and runs one combined pass when the caps leave one run', async () => {
-        const required = (extra = {}) => orch({ orchestrator: 'required', ...extra });
-        bigChange();
-        await credit(10_000_000);
-        // The split runs; one part of several gives no verdict: unavailable, not a partial review.
-        const split = seenNow();
-        const partial = await runReviewer(repo, 'main', required(), fakes(judge(split, { 'part-2.diff': 'fail' }), split), () => undefined, { force: true });
-        expect(split.prompts.length).toBeGreaterThan(2);
-        expect(partial.outcome).toBe('unavailable');
-        expect(partial.reason).toMatch(/requires the orchestrator: every part or no verdict \(not reviewed: part 2: /);
-        // The caps leave one run, not every part: one combined pass, never unavailable for that.
-        const capped = seenNow();
-        const one = await runReviewer(repo, 'main', required({ max_runs_per_day: 100 }), fakes(judge(capped, {}), capped), () => undefined, { force: true });
-        expect(one.outcome).toBe('passed');
-        const spentSoFar = (await store()).spend().runs;
-        const last = seenNow();
-        const combined = await runReviewer(repo, 'main', required({ max_runs_per_day: spentSoFar + 1 }), fakes(judge(last, {}), last), () => undefined, { force: true });
-        expect(last.prompts.map(passOf)).toEqual(['part-1.diff']);
-        expect(combined.outcome).toBe('passed');
-        expect(combined.mode?.specialists?.plan).toMatch(/^the caps leave one run, not \d+: one pass$/);
-    });
-
-    it('gives way to a team floor on the panel or the mode, and says so', async () => {
-        const seen = seenNow();
-        const floor = ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor'], mode: 'full', mode_required: true } } });
-        const result = await runReviewer(repo, 'main', floor, fakes(judge(seen, {}), seen), () => undefined, { orchestrator: true, force: true });
-        expect(seen.prompts.map(passOf)).toEqual(['single', 'single']);
-        expect(result.mode?.refused).toContain('orchestrator refused: rigour.yml requires the panel or the mode');
-    });
-});
-
-describe('the routing switches together', () => {
+describe('the routing switches', () => {
     const LONE = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', input: 'two runs', consequence: 'two emails', quote: 'return 1;', severity: 'blocking' };
-    const isPass = (prompt: string) => prompt.includes('Your part of the diff is in');
-    const sliceOf = (prompt: string) => /Your part of the diff is in\n(\S+)/.exec(prompt)?.[1]?.split(/[\\/]/).pop();
-    /** Every switch on, two vendors, and a one-minute timeout, so a claude or cursor pass takes 30,000 characters. */
+    /** Both switches on, and two vendors. */
     const routed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: {
-        enabled: true, reviewers: ['claude', 'cursor'], mode: 'full', orchestrator: 'on', escalate: 'risk', tiers: { cheap: { claude: 'claude-haiku-4-5' } }, timeout_ms: 60_000, max_usd_per_day: 1000, max_usd_per_review: 100, ...extra } } });
+        enabled: true, reviewers: ['claude', 'cursor'], mode: 'full', escalate: 'risk', tiers: { cheap: { claude: 'claude-haiku-4-5' } }, max_usd_per_day: 1000, max_usd_per_review: 100, ...extra } } });
     const store = async () => (await VerdictStore.open(repo, fakes(() => '', seenNow())))!;
-    const big = (files = 24) => {
-        for (let f = 0; f < files; f++) fs.writeFileSync(path.join(repo, `src/load${f}.ts`), `${Array.from({ length: 60 }, (_, i) => `export const load${f}x${i} = 'a constant of file ${f}, line ${i}';`).join('\n')}\n`);
-        git('add', '-A');
-        git('commit', '-qm', 'big');
-    };
     type Reply = ReturnType<Parameters<typeof fakes>[0]>;
     const run = async (config: ReturnType<typeof routed>, { reply = () => JSON.stringify(EMPTY), pr = null, ...options }: { reply?: (name: string, prompt: string) => Reply; pr?: typeof PR | null; force?: boolean } = {}) => {
         const seen = seenNow();
@@ -924,179 +668,39 @@ describe('the routing switches together', () => {
         return { result, seen, said, judges, models: (seen.args ?? []).map(args => (args.includes('--model') ? args[args.indexOf('--model') + 1] : undefined)) };
     };
 
-    it('reviews a change with no risk signal with one judge, on the cheap model, in one pass, and says so before and after', async () => {
-        const { result, seen, said, judges, models } = await run(routed());
+    it('reviews a change with no risk signal with one judge, on the cheap model, and says so before and after', async () => {
+        const { result, said, judges, models } = await run(routed());
         expect(judges).toEqual(['claude']);
         expect(models).toEqual(['claude-haiku-4-5']);
-        expect(isPass(seen.prompts[0])).toBe(true);
-        const line = 'one judge on the cheap model (claude-haiku-4-5), one pass (correctness, cleanup): no risk signal';
+        const line = 'one judge on the cheap model (claude-haiku-4-5): no risk signal';
         expect(said).toContain(`Rigour reviewer: route: ${line}`);
-        expect(result.mode).toMatchObject({ asked: 'orchestrator', ran: 'orchestrator', route: { judges: 1, passes: 1, model: 'cheap', line } });
+        expect(result.mode).toMatchObject({ asked: 'full', ran: 'single', route: { judges: 1, model: 'cheap', line } });
         expect(result.record?.route).toBe(line);
         expect(recordIntact(result.record!)).toBe(true);
         expect(recordLines(result.record!)).toContain(`Route: ${line}.`);
-        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'orchestrator', runs: 1, tier: 'cheap' });
+        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'single', runs: 1, tier: 'cheap' });
     });
 
-    it("gives a risky change a second judge on the same parts, on the team's model, and merges what they find", async () => {
-        const { result, seen, judges, models } = await run(routed(), { pr: PR, reply: () => JSON.stringify({ ...EMPTY, findings: [LONE] }) });
+    it("gives a risky change a second judge, on the team's model, and merges what they find", async () => {
+        const { result, judges, models } = await run(routed(), { pr: PR, reply: () => JSON.stringify({ ...EMPTY, findings: [LONE] }) });
         expect(judges.sort()).toEqual(['claude', 'cursor']);
-        expect(seen.prompts.every(isPass)).toBe(true);
         expect(models).not.toContain('claude-haiku-4-5');
         expect(result.reviewers).toEqual(['claude', 'cursor']);
-        expect(result.mode?.route?.line).toBe("2 judges on the team's model, one pass each (prior-points, correctness, cleanup): 1 human review(s) to check");
-        expect(result.mode?.specialists?.passes.map(p => p.judge).sort()).toEqual(['claude', 'cursor']);
-        expect(result.mode?.specialists?.returned).toHaveLength(1);
+        expect(result.mode?.route?.line).toBe("2 judges on the team's model: 1 human review(s) to check");
         expect(result.items).toHaveLength(1);
-        const row = (await store()).costs().at(-1)!;
-        expect(row).toMatchObject({ mode: 'orchestrator', runs: 2 });
-        expect(row.tier).toBeUndefined(); // a second judge is not the cheap model's cost
-    });
-
-    it('decides as a panel where one is asked for: a finding the other judge disproves does not block', async () => {
-        const reply = (name: string, prompt: string) => {
-            if (!prompt.includes('The other\nreviewer raised')) return JSON.stringify({ ...EMPTY, findings: name === 'cursor' ? [LONE] : [] });
-            const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-            return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: 'src/job.ts:2 the caller holds the lock', quote: 'return 1;' })) });
-        };
-        const { result, judges } = await run(routed({ panel: 'on', second_look: 'on' }), { pr: PR, reply });
-        expect(judges.slice(0, 2).sort()).toEqual(['claude', 'cursor']);
-        expect(judges.slice(2)).toEqual(['claude']); // the one cross-examination, and no second look beside it
-        expect(result.outcome).toBe('passed');
-        expect(result.disputed.map(i => i.issue)).toEqual([LONE.issue]);
-        expect(result.panel?.[0]).toMatchObject({ judges: ['cursor'], calls: { cursor: 'raised', claude: 'refute' } });
-    });
-
-    it("splits a change too large for one run for a user with no history, and gives the passes no more than the review's cap together", async () => {
-        big();
-        expect((await store()).costs()).toEqual([]);
-        const { result, seen } = await run(routed({ max_usd_per_review: 2 }));
-        const passes = result.mode!.route!.passes;
-        expect(passes).toBeGreaterThan(1);
-        expect(new Set(seen.prompts.map(sliceOf)).size).toBe(passes);
-        for (const pass of result.mode!.specialists!.passes) expect(pass.chars).toBeLessThanOrEqual(passLimit('claude', 60_000));
-        const budgets = (seen.args ?? []).filter(args => args.includes('--max-budget-usd')).map(args => Number(args[args.indexOf('--max-budget-usd') + 1]));
-        expect(budgets.length).toBeGreaterThan(1);
-        expect(budgets.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(2);
-        expect(result.record?.route).toContain(`over the judge's limit: ${passes} parts`);
-        // The orchestrator alone still waits for savings.
-        const alone = await run(routed({ escalate: 'always', tiers: {} }), { force: true });
-        expect(alone.seen.prompts).toHaveLength(1);
-        expect(alone.result.mode?.specialists?.plan).toMatch(/ledger .*: one pass$/);
-    });
-
-    it('stands on the judge that answered when the other gives nothing, and says so', async () => {
-        const down = (name: string) => (name === 'cursor' ? { exitCode: 1, stdout: '', stderr: 'crashed' } : JSON.stringify({ ...EMPTY, findings: [LONE] }));
-        const { result, seen } = await run(routed({ panel: 'on' }), { pr: PR, reply: down });
-        expect(seen.prompts).toHaveLength(2); // no retry, no other judge
-        expect(result.outcome).toBe('findings'); // one judge left is no panel: what it found blocks
-        expect(result.reviewers).toEqual(['claude']);
-        expect(result.mode?.degraded).toMatch(/cursor gave no verdict \(.*no answer \(exit 1\).*\); claude judged without it/);
-        expect(result.record?.route).toMatch(/; then no verdict from cursor$/);
-    });
-
-    it("asks one judge for the whole change when no judge answers its parts, on the team's model where the cheap one failed", async () => {
-        const failing = (_: string, prompt: string) => (isPass(prompt) ? 'no verdict here' : JSON.stringify(EMPTY));
-        const quiet = await run(routed(), { reply: failing });
-        expect(quiet.models).toEqual(['claude-haiku-4-5', undefined]);
-        expect(quiet.result).toMatchObject({ outcome: 'passed', mode: { ran: 'single', tier: { escalated: expect.stringContaining('no valid verdict from the cheap model') } } });
-        expect(quiet.result.record?.route).toContain("; then one judge for the whole change on the team's model (0 of 1 passes returned)");
-        const risky = await run(routed(), { pr: PR, reply: failing, force: true });
-        expect(risky.judges.slice(0, 2).sort()).toEqual(['claude', 'cursor']);
-        expect(risky.judges.slice(2)).toEqual(['claude']); // once, not once per judge
-        expect(risky.result.mode?.specialists?.fallback).toBe('0 of 2 passes returned');
-    });
-
-    it('under a required orchestrator, a part no judge returned is no verdict, and one judge down is not', async () => {
-        const required = routed({ orchestrator: 'required' });
-        const oneDown = await run(required, { pr: PR, reply: name => (name === 'claude' ? { exitCode: 1, stdout: '', stderr: 'crashed' } : JSON.stringify(EMPTY)) });
-        expect(oneDown.result.outcome).toBe('passed');
-        expect(oneDown.result.reviewers).toEqual(['cursor']);
-        const bothDown = await run(required, { pr: PR, reply: () => ({ exitCode: 1, stdout: '', stderr: 'crashed' }), force: true });
-        expect(bothDown.result).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('0 of 2 passes returned, and rigour.yml requires the orchestrator') });
-        expect(bothDown.seen.prompts).toHaveLength(2);
-    });
-
-    it('keeps a review the caps cut short only until they leave room for all of it', async () => {
-        big();
-        const cut = await run(routed({ max_runs_per_day: 1 }));
-        expect(cut.seen.prompts).toHaveLength(1);
-        expect(cut.result.record?.route).toMatch(/the caps leave 1 run\(s\), not \d: one judge, one pass$/);
-        const again = await run(routed({ max_runs_per_day: 1 }));
-        expect(again.seen.prompts).toEqual([]);
-        expect(again.result).toMatchObject({ cached: true, mode: { route: { needs: { runs: expect.any(Number) } } } });
-        const room = await run(routed({ max_runs_per_day: 40 }));
-        expect(room.result.cached).toBe(false);
-        expect(room.seen.prompts.length).toBeGreaterThan(1);
-        expect(room.result.mode?.route?.needs).toBeUndefined();
-        expect((await run(routed({ max_runs_per_day: 40 }))).seen.prompts).toEqual([]); // and that one is the answer from then on
-    });
-
-    it('still owes the whole of a cut review after a small push took its place', async () => {
-        big();
-        const cut = await run(routed({ max_runs_per_day: 1 }));
-        const { needs } = cut.result.mode!.route!;
-        fs.appendFileSync(path.join(repo, 'src/load0.ts'), 'export const added = 1;\n');
-        git('commit', '-qam', 'small');
-        const small = await run(routed({ max_runs_per_day: 2 }));
-        expect(small.result).toMatchObject({ scope: 'delta', mode: { route: { needs } } });
-        const room = await run(routed({ max_runs_per_day: 40 }));
-        expect(room.result).toMatchObject({ cached: false, scope: 'full', why: 'the caps cut the last review short' });
-        expect(room.seen.prompts.length).toBeGreaterThan(1);
-        expect(room.result.mode?.route?.needs).toBeUndefined();
-    });
-
-    it("never answers for another commit's same content from a review the caps cut short", async () => {
-        big();
-        await run(routed({ max_usd_per_review: 0.02 }));
-        git('commit', '-q', '--amend', '-m', 'big, still short');
-        expect((await run(routed({ max_usd_per_review: 0.02 }))).result).toMatchObject({ cache: 'content' }); // as short as the first: not paid for again
-        git('commit', '-q', '--amend', '-m', 'big, reworded');
-        const whole = await run(routed());
-        expect(whole.seen.prompts.length).toBeGreaterThan(1);
-        git('commit', '-q', '--amend', '-m', 'big, reworded again');
-        const spent = (await store()).spend().runs;
-        const reused = await run(routed({ max_runs_per_day: spent + 1 })); // the caps would cut a new one
-        expect(reused.seen.prompts).toEqual([]);
-        expect(reused.result).toMatchObject({ cache: 'content' });
-        expect(reused.result.mode?.route?.passes).toBe(whole.result.mode?.route?.passes);
-        expect(reused.result.reviewers).toEqual(whole.result.reviewers);
+        expect((await store()).costs()).toEqual([]); // two judges are not what one costs
     });
 
     it('never answers with a verdict from the cheap model once tiering is off, or on another model', async () => {
-        const single = (cheap: Record<string, string>) => routed({ orchestrator: 'off', mode: 'single', escalate: 'always', tiers: { cheap } });
+        const single = (cheap: Record<string, string>) => routed({ mode: 'single', escalate: 'always', tiers: { cheap } });
         expect((await run(single({ claude: 'claude-haiku-4-5' }))).models).toEqual(['claude-haiku-4-5']);
         expect((await run(single({ claude: 'claude-haiku-4-5' }))).models).toEqual([]);
         expect((await run(single({ claude: 'claude-haiku-5-5' }))).models).toEqual(['claude-haiku-5-5']);
         expect((await run(single({}))).models).toEqual([undefined]);
     });
 
-    it('reviews only the new commits, in one pass, after a split', async () => {
-        big();
-        await run(routed());
-        fs.writeFileSync(path.join(repo, 'src/late.ts'), 'export const late = 1;\n');
-        git('add', '-A');
-        git('commit', '-qm', 'late');
-        let slice = '';
-        const next = await run(routed(), { reply: (_, prompt) => {
-            slice = fs.readFileSync(/Your part of the diff is in\n(\S+)/.exec(prompt)![1], 'utf8');
-            return JSON.stringify(EMPTY);
-        } });
-        expect(next.result.scope).toBe('delta');
-        expect(next.seen.prompts).toHaveLength(1);
-        expect(slice).toContain('src/late.ts');
-        expect(slice).not.toContain('src/load0.ts');
-    });
-
-    it('counts a tiered review by the one judge escalate: risk left, so tiering can still turn itself off', async () => {
-        const { result, models } = await run(routed({ orchestrator: 'off' }));
-        expect(models).toEqual(['claude-haiku-4-5']);
-        expect(result.mode).toMatchObject({ asked: 'full', ran: 'single', route: { line: 'one judge on the cheap model (claude-haiku-4-5): no risk signal' } });
-        expect((await store()).costs().at(-1)).toMatchObject({ mode: 'single', runs: 1, tier: 'cheap' });
-    });
-
     it('says nothing of a route with every switch off', async () => {
-        const { result, said } = await run(routed({ orchestrator: 'off', escalate: 'always', tiers: {}, mode: 'single' }));
+        const { result, said } = await run(routed({ escalate: 'always', tiers: {}, mode: 'single' }));
         expect(result.mode?.route).toBeUndefined();
         expect(result.record).not.toHaveProperty('route');
         expect(said.join('\n')).not.toContain('route:');
@@ -1115,7 +719,6 @@ describe('the content cache', () => {
             const result = await runReviewer(repo, 'main', config, fakes(() => reply, seen), () => undefined);
             return { result, runs: seen.prompts.length };
         };
-        const store = async () => (await VerdictStore.open(repo, fakes(() => '', seenNow())))!;
         expect((await run()).runs).toBe(1);
         // An amend: a new commit, the same content.
         git('commit', '-q', '--amend', '-m', 'job, reworded');
@@ -1123,7 +726,6 @@ describe('the content cache', () => {
         expect(amended.runs).toBe(0);
         expect(amended.result).toMatchObject({ cached: true, cache: 'content', why: expect.stringMatching(/^same content as the verdict on [0-9a-f]{9}$/) });
         expect(amended.result.items.map(i => i.file)).toEqual(['src/job.ts']);
-        expect((await store()).costs().at(-1)).toMatchObject({ runs: 0, actualUsd: 0, cache: 'content' });
         // The base moves under a file nothing cites: still the same review.
         git('checkout', '-q', 'main');
         fs.writeFileSync(path.join(repo, 'b.ts'), 'export const b = 1;\n');
@@ -1179,6 +781,67 @@ describe('cheap-model-first tiering', () => {
     });
 });
 
+describe('a change with nothing for a model to read', () => {
+    /** Only a lockfile, on a branch of its own. */
+    const lockfile = (branch = 'lock') => {
+        git('checkout', '-q', 'main');
+        git('checkout', '-qb', branch);
+        fs.writeFileSync(path.join(repo, 'pnpm-lock.yaml'), `lockfileVersion: 9 # ${branch}\n`);
+        git('add', '-A');
+        git('commit', '-qm', 'lock');
+    };
+    const run = async (options: object = {}, reviewer: Record<string, unknown> = {}, pr: typeof PR | null = null) => {
+        const seen = seenNow();
+        const said: string[] = [];
+        const team = ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], ...reviewer } } });
+        return { seen, said, result: await runReviewer(repo, 'main', team, fakes(() => JSON.stringify(EMPTY), seen, pr), message => said.push(message), options) };
+    };
+
+    it('asks no judge, spends nothing, and says so on the result and the record', async () => {
+        lockfile();
+        const { seen, said, result } = await run();
+        expect(seen.prompts).toEqual([]);
+        expect(result).toMatchObject({ outcome: 'passed', items: [], runs: 0, spentUsd: 0, mode: { asked: 'single', ran: 'none', nothing: 'nothing for a model to review: only lockfiles and generated files changed' } });
+        expect(said.join()).toContain('nothing for a model to review: only lockfiles and generated files changed; no judge asked');
+        expect(recordLines(result.record!).join()).toContain('Judged by no judge');
+        expect((await run()).result.cached).toBe(true);
+    });
+
+    it('is still read when a person asks for a full review, the team requires one, or a human has points on it', async () => {
+        for (const [i, [options, reviewer, pr]] of ([[{ full: true }, {}, null], [{ force: true }, {}, null], [{ trustedRef: 'main', independent: true }, {}, null], [{}, { mode_required: true }, null], [{}, {}, PR]] as Array<[object, object, typeof PR | null]>).entries()) {
+            lockfile(`lock-${i}`);
+            // Also when the same commit already passed with no judge: that verdict is no answer here.
+            expect((await run()).seen.prompts).toEqual([]);
+            const asked = await run(options, reviewer as Record<string, unknown>, pr);
+            expect(asked.seen.prompts, JSON.stringify([options, reviewer, asked.result.outcome, asked.result.reason])).toHaveLength(1);
+        }
+    });
+
+    it('is not one with a line of code beside the lockfile', async () => {
+        fs.writeFileSync(path.join(repo, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+        git('add', '-A');
+        git('commit', '-qm', 'lock');
+        expect((await run()).seen.prompts).toHaveLength(1);
+    });
+});
+
+describe('a setting the reviewer no longer has', () => {
+    it('is said to do nothing on the review, and a required panel gives no verdict and asks no judge', async () => {
+        const team = (line: string) => fs.writeFileSync(path.join(repo, 'rigour.yml'), `version: 1\nreview:\n  reviewer:\n    ${line}\n`);
+        team('orchestrator: on');
+        const seen = seenNow();
+        const result = await runReviewer(repo, 'main', config, fakes(() => JSON.stringify(EMPTY), seen), () => undefined);
+        expect(result).toMatchObject({ outcome: 'passed', mode: { ran: 'single', caveats: ['review.reviewer.orchestrator: on in rigour.yml does nothing: the orchestrator was removed: one judge reads the whole change'] } });
+        team('panel: required');
+        const required = await runReviewer(repo, 'main', config, fakes(() => JSON.stringify(EMPTY), seen), () => undefined);
+        expect(required).toMatchObject({ outcome: 'unavailable', reason: expect.stringContaining('set `mode: full` and `mode_required: true`') });
+        expect((await reviewStatus(repo, 'feature'))?.attempt).toMatchObject({ outcome: 'unavailable', reason: required.reason }); // what status, Studio and MCP show
+        expect(seen.prompts).toHaveLength(1);
+        // A backtest replays commits whose own rigour.yml may say anything.
+        expect((await runReviewer(repo, 'main', config, fakes(() => JSON.stringify(EMPTY), seen), () => undefined, { trigger: 'backtest' })).outcome).toBe('passed');
+    });
+});
+
 describe('the steps the reviewer is given', () => {
     it('puts the general review right after prior points, and asks for the data passes only when the change touches data', async () => {
         const seen = seenNow();
@@ -1222,15 +885,12 @@ describe('a review asked to find everything', () => {
         expect(reviewerBlocks(result)).toBe(true);
     });
 
-    it('gives the short prompt where the team sets it, and the steps to an orchestrated review, which divides them', async () => {
+    it('gives the short prompt where the team sets it', async () => {
         const short = await run({}, { prompt: 'short' });
         expect(short.seen.prompts[0]).toContain('working in whatever order you find best');
         expect(short.seen.prompts[0]).not.toContain('Read trace.');
         expect(short.result.mode?.prompt).toBe('short');
         expect((await run({})).seen.prompts).toHaveLength(1); // another prompt, another verdict
-        const divided = await run({ orchestrator: true, force: true }, { prompt: 'short' });
-        expect(divided.seen.prompts[0]).toContain('Prior points.');
-        expect(divided.result.mode?.caveats?.join()).toContain('the orchestrator divides the steps');
     });
 });
 
@@ -1536,109 +1196,6 @@ describe('verdicts', () => {
     });
 });
 
-describe('a second look at what would block', () => {
-    const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock is taken', input: 'two runs at once', quote: 'export function job() {', consequence: 'two runs send the same email' };
-    const COPY = { ...LOCK, line: 2, issue: 'answers one for every caller', input: 'any caller', quote: 'return 1;', consequence: 'the total is always one' };
-    const looking = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], second_look: 'on', ...extra } } });
-    const isLook = (prompt: string) => prompt.includes('Try to disprove each one');
-    /** The review raises `findings`; the second look answers each by its issue. */
-    const run = async (config: ReturnType<typeof looking>, findings: object[], answers: Record<string, object | 'fail'>, options = {}, installed?: string[]) => {
-        const seen: Seen = { ...seenNow(), installed };
-        const reply = () => {
-            const prompt = seen.prompts.at(-1)!;
-            if (!isLook(prompt)) return JSON.stringify({ ...EMPTY, findings });
-            if (Object.values(answers).includes('fail')) return { exitCode: 1, stdout: '', stderr: 'crashed' };
-            const items = JSON.parse(/Items:\n(\[[\s\S]*?\n\])/.exec(prompt)![1]) as Array<{ id: string; issue: string }>;
-            return JSON.stringify({ answers: items.map(item => ({ id: item.id, ...(answers[item.issue] as object) })) });
-        };
-        const result = await runReviewer(repo, 'main', config, fakes(reply, seen, null), () => undefined, { force: true, ...options });
-        return { result, looks: seen.prompts.filter(isLook), seen };
-    };
-    const refuted = { call: 'refute', evidence: 'src/job.ts:1 the lock is the caller\'s', quote: 'export function job() {' };
-
-    it('stops a block only where it quotes the code that disproves it, and shows that finding as disputed', async () => {
-        const { result, looks } = await run(looking(), [LOCK, COPY], { [LOCK.issue]: refuted, [COPY.issue]: { call: 'confirm', evidence: 'src/job.ts:2', quote: 'return 1;' } });
-        expect(looks).toHaveLength(1); // both findings in one run
-        expect(result.outcome).toBe('findings');
-        expect(result.items.map(i => i.issue)).toEqual([COPY.issue]);
-        expect(result.disputed.map(i => i.issue)).toEqual([LOCK.issue]);
-        expect(result.dropped).toEqual([]);
-        expect(result.mode).toMatchObject({ ran: 'single', secondLook: { asked: 2, disproved: 1 } });
-        expect(result.record?.judges.map(j => j.reviewer)).toEqual(['claude', 'claude second look']);
-        expect((await run(looking(), [LOCK], { [LOCK.issue]: refuted })).result.outcome).toBe('passed');
-    });
-
-    it('leaves the block when it cannot disprove it: no quote, a quote that is not there, unsure, or a run that failed', async () => {
-        for (const answer of [{ ...refuted, quote: undefined }, { ...refuted, quote: 'await lock();' }, { call: 'unsure' }, 'fail'] as const) {
-            const { result } = await run(looking({ max_usd_per_day: 1000 }), [LOCK], { [LOCK.issue]: answer });
-            expect(result.items.map(i => i.issue), JSON.stringify(answer)).toEqual([LOCK.issue]);
-            expect(result.mode?.secondLook, JSON.stringify(answer)).toEqual({ asked: 1, disproved: 0 });
-        }
-    });
-
-    it('leaves the block and says why when the caps leave no run for it', async () => {
-        const { result, looks } = await run(looking({ max_runs_per_day: 1 }), [LOCK], { [LOCK.issue]: refuted });
-        expect(looks).toEqual([]);
-        expect(result.items.map(i => i.issue)).toEqual([LOCK.issue]);
-        expect(result.mode?.secondLook).toEqual({ asked: 0, disproved: 0, notAsked: expect.stringContaining('the daily run cap is reached') });
-    });
-
-    it('makes no run when nothing would block, when it is off, and with the orchestrator only for what blocks', async () => {
-        expect((await run(looking(), [{ ...LOCK, severity: 'should' }], {})).seen.prompts).toHaveLength(1);
-        const off = await run(looking({ second_look: 'off' }), [LOCK], { [LOCK.issue]: refuted });
-        expect(off.seen.prompts).toHaveLength(1);
-        expect(off.result.items.map(i => i.issue)).toEqual([LOCK.issue]);
-        const orchestrated = await run(looking(), [LOCK], { [LOCK.issue]: refuted }, { orchestrator: true });
-        expect(orchestrated.result).toMatchObject({ outcome: 'passed', mode: { ran: 'orchestrator', secondLook: { asked: 1, disproved: 1 } } });
-    });
-
-    it("asks another vendor's judge when one is listed and installed, and keeps what it said of the first", async () => {
-        const two = looking({ reviewers: ['claude', 'cursor'] });
-        const { result, seen } = await run(two, [LOCK, COPY], { [LOCK.issue]: refuted, [COPY.issue]: { call: 'confirm', evidence: 'src/job.ts:2', quote: 'return 1;' } });
-        expect(seen.ran.map(command => path.basename(command).replace(/\.(cmd|exe)$/, ''))).toEqual(['claude', 'cursor-agent']);
-        expect(result.items.map(i => i.issue)).toEqual([COPY.issue]);
-        expect(result.mode?.secondLook).toEqual({ asked: 2, disproved: 1, by: 'cursor' });
-        expect(result.record?.judges.map(j => j.reviewer)).toEqual(['claude', 'cursor second look']);
-        const entries = (await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries();
-        expect(entries).toEqual([expect.objectContaining({ judge: 'claude', held: 1, disproved: 1 })]);
-        // Listed and not installed: the judge that reviewed looks again, and its word on itself is no record.
-        // By what answers, not by deleting the fake: a machine with its own cursor-agent has another copy to find.
-        const alone = await run(two, [LOCK], { [LOCK.issue]: refuted }, {}, ['claude']);
-        expect(alone.result.mode?.secondLook).toEqual({ asked: 1, disproved: 1 });
-        expect((await VerdictStore.open(repo, fakes(() => '', seenNow())))!.judgeEntries()).toHaveLength(1);
-    });
-
-    it('looks again at a finding two judges raised together, without a panel', async () => {
-        const { result, looks } = await run(looking({ reviewers: ['claude', 'cursor'], mode: 'full' }), [LOCK], { [LOCK.issue]: { call: 'confirm', evidence: 'src/job.ts:1', quote: 'export function job() {' } });
-        expect(looks).toHaveLength(1);
-        expect(result).toMatchObject({ outcome: 'findings', mode: { ran: 'full', secondLook: { asked: 1, disproved: 0 } } });
-        expect(result.items.map(i => i.reviewer)).toEqual(['claude+cursor']);
-    });
-
-    it("falls back to the judge that reviewed when the other vendor's gives nothing usable", async () => {
-        const seen = seenNow();
-        const reply = (name: string) => {
-            const prompt = seen.prompts.at(-1)!;
-            if (!isLook(prompt)) return JSON.stringify({ ...EMPTY, findings: [LOCK] });
-            if (name === 'cursor') return { exitCode: 1, stdout: '', stderr: 'not signed in' };
-            const [{ id }] = JSON.parse(/Items:\n(\[[\s\S]*?\n\])/.exec(prompt)![1]);
-            return JSON.stringify({ answers: [{ id, ...refuted }] });
-        };
-        const result = await runReviewer(repo, 'main', looking({ reviewers: ['claude', 'cursor'] }), fakes(reply, seen, null), () => undefined, { force: true });
-        expect(seen.prompts.filter(isLook)).toHaveLength(2);
-        expect(result).toMatchObject({ outcome: 'passed', mode: { secondLook: { asked: 1, disproved: 1 } } });
-    });
-
-    it('is kept with the verdict: the same commit asked again gives the same answer without a run', async () => {
-        const first = await run(looking(), [LOCK], { [LOCK.issue]: refuted });
-        expect(first.result.outcome).toBe('passed');
-        const again = await run(looking(), [LOCK], { [LOCK.issue]: refuted }, { force: false });
-        expect(again.seen.prompts).toEqual([]);
-        expect(again.result).toMatchObject({ outcome: 'passed', cached: true });
-        expect(again.result.disputed.map(i => i.issue)).toEqual([LOCK.issue]);
-    });
-});
-
 describe('what the host adds for the judges', () => {
     const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock', input: 'two runs', quote: 'export function job() {', consequence: 'two emails' };
     const listed = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude', 'cursor'], max_usd_per_day: 1000, ...extra } } });
@@ -1660,22 +1217,19 @@ describe('what the host adds for the judges', () => {
         const reply = () => {
             const prompt = seen.prompts.at(-1)!;
             given.push(fs.readFileSync(/(\S+facts\.md)/.exec(prompt)![1], 'utf8'));
-            return JSON.stringify(prompt.includes('The other\nreviewer raised') || prompt.includes('Try to disprove') ? { answers: [] } : { ...EMPTY, findings });
+            return JSON.stringify({ ...EMPTY, findings });
         };
         const result = await runReviewer(repo, 'main', config, fakes(reply, seen, null), () => undefined, { context: { file: facts, related: [api] }, ...options });
         return { result, seen, given };
     };
 
-    it('reaches every judge, in the review, a cross-examination and a second look, and is named on the verdict', async () => {
-        const panel = await review(listed({ mode: 'full', panel: 'on' }), { force: true }, [LOCK]);
-        const second = await review(listed({ second_look: 'on' }), { force: true }, [LOCK]);
-        expect(second.seen.prompts.length).toBeGreaterThan(1);
-        for (const { seen, given } of [panel, second]) {
-            for (const prompt of seen.prompts) expect(prompt).toContain(`  ${path.basename(api)}: ${api} (at `);
-            expect(new Set(given)).toEqual(new Set(['CI: job.test.ts failed on main\n']));
-        }
-        expect(second.result.mode?.context).toEqual({ facts: { name: 'facts.md', hash: expect.any(String) }, related: [{ name: path.basename(api), commit: expect.any(String) }] });
-        expect(JSON.stringify(second.result.mode)).not.toContain('failed on main');
+    it('reaches every judge, and is named on the verdict', async () => {
+        const { result, seen, given } = await review(listed({ mode: 'full' }), { force: true }, [LOCK]);
+        expect(seen.prompts).toHaveLength(2);
+        for (const prompt of seen.prompts) expect(prompt).toContain(`  ${path.basename(api)}: ${api} (at `);
+        expect(new Set(given)).toEqual(new Set(['CI: job.test.ts failed on main\n']));
+        expect(result.mode?.context).toEqual({ facts: { name: 'facts.md', hash: expect.any(String) }, related: [{ name: path.basename(api), commit: expect.any(String) }] });
+        expect(JSON.stringify(result.mode)).not.toContain('failed on main');
     });
 
     it('is part of what a verdict answers for: the same facts and commit reuse it, new ones do not', async () => {
@@ -1797,11 +1351,25 @@ describe('the order of the judges', () => {
         expect((await run(listed({ judge_order: 'record' }))).ran).toEqual(['claude']);
     });
 
-    it("by record, puts a judge whose findings other vendors' judges disproved behind the others", async () => {
-        (await store()).recordJudges([{ at: new Date().toISOString(), judge: 'claude', held: 1, disproved: 9 }]);
+    it('keeps what people did with a judge\'s findings: one fixed, one dismissed, each once', async () => {
+        const findings = ['returns before the lock', 'answers one for every caller'].map((issue, i) => ({ class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: i + 1, issue, input: 'any run', consequence: `wrong ${i}`, quote: i ? 'return 1;' : 'export function job() {' }));
+        const answer = (reply: object) => runReviewer(repo, 'main', listed({ dismissals: true }), fakes(() => JSON.stringify({ ...EMPTY, ...reply }), seenNow(), null), () => undefined);
+        const [fixed, waved] = (await answer({ findings })).items;
+        expect((await store()).judgeEntries().filter(entry => 'ids' in entry)).toEqual([]);
+        await dismissReviewerFinding(repo, waved.id, 'job is only ever called once', true);
+        for (const line of ['one', 'two']) {
+            fs.appendFileSync(path.join(repo, 'src/job.ts'), `// ${line}\n`);
+            git('commit', '-qam', line);
+            await answer(line === 'one' ? { resolved_previous: [{ id: fixed.id, evidence: 'src/job.ts:1 takes the lock' }], carried: [waved.id] } : { carried: [waved.id], findings: [findings[1]] });
+        }
+        expect((await store()).judgeEntries().filter(entry => 'ids' in entry)).toMatchObject([{ judge: 'claude', held: 1, disproved: 1, ids: [fixed.id, waved.id] }]);
+    });
+
+    it("by record, puts a judge whose findings people dismissed behind the others", async () => {
+        (await store()).recordJudges([{ at: new Date().toISOString(), judge: 'claude', held: 1, disproved: 9, ids: [] }]);
         const { result, ran } = await run(listed({ judge_order: 'record' }));
         expect(ran).toEqual(['cursor']);
-        expect(result.mode?.caveats?.[0]).toContain("1 of 10 of claude's findings held up when another vendor's judge checked them");
+        expect(result.mode?.caveats?.[0]).toContain("people fixed 1 of claude's last 10 settled findings and dismissed the rest as not a bug");
         const both = await run(listed({ judge_order: 'record', mode: 'full' }));
         expect(both.result.reviewers).toEqual(['cursor', 'claude']);
         // The same commit, asked again: the verdict it has, whoever the record would pick now.
@@ -1809,167 +1377,54 @@ describe('the order of the judges', () => {
     });
 });
 
-describe('a panel of judges', () => {
-    const panelConfig = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'codex'], mode: 'full', panel: 'on', ...reviewer } } });
+describe('one judge per vendor', () => {
+    const fullConfig = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'codex'], mode: 'full', ...reviewer } } });
     const LOCK = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock is taken', quote: 'export function job() {', consequence: 'two runs send the same email' };
-    const LONE = { class: 'dead-code', file: 'src/job.ts', line: 1, issue: 'job is exported and never called', quote: 'export function job() {', consequence: 'a reader treats it as the contract' };
-    const OPINION = { class: 'duplication', file: 'src/job.ts', line: 2, issue: 'could be one line shorter', quote: 'export function job() {', consequence: '' };
-
-    it("keeps Rigour's own key from every judge, and a key the team names from that judge, in reviews and cross-examinations alike", async () => {
+    it("keeps Rigour's own key from every judge, and a key the team names from that judge", async () => {
         installFake(bins[0], 'codex');
         const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
-        const reply = (name: string) => {
-            const prompt = seen.prompts.at(-1) ?? '';
-            if (prompt.includes('The other\nreviewer raised')) {
-                const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner`, quote: LONE.quote })) });
-            }
-            return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
-        };
-        await runReviewer(repo, 'main', panelConfig({ judges: 3, judge_env: { codex: { unset: ['OPENAI_API_KEY'] } } }), fakes(reply, seen), () => undefined);
+        await runReviewer(repo, 'main', fullConfig({ judges: 3, judge_env: { codex: { unset: ['OPENAI_API_KEY'] } } }), fakes(() => JSON.stringify(EMPTY), seen), () => undefined);
         const runs = seen.ran.map((command, i) => ({ judge: path.basename(command).replace(/\.(cmd|exe)$/, ''), unset: seen.unset?.[i] ?? [] }));
-        expect(runs.length).toBe(5); // three reviews and two cross-examinations
+        expect(runs.length).toBe(3);
         for (const run of runs) expect(run.unset).toContain('RIGOUR_API_KEY');
         expect(runs.filter(r => r.unset.includes('OPENAI_API_KEY')).map(r => r.judge)).toEqual(['codex']);
     });
 
-    for (const order of [['claude', 'cursor', 'codex'], ['cursor', 'claude', 'codex']]) {
-        it(`gives each cross-examination its equal share, fixed before any starts, and records one stopped there as no call (${order.join(', ')})`, async () => {
-            // Round 5: the first cross-examination to start took all that was left; the next got $0.01, stopped, and its
-            // missing answer read as unsure, which turned a blocking finding into a disputed one by start order alone.
-            installFake(bins[0], 'codex');
-            const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
-            const budgets: number[] = [];
-            const reply = (name: string) => {
-                const prompt = seen.prompts.at(-1) ?? '';
-                if (prompt.includes('The other\nreviewer raised')) {
-                    const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                    return JSON.stringify({ answers: ids.map(id => ({ id, call: 'confirm', evidence: `src/job.ts:1 ${name}: job is exported and never called`, quote: LONE.quote })) });
-                }
-                return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
-            };
-            const exec: Exec = async (command, args, options) => {
-                const claude = path.basename(command).replace(/\.(cmd|exe)$/, '') === 'claude';
-                if (claude && args[0] === '--version') return { exitCode: 0, stdout: '2.1.332 (Claude Code)\n', stderr: '' };
-                const out = await fakes(reply, seen)(command, args, options);
-                if (!claude || args[0] === '--version') return out;
-                const cross = args.some(a => a.includes('The other\nreviewer raised'));
-                if (cross) budgets.push(Number(args[args.indexOf('--max-budget-usd') + 1]));
-                if (cross) return { exitCode: 1, stdout: JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', result: '', total_cost_usd: 1.1 }), stderr: '' };
-                return { ...out, stdout: JSON.stringify({ type: 'result', result: JSON.parse(out.stdout).result ?? out.stdout, total_cost_usd: 0 }) };
-            };
-            const result = await runReviewer(repo, 'main', panelConfig({ judges: 3, reviewers: order, max_usd_per_review: 3 }), exec, () => undefined);
-            expect(budgets).toEqual([1]); // $3 left among three judges, whichever starts first
-            const said = JSON.stringify(result);
-            expect(said).toContain('no call: claude stopped at its share of the cost cap ($1.10 spent of its $1.00 share)');
-        });
-    }
-
-    it("prices a cross-examination at the model it ran (review.reviewer.cross_models), not the judge's own", async () => {
-        installFake(bins[0], 'codex');
-        const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
-        const reply = (name: string) => {
-            const prompt = seen.prompts.at(-1) ?? '';
-            if (prompt.includes('The other\nreviewer raised')) {
-                const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner`, quote: LONE.quote })) });
-            }
-            return JSON.stringify({ ...EMPTY, findings: name === 'claude' ? [LONE] : [] });
-        };
-        // Codex reports tokens only: a million fresh input and 100k output, $4.00 at gpt-5.4, its cross-examination model.
-        const withTokens: Exec = async (command, args, options) => {
-            const out = await fakes(reply, seen)(command, args, options);
-            if (path.basename(command).replace(/\.(cmd|exe)$/, '') !== 'codex' || args[0] === '--version') return out;
-            return { ...out, stdout: `${out.stdout}\n${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0 } })}` };
-        };
-        const result = await runReviewer(repo, 'main', panelConfig({ judges: 3, cross_models: { codex: 'gpt-5.4' }, max_usd_per_review: 100 }), withTokens, () => undefined);
-        expect(result.record?.judges.find(j => j.reviewer === 'codex cross-exam')?.cost_usd).toBeCloseTo(4);
-    });
-
-    it('confirms what a majority raised, drops what the others refute with evidence, and never blocks on an opinion', async () => {
-        installFake(bins[0], 'codex');
-        const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
-        const reply = (name: string) => {
-            const prompt = seen.prompts.at(-1) ?? '';
-            if (prompt.includes('The other\nreviewer raised')) {
-                const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: `src/job.ts:1 ${name}: job is imported by the runner`, quote: LONE.quote })) });
-            }
-            if (name === 'codex') return JSON.stringify({ ...EMPTY, findings: [LONE] });
-            return JSON.stringify({ ...EMPTY, findings: name === 'claude' ? [LOCK, OPINION] : [{ ...LOCK, line: 3, issue: 'the lock is taken only after it returns' }] });
-        };
-        const result = await runReviewer(repo, 'main', panelConfig({ judges: 3, cross_models: { claude: 'claude-haiku-4-5' } }), fakes(reply, seen), () => undefined);
-        expect(result.reviewers).toEqual(['claude', 'cursor', 'codex']);
-        expect(result.mode).toMatchObject({ asked: 'panel', ran: 'panel', source: 'team' });
-        expect(result.items.map(i => [i.issue, i.reviewer])).toEqual([[LOCK.issue, 'claude+cursor']]);
-        expect(result.dropped.map(i => i.issue)).toEqual([LONE.issue]);
-        expect(result.notes.map(i => i.issue)).toEqual([OPINION.issue]);
-        expect(seen.prompts).toHaveLength(5); // three blind reviews, then claude and cursor each cross-examine codex's lone finding once
-        expect(result.panel?.find(d => d.item.issue === LONE.issue)).toMatchObject({ judges: ['codex'], calls: { codex: 'raised', claude: 'refute', cursor: 'refute' }, status: 'dropped' });
-        expect(result.costUsd).toBe(3); // claude's review and claude's cross-examination
-        const claudeCalls = (seen.args ?? []).filter((_, i) => path.basename(seen.ran[i]).startsWith('claude'));
-        expect(claudeCalls.map(a => a.includes('claude-haiku-4-5'))).toEqual([false, true]); // the cheaper model for the cross-examination only
-    });
-
-    it('keeps a finding as disputed when the others refute it without quoting the code, or quote code that is not there', async () => {
-        installFake(bins[0], 'codex');
-        const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
-        const quotes: Record<string, string | undefined> = { claude: undefined, cursor: 'import { job } from "./runner";' };
-        const reply = (name: string) => {
-            const prompt = seen.prompts.at(-1) ?? '';
-            if (prompt.includes('The other\nreviewer raised')) {
-                const ids = [...prompt.matchAll(/"id": "([0-9a-f]+)"/g)].map(m => m[1]);
-                return JSON.stringify({ answers: ids.map(id => ({ id, call: 'refute', evidence: 'src/job.ts:1 the runner imports it', quote: quotes[name] })) });
-            }
-            return JSON.stringify({ ...EMPTY, findings: name === 'codex' ? [LONE] : [] });
-        };
-        const result = await runReviewer(repo, 'main', panelConfig({ judges: 3 }), fakes(reply, seen), () => undefined);
-        expect(result.panel?.[0]).toMatchObject({ calls: { codex: 'raised', claude: 'unsure', cursor: 'unsure' }, status: 'disputed' });
-        expect(result.dropped).toEqual([]);
-        expect(result.disputed.map(i => i.issue)).toEqual([LONE.issue]);
-    });
-
-    it('runs one judge and says why when only one vendor is installed, and is unavailable when the team requires the panel', async () => {
+    it('runs one judge and says why when only one vendor is installed, and is unavailable when the team requires two', async () => {
         const seen = seenNow();
         const reply = () => JSON.stringify({ ...EMPTY, findings: [LOCK] });
-        const fallback = await runReviewer(repo, 'main', panelConfig({ reviewers: ['claude', 'codex'] }), fakes(reply, seen), () => undefined);
-        expect(fallback.mode).toMatchObject({ asked: 'panel', ran: 'single', degraded: expect.stringContaining('not installed: codex') });
+        const fallback = await runReviewer(repo, 'main', fullConfig({ reviewers: ['claude', 'codex'] }), fakes(reply, seen), () => undefined);
+        expect(fallback.mode).toMatchObject({ asked: 'full', ran: 'single', degraded: expect.stringContaining('not installed: codex') });
         expect(fallback.items.map(i => i.issue)).toEqual([LOCK.issue]);
-        const required = await runReviewer(repo, 'main', panelConfig({ reviewers: ['claude', 'codex'], panel: 'required' }), fakes(reply, seenNow()), () => undefined);
+        const required = await runReviewer(repo, 'main', fullConfig({ reviewers: ['claude', 'codex'], mode_required: true }), fakes(reply, seenNow()), () => undefined);
         expect(required.outcome).toBe('unavailable');
         expect(required.reason).toContain('rigour.yml requires two reviewers');
     });
 
     it('keeps to the daily caps: a review past the run cap is skipped, or unavailable when the team requires the reviewer', async () => {
         const reply = () => JSON.stringify({ ...EMPTY, findings: [LOCK] });
-        const skipped = await runReviewer(repo, 'main', panelConfig({ max_runs_per_day: 1 }), fakes(reply, seenNow()), () => undefined);
+        const skipped = await runReviewer(repo, 'main', fullConfig({ max_runs_per_day: 1 }), fakes(reply, seenNow()), () => undefined);
         expect(skipped.outcome).toBe('skipped');
         expect(skipped.reason).toContain('the daily run cap is reached: 0 of 1 agent runs used today in this repository, and this needs 2 more');
-        const required = await runReviewer(repo, 'main', panelConfig({ max_runs_per_day: 1, panel: 'required' }), fakes(reply, seenNow()), () => undefined);
+        const required = await runReviewer(repo, 'main', fullConfig({ max_runs_per_day: 1, mode_required: true }), fakes(reply, seenNow()), () => undefined);
         expect(required.outcome).toBe('unavailable');
     });
 
-    it('counts every run, stops new reviews at the cost cap, and leaves a cross-examination past the run cap disputed', async () => {
-        const seen = seenNow();
-        const lone = { class: 'dead-code', file: 'src/job.ts', line: 1, issue: 'job is exported and never called', quote: 'export function job() {', consequence: 'a reader treats it as the contract' };
-        const reply = (name: string) => JSON.stringify({ ...EMPTY, findings: name === 'claude' ? [LOCK] : [{ ...LOCK, line: 3, issue: 'the lock is taken only after it returns' }, lone] });
-        // Two judges fit in a cap of 2; the cross-examination of cursor's lone finding would be a third run.
-        const result = await runReviewer(repo, 'main', panelConfig({ max_runs_per_day: 2 }), fakes(reply, seen), () => undefined);
-        expect(seen.prompts).toHaveLength(2);
-        expect(result.items.map(i => i.issue)).toEqual([LOCK.issue]);
-        expect(result.panel?.find(d => d.item.issue === lone.issue)).toMatchObject({ status: 'disputed', note: expect.stringContaining('the daily run cap is reached') });
+    it('stops new reviews at the cost cap', async () => {
+        const reply = () => JSON.stringify({ ...EMPTY, findings: [LOCK] });
+        expect((await runReviewer(repo, 'main', fullConfig({}), fakes(reply, seenNow()), () => undefined)).outcome).toBe('findings');
         // claude reported $1.50: a cost cap of $1 lets no new review start today.
-        const capped = await runReviewer(repo, 'main', panelConfig({ max_usd_per_day: 1 }), fakes(reply, seenNow()), () => undefined, { force: true });
+        const capped = await runReviewer(repo, 'main', fullConfig({ max_usd_per_day: 1 }), fakes(reply, seenNow()), () => undefined, { force: true });
         expect(capped).toMatchObject({ outcome: 'skipped', reason: expect.stringContaining('the daily cost cap is reached: $1.50 of $1.00') });
     });
 
     it('escalates on risk: one judge for a change with no risky function and no human review', async () => {
         const seen = seenNow();
-        const result = await runReviewer(repo, 'main', panelConfig({ escalate: 'risk' }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined);
-        expect(result.mode).toMatchObject({ asked: 'panel', ran: 'single', escalation: expect.stringContaining('no risky changed function') });
+        const result = await runReviewer(repo, 'main', fullConfig({ escalate: 'risk' }), fakes(() => JSON.stringify(EMPTY), seen, null), () => undefined);
+        expect(result.mode).toMatchObject({ asked: 'full', ran: 'single', escalation: expect.stringContaining('no risky changed function') });
         expect(seen.prompts).toHaveLength(1);
-        const full = await runReviewer(repo, 'main', panelConfig({ escalate: 'risk' }), fakes(() => JSON.stringify(EMPTY), seenNow(), null), () => undefined, { full: true, force: true });
-        expect(full.mode?.ran).toBe('panel'); // the --full hard stop always gets every judge
+        const full = await runReviewer(repo, 'main', fullConfig({ escalate: 'risk' }), fakes(() => JSON.stringify(EMPTY), seenNow(), null), () => undefined, { full: true, force: true });
+        expect(full.mode?.ran).toBe('full'); // the --full hard stop always gets every judge
     });
 });
 
@@ -2306,14 +1761,14 @@ describe('judges under a profile', () => {
         expect(result.mode?.skipped).toBeUndefined();
     });
 
-    it('runs the next judge when one is skipped, and says so; a required panel without it is unavailable', async () => {
+    it('runs the next judge when one is skipped, and says so; two required judges without it are unavailable', async () => {
         underProfile({});
         const seen = { ...seenNow(), installed: ['claude', 'cursor-agent', 'codex'] };
         const single = await runReviewer(repo, 'main', configWith({ reviewers: ['cursor', 'codex', 'claude'] }), fakes(clean, seen), () => undefined);
         expect(single.outcome).toBe('passed');
         expect(single.reviewers).toEqual(['claude']);
         expect(single.mode?.skipped).toEqual([expect.stringMatching(/^cursor skipped under profile synthetic-co: .*--cursor-shared/), expect.stringMatching(/^codex skipped under profile synthetic-co: /)]);
-        const required = await runReviewer(repo, 'main', configWith({ reviewers: ['claude', 'codex'], mode: 'full', panel: 'required' }), fakes(clean, { ...seenNow(), installed: ['claude', 'codex'] }), () => undefined);
+        const required = await runReviewer(repo, 'main', configWith({ reviewers: ['claude', 'codex'], mode: 'full', mode_required: true }), fakes(clean, { ...seenNow(), installed: ['claude', 'codex'] }), () => undefined);
         expect(required.outcome).toBe('unavailable');
         expect(required.reason).toContain('codex skipped under profile synthetic-co: ');
     });

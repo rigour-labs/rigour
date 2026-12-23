@@ -35,7 +35,6 @@ export const SetupView: React.FC = () => {
             {data.testPolicy && <section><h2>Test changes</h2><p>Local review policy · {data.testPolicy.enabled ? 'Advisory' : 'Off'} · {data.testPolicy.source}</p></section>}
             <SwitchSetup name="goal" />
             <SwitchSetup name="outcomes" />
-            <SwitchSetup name="orchestrator" />
             <ReviewerSetup />
             <h2 style={{ margin: '32px 0 6px', fontSize: 18, fontWeight: 600 }}>Who double-checks risky code</h2>
             <div className="st-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginTop: 12 }}>

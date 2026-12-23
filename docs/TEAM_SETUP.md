@@ -97,7 +97,7 @@ repository on that person's machine.
 
 The team can set floors no personal choice goes below:
 
-- `review.reviewer.panel: required` or `review.reviewer.mode_required: true`: no person or run may review
+- `review.reviewer.mode_required: true`: no person or run may review
   with fewer judges, turn the reviewer off, or add judges only for risky changes.
 - `review.reviewer.dismissals`: only the team decides whether the reviewer's findings can be dismissed.
 - Caps: a person can set a lower daily cap, never a higher one.

@@ -20,8 +20,8 @@ node scripts/real-judge-check.mjs --out result.json
 ```
 
 It reviews small repositories it makes itself, with the `claude` and `codex` signed in on your machine: a planted bug, a
-harmless change, find-everything, the short prompt, the second look, the orchestrator, a context file, a related
-repository, an MCP tool, `run_code` and a panel. It says pass or fail for each and posts nothing. That is a dozen small
+harmless change, find-everything, the short prompt, a context file, a related
+repository, an MCP tool, `run_code` and both judges together. It says pass or fail for each and posts nothing. That is about ten small
 reviews for each judge, on your plan. `--judge claude` runs one of them, `--only mcp,run-code` some of the checks. On Linux,
 `run_code` needs [bubblewrap](./REVIEWER.md#on-linux) first.
 
@@ -135,11 +135,11 @@ Give each setting a run of its own, and run one of them twice:
 ```bash
 pnpm benchmark:public run --benchmark ~/bench/crb --work ~/bench/work --name plain        --judge-model claude-sonnet-5-5
 pnpm benchmark:public run --benchmark ~/bench/crb --work ~/bench/work --name plain-again  --judge-model claude-sonnet-5-5
-pnpm benchmark:public run --benchmark ~/bench/crb --work ~/bench/work --name second-look  --judge-model claude-sonnet-5-5 --config second-look.yml
-pnpm benchmark:public compare --benchmark ~/bench/crb --work ~/bench/work plain plain-again second-look
+pnpm benchmark:public run --benchmark ~/bench/crb --work ~/bench/work --name short        --judge-model claude-sonnet-5-5 --config short.yml
+pnpm benchmark:public compare --benchmark ~/bench/crb --work ~/bench/work plain plain-again short
 ```
 
-where `second-look.yml` sets `review.reviewer.second_look: on` (or `orchestrator: on`, or anything else to try).
+where `short.yml` sets `review.reviewer.prompt: short` (or anything else to try).
 
 A model does not say the same thing twice, so two runs with the same settings score differently. `compare` says by how
 much, on the pull requests every run scored, and calls a difference between settings real only when it is larger than

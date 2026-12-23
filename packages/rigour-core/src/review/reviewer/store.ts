@@ -34,21 +34,18 @@ export interface BranchState {
 }
 
 /**
- * A finished review's cost, for the orchestrator's savings ledger (orchestrator.ts). Sizes are characters of what the
- * judge is given: `shared` (the input files every run reads, the diff left out) plus the reviewable diff (lockfiles and
- * generated files left out), counted the same way in both modes.
+ * A finished review's cost: what tiering's own rule reads (tiering.ts). Sizes are characters of what the judge is given:
+ * `shared` (the input files, the diff left out) plus the reviewable diff (lockfiles and generated files left out).
  */
 export interface ReviewCost {
     at: string;
-    /** `single`: one judge, asked for and run (never an orchestrator's fallback). `orchestrator`: every run it made, its fallback included. */
+    /** `single`: one judge. `orchestrator`: a row an earlier version wrote; nothing writes one now. */
     mode: 'single' | 'orchestrator';
     /** Changed lines in the reviewable diff. */
     lines: number;
     /** What one judge would be given for this change: shared inputs + the reviewable diff. */
     projectedSingleChars: number;
-    /** What the orchestrator planned: per pass, shared inputs + its slice (0 when no pass). Orchestrator rows only. */
-    projectedChars?: number;
-    /** What every run was given, a failed pass, a fallback and a retry included. */
+    /** What every run was given, a failed run and a retry included. */
     actualChars: number;
     /** What every run reported costing; a judge that reports no dollars adds none. */
     actualUsd: number;
@@ -70,7 +67,7 @@ const CONTENT_KEPT = 500;
 /** A content entry older than this is not reused. */
 const CONTENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** What one judge cost per character here, frozen once, at the orchestrator's first review: `null` without enough single reviews. */
+/** What one judge cost per character here, kept once by an earlier version: `null` without enough single reviews. */
 export interface CostBaseline { at: string; usdPerChar: number | null; singles: number }
 const COSTS_KEPT = 200;
 const JUDGE_ENTRIES_KEPT = 1000;
@@ -202,21 +199,9 @@ export class VerdictStore {
         });
     }
 
-    /** The frozen baseline; written by `freezeBaseline` once, and never again. */
+    /** What one judge cost per character here, where an earlier version kept it; without it, sizes are compared. */
     baseline(): CostBaseline | undefined {
         return this.readJson<CostBaseline>(path.join(this.dir, 'cost-baseline.json'));
-    }
-
-    /** Freezes the baseline from the single reviews kept so far, unless it is already frozen; returns the frozen one. */
-    freezeBaseline(minSingles: number): CostBaseline {
-        const frozen = this.baseline();
-        if (frozen) return frozen;
-        const singles = this.costs().filter(c => c.mode === 'single' && c.actualUsd > 0 && c.actualChars > 0);
-        const chars = singles.reduce((sum, c) => sum + c.actualChars, 0);
-        const usd = singles.reduce((sum, c) => sum + c.actualUsd, 0);
-        const baseline: CostBaseline = { at: new Date().toISOString(), usdPerChar: singles.length >= minSingles ? usd / chars : null, singles: singles.length };
-        this.writeJson(path.join(this.dir, 'cost-baseline.json'), baseline);
-        return baseline;
     }
 
     private spendFile(day: string): string {

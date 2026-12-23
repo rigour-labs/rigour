@@ -355,7 +355,7 @@ export function apiVendor(api: { model: string; vendor?: Vendor } | undefined): 
     return 'other';
 }
 
-/** Every reviewer Rigour can run, and whether this machine has it: what bounds the judges of a panel. */
+/** Every reviewer Rigour can run, and whether this machine has it: what bounds the judges of a full review. */
 export async function reviewerAvailability(cwd: string, exec: Exec = defaultExec): Promise<Array<{ name: ReviewerName; vendor: Vendor; binary: string; installed: boolean; version?: string }>> {
     // The CLIs only: the api judge is configured, not installed (reviewer.ts).
     return Promise.all((Object.keys(ADAPTERS) as ReviewerName[]).filter(name => ADAPTERS[name].binary !== 'api').map(async name => {

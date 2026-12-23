@@ -90,7 +90,6 @@ function notRunWhy({ reviewer, storedNotTrusted }: ReadinessInput, unverified: C
     if (unverified.some(row => row.detail === NOT_CHECKED)) {
         const missing = reviewerMissing(reviewer, storedNotTrusted);
         if (missing) why.push(`model review ${missing}`);
-        else if (reviewer?.mode?.specialists?.missing.includes('rules-and-goal')) why.push('the rules-and-goal step did not return');
         else why.push('the goal step did not run (review.goal is off)');
     }
     if (unverified.some(row => row.detail === GOAL_CHECK_NOT_RUN)) why.push('the goal check did not run (review.goal is off, or no description)');

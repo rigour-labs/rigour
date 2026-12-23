@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatJudges, judgedFrom, type JudgeCatches } from './backtest-judges.js';
 import type { ReviewerResult } from './reviewer.js';
 
-const base: ReviewerResult = { outcome: 'findings', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], disputed: [], dropped: [], dismissed: [], reviewers: ['claude', 'codex'], cached: false };
+const base: ReviewerResult = { outcome: 'findings', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], dismissed: [], reviewers: ['claude', 'codex'], cached: false };
 
 describe('measuring each judge', () => {
     it('computes Cohen\'s kappa between two judges: 1 in full agreement, 0 at chance, and says when they share blind spots', () => {
@@ -12,18 +12,14 @@ describe('measuring each judge', () => {
         expect(formatJudges([round(['p1'], ['p2'])])).toMatch(/kappa -0\.\d\d over 4/);
     });
 
-    it('takes each judge\'s own item from the panel, including what it raised in its own words', () => {
+    it('takes each finding for every judge it names, and nothing with one judge', () => {
         const lock = { id: 'a', kind: 'finding' as const, class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock' };
-        const judged = judgedFrom({ ...base, costUsd: 2, runs: 3, panel: [
-            { item: lock, judges: ['claude', 'codex'], calls: { claude: 'raised', codex: 'raised' }, status: 'confirmed', members: [{ judge: 'claude', item: lock }, { judge: 'codex', item: { ...lock, id: 'b', line: 3, issue: 'lock taken late' } }] },
-        ] });
-        expect(judged).toEqual({ judges: ['claude', 'codex'], costUsd: 2, runs: 3, raised: [
+        const judged = judgedFrom({ ...base, costUsd: 2, runs: 2, items: [{ ...lock, reviewer: 'claude+codex' }], notes: [{ ...lock, id: 'b', line: 3, issue: 'lock taken late', reviewer: 'codex' }] });
+        expect(judged).toEqual({ judges: ['claude', 'codex'], costUsd: 2, runs: 2, raised: [
             { judge: 'claude', file: 'src/job.ts', line: 2, text: 'returns before the lock' },
+            { judge: 'codex', file: 'src/job.ts', line: 2, text: 'returns before the lock' },
             { judge: 'codex', file: 'src/job.ts', line: 3, text: 'lock taken late' },
         ] });
-        // Two of one judge's own under one cause: both are what it raised.
-        const twice = judgedFrom({ ...base, runs: 3, panel: [{ item: lock, judges: ['claude', 'codex'], calls: {}, status: 'confirmed', members: [{ judge: 'claude', item: lock }, { judge: 'codex', item: lock }, { judge: 'codex', item: { ...lock, id: 'c', file: 'src/run.ts' } }] }] });
-        expect(twice?.raised.map(r => [r.judge, r.file])).toEqual([['claude', 'src/job.ts'], ['codex', 'src/job.ts'], ['codex', 'src/run.ts']]);
         expect(judgedFrom({ ...base, reviewers: ['claude'] })).toBeUndefined();
     });
 

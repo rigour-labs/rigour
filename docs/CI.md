@@ -79,7 +79,7 @@ Each criterion is decided by evidence only:
 - One that names a file in backticks fails when the goal check finds the change never touches a file it
   names. Touching the file proves nothing, so a touched one reads "not verified (file touched, not
   judged)", and "checked by the goal check (not run)" when the goal check is off.
-- Any other is the reviewer's goal step. It fails when any judge (with a panel, every judge's answer is
+- Any other is the reviewer's goal step. It fails when any judge (with two judges, every judge's answer is
   kept) says not met with a quote that checks out against the checkout. It is verified only when every
   judge that answered says met, each with a file, line and quote that check out, the same check a not-met
   answer gets. Met without a quote that checks out is "not verified (no evidence)"; so is a judge that
@@ -146,7 +146,7 @@ The check runs without a model. Independent review reads `gates.verification_int
 
 ## What it does not do
 
-- **It does not run the reviewer.** The [reviewer](./REVIEWER.md), from one judge up to a panel, runs
+- **It does not run the reviewer.** The [reviewer](./REVIEWER.md), from one judge up to three, runs
   your coding agents' own CLIs (Claude Code, Codex, Cursor) with each developer's login. Those CLIs live
   on developers' machines, not on a CI runner, so the reviewer runs at push and on request
   (`rigour review --reviewer`). The model review in CI is separate: it calls a provider's API with a key.
@@ -311,7 +311,7 @@ cannot commit a lesson that steers its own review.
 ### The full reviewer on a pull request
 
 By default the workflow's model review is one pass with a provider key. `rigour setup --github --reviewer <judge>`
-runs the [reviewer](./REVIEWER.md) in its place, with the settings in `rigour.yml` (its panel, second look and caps):
+runs the [reviewer](./REVIEWER.md) in its place, with the settings in `rigour.yml` (its mode and caps):
 
 | `--reviewer` | Secret | What runs |
 | --- | --- | --- |
@@ -334,7 +334,7 @@ What differs from a developer's machine:
   verdict from there may be forged and never decides a check.
 - `max_usd_per_review` holds; the daily caps count only what one run spends.
 - Judges `rigour.yml` lists that the runner does not have are skipped and named. A team floor that needs a second one
-  (`mode: full`, a required panel) makes the review `ERROR`, never a quiet pass.
+  (`mode_required: true`) makes the review `ERROR`, never a quiet pass.
 - No judge runs the change's code (`run_code`).
 - Claude Code's file tools can read any file the runner's user can, its own login included. Rigour removes that login
   from what it prints and posts, which narrows the risk and does not end it: give the token to nothing else.
@@ -706,7 +706,7 @@ reviewer sees a change to Rigour's own settings.
 | Fast checks after every edit | Developer's machine | Agent hooks ([During development](./DEVELOPMENT.md#the-three-moments)). |
 | Branch review before the agent says "done" | Developer's machine | Agent stop hook, at most three stops. |
 | Branch review, format, lint, type check and related tests before `git push` | Developer's machine | git's `pre-push` hook, set up by `rigour setup`. |
-| The reviewer (one judge or a panel) | Developer's machine | Uses the agents' own CLIs and logins ([The reviewer](./REVIEWER.md)). |
+| The reviewer (one judge or more) | Developer's machine | Uses the agents' own CLIs and logins ([The reviewer](./REVIEWER.md)). |
 | Risky-function review by the agent (`rigour review-task`, `rigour review-ack`) | Developer's machine | Shared with CI only through a committed `.rigour/reviewed.json`. |
 | Dismissing a finding (`rigour dismiss`) | Developer's machine | Shared through a committed `.rigour/dismissed.json`, which CI reads. |
 | Learning from past reviews (`rigour learn-reviews`) | Developer's machine, or CI with `rigour setup --github` | Reads GitHub with `GITHUB_TOKEN`, the account named in `review.github_account`, or the `gh` login; writes local files only. In CI the learn and nightly workflows keep them in `actions/cache` and sync with the team database. |
