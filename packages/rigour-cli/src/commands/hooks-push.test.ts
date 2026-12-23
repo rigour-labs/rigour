@@ -92,9 +92,16 @@ describe('rigour hooks push', () => {
         expect(pushHookOutput(reported, true).stderr).toContain('would have been blocked'); // git's pre-push: the terminal
         expect(pushHookOutput(reported, false).stdout).toContain('would have been blocked'); // the agent: context it sees
         setReportOnlyHere(repo, false);
-        write('rigour.yml', 'version: 1\ngates:\n  unused_exports:\n    block: true\nhooks:\n  report_only: true\n'); // the team's switch
-        expect((await push()).exitCode).toBe(0);
-    }, 120_000); // three pushes, each a whole gate run: a slow Windows runner has needed 62 s
+        write('rigour.yml', 'version: 1\ngates:\n  unused_exports:\n    block: true\nhooks:\n  report_only: true\n');
+        expect((await push()).exitCode).toBe(2); // written into the file by anyone at all: not the team's yet
+        git('checkout', '-q', 'main'); // carries the edited file along
+        git('commit', '-qm', 'reports only', 'rigour.yml');
+        git('checkout', '-q', 'feature');
+        git('merge', '-q', '--no-edit', 'main'); // the team's switch, on the base
+        const byTheTeam = await push();
+        expect(byTheTeam.exitCode).toBe(0);
+        expect(byTheTeam.message).toContain('the push would have been blocked');
+    }, 120_000); // four pushes, each a whole gate run: a slow Windows runner has needed 62 s
 
     it("never lets a person's report-only lower a team that requires blocking", async () => {
         write('src/util.ts', 'export const used = 1;\nexport const forgotten = 2;\n');

@@ -6,6 +6,7 @@
  * read as it is; `--independent --base` is what holds a pull request to the base there.
  */
 import { isCi } from '../utils/ci.js';
+import { commonGitDir } from '../utils/local-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
 import { decidedKeys, recordDecisions, type DecisionKind } from './decisions.js';
 import { changePersonFile, readPersonFile } from './person-dir.js';
@@ -29,8 +30,8 @@ export const lookedEverywhere = (cwd: string, areas: Area[]): boolean => {
     return areas.every(area => looked.includes(area));
 };
 
-/** Whether what the checkout says is taken as it is: CI, or a repository another profile keeps. */
-export const readAsItIs = (cwd: string): boolean => isCi(undefined) || !assertOwnRepository(cwd);
+/** Whether what the checkout says is taken as it is: CI, a folder git does not keep (there is no team's copy), or a repository of another profile. */
+export const readAsItIs = (cwd: string): boolean => isCi(undefined) || !commonGitDir(cwd) || !assertOwnRepository(cwd);
 
 /** The first look at an area takes what is there as a person's. False when it was looked at before. */
 export function takeAsAPersons(cwd: string, area: Area, kind: DecisionKind, keys: () => string[]): boolean {
