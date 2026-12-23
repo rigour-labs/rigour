@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultIndexPath, loadPatternIndex, PatternIndexer, savePatternIndex } from '../pattern-index/indexer.js';
+import { vectorsPath } from '../pattern-index/vectors.js';
 
 /** Stands in for the on-device model: one dimension per idea, whatever word says it. */
 const IDEAS = [/pause|debounce|settle/i, /weather|forecast/i, /invoice|bill/i, /avatar|picture/i];
@@ -60,8 +61,9 @@ describe('candidates by meaning, with the on-device model', () => {
         expect(meaning).toEqual([1, 0, 0, 0]);
         expect(briefingText(buildBriefing(repo, { goal, meaning }))).toContain('src/timing.ts: debounce');
         expect(briefingText(buildBriefing(repo, { goal, meaning }))).not.toContain('loadForecast');
-        // The file keeps each vector packed, and a reader gets back what was put in.
-        expect(typeof JSON.parse(fs.readFileSync(getDefaultIndexPath(repo), 'utf8')).patterns[0].embedding).toBe('string');
+        // Each vector is kept packed, in a file of its own, and a reader gets back what was put in.
+        expect(fs.readFileSync(getDefaultIndexPath(repo), 'utf8')).not.toContain('"embedding":');
+        expect(Object.values(JSON.parse(fs.readFileSync(vectorsPath(getDefaultIndexPath(repo)), 'utf8')).vectors).every(v => typeof v === 'string')).toBe(true);
         expect((await loadPatternIndex(getDefaultIndexPath(repo)))!.patterns.find(p => p.name === 'debounce')!.embedding).toEqual([1, 0, 0, 0]);
     });
 });

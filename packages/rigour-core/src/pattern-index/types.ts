@@ -120,6 +120,12 @@ export interface PatternIndex {
     /** Index format version */
     version: string;
 
+    /** Names this writing of the index, for what is made from it (lookup.ts). */
+    id?: string;
+
+    /** The files read again up to this time are in it (index-changes.ts); those since are not. */
+    changesUntil?: string;
+
     /** Version of the text its embeddings were built from (embeddings.ts EMBEDDING_TEXT_VERSION). */
     embeddingTextVersion?: number;
 

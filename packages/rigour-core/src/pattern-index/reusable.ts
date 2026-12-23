@@ -23,7 +23,11 @@ export function callableEntries(patterns: PatternEntry[]): PatternEntry[] {
 
 /** The callable code whose name is one thing here, not a convention half the repository declares. */
 export function reusableEntries(patterns: PatternEntry[]): PatternEntry[] {
-    const callable = callableEntries(patterns);
+    return ofFewHomes(callableEntries(patterns));
+}
+
+/** Of all the callable code, what has a name of its own. */
+export function ofFewHomes<T extends Pick<PatternEntry, 'name' | 'file'>>(callable: T[]): T[] {
     const homes = new Map<string, Set<string>>();
     for (const p of callable) homes.set(p.name.toLowerCase(), (homes.get(p.name.toLowerCase()) ?? new Set()).add(p.file));
     return callable.filter(p => homes.get(p.name.toLowerCase())!.size <= MOST_HOMES);

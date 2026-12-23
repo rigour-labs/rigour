@@ -27,6 +27,7 @@ export {
     loadPatternIndex,
     getDefaultIndexPath
 } from './indexer.js';
+export { readIndex } from './index-store.js';
 
 // Matcher
 export {

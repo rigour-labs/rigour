@@ -42,6 +42,11 @@ export function indexedBy({ include, exclude, extensions, indexTests }: Selectio
     return file => extensions.includes(path.extname(file).toLowerCase()) && (indexTests || !isTestFile(file)) && included(file) && !excluded(file);
 }
 
+/** Of the given files, those that are the repository's own, as a full build would list them: not what git ignores or, outside a repository, what a build wrote. */
+export function filesOfOurs(cwd: string, files: string[]): string[] {
+    return gitFiles(cwd, files) ?? files.filter(file => !micromatch.isMatch(file, BUILD_OUTPUT, { dot: true }));
+}
+
 /** Every file the index holds, by its path from the root, in a steady order. */
 export async function filesToIndex(cwd: string, selection: Selection): Promise<string[]> {
     const files = gitFiles(cwd) ?? await walked(cwd, selection);

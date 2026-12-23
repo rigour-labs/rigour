@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { isTestFile } from '../review/test-files.js';
 import { patternsOf } from './declarations.js';
+import type { KnownCode } from './lookup.js';
 import { isCalledCode } from './reusable.js';
 import type { PatternEntry } from './types.js';
 
@@ -20,7 +21,7 @@ export interface Original {
 type Hashes = Pick<PatternEntry, 'bodyHash' | 'shapeHash'>;
 
 /** The code `copy` is a copy of, somewhere `where` allows, word for word before one with renamed variables; undefined when there is none. */
-export function originalOf(cwd: string, copy: Hashes, patterns: PatternEntry[], where: (entry: PatternEntry) => boolean): Original | undefined {
+export function originalOf<T extends KnownCode>(cwd: string, copy: Hashes, patterns: T[], where: (entry: T) => boolean): Original | undefined {
     if (!copy.shapeHash) return undefined;
     const same = patterns.filter(p => p.shapeHash === copy.shapeHash && isCalledCode(p.file) && !isTestFile(p.file) && where(p));
     const ranked = [...same.filter(p => p.bodyHash === copy.bodyHash), ...same.filter(p => p.bodyHash !== copy.bodyHash)];
@@ -33,7 +34,7 @@ export function originalOf(cwd: string, copy: Hashes, patterns: PatternEntry[], 
 }
 
 /** An entry in its file as it stands, the one nearest to where the index saw it; undefined when the file no longer declares it so. */
-export function asItIsNow(cwd: string, { file, name, line }: PatternEntry, same: (entry: PatternEntry) => boolean): PatternEntry | undefined {
+export function asItIsNow(cwd: string, { file, name, line }: KnownCode, same: (entry: PatternEntry) => boolean): PatternEntry | undefined {
     const text = readText(path.join(cwd, file));
     if (text === undefined || !text.includes(name)) return undefined;
     return patternsOf(path.join(cwd, file), text, cwd).filter(p => p.name === name && same(p)).sort((a, b) => Math.abs(a.line - line) - Math.abs(b.line - line))[0];

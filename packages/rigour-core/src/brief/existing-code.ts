@@ -1,21 +1,23 @@
 /**
  * The repository's own code, in the briefing: a function, hook or class that already does what the agent is about to
  * write, read from the pattern index (`patterns.json`). For a task, by the goal's words against the names in the index;
- * for an edit, by what the edit itself declares against them, and the two bodies compared.
+ * for an edit, by what the edit itself declares against them (the lookup made for that), and the two bodies compared.
  *
  * Local and deterministic: no model, no network. The index is a list made earlier, so every hit is looked up in its
  * file before it is said: a helper since deleted or renamed is never named, one that moved is cited where it is now.
  */
-import fs from 'fs';
 import path from 'path';
 import { asItIsNow, calledAs, clip, declaredIn, originalOf, readText } from '../pattern-index/copies.js';
 import { generateEmbedding } from '../pattern-index/embeddings.js';
-import { getDefaultIndexPath } from '../pattern-index/indexer.js';
+import { hashContent } from '../pattern-index/indexer-helpers.js';
+import { getDefaultIndexPath, indexStamp, readIndex, readKnownCode } from '../pattern-index/index-store.js';
+import type { ReadCode } from '../pattern-index/lookup.js';
 import { isCalledCode, REUSABLE, reusableEntries } from '../pattern-index/reusable.js';
 import type { PatternEntry, PatternIndex } from '../pattern-index/types.js';
+import { meaningIsKept, withVectors } from '../pattern-index/vectors.js';
 import { isSpecific } from '../review-learning/lessons.js';
 import { likelyCode, namesByFile, type Task } from './likely-code.js';
-import { sharedCount, stems } from './words.js';
+import { mayHold, sharedCount, stems } from './words.js';
 import type { BriefingItem } from './briefing.js';
 
 /** The most helpers a task's briefing names: one line, not a catalogue. */
@@ -47,35 +49,32 @@ export function mayDeclare(written: string): boolean {
  * and this index was embedded by it, so nobody else waits for one. Undefined otherwise.
  */
 export async function goalMeaning(cwd: string, goal: string | undefined): Promise<number[] | undefined> {
-    if (!goal?.trim() || !readIndex(cwd)?.patterns.some(p => p.embedding)) return undefined;
+    if (!goal?.trim() || !meaningIsKept(getDefaultIndexPath(cwd))) return undefined;
     const vector = await generateEmbedding(goal.trim().slice(0, 1000));
     return vector.length ? vector : undefined;
 }
 
 let lastRead: { file: string; stamp: string; index: PatternIndex | undefined } | undefined;
 
-/** The checkout's pattern index, kept while its file is unchanged (an MCP server lives long); undefined when there is none. */
-function readIndex(cwd: string): PatternIndex | undefined {
+/** The checkout's pattern index, kept while its files are unchanged (an MCP server lives long); undefined when there is none. */
+function currentIndex(cwd: string): PatternIndex | undefined {
     const file = getDefaultIndexPath(cwd);
-    try {
-        const stat = fs.statSync(file);
-        const stamp = `${stat.mtimeMs}:${stat.size}`;
-        if (lastRead?.file === file && lastRead.stamp === stamp) return lastRead.index;
-        // Its vectors stay packed (embeddings.ts): no name is compared by them.
-        const index = JSON.parse(fs.readFileSync(file, 'utf8')) as PatternIndex;
+    const stamp = indexStamp(file);
+    if (lastRead?.file !== file || lastRead.stamp !== stamp) {
+        const index = readIndex(file);
         lastRead = { file, stamp, index: Array.isArray(index?.patterns) ? index : undefined };
-        return lastRead.index;
-    } catch {
-        return undefined;
     }
+    return lastRead.index;
 }
 
 /** For a task: the code its words name, then the code that may do it in other words; an item each, where there is any. */
 export function existingCodeForGoal(cwd: string, goal: string, task: Omit<Task, 'goal'> = {}): BriefingItem[] {
-    const index = goal.trim() ? readIndex(cwd) : undefined;
+    const index = goal.trim() ? currentIndex(cwd) : undefined;
     if (!index) return [];
     const named = namedCode(cwd, goal, index);
-    const likely = likelyCode(cwd, index.patterns, { goal, ...task }).filter(p => !named.some(n => n.name === p.name));
+    // The vectors stay packed (embeddings.ts): only those of code that can be called are compared.
+    const { patterns } = task.meaning ? withVectors(index, getDefaultIndexPath(cwd), true) : index;
+    const likely = likelyCode(cwd, patterns, { goal, ...task }).filter(p => !named.some(n => n.name === p.name));
     return [...(named.length ? [namedItem(named)] : []), ...(likely.length ? [likelyItem(likely)] : [])];
 }
 
@@ -142,19 +141,20 @@ export interface Reinvention {
  */
 export function existingCodeForEdit(cwd: string, file: string, written: string): Reinvention | undefined {
     if (!mayDeclare(written) || !isCalledCode(file)) return undefined;
-    const index = readIndex(cwd);
-    if (!index) return undefined;
     const target = path.join(cwd, file);
     const own = new Set((readText(target)?.match(/[A-Za-z_$][\w$]*/g)) ?? []);
     const planned = declaredIn(target, written, cwd).filter(p => REUSABLE.has(p.type) && !own.has(p.name));
-    if (!planned.length) return undefined;
+    const known = planned.length ? readKnownCode(getDefaultIndexPath(cwd)) : undefined;
+    if (!known) return undefined;
     for (const plan of planned) {
-        const original = originalOf(cwd, plan, index.patterns, p => p.file !== file);
+        const original = plan.shapeHash ? originalOf(cwd, plan, known.withShape(plan.shapeHash), p => p.file !== file) : undefined;
         if (original) return copied(plan, original.entry, original.renamed);
     }
     const lines = written.split('\n');
-    const candidates = reusableEntries(index.patterns).filter(p => p.file !== file);
     for (const plan of planned) {
+        const words = stems(plan.name);
+        const named = plan.name.toLowerCase();
+        const candidates = known.callable(name => name === named || mayHold(name, words)).filter(p => p.file !== file);
         const found = alikeByName(cwd, plan, lines, candidates);
         if (found) return found;
     }
@@ -172,7 +172,7 @@ function copied(plan: PatternEntry, original: PatternEntry, renamed: boolean): R
     };
 }
 
-function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidates: PatternEntry[]): Reinvention | undefined {
+function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidates: ReadCode[]): Reinvention | undefined {
     const body = tokens(lines.slice(plan.line - 1, plan.endLine).join('\n'), plan.name);
     const words = stems(plan.name);
     const near = candidates.flatMap(p => {
@@ -181,18 +181,19 @@ function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidate
         const overlap = same ? 1 : sharedCount(words, theirs) / Math.max(words.size, theirs.size, 1);
         return same || overlap >= 0.5 ? [{ p, same, overlap }] : [];
     }).sort((a, b) => Number(b.same) - Number(a.same) || b.overlap - a.overlap).slice(0, BODIES_READ);
-    let best: { at: PatternEntry; same: boolean; alike: number } | undefined;
+    let best: { p: ReadCode; same: boolean; alike: number } | undefined;
     for (const { p, same } of near) {
-        const at = asItIsNow(cwd, p, now => now.exported);
-        if (!at) continue;
-        const alike = likeness(body, tokens(sourceOf(cwd, at), p.name));
+        const source = sourceOf(cwd, p);
+        if (source === undefined) continue;
+        const alike = likeness(body, tokens(source, p.name));
         // Two classes with a method of one name are how interfaces work: only the code says one is the other's copy.
         const named = same && isSpecific(p.name) && p.type !== 'method' && plan.type !== 'method';
         if (!named && alike < ALIKE_BODY) continue;
-        if (!best || Number(same) + alike > Number(best.same) + best.alike) best = { at, same, alike };
+        if (!best || Number(same) + alike > Number(best.same) + best.alike) best = { p, same, alike };
     }
-    if (!best) return undefined;
-    const { at, same, alike } = best;
+    const at = best && callableNow(cwd, best.p);
+    if (!best || !at) return undefined;
+    const { same, alike } = best;
     const where = `${at.file}:${at.line}`;
     const how = alike >= ALIKE_BODY ? `${same ? 'the same name and ' : ''}nearly the same code` : 'the same name';
     return {
@@ -201,7 +202,15 @@ function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidate
     };
 }
 
-const sourceOf = (cwd: string, at: PatternEntry) => (readText(path.join(cwd, at.file)) ?? '').split('\n').slice(at.line - 1, at.endLine).join('\n');
+const callableNow = (cwd: string, p: ReadCode) => asItIsNow(cwd, p, now => now.exported);
+
+/** The lines of code that can be called, as its file stands; undefined when it no longer can. What a file declares is only read again when its text is not the one the index read. */
+function sourceOf(cwd: string, p: ReadCode): string | undefined {
+    const text = readText(path.join(cwd, p.file));
+    if (text === undefined) return undefined;
+    const at = p.fileHash === hashContent(text) ? p : callableNow(cwd, p);
+    return at && text.split('\n').slice(at.line - 1, at.endLine).join('\n');
+}
 
 /** A body's tokens without comments, and without its own name, so a copy under another name reads the same. */
 function tokens(source: string, name: string): string[] {

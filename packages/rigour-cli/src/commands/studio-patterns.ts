@@ -7,6 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getRepositoryId, getStrongPatterns, localStatePath, openDatabase, type AgentEvent, type PatternRecord } from '@rigour-labs/core';
+import { readIndex as readPatternIndex } from '@rigour-labs/core/pattern-index';
 import { checkoutRoots, eventsAcross } from './studio-checkouts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -88,7 +89,7 @@ function buildIndex(raw: RawIndex | null, status: { semantic?: string } | null):
 function readIndex(roots: string[]): StudioIndex {
     const root = roots.find(r => fs.existsSync(localStatePath(r, 'patterns.json'))) ?? roots[0];
     const status = root ? readJson<{ semantic?: string }>(localStatePath(root, 'index-status.json')) : null;
-    return buildIndex(root ? readJson<RawIndex>(localStatePath(root, 'patterns.json')) : null, status);
+    return buildIndex(root ? readPatternIndex(localStatePath(root, 'patterns.json')) ?? null : null, status);
 }
 
 function toRecurring(rows: PatternRecord[]): RecurringPattern[] {

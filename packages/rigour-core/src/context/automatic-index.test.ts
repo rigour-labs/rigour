@@ -3,9 +3,10 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'child_process';
-import { ensureAutomaticIndex, getAutomaticIndexStatus, mergeSemanticEmbeddings, recordIndexChoice, refreshAutomaticIndex, updateAutomaticIndexForFiles } from './automatic-index.js';
-import { getDefaultIndexPath, loadPatternIndex, savePatternIndex } from '../pattern-index/indexer.js';
-import type { PatternIndex } from '../pattern-index/types.js';
+import { ensureAutomaticIndex, getAutomaticIndexStatus, indexEditedFiles, recordIndexChoice, refreshAutomaticIndex, updateAutomaticIndexForFiles } from './automatic-index.js';
+import { packVector } from '../pattern-index/embeddings.js';
+import { getDefaultIndexPath, loadPatternIndex } from '../pattern-index/indexer.js';
+import { embedIndex } from './embed-job.js';
 
 describe('automatic incremental index', () => {
     const cwd = path.join(os.tmpdir(), `rigour-auto-index-${process.pid}`);
@@ -31,26 +32,16 @@ describe('automatic incremental index', () => {
         expect(result.index.patterns).toEqual(baseline.patterns);
     });
 
-    it('merges background embeddings onto the latest structural snapshot', () => {
-        const pattern = (id: string, file: string, embedding?: number[]) => ({
-            id, file, embedding, type: 'function' as const, name: id, line: 1, endLine: 1,
-            signature: '', description: '', keywords: [], hash: id, exported: true,
-            usageCount: 0, indexedAt: '2026-09-10T00:00:00.000Z',
-        });
-        const makeIndex = (patterns: ReturnType<typeof pattern>[]): PatternIndex => ({
-            version: '1.0.0', lastUpdated: '2026-09-10T00:00:00.000Z', rootDir: cwd,
-            patterns,
-            files: patterns.map(entry => ({ path: entry.file, hash: entry.hash, patternCount: 1, indexedAt: entry.indexedAt })),
-            stats: { totalPatterns: patterns.length, totalFiles: patterns.length, byType: { function: patterns.length } as PatternIndex['stats']['byType'], indexDurationMs: 1 },
-        });
-        const latest = makeIndex([pattern('changed', 'src/changed.ts'), pattern('new', 'src/new.ts')]);
-        const enriched = makeIndex([pattern('changed', 'src/old.ts', [0.1, 0.2]), pattern('deleted', 'src/deleted.ts', [0.3])]);
-
-        const merged = mergeSemanticEmbeddings(latest, enriched);
-
-        expect(merged.patterns.map(entry => entry.id)).toEqual(['changed', 'new']);
-        expect(merged.patterns[0].file).toBe('src/changed.ts');
-        expect(merged.patterns[0].embedding).toEqual([0.1, 0.2]);
+    it('keeps what is read again while the vectors are being made, and the vectors of what was there', async () => {
+        await fs.outputFile(path.join(cwd, 'src/value.ts'), 'export function value() { return 1; }');
+        await ensureAutomaticIndex(cwd, { backgroundSemantic: false });
+        const embedding = embedIndex(cwd);
+        await fs.outputFile(path.join(cwd, 'src/value.ts'), '// moved down\nexport function value() { return 2; }\nexport function later() { return 3; }');
+        await indexEditedFiles(cwd, ['src/value.ts']);
+        await embedding;
+        const index = (await loadPatternIndex(getDefaultIndexPath(cwd)))!;
+        expect(index.patterns.map(p => [p.name, p.line, p.embedding?.length])).toEqual([['value', 2, 384], ['later', 3, undefined]]);
+        expect((await getAutomaticIndexStatus(cwd)).semantic).toBe('ready');
     });
 
     it('an index an earlier version wrote is read again whole by whatever meets it first, and keeps its vectors and what was chosen', async () => {
@@ -59,15 +50,18 @@ describe('automatic incremental index', () => {
         execFileSync('git', ['-C', cwd, 'init', '-q']);
         const now = await ensureAutomaticIndex(cwd, { backgroundSemantic: false });
         const vector = [0.1234, -0.5, ...new Array(382).fill(0)];
-        const earlier = async () => savePatternIndex({ ...now, version: '1.0.0', embeddingTextVersion: 2, patterns: now.patterns.filter(p => p.file === 'src/value.ts').map(p => ({ ...p, embedding: vector })), files: now.files.filter(f => f.path === 'src/value.ts') }, getDefaultIndexPath(cwd));
-        for (const meet of [() => ensureAutomaticIndex(cwd, { backgroundSemantic: false }), () => refreshAutomaticIndex(cwd), () => updateAutomaticIndexForFiles(cwd, ['src/value.ts'])]) {
-            await earlier();
+        // As 7.6.0 wrote one (numbers), and as the format before this one did (packed): one file, the vectors in it.
+        const earlier = async (version: string, embedding: unknown) => {
+            await fs.emptyDir(path.dirname(getDefaultIndexPath(cwd)));
+            await fs.writeJson(getDefaultIndexPath(cwd), { version, embeddingTextVersion: 2, lastUpdated: now.lastUpdated, rootDir: cwd, patterns: now.patterns.filter(p => p.file === 'src/value.ts').map(p => ({ ...p, embedding })), stats: now.stats, files: now.files.filter(f => f.path === 'src/value.ts') });
+        };
+        for (const [version, embedding] of [['1.0.0', vector], ['2.0.0', packVector(vector)]] as const) for (const meet of [() => ensureAutomaticIndex(cwd, { backgroundSemantic: false }), () => refreshAutomaticIndex(cwd), () => updateAutomaticIndexForFiles(cwd, ['src/value.ts']), () => indexEditedFiles(cwd, ['src/value.ts'])]) {
+            await earlier(version, embedding);
             await recordIndexChoice(cwd, now, false); // `rigour index --no-semantic`
             await meet();
             const index = (await loadPatternIndex(getDefaultIndexPath(cwd)))!;
             expect(index.version).toBe(now.version);
             expect(index.patterns.map(p => p.name).sort()).toEqual(['Run', 'value']);
-            if (meet.toString().includes('updateAutomatic')) continue; // the edited file's entries are made anew
             expect(index.patterns.find(p => p.name === 'value')?.embedding).toEqual(vector);
         }
         expect((await getAutomaticIndexStatus(cwd)).semantic).toBe('disabled');
