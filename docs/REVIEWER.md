@@ -534,7 +534,7 @@ Each hunk of the diff is read on its own:
 | --- | --- |
 | Earlier human points | every reviewable hunk, when the pull request has human reviews |
 | Correctness | every file but the skipped ones, whatever its language |
-| Production cost | a read (queries in TS/JS, Python, Go and SQL), a loop that awaits on every turn, or a migration |
+| Production cost | a read (SQL anywhere, and the query APIs of TS/JS, Python, Go, Ruby, Java, Kotlin, Scala, C#, PHP, Rust and Elixir), a loop that awaits on every turn, or a migration |
 | What the change leaves behind | a deletion, a new declaration or a new file |
 | Rules, lessons and the goal | prose, comments, or any change when the team has rules, lessons or a goal for it |
 

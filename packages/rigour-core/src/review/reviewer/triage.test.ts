@@ -30,6 +30,49 @@ describe('triage', () => {
         for (const [file, line] of reads) expect(picks(diff(file, [line])), file).toContain('production-cost');
     });
 
+    /** One read in each query API a language's own files are searched for. */
+    const OTHER_READS: Array<[string, string]> = [
+        ['app/models/a.rb', 'users = User.where(active: true).order(:id)'], ['app/b.rb', 'user = User.find_by email: email'], ['lib/tasks/c.rake', 'User.find_each { |u| u.touch }'], ['app/d.rb', 'names = team.members.pluck :name'],
+        ['src/E.java', 'List<Owner> owners = ownerRepository.findByLastName(name);'], ['src/F.java', 'return em.createQuery(jpql, Owner.class).getResultList();'], ['src/G.java', 'Optional<Owner> owner = this.owners.findById(id);'],
+        ['src/H.kt', 'val rows = Users.selectAll().where { Users.active eq true }'], ['src/I.scala', 'val user = userDao.getById(id)'],
+        ['src/J.cs', 'var users = await _db.Users.Where(u => u.Active).ToListAsync();'], ['src/K.cs', 'var rows = await connection.QueryAsync<User>(sql);'],
+        ['app/L.php', "$users = User::where('active', 1)->get();"], ['src/M.php', "$owner = $repository->findOneBy(['email' => $email]);"],
+        ['src/n.rs', 'let users = sqlx::query_as::<_, User>(LIST).fetch_all(&pool).await?;'], ['src/o.rs', 'let rows = users.filter(active.eq(true)).load::<User>(conn)?;'],
+        ['lib/p.ex', 'users = Repo.all(from u in User, where: u.active)'],
+    ];
+
+    it('reads the query APIs of Ruby, Java, Kotlin, Scala, C#, PHP, Rust and Elixir, in their own files', () => {
+        for (const [file, line] of OTHER_READS) {
+            expect(picks(diff(file, [line])), `${file}: ${line}`).toContain('production-cost');
+            expect(touchesData(parseHunks(diff(file, [line]))), `${file}: ${line}`).toBe(true);
+        }
+    });
+
+    it('sees a write in those languages as touching data, and not as a read', () => {
+        const writes: Array<[string, string]> = [
+            ['app/a.rb', 'order.update!(status: :paid)'], ['app/b.rb', 'Order.create status: :new'], ['src/C.java', 'ownerRepository.save(owner);'], ['src/D.kt', 'entityManager.persist(owner)'],
+            ['src/E.cs', 'await _db.SaveChangesAsync();'], ['app/F.php', '$entityManager->flush();'], ['src/g.rs', 'diesel::insert_into(users).values(&new)'], ['lib/h.ex', 'Repo.insert!(changeset)'],
+        ];
+        for (const [file, line] of writes) {
+            expect(touchesData(parseHunks(diff(file, [line]))), `${file}: ${line}`).toBe(true);
+            expect(picks(diff(file, [line])), `${file}: ${line}`).not.toContain('production-cost');
+        }
+    });
+
+    it('does not take ordinary code for data access, in those languages or for their words in another', () => {
+        const quiet: Array<[string, string[]]> = [
+            ['app/a.rb', ['total = items.select(&:paid?).sum(&:price)', 'first = names.find { |n| n.start_with?("a") }', 'return if roles.include?(:admin)', 'File.exist?(path)', 'config.where_clause = nil', 'order = Order.new']],
+            ['src/B.java', ['Owner owner = owners.get(0);', 'String name = map.get("name");', 'byte b = buffer.findbyte(3);', 'int count = names.size();']],
+            ['src/C.kt', ['val first = names.first { it.isNotEmpty() }', 'val total = items.count()']],
+            ['src/D.cs', ['var active = users.Where(u => u.Active).ToList();', 'var first = names.FirstOrDefault();', 'await client.SendAsync(request);']],
+            ['app/E.php', ["$first = Arr::where($items, fn ($i) => $i > 1);", '$name = $request->get("name");', '$now = Carbon::now();']],
+            ['src/f.rs', ['let first = names.iter().find(|n| n.len() > 1);', 'let v = map.get(&key);', 'let cfg = Config::load(path)?;']],
+            ['lib/g.ex', ['Enum.all?(list, &is_integer/1)', 'Map.get(opts, :limit)']],
+            ['src/h.ts', ['router.where = null;', 'const o = list.order;', 'selection.includes(id);', 'Repo.all;']],
+        ];
+        for (const [file, lines] of quiet) for (const line of lines) expect(touchesData(parseHunks(diff(file, [line]))), `${file}: ${line}`).toBe(false);
+    });
+
     it('picks no production cost for code that reads nothing, in each language', () => {
         const quiet: Array<[string, string[]]> = [
             ['src/a.ts', ['const first = items.find(i => i.id === id);', 'const all = Array.from(seen);', 'const kept = rows.filter(Boolean);', 'const v = cache.get(key);', 'const limit = 3;']],

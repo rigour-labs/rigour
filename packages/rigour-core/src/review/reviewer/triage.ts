@@ -36,7 +36,7 @@ export const MAX_PARTS = 3;
 const MIGRATION = /(^|\/)(migrations?|db\/migrate)\/|\.sql$|(^|\/)schema\.prisma$/i;
 
 /**
- * Lines that read data, per language. Each names a query API, not a word any code uses: `Array.from`, `map.get`,
+ * Lines that read data, looked for in every file (SQL sits in any language's strings). Each names a query API, not a word any code uses: `Array.from`, `map.get`,
  * `items.filter` and a `limit` variable are not reads.
  */
 const READS = [
@@ -49,6 +49,50 @@ const READS = [
     // Go: database/sql, sqlx, GORM on a db/tx/conn value
     /\.(Query|QueryRow|QueryContext|QueryRowContext|Exec|ExecContext)\s*\(|\b(db|tx|conn)\.(Get|Select|Find|First|Where)\s*\(|\brows\.Next\s*\(/,
 ];
+/**
+ * Reads and writes in the languages whose query APIs share words with ordinary code (Ruby's `where` and `order` take no
+ * parentheses, a Java repository is an interface): each is looked for in that language's own files only.
+ */
+const BY_LANGUAGE: Array<{ files: RegExp; reads: RegExp; writes: RegExp }> = [
+    // Ruby: Active Record
+    {
+        files: /\.(rb|rake|erb)$/i,
+        reads: /\.(where|find_by!?|find_by_sql|find_each|find_in_batches|in_batches|pluck|joins|left_joins|left_outer_joins|eager_load|preload|exists\?)(?![\w?!])|\.(includes|order|limit|offset)\s*\(|\b[A-Z]\w*[a-z]\w*\.(find|all|count)(?![\w?!])/,
+        writes: /\.(save|create|update|destroy)!|\.(insert_all|upsert_all|update_all|delete_all|destroy_all|update_columns?|find_or_create_by|touch)(?![\w?])|\b[A-Z]\w*[a-z]\w*\.(create|insert)(?![\w?])/,
+    },
+    // Java, Kotlin, Scala: Spring Data, JPA, JDBC, Exposed
+    {
+        files: /\.(java|kts?|scala|groovy)$/i,
+        reads: /\b\w*([Rr]epository|[Rr]epositories|[Rr]epo|[Dd]ao|DAO)\.(find|get|query|read|search|count|exists|stream|select)\w*\s*\(|\bfind(All|First|Top|One)?By[A-Z]\w*\s*\(|\.(createQuery|createNativeQuery|createNamedQuery|getResultList|getSingleResult|queryForObject|queryForList|queryForMap|executeQuery|selectAll)\s*\(|@Query\s*\(/,
+        writes: /\b\w*([Rr]epository|[Rr]epositories|[Rr]epo|[Dd]ao|DAO)\.(save|delete|insert|update)\w*\s*\(|\b(em|entityManager|session)\.(persist|merge|remove)\s*\(|\.(executeUpdate|batchUpdate)\s*\(/,
+    },
+    // C#: Entity Framework, Dapper, ADO.NET
+    {
+        files: /\.cs$/i,
+        reads: /\.(ToListAsync|ToArrayAsync|ToDictionaryAsync|FirstAsync|FirstOrDefaultAsync|SingleAsync|SingleOrDefaultAsync|AnyAsync|CountAsync|FindAsync|AsNoTracking|FromSql\w*|ExecuteReader(Async)?|ExecuteScalar(Async)?|Query(First|Single)?(OrDefault)?Async)\s*(<[^>]*>)?\s*\(/,
+        writes: /\.(SaveChanges(Async)?|ExecuteUpdate(Async)?|ExecuteDelete(Async)?|ExecuteNonQuery(Async)?|BulkInsert\w*)\s*\(/,
+    },
+    // PHP: Eloquent, Doctrine, PDO
+    {
+        files: /\.php$/i,
+        reads: /\b(?!Arr::|Str::|Http::|Cache::|Collection::)[A-Z]\w*::(where\w*|find|findOrFail|findMany|firstWhere|with|query|select|table)\s*\(|->(findBy\w*|findOneBy\w*|findAll|createQueryBuilder|createQuery|getResult|getOneOrNullResult|fetchAll\w*|fetchAssoc\w*|fetchOne|paginate|where|whereIn|join|leftJoin)\s*\(/,
+        writes: /\b[A-Z]\w*::(create|insert|upsert|updateOrCreate|firstOrCreate|destroy)\s*\(|->(persist|flush|save|saveMany|updateOrCreate|insert|upsert)\s*\(/,
+    },
+    // Rust: sqlx, Diesel, SeaORM
+    {
+        files: /\.rs$/i,
+        reads: /\bsqlx::query\w*!?|\bdiesel::sql_query\b|\.(fetch_all|fetch_one|fetch_optional|get_results|get_result)\s*(::<|\()|\.(load|first)\s*::<|\bfind_by_id\s*\(/,
+        writes: /\bdiesel::(insert_into|update|delete)\b|\.(insert_into|exec_with_returning)\s*\(/,
+    },
+    // Elixir: Ecto
+    {
+        files: /\.exs?$/i,
+        reads: /\bRepo\.(all|get|get!|get_by|get_by!|one|one!|stream|aggregate|exists\?|preload)(?![\w?!])/,
+        writes: /\bRepo\.(insert|update|delete)(_all|_or_update)?!?(?![\w?])/,
+    },
+];
+const readsData = (file: string, line: string) => READS.some(pattern => pattern.test(line)) || BY_LANGUAGE.some(l => l.files.test(file) && l.reads.test(line));
+const writesData = (file: string, line: string) => WRITES.test(line) || BY_LANGUAGE.some(l => l.files.test(file) && l.writes.test(line));
 /** A loop, and an await within the next few lines of it: one read per turn. */
 const LOOP = /\b(for|while)\b\s*[(\w]|\.(forEach|map|flatMap|reduce)\s*\(\s*async\b|\basync\s+for\b/;
 const AWAIT = /\bawait\b/;
@@ -98,7 +142,7 @@ export function triage(hunks: Hunk[], context: TriageContext): Map<string, numbe
         const prose = PROSE.test(hunk.file);
         const lines = [...hunk.added, ...hunk.removed];
         if (!prose) pick('correctness', i);
-        if (!prose && (MIGRATION.test(hunk.file) || READS.some(pattern => lines.some(line => pattern.test(line))) || awaitsInLoop(hunk.added))) pick('production-cost', i);
+        if (!prose && (MIGRATION.test(hunk.file) || lines.some(line => readsData(hunk.file, line)) || awaitsInLoop(hunk.added))) pick('production-cost', i);
         if (!prose && (hunk.removed.length > 0 || hunk.newFile || hunk.added.some(l => DECLARES.test(l)))) pick('cleanup', i);
         if (prose || hunk.added.some(l => COMMENT.test(l)) || context.rulesAndLessons > 0 || context.goal) pick('rules-and-goal', i);
     });
@@ -117,7 +161,7 @@ export function touchesData(hunks: Hunk[]): boolean {
     return hunks.some(hunk => {
         if (skipped(hunk.file) || PROSE.test(hunk.file)) return false;
         const lines = [...hunk.added, ...hunk.removed];
-        return MIGRATION.test(hunk.file) || lines.some(line => WRITES.test(line) || READS.some(pattern => pattern.test(line))) || awaitsInLoop(hunk.added);
+        return MIGRATION.test(hunk.file) || lines.some(line => readsData(hunk.file, line) || writesData(hunk.file, line)) || awaitsInLoop(hunk.added);
     });
 }
 
