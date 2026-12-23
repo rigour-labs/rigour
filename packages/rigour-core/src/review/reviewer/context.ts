@@ -15,6 +15,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { buildReviewTask } from '../review-task.js';
 import { describeLesson, lessonsForDiff, lessonView, rejectedForDiff, type LessonMode } from '../../review-learning/team-lessons.js';
+import { lastDecision, type ReviewLesson } from '../../review-learning/lessons.js';
 import { rulesForDiff } from '../../review-learning/repo-rules.js';
 import { reviewedKeys } from '../ledger.js';
 import type { RouterPolicy } from '../../deep/router.js';
@@ -189,10 +190,7 @@ export function buildContext(input: ContextInput): { text: string; key: string; 
 
     if (input.covered?.length) sections.push(coveredSection(input.covered));
     if (input.checks.length) sections.push(settledSection(input.checks));
-    const rejected = input.lessons === 'off' ? [] : rejectedForDiff(input.cwd, input.diff).map(l => {
-        const no = l.evidence.filter(e => e.kind === 'rejected').at(-1);
-        return `- this team decided against: ${l.text}${no?.author ? ` (rejected by ${no.author}${no.detail ? `: ${no.detail}` : ''})` : ''}`;
-    });
+    const rejected = input.lessons === 'off' ? [] : rejectedForDiff(input.cwd, input.diff).map(l => `- this team decided against: ${l.text}${decidedAgainst(l)}`);
     const dismissed = input.dismissals.slice(-MAX_SETTLED).map(d => `- dismissed as not a bug${d.by ? ` by ${d.by}` : ''}: ${where(d)} [${d.class}] ${d.issue} (reason: ${d.reason})`);
     const refuted = (input.previousPanel ?? []).filter(p => p.status === 'dropped' && !!p.item.file && !input.touched.has(p.item.file)).slice(0, MAX_SETTLED)
         .map(p => `- refuted with evidence in the last round: ${where(p.item)} [${p.item.class}] ${p.item.issue} (${(p.cross ?? []).find(c => c.call === 'refute')?.evidence ?? 'evidence in the previous verdict'})`);
@@ -203,6 +201,14 @@ export function buildContext(input: ContextInput): { text: string; key: string; 
 
     const text = sections.length ? `# What this team already knows\n\n${sections.join('\n\n')}\n` : 'none\n';
     return { text, key: createHash('sha256').update(text).digest('hex').slice(0, 16), risky: task ? task.items.length + task.alreadyReviewed : undefined, rules, lessons: servedLessons.length, servedLessons };
+}
+
+/** Who decided against a lesson, and why. A reason from a pull request thread is a stranger's to the judge: quoted, as data. */
+function decidedAgainst(lesson: ReviewLesson): string {
+    const last = lastDecision(lesson);
+    if (last?.kind === 'reply-approved') return ` (Rigour's own finding on pull request #${last.pr}; ${last.author} approved overruling it; the reason given there, quoted: ${JSON.stringify(last.detail ?? '')})`;
+    const no = lesson.evidence.filter(e => e.kind === 'rejected').at(-1);
+    return no?.author ? ` (rejected by ${no.author}${no.detail ? `: ${no.detail}` : ''})` : '';
 }
 
 function where(x: { file?: string; line?: number }): string {

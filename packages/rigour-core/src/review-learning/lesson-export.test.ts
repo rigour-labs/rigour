@@ -66,6 +66,17 @@ describe('exportLessons', () => {
         expect(rejectedForDiff(repo, 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n').map(l => l.text)).toEqual(['Rename this']);
     });
 
+    it('keeps a lesson that people raised on several pull requests a lesson, without saying who they are', () => {
+        const point = (pr: number, author: string, prAuthor: string) => ({ kind: 'point', pr, comment: `${pr}`, author, prAuthor, source: 'person', at: `2026-11-${pr}T00:00:00Z` });
+        const recurring = { ...lesson('again', 'verified', 'Close the handle'), promotedBy: 'recurrence', evidence: [point(10, 'dev-a', 'dev-c'), point(28, 'dev-b', 'dev-d')] };
+        keep(recurring);
+        expect(activeLessons(repo)).toHaveLength(1);
+        const file = path.join(root, 'lessons.json');
+        exportLessons(repo, file);
+        expect(fs.readFileSync(file, 'utf8')).not.toMatch(/dev-[a-d]/);
+        expect(elsewhere(file)).toEqual(['Close the handle']);
+    });
+
     it('leaves out what came from the team database with own', () => {
         keep(lesson('own', 'verified', 'Close the handle'));
         received();

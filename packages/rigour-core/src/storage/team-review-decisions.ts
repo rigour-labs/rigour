@@ -13,6 +13,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { lessonsPath, readStoredLessons, type LessonEvidence, type ReviewLesson } from '../review-learning/lessons.js';
+import { holdReplyApprovals } from '../review-learning/review-replies.js';
 import { mineKey, teamDecisionCachePath, type ReceivedDecision, type TeamDecisionCache } from '../review-learning/team-decisions.js';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { refusedRow } from './team-diagnostics.js';
@@ -159,6 +160,8 @@ export async function syncReviewDecisions(pool: DecisionPool, cache: DecisionCac
     if (!assertOwnRepository(input.cwd)) return { sent: 0, refused: 0, received: 0, held: NOT_THIS_PROFILES };
     if (!origin) return { sent: 0, refused: 0, received: 0, held: 'repository has no origin remote' };
     if (!repositoryAllowed(origin, scope)) return { sent: 0, refused: 0, received: 0, held: notTheTeamsRepository(origin, scope) };
+    // Write access on GitHub is not the team's sme or owner: a pull request thread's approval waits for one from here on.
+    holdReplyApprovals(input.cwd);
     // The version first: a database from before review decisions has no salts table to read.
     const meta = new Map((await pool.query(`SELECT key, value FROM rigour.meta WHERE key IN ('review_decisions_version', 'review_decision_kinds_version')`)).rows.map(r => [r.key, r.value]));
     if (meta.get('review_decisions_version') !== '1') return { sent: 0, refused: 0, received: 0, held: 'the team database has no review decisions yet: run rigour team init-schema' };

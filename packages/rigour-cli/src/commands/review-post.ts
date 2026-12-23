@@ -133,6 +133,7 @@ export function commentBody(f: ReportFinding): string {
         ...(f.suggestion ? ['', `**Fix:** ${f.suggestion}`] : []),
         '',
         `<sub>Not a bug? \`rigour dismiss ${findingKey(f)} --reason "…"\` and commit \`.rigour/dismissed.json\`: it never comes back.</sub>`,
+        '<sub>Or reply `/rigour not a bug because …`: `rigour learn-reviews` keeps your reason for the team to approve.</sub>',
         FINDING_MARKER(findingKey(f)),
     ].join('\n'));
 }

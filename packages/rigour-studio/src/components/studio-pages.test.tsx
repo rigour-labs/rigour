@@ -167,6 +167,18 @@ describe('a lesson taken back on the learning page', () => {
     });
 });
 
+describe('a lesson overruled in a pull request thread, on the learning page', () => {
+    const card = (overruled: object, state: string) => html(<LessonCard lesson={{ id: 'a1b2c3d4e5f6', text: 'take the lock first', origin: 'pr', learnedFrom: 'At PR #1', state, scope: 'this repo', told: 0, stoppedInDevelopment: null, reachedPr: null, canDecide: true, overruled } as any} onDecide={() => undefined} onDecideReview={() => undefined} />);
+
+    it('shows who said why, as text, and asks a person to decide', () => {
+        const out = card({ by: 'dev-a', detail: 'the job <b>runs</b> alone', pr: 7, approved: true, isLesson: false }, 'candidate');
+        expect(out).toContain('dev-a approved overruling it on PR #7: “the job &lt;b&gt;runs&lt;/b&gt; alone”');
+        expect(out).toContain('Dismiss');
+        expect(out).not.toContain('Promote it if this is how your team works');
+        expect(card({ by: 'dev-a', detail: 'ten rows', pr: 9, approved: false, isLesson: true }, 'verified')).toContain('People keep overruling this lesson.');
+    });
+});
+
 describe('a corrected wording, on the learning page', () => {
     it('shows the wording a newer version suggests beside the one a person decided, and offers to take it', () => {
         const out = html(<LessonCard lesson={{ id: 'c1b2c3d4e5f6', text: 'This reads every row.', origin: 'pr', learnedFrom: 'At PR #3, from r1', state: 'verified', scope: 'this repo', told: 0, stoppedInDevelopment: null, reachedPr: null, canDecide: false, suggestedText: { text: 'This reads every row. Filter in the query.', why: 'parser fix' } } as any} onDecide={() => undefined} onDecideReview={() => undefined} />);

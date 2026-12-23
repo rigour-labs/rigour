@@ -96,7 +96,7 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
             const view = lessonView(l);
             return { kind: 'lesson' as const, text: describeLesson({ ...view, prs: [] }), cite: lessonCite(l), id: `lesson:${l.id}` };
         }),
-        ...settled.map(l => ({ kind: 'settled' as const, text: `settled against, do not do or raise it: ${lessonView(l).text}`, cite: lessonCite(l), id: `settled:${l.id}` })),
+        ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
         ...(commands ? [commands] : []),
         ...historyItems(cwd, reached, history),
         ...rules.filter(r => !r.requirement).map(ruleItem),
@@ -116,6 +116,11 @@ function lessonCite(l: ReviewLesson): string {
     const verb = decision?.kind === 'accepted' ? 'approved' : decision?.kind === 'rejected' ? 'rejected' : undefined;
     const team = decision?.team && verb ? `${verb} by ${decision.team.name} (team)` : '';
     return [prs.length ? `learned in PR ${prs.map(p => `#${p}`).join(', ')}` : '', team].filter(Boolean).join(', ') || 'the team\'s decision';
+}
+
+/** A point the team decided against, or a finding of Rigour's it judged no problem here (nothing to fix). */
+function settledText(l: ReviewLesson): string {
+    return `${l.finding ? 'judged not a problem here, do not raise or "fix" it' : 'settled against, do not do or raise it'}: ${lessonView(l).text}`;
 }
 
 /**
@@ -165,7 +170,7 @@ export function buildFileBriefing(cwd: string, file: string, input: { lessons?: 
         ...rules.filter(r => r.requirement).map(ruleItem),
         // This file's own lessons read as they are; a widened one says where it reaches (a folder, the team).
         ...lessons.map(l => ({ kind: 'lesson' as const, text: l.file === file && !l.scope ? lessonView(l).text : describeLesson({ ...lessonView(l), prs: [] }), cite: lessonCite(l), id: `lesson:${l.id}` })),
-        ...settled.map(l => ({ kind: 'settled' as const, text: `settled against, do not do or raise it: ${lessonView(l).text}`, cite: lessonCite(l), id: `settled:${l.id}` })),
+        ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
     ];
     // History and guidance only when the team's own word leaves room: the git log is read only then.
     if (items.length < limit) items.push(...historyItems(cwd, [file], recentHistory(cwd)), ...rules.filter(r => !r.requirement).map(ruleItem));

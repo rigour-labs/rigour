@@ -274,7 +274,11 @@ Give the bot a login and a membership of its own with the role `member`, never a
 ([An automation gets a login of its own](./TEAM_DATABASE.md#2-create-a-login-and-a-membership-for-each-person)). As a
 `member` its sync receives the team's promoted lessons and decisions on this repository's review lessons; its own
 decisions are held, since only an `sme` or `owner` shares one, so what it learns stays a candidate until a person
-decides. Without a database URL the step says "No team database configured" and does nothing.
+decides. The same holds for a `/rigour approve` reply in a pull request thread ([how it
+learns](./REVIEWER.md#how-it-learns)): with a team database it is evidence for an `sme` or `owner`, without one it is
+the decision. If Rigour comments as an account other than `github-actions[bot]`, set `RIGOUR_BOT_LOGIN` in both learning
+workflows too, or replies to its comments are not read. Without a database URL the sync step says "No team database
+configured" and does nothing.
 
 ### The team's lessons on a pull request
 
