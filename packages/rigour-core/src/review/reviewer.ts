@@ -27,8 +27,8 @@ import { ADAPTERS, apiVendor, isReviewerName, resolveAdapter, selectReviewers, v
 import { defaultExec, GH_TIMEOUT_MS, githubEnv, type Exec, type Progress } from './reviewer/exec.js';
 import { bodyAsOf, findPullRequest, ghFor, humanReviews, linesChanged, mergesBaseIn, rulesText, sha, type HumanReviews, type PullRequest } from './reviewer/inputs.js';
 import { mergeImpact } from './reviewer/merge-impact.js';
-import { applyPanel, parseAnswers, runPanel, type PanelItem } from './reviewer/panel.js';
-import { beforeAnswerFormat, crossExamPrompt, deltaBlock, goalStep, instructionsBlock, mergeBlock, PROMPT_VERSION, renderPrompt } from './reviewer/prompt.js';
+import { applyPanel, parseAnswers, runPanel, type PanelItem, type Answer } from './reviewer/panel.js';
+import { beforeAnswerFormat, crossExamPrompt, deltaBlock, goalStep, instructionsBlock, mergeBlock, PROMPT_VERSION, renderPrompt, secondLookPrompt } from './reviewer/prompt.js';
 import { instructionsCaveats, instructionsKey, readInstructions } from './reviewer/instructions.js';
 import { isCi, judgeRunCodeRefusal, runCodeAllowed, runCodeModel, runCodeUnset, runInCopy } from './reviewer/run-code.js';
 import { codexHomeOf, sweepCliLeftovers } from './reviewer/cli-leftovers.js';
@@ -40,6 +40,7 @@ import { changedUnits, coverageStep, followUpPrompt, unaccounted, unitLabel, uni
 import { BASELINE_MIN_SINGLES, focusBlock, formatLedger, ledger, passLimit, runPasses, SPECIALISTS, SPECIALISTS_KEY, splitNeeds } from './reviewer/orchestrator.js';
 import { isMigration, MAX_PARTS, parseHunks, planPasses, reviewable, skipped, touchesData, triage, type Pass } from './reviewer/triage.js';
 import { chooseTier, type TierDecision } from './reviewer/tiering.js';
+import { secondLook, type SecondLook } from './reviewer/second-look.js';
 import { modelGoalItems, parseGoal } from '../goal/goal.js';
 import { resolveSwitch } from '../switches.js';
 import { resolveReviewer, type ResolvedReviewer, type RunChoice, type Source } from './reviewer/settings.js';
@@ -219,6 +220,8 @@ export interface ModeRecord {
     instructions?: { path: string; from: string; hash?: string; served: boolean };
     /** What the review says about how its judges ran (instructions not served or cut, run_code refused): shown, never hidden. */
     caveats?: string[];
+    /** With review.reviewer.second_look on and something that would block: how many findings were looked at again, and disproved. */
+    secondLook?: SecondLook['record'];
     /** The judges that ran code in a throwaway copy (review.reviewer.run_code). */
     ranCode?: ReviewerName[];
 }
@@ -401,7 +404,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         return fromBase.refused ?? copySizeRefusal(repoRoot, head, fromBase.maxMb, orchestrate ? MAX_COPIES : 1);
     });
     // In the fingerprint only when set: with both off, every key is what it was before these switches existed.
-    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : [])];
+    const switchKeys = [...instructionsKey(instructions), ...(runCode.on ? ['run_code on'] : []), ...(settings.second_look ? ['second_look on'] : [])];
     // The goal the description declares, for step 12: only what a model must judge (goal/goal.ts proves the rest), only with the goal check on.
     const goalOn = resolveSwitch('goal', config, options.goal).enabled;
     const goalItems = goalOn ? modelGoalItems(parseGoal(body)) : [];
@@ -894,11 +897,24 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         });
         const touched = scope === 'delta' ? sincePrevious : new Set<string>();
         let verdict = scope === 'delta' ? carryResolved(merged, store.readJson<Verdict>(previous!.verdict), touched) : merged;
+        // What a panel's cross-examination and the second look share: one run on findings another run raised, its cost, and
+        // what its answers are held to.
+        const cross: Array<{ reviewer: string; cost_usd?: number; tokens?: Tokens }> = [];
+        const evidenced = (answer: Answer) => !!answer.quote?.trim() && evidenceNames(answer.evidence ?? '').some(([file, line]) => verify(file, line, answer.quote));
+        const previousDisputed = ((scope === 'delta' ? store.readJson<Verdict>(previous!.verdict)?.panel?.items : undefined) ?? []).filter(d => d.status === 'disputed' && d.cross?.length).map(d => d.item);
+        const examine = async (name: ReviewerName, examPrompt: string, model: string | undefined, share: number | undefined, role: string, did: string): Promise<Answer[] | { noCall: string }> => {
+            const run = await runJudge(name, examPrompt, model, share);
+            const answer = answerOf(name, run.stdout, model);
+            spent(answer.costUsd, examPrompt.length);
+            cross.push({ reviewer: `${name} ${role}`, ...(answer.costUsd !== undefined ? { cost_usd: answer.costUsd } : {}), ...(answer.tokens ? { tokens: answer.tokens } : {}) });
+            progress(`Rigour reviewer: ${did} (exit ${run.exitCode})`);
+            // Stopped at its share, or at a cap now spent: no call at all, said so, never read as unsure.
+            if (stoppedByCap(name, answer, share)) return { noCall: capStop ?? `no call: ${name} stopped at its share of the cost cap ($${(answer.costUsd ?? 0).toFixed(2)} spent of its $${(share ?? 0).toFixed(2)} share)` };
+            return parseAnswers(answer.text);
+        };
         if (modeRecord.ran === 'panel' && parts.length > 1) {
             // Each judge's own blocking items, unmerged: the panel groups them into findings and decides each one.
             const judgeItems = parts.map(part => account({ ...part, prior_points: [], carried: [], resolved_previous: [] }, undefined, verify).open);
-            const previousPanel = scope === 'delta' ? store.readJson<Verdict>(previous!.verdict)?.panel : undefined;
-            const cross: Array<{ reviewer: string; cost_usd?: number; tokens?: Tokens }> = [];
             let reserved = 0;
             // The judges cross-examine at once: each its equal share, fixed before any starts, so which starts first decides nothing.
             const crossShare = shareOfCap(parts.length);
@@ -906,8 +922,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 judges: parts.map(part => part.reviewer!),
                 items: judgeItems,
                 // Only what judges actually disagreed on: a finding parked by the item cap was never asked.
-                previousDisputed: (previousPanel?.items ?? []).filter(d => d.status === 'disputed' && d.cross?.length).map(d => d.item),
-                evidenced: answer => !!answer.quote?.trim() && evidenceNames(answer.evidence ?? '').some(([file, line]) => verify(file, line, answer.quote)),
+                previousDisputed,
+                evidenced,
                 touched,
                 maxItems: settings.panel_max_items,
                 // Judges cross-examine at the same time, checked before any starts: each one allowed is reserved (a run, and
@@ -920,22 +936,29 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                     if (!reason) reserved++;
                     return reason;
                 },
-                ask: async (judge, asked) => {
+                ask: (judge, asked) => {
                     const name = judge as ReviewerName;
-                    const examPrompt = crossExamPrompt(repoRoot, head.slice(0, 9), diffFile, asked);
-                    const crossModel = settings.cross_models[name] ?? modelFor(name);
                     reserved--;
-                    const run = await runJudge(name, examPrompt, crossModel, crossShare);
-                    const answer = answerOf(name, run.stdout, crossModel);
-                    spent(answer.costUsd, examPrompt.length);
-                    cross.push({ reviewer: `${name} cross-exam`, ...(answer.costUsd !== undefined ? { cost_usd: answer.costUsd } : {}), ...(answer.tokens ? { tokens: answer.tokens } : {}) });
-                    progress(`Rigour reviewer: ${name} cross-examined ${asked.length} finding(s) (exit ${run.exitCode})`);
-                    // Stopped at its share, or at a cap now spent: no call at all, said so, never read as unsure.
-                    if (stoppedByCap(name, answer, crossShare)) return { noCall: capStop ?? `no call: ${name} stopped at its share of the cost cap ($${(answer.costUsd ?? 0).toFixed(2)} spent of its $${(crossShare ?? 0).toFixed(2)} share)` };
-                    return parseAnswers(answer.text);
+                    return examine(name, crossExamPrompt(repoRoot, head.slice(0, 9), diffFile, asked), settings.cross_models[name] ?? modelFor(name), crossShare, 'cross-exam', `${name} cross-examined ${asked.length} finding(s)`);
                 },
             });
             verdict = { ...verdict, panel: { judgeItemIds: judgeItems.flat().map(item => item.id), items }, reviewers: [...(verdict.reviewers ?? []), ...cross] };
+        }
+        if (settings.second_look && modeRecord.ran !== 'panel' && parts.length) {
+            // Only what this review would newly block on: not a human's point, and not an item an earlier round left open.
+            const earlier = new Set((previousOpen ?? []).map(item => item.id));
+            const blocking = decide(verdict, previousOpen, verify, prior, dismissals).open.filter(item => item.kind === 'finding' && !earlier.has(item.id));
+            if (blocking.length) {
+                const name = reviewers[0];
+                // The team's model, never the cheap tier's: a look that can lift a block is not the place to save.
+                const model = settings.cross_models[name] ?? settings.models[name] ?? (name === 'claude' ? settings.model : undefined);
+                const look = await secondLook({
+                    judge: name, items: blocking, previousDisputed, touched, maxItems: settings.panel_max_items, evidenced, capped: noRoomForOneMore,
+                    ask: asked => examine(name, secondLookPrompt(repoRoot, head.slice(0, 9), diffFile, asked), model, shareOfCap(), 'second look', `${name} looked again at ${asked.length} finding(s) that would block`),
+                });
+                verdict = { ...verdict, panel: { judgeItemIds: blocking.map(item => item.id), items: look.decided }, reviewers: [...(verdict.reviewers ?? []), ...cross] };
+                modeRecord = { ...modeRecord, secondLook: look.record };
+            }
         }
         const raw = decide(verdict, previousOpen, verify, prior, dismissals);
         // What is stored, printed and posted is redacted; the verdict keeps which redacted quotes this review confirmed.

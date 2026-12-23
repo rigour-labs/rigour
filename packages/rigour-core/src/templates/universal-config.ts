@@ -326,6 +326,7 @@ export const UNIVERSAL_CONFIG: Config = {
             judges: 2,
             escalate: 'always',
             cross_models: {},
+            second_look: 'off',
             tiers: { cheap: {} },
             judge_env: {},
             reasoning: {},

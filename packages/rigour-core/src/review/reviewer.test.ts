@@ -1280,6 +1280,72 @@ describe('verdicts', () => {
     });
 });
 
+describe('a second look at what would block', () => {
+    const LOCK = { class: 'correctness', severity: 'blocking', file: 'src/job.ts', line: 1, issue: 'returns before the lock is taken', input: 'two runs at once', quote: 'export function job() {', consequence: 'two runs send the same email' };
+    const COPY = { ...LOCK, line: 2, issue: 'answers one for every caller', input: 'any caller', quote: 'return 1;', consequence: 'the total is always one' };
+    const looking = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], second_look: 'on', ...extra } } });
+    const isLook = (prompt: string) => prompt.includes('Try to disprove each one');
+    /** The review raises `findings`; the second look answers each by its issue. */
+    const run = async (config: ReturnType<typeof looking>, findings: object[], answers: Record<string, object | 'fail'>, options = {}) => {
+        const seen = seenNow();
+        const reply = () => {
+            const prompt = seen.prompts.at(-1)!;
+            if (!isLook(prompt)) return JSON.stringify({ ...EMPTY, findings });
+            if (Object.values(answers).includes('fail')) return { exitCode: 1, stdout: '', stderr: 'crashed' };
+            const items = JSON.parse(/Items:\n(\[[\s\S]*?\n\])/.exec(prompt)![1]) as Array<{ id: string; issue: string }>;
+            return JSON.stringify({ answers: items.map(item => ({ id: item.id, ...(answers[item.issue] as object) })) });
+        };
+        const result = await runReviewer(repo, 'main', config, fakes(reply, seen, null), () => undefined, { force: true, ...options });
+        return { result, looks: seen.prompts.filter(isLook), seen };
+    };
+    const refuted = { call: 'refute', evidence: 'src/job.ts:1 the lock is the caller\'s', quote: 'export function job() {' };
+
+    it('stops a block only where it quotes the code that disproves it, and shows that finding as disputed', async () => {
+        const { result, looks } = await run(looking(), [LOCK, COPY], { [LOCK.issue]: refuted, [COPY.issue]: { call: 'confirm', evidence: 'src/job.ts:2', quote: 'return 1;' } });
+        expect(looks).toHaveLength(1); // both findings in one run
+        expect(result.outcome).toBe('findings');
+        expect(result.items.map(i => i.issue)).toEqual([COPY.issue]);
+        expect(result.disputed.map(i => i.issue)).toEqual([LOCK.issue]);
+        expect(result.dropped).toEqual([]);
+        expect(result.mode).toMatchObject({ ran: 'single', secondLook: { asked: 2, disproved: 1 } });
+        expect(result.record?.judges.map(j => j.reviewer)).toEqual(['claude', 'claude second look']);
+        expect((await run(looking(), [LOCK], { [LOCK.issue]: refuted })).result.outcome).toBe('passed');
+    });
+
+    it('leaves the block when it cannot disprove it: no quote, a quote that is not there, unsure, or a run that failed', async () => {
+        for (const answer of [{ ...refuted, quote: undefined }, { ...refuted, quote: 'await lock();' }, { call: 'unsure' }, 'fail'] as const) {
+            const { result } = await run(looking({ max_usd_per_day: 1000 }), [LOCK], { [LOCK.issue]: answer });
+            expect(result.items.map(i => i.issue), JSON.stringify(answer)).toEqual([LOCK.issue]);
+            expect(result.mode?.secondLook, JSON.stringify(answer)).toEqual({ asked: 1, disproved: 0 });
+        }
+    });
+
+    it('leaves the block and says why when the caps leave no run for it', async () => {
+        const { result, looks } = await run(looking({ max_runs_per_day: 1 }), [LOCK], { [LOCK.issue]: refuted });
+        expect(looks).toEqual([]);
+        expect(result.items.map(i => i.issue)).toEqual([LOCK.issue]);
+        expect(result.mode?.secondLook).toEqual({ asked: 0, disproved: 0, notAsked: expect.stringContaining('the daily run cap is reached') });
+    });
+
+    it('makes no run when nothing would block, when it is off, and with the orchestrator only for what blocks', async () => {
+        expect((await run(looking(), [{ ...LOCK, severity: 'should' }], {})).seen.prompts).toHaveLength(1);
+        const off = await run(looking({ second_look: 'off' }), [LOCK], { [LOCK.issue]: refuted });
+        expect(off.seen.prompts).toHaveLength(1);
+        expect(off.result.items.map(i => i.issue)).toEqual([LOCK.issue]);
+        const orchestrated = await run(looking(), [LOCK], { [LOCK.issue]: refuted }, { orchestrator: true });
+        expect(orchestrated.result).toMatchObject({ outcome: 'passed', mode: { ran: 'orchestrator', secondLook: { asked: 1, disproved: 1 } } });
+    });
+
+    it('is kept with the verdict: the same commit asked again gives the same answer without a run', async () => {
+        const first = await run(looking(), [LOCK], { [LOCK.issue]: refuted });
+        expect(first.result.outcome).toBe('passed');
+        const again = await run(looking(), [LOCK], { [LOCK.issue]: refuted }, { force: false });
+        expect(again.seen.prompts).toEqual([]);
+        expect(again.result).toMatchObject({ outcome: 'passed', cached: true });
+        expect(again.result.disputed.map(i => i.issue)).toEqual([LOCK.issue]);
+    });
+});
+
 describe('a panel of judges', () => {
     const panelConfig = (reviewer: Record<string, unknown>) => ConfigSchema.parse({ version: 1, review: { coverage: false, github_account: 'reviewer-account', reviewer: { enabled: true, reviewers: ['claude', 'cursor', 'codex'], mode: 'full', panel: 'on', ...reviewer } } });
     const LOCK = { class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock is taken', quote: 'export function job() {', consequence: 'two runs send the same email' };

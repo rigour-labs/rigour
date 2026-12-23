@@ -381,6 +381,22 @@ Every finding keeps who raised it, each judge's call, the cross-examination and 
 panel can later be re-scored against what your reviewers actually found without running anyone
 again.
 
+## A second look, without a panel
+
+**Off by default** (`review.reviewer.second_look: on`). With one judge, Rigour checks that a finding quotes real code; it
+cannot tell whether the claim about that code is right. A panel can, but needs two vendors. The second look asks for one more
+run of the same judge, only when a finding would block, and only about those findings: try to disprove each.
+
+- A finding it refutes, with code quoted from your checkout, is shown as disputed and no longer blocks.
+- Anything else leaves the block as it was: a confirmation, "unsure", a quote that is not there, a run that failed, or
+  a cap that leaves no run (the review says so).
+- It never adds a finding, and never lifts a point a person raised or an item an earlier round left open.
+
+It runs on the judge's `cross_models` model when you set one, else on the team's model, never on the cheap tier's. It
+counts toward the caps like any run. It works with one judge, with the orchestrator, and with `full` without a panel; with a
+panel on, the cross-examination already does this. How many wrong blocks it removes, and how many right ones, is not
+measured yet: compare `rigour backtest --reviewer` with it on and off before you rely on it.
+
 ## Who controls it
 
 The nearest choice wins:
@@ -393,7 +409,7 @@ The nearest choice wins:
 | Setting | Who may set it |
 | --- | --- |
 | `enabled`, `mode`, `panel` (on or off), `judges`, `escalate`, `reviewers`, `models`, `max_runs_per_day`, `max_usd_per_day`, `orchestrator` (on or off, see [the orchestrator](#the-orchestrator)) | The team in `rigour.yml`, and each person for their own runs |
-| `panel: required`, `orchestrator: required`, `mode_required`, `dismissals`, `on_push`, `timeout_ms`, `panel_max_items`, `cross_models`, `model`, `judge_env` | The team only |
+| `panel: required`, `orchestrator: required`, `mode_required`, `dismissals`, `on_push`, `timeout_ms`, `panel_max_items`, `cross_models`, `second_look`, `model`, `judge_env` | The team only |
 
 Your own settings apply to your runs in every repository on your machine. The team can set a
 **floor** that no nearer choice goes below: `panel: required` and `mode_required: true`. Under a
