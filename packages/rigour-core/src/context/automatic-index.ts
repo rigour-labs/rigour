@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import { PatternIndexer, getDefaultIndexPath, loadPatternIndex, savePatternIndex } from '../pattern-index/indexer.js';
@@ -151,6 +152,39 @@ export async function ensureAutomaticIndex(
     });
     if (!hasEmbeddings && options.backgroundSemantic !== false) startEnrichment(cwd, index);
     return index;
+}
+
+/** The most files a refresh reads again: a pull, not a branch switch across half the repository. */
+const REFRESH_FILES = 200;
+
+/**
+ * Brings the index up to date with files that changed outside an agent's edits (a pull, a teammate's branch, a person's
+ * editor), before a session's briefing reads it: those written since each was indexed, by file time, without reading the
+ * rest. Returns how many were read again; 0 when there is no index (an explicit setup or the first edit builds it) or
+ * too many changed (`rigour index` rebuilds it). No embedding is computed here: that is left to the next edit.
+ */
+export async function refreshAutomaticIndex(cwd: string): Promise<number> {
+    const indexPath = getDefaultIndexPath(cwd);
+    if (!(await fs.pathExists(indexPath)) || !assertOwnRepository(cwd)) return 0;
+    const existing = await loadPatternIndex(indexPath);
+    if (!existing?.files || !existing.patterns) return 0;
+    const listed = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd, encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 * 1024 });
+    if (listed.status !== 0) return 0;
+    const indexer = new PatternIndexer(cwd, { useEmbeddings: false });
+    const indexedAt = new Map(existing.files.map(f => [f.path.split(path.sep).join('/'), Date.parse(f.indexedAt) || 0]));
+    const present = new Set<string>(listed.stdout.split('\0').filter(Boolean));
+    const changed = [...present].filter(file => {
+        try {
+            const at = indexedAt.get(file);
+            return fs.statSync(path.join(cwd, file)).mtimeMs > (at ?? 0) && (at !== undefined || indexer.covers(file));
+        } catch {
+            return indexedAt.has(file); // deleted, not yet staged
+        }
+    });
+    changed.push(...[...indexedAt.keys()].filter(file => !present.has(file)));
+    if (!changed.length || changed.length > REFRESH_FILES) return 0;
+    await savePatternIndex(await indexer.updateFiles(existing, changed), indexPath);
+    return changed.length;
 }
 
 export async function updateAutomaticIndexForFiles(cwd: string, changedFiles: string[]): Promise<{ index: PatternIndex; affectedFiles: string[] }> {

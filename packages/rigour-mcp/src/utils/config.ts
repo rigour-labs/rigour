@@ -10,7 +10,7 @@ import fs from "fs-extra";
 import path from "path";
 import yaml from "yaml";
 import { randomUUID } from "crypto";
-import { ConfigSchema, localStatePath, rigourUserDir } from "@rigour-labs/core";
+import { ConfigSchema, localStatePath, memoryFile, readMemoryStore, userMemoryEnabled, type MemoryStore } from "@rigour-labs/core";
 import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // ─── Config Loading ───────────────────────────────────────────────
@@ -38,18 +38,8 @@ function noteMissingConfig(cwd: string): void {
 }
 
 // ─── Memory Persistence ───────────────────────────────────────────
-export interface MemoryStore {
-    memories: Record<string, { value: string; timestamp: string }>;
-}
-
-/**
- * False when RIGOUR_USER_MEMORY=off. A server kept apart from the user's other work (a private
- * HOME per employer, a sandbox) then never reads or writes ~/.rigour/memory.json, even if it is
- * started with the real home by mistake.
- */
-export function userMemoryEnabled(): boolean {
-    return process.env.RIGOUR_USER_MEMORY?.trim().toLowerCase() !== 'off';
-}
+// Where notes live and how they are read is core's (memory/store.ts), so the briefing reads what is saved here.
+export { userMemoryEnabled, type MemoryStore };
 
 export const USER_MEMORY_OFF = 'User memory is off on this server (RIGOUR_USER_MEMORY=off); use scope "repo".';
 
@@ -63,26 +53,13 @@ export function resolveCwd(args: unknown): string {
 export type LocalMemoryScope = 'repo' | 'user';
 
 export async function getMemoryPath(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<string> {
-    const file = scope === 'user' ? path.join(rigourUserDir(), "memory.json") : localStatePath(cwd, "memory.json");
+    const file = memoryFile(cwd, scope);
     await fs.ensureDir(path.dirname(file));
     return file;
 }
 
 export async function loadMemory(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<MemoryStore> {
-    if (scope === 'user' && !userMemoryEnabled()) return { memories: {} };
-    const memPath = await getMemoryPath(cwd, scope);
-    if (await fs.pathExists(memPath)) {
-        const content = await fs.readFile(memPath, "utf-8");
-        try {
-            const parsed = JSON.parse(content);
-            if (parsed && typeof parsed === 'object' && parsed.memories && typeof parsed.memories === 'object') {
-                return parsed as MemoryStore;
-            }
-        } catch {
-            // fall through to default
-        }
-    }
-    return { memories: {} };
+    return readMemoryStore(cwd, scope);
 }
 
 export async function saveMemory(cwd: string, store: MemoryStore, scope: LocalMemoryScope = 'repo'): Promise<void> {

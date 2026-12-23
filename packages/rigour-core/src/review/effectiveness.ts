@@ -35,7 +35,7 @@ export interface AgentEvent {
     /** How many of a briefing's items are the repository's own word (its rules, commands and git history), not lessons. */
     rules?: number;
     /** A briefing's items by kind (brief/brief-kinds.ts); absent in records from before briefings counted them. */
-    kinds?: { rules?: number; lessons?: number; history?: number; commands?: number };
+    kinds?: { rules?: number; lessons?: number; history?: number; commands?: number; notes?: number; code?: number };
     /** pr_catches: what a branch review reported. */
     findings?: Array<{ rule: string; title: string; file: string; detail?: string }>;
     /** reuse_suggested: what the agent was about to write, what already exists, and BLOCK or WARN. */

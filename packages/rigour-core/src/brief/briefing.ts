@@ -6,7 +6,9 @@
  * Nothing here is new knowledge: the same rules and lessons the reviewer checks a change against, selected by the same
  * matchers, before the code exists instead of after. On a repository with no Rigour record yet, what the repository
  * itself holds (cold-start.ts): how it builds and tests, its contributor and agent rules summarized, and what git
- * history says about the task's files. It is deterministic (no model call), local, and it never blocks.
+ * history says about the task's files. Then what Rigour already keeps and an agent would otherwise have to ask for: the
+ * notes earlier agents saved (saved-notes.ts) and the code that exists already (existing-code.ts). It is deterministic
+ * (no model call), local, and it never blocks.
  */
 import { spawnSync } from 'child_process';
 import path from 'path';
@@ -14,10 +16,12 @@ import { rulesForDiff, type RepoRule } from '../review-learning/repo-rules.js';
 import { lastDecision, type ReviewLesson } from '../review-learning/lessons.js';
 import { describeLesson, lessonsForDiff, lessonView, rejectedForDiff, type LessonMode } from '../review-learning/team-lessons.js';
 import { appendTaskEvent, taskOf } from '../task/thread.js';
-import { recordLessonsServed } from '../review/learning-events.js';
+import { recordLessonsServed, recordReuseSuggested } from '../review/learning-events.js';
 import { briefKinds } from './brief-kinds.js';
 import { commandsItem, guidanceItems, historyItems } from './cold-start.js';
+import { existingCodeForEdit, existingCodeForGoal } from './existing-code.js';
 import { fileActivity, recentHistory, subjectMatches, type HistoryCommit } from './repo-history.js';
+import { noteItems, noteTitlesItem } from './saved-notes.js';
 
 /** The most items a briefing gives: past about ten, a briefing is a wall nobody reads. */
 export const BRIEFING_MAX_ITEMS = 10;
@@ -34,15 +38,19 @@ const HISTORY_FILES_GIVEN = 5;
 const HISTORY_FILES_GUESSED = 1;
 /** The most of the repository's own rules, summarized, a briefing adds for any task. */
 const GUIDANCE_ITEMS = 4;
+/** The most saved notes a task's briefing gives, and one file's: what an agent noted never crowds out what the team decided. */
+const TASK_NOTES = 2;
+const FILE_NOTES = 1;
 /** Branch names that say nothing about a task: their words never pick files. */
 const DEFAULT_BRANCHES = new Set(['main', 'master', 'trunk', 'develop', 'development', 'next', 'dev']);
 
 export interface BriefingItem {
     /**
      * rule: the repository's rules files (whole when it names the task's paths, else summarized); lesson and settled: the
-     * team's review record; commands: how the repository builds and tests; fix and co-change: the task's files in git history.
+     * team's review record; note: what an agent saved, which no person confirmed; code: what the codebase already has;
+     * commands: how the repository builds and tests; fix and co-change: the task's files in git history.
      */
-    kind: 'rule' | 'lesson' | 'settled' | 'commands' | 'fix' | 'co-change';
+    kind: 'rule' | 'lesson' | 'settled' | 'note' | 'code' | 'commands' | 'fix' | 'co-change';
     /** What to do, in the team's words (a rule's text, a lesson's rule), or what the repository's files and history say. */
     text: string;
     /** Where it came from: the rules file (and line), the pull requests a lesson was learned and proven on, the manifests, the git log. */
@@ -70,9 +78,10 @@ export interface BriefingInput {
 
 /**
  * The briefing for a task in this checkout: requirement rules first (a break of one blocks later), then the team's
- * verified lessons, then the points the team settled against; then what the repository itself says (how it builds and
- * tests, past fixes on the task's files and the files that change with them); then guidance rules for the task's
- * files, then the repository's own rules for any task, summarized; `limit` items at most.
+ * verified lessons, then the points the team settled against; then the code that exists already for it and the notes
+ * agents saved about it; then what the repository itself says (how it builds and tests, past fixes on the task's files
+ * and the files that change with them); then guidance rules for the task's files, the titles of the other saved notes,
+ * then the repository's own rules for any task, summarized; `limit` items at most.
  */
 export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing {
     const task = taskOf(cwd);
@@ -90,6 +99,9 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
     const settled = rejectedForDiff(cwd, shape);
     const reached = files.slice(0, input.files?.length ? HISTORY_FILES_GIVEN : HISTORY_FILES_GUESSED);
     const commands = commandsItem(cwd, files);
+    const code = existingCodeForGoal(cwd, pickBy);
+    // The files a goal only guesses at are too many to pick notes by: a note must be about the goal, or the given files.
+    const notes = noteItems(cwd, { goal: pickBy, files: input.files ?? [] }, TASK_NOTES);
     const items: BriefingItem[] = [
         ...rules.filter(r => r.requirement).map(ruleItem),
         ...lessons.map(l => {
@@ -97,10 +109,14 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
             return { kind: 'lesson' as const, text: describeLesson({ ...view, prs: [] }), cite: lessonCite(l), id: `lesson:${l.id}` };
         }),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
+        ...(code ? [code] : []),
+        ...notes,
         ...(commands ? [commands] : []),
         ...historyItems(cwd, reached, history),
         ...rules.filter(r => !r.requirement).map(ruleItem),
     ];
+    const titles = noteTitlesItem(cwd, notes);
+    if (titles) items.push(titles);
     const room = Math.min(GUIDANCE_ITEMS, limit - items.length);
     items.push(...guidanceItems(cwd, pickBy, files, new Set(items.map(i => i.id)), room, commands?.text));
     return { ...(task ? { task: task.key } : {}), goal, files, items: withinBudget(items.slice(0, limit)) };
@@ -145,19 +161,30 @@ function withinBudget(items: BriefingItem[]): BriefingItem[] {
 /** The briefing as an agent reads it: short, numbered, each item with where it came from. Empty when there is nothing to say. */
 export function briefingText(briefing: Briefing): string {
     if (briefing.items.length === 0) return '';
-    const lines = briefing.items.map((item, i) => `${i + 1}. ${item.requirement ? '[must] ' : item.kind === 'settled' ? '[settled] ' : ''}${item.text} (${item.cite})`);
-    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.`, ...lines].join('\n');
+    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.${noteCaution(briefing)}`, ...itemLines(briefing)].join('\n');
+}
+
+/** Each item on its line, numbered, marked when it is a requirement, a settled point or an agent's note, and cited. */
+function itemLines(briefing: Briefing): string[] {
+    const mark = (item: BriefingItem) => (item.requirement ? '[must] ' : item.kind === 'settled' ? '[settled] ' : item.kind === 'note' ? '[note] ' : '');
+    return briefing.items.map((item, i) => `${i + 1}. ${mark(item)}${item.text} (${item.cite})`);
+}
+
+/** Said only when there is a note: it is an agent's word, and the lines around it are the team's. */
+function noteCaution(briefing: Briefing): string {
+    return briefing.items.some(i => i.kind === 'note') ? ' A [note] is what an earlier agent saved, not confirmed by a person: check it against the code.' : '';
 }
 
 /**
  * The briefing for one file, the first time an agent edits it: the requirement rules that name it (or its folder), the
  * lessons the team learned on it, then those a person widened to its folder or the whole repository, the points the
- * team settled against on it, then what git history says about it (its recent fixes, the files that change with it),
- * then the guidance rules that name it; at most three. The same sources as the task's briefing, for this one file. At
- * session start the task's files are often unknown; the first edit of a file is when they are, and when a briefing can
- * be specific.
+ * team settled against on it, then a note an agent saved about it, then what git history says about it (its recent
+ * fixes, the files that change with it), then the guidance rules that name it; at most three. `written` is what the
+ * agent is about to put in the file: a note that names what it uses is about it too. The same sources as the task's
+ * briefing, for this one file. At session start the task's files are often unknown; the first edit of a file is when
+ * they are, and when a briefing can be specific.
  */
-export function buildFileBriefing(cwd: string, file: string, input: { lessons?: LessonMode; limit?: number } = {}): Briefing {
+export function buildFileBriefing(cwd: string, file: string, input: { lessons?: LessonMode; limit?: number; written?: string } = {}): Briefing {
     const task = taskOf(cwd);
     const limit = Math.max(0, Math.min(input.limit ?? FILE_BRIEFING_MAX_ITEMS, FILE_BRIEFING_MAX_ITEMS));
     const shape = shapeOf([file], '');
@@ -171,23 +198,41 @@ export function buildFileBriefing(cwd: string, file: string, input: { lessons?: 
         // This file's own lessons read as they are; a widened one says where it reaches (a folder, the team).
         ...lessons.map(l => ({ kind: 'lesson' as const, text: l.file === file && !l.scope ? lessonView(l).text : describeLesson({ ...lessonView(l), prs: [] }), cite: lessonCite(l), id: `lesson:${l.id}` })),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
+        ...noteItems(cwd, { files: [file], ...(input.written ? { written: input.written } : {}) }, FILE_NOTES),
     ];
     // History and guidance only when the team's own word leaves room: the git log is read only then.
     if (items.length < limit) items.push(...historyItems(cwd, [file], recentHistory(cwd)), ...rules.filter(r => !r.requirement).map(ruleItem));
     return { ...(task ? { task: task.key } : {}), goal: '', files: [file], items: withinBudget(items.slice(0, limit)) };
 }
 
+/**
+ * On any edit of a file, its first or a later one: the code that exists already when what the agent is about to write
+ * declares it again. Recorded as a reuse suggestion too, which Studio shows.
+ */
+function reinvented(cwd: string, file: string, written: string): BriefingItem[] {
+    const found = existingCodeForEdit(cwd, file, written);
+    if (!found) return [];
+    recordReuseSuggested(cwd, found.planned, found.existing, 'WARN');
+    return [found.item];
+}
+
 /** A file's briefing as an agent reads it, just before it edits that file. Empty when there is nothing to say. */
 export function fileBriefingText(briefing: Briefing): string {
     if (briefing.items.length === 0) return '';
-    const lines = briefing.items.map((item, i) => `${i + 1}. ${item.requirement ? '[must] ' : item.kind === 'settled' ? '[settled] ' : ''}${item.text} (${item.cite})`);
     const history = briefing.items.some(i => i.kind === 'fix' || i.kind === 'co-change') ? ', and what its history shows' : '';
-    return [`Rigour, before you edit ${briefing.files[0]}: what this team asks of this file${history}.`, ...lines].join('\n');
+    if (briefing.items.every(i => i.kind === 'code')) return `Rigour, on this edit of ${briefing.files[0]}: ${briefing.items.map(i => `${i.text} (${i.cite})`).join('\n')}`;
+    return [`Rigour, before you edit ${briefing.files[0]}: what this team asks of this file${history}.${noteCaution(briefing)}`, ...itemLines(briefing)].join('\n');
 }
 
-/** Builds a file's briefing and records it on the task's thread, with the file. */
-export function briefFile(cwd: string, file: string, input: { lessons?: LessonMode; limit?: number; session?: string; agent?: string } = {}): Briefing {
-    const briefing = buildFileBriefing(cwd, file, input);
+/**
+ * Builds a file's briefing and records it on the task's thread, with the file. `written` is what the agent is about to
+ * put in it; with `later` (the file was briefed already this session) only that is looked at.
+ */
+export function briefFile(cwd: string, file: string, input: { lessons?: LessonMode; limit?: number; session?: string; agent?: string; written?: string; later?: boolean } = {}): Briefing {
+    const standing: Briefing = input.later ? { goal: '', files: [file], items: [] } : buildFileBriefing(cwd, file, input);
+    const again = input.written ? reinvented(cwd, file, input.written) : [];
+    const briefing = { ...standing, items: [...standing.items, ...again] };
+    if (input.later && !briefing.items.length) return briefing; // nothing said on a later edit: nothing to record
     servedInStudio(cwd, briefing);
     appendTaskEvent(cwd, { kind: 'brief', file, ...(input.session ? { session: input.session } : {}), ...(input.agent ? { agent: input.agent } : {}), items: briefing.items.length, ids: briefing.items.map(i => i.id), files: [file] });
     return briefing;

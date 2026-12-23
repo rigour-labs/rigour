@@ -328,12 +328,13 @@ const PRIMARY_HOOK_PATH: Record<string, string> = {
 };
 
 /**
- * Build the pattern index so rigour_check_pattern can detect duplicates.
+ * Build the pattern index, so the briefing and rigour_check_pattern can name code that exists already. In the git
+ * directory: nothing in the working tree.
  * Structural only here, so init stays fast; automatic indexing embeds the patterns in the
  * background on first use (an explicit `rigour index --no-semantic` opts out).
  * Non-fatal — if indexing fails, init still succeeds.
  */
-async function buildPatternIndex(cwd: string, force?: boolean, quiet = false): Promise<void> {
+export async function buildPatternIndex(cwd: string, force?: boolean, quiet = false): Promise<void> {
     try {
         if (!quiet) console.log(chalk.dim('\n   Building pattern index (this enables duplicate detection)...'));
         const {

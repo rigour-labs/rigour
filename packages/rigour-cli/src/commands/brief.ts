@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
-import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, isGitRepository, threadsDir, type Briefing } from '@rigour-labs/core';
+import { briefFile, briefingText, briefTask, fileBriefingText, ghOfflineRefusal, isGitRepository, mayDeclare, refreshAutomaticIndex, threadsDir, type Briefing } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { loadHookConfig } from './hooks-stop.js';
 
@@ -37,6 +37,7 @@ export async function briefCommand(start: string, goal: string | undefined, opti
         else console.error(chalk.yellow('Briefings are switched off here (brief.enabled: false in rigour.yml, or RIGOUR_BRIEF=0).'));
         return 0;
     }
+    await refreshAutomaticIndex(cwd).catch(() => 0); // an index that cannot be refreshed is read as it is
     const files = options.files?.split(',').map(f => f.trim()).filter(Boolean);
     const briefing = briefTask(cwd, { goal: goal?.trim() || pullRequestGoal(cwd), ...(files?.length ? { files } : {}), limit: max, agent: 'cli', ...(lessons ? { lessons } : {}) });
     // One briefing, rendered once: the JSON carries the same items and the very text the plain output prints.
@@ -70,6 +71,7 @@ export async function hooksBriefCommand(stdin: string, fallbackCwd: string): Pro
     // Never a briefing from another profile's state: say why there is none instead (bin.ts applies the payload's profile).
     const conflict = hookProfileConflict(cwd);
     if (conflict) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: conflict } });
+    await refreshAutomaticIndex(cwd).catch(() => 0); // what a pull brought since the last session counts too
     const briefing: Briefing = briefTask(cwd, { goal: payload.prompt, limit: max, session, agent: 'claude', ...(lessons ? { lessons } : {}) });
     markBriefed(cwd, session);
     const text = briefingText(briefing);
@@ -79,7 +81,8 @@ export async function hooksBriefCommand(stdin: string, fallbackCwd: string): Pro
 /**
  * Claude Code's PreToolUse hook on Edit, Write and MultiEdit: the first time a session edits a file, the team's word on
  * that file and, where that leaves room, its git history (at most three items) is added to the agent's context. Once
- * per file per session; the check for that comes first, so every later edit of the file costs one small file read.
+ * per file per session; the check for that comes first, so every later edit of the file costs one small file read,
+ * unless it declares a function or a class: then the code index is asked whether the codebase has it already.
  * Prints nothing when off or when there is nothing.
  */
 /** `rigour hooks brief-file <file>` at a terminal: the hook reads its file from the payload, so say where one file's brief is. */
@@ -98,10 +101,17 @@ export async function hooksBriefFileCommand(stdin: string, fallbackCwd: string):
     return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: text } }) : '';
 }
 
-export interface FileHookPayload { cwd?: string; session_id?: string; tool_name?: string; tool_input?: { file_path?: string } }
+export interface FileHookPayload { cwd?: string; session_id?: string; tool_name?: string; tool_input?: { file_path?: string; content?: unknown; new_string?: unknown; edits?: unknown } }
+
+/** What the edit is about to put in the file: Write's content, Edit's new text, each of MultiEdit's. */
+function writtenText(input: NonNullable<FileHookPayload['tool_input']>): string {
+    const edits = Array.isArray(input.edits) ? input.edits.map((e: { new_string?: unknown } | null) => e?.new_string) : [];
+    return [input.content, input.new_string, ...edits].filter((t): t is string => typeof t === 'string').join('\n');
+}
 
 /**
- * The team's word on the file a PreToolUse payload is about to edit, the first time the session edits it; '' otherwise.
+ * The team's word on the file a PreToolUse payload is about to edit, the first time the session edits it; on that edit
+ * and every later one, the code that exists already when the edit declares it again. '' otherwise.
  * Shared by the edit hook and the DLP pre-tool hook, so a machine with DLP on pays no second process per edit.
  */
 export async function fileBriefingContext(payload: FileHookPayload, fallbackCwd: string): Promise<string> {
@@ -114,10 +124,12 @@ export async function fileBriefingContext(payload: FileHookPayload, fallbackCwd:
     const conflict = hookProfileConflict(root);
     if (conflict) return conflict; // never a briefing from another profile's state
     // Once per file per session, checked first and keyed on the path as the agent sent it (one session spells a file one
-    // way): every later edit of the file costs this check only.
+    // way): every later edit of the file that declares nothing new costs this check only.
     const key = `${session}\u0000${path.resolve(cwd, target)}`;
-    if (briefedAlready(root, key)) return '';
-    markBriefed(root, key); // first, so two quick edits of one file never brief twice
+    const written = writtenText(payload.tool_input ?? {});
+    const later = briefedAlready(root, key);
+    if (later && !mayDeclare(written)) return '';
+    if (!later) markBriefed(root, key); // first, so two quick edits of one file never brief twice
     // Where the file sits, as git says it, never by comparing paths (symlinked folders, Windows drive letters and short
     // names make two spellings of one folder). A file being created is placed through the nearest folder that exists.
     let dir = path.dirname(path.resolve(cwd, target));
@@ -131,7 +143,7 @@ export async function fileBriefingContext(payload: FileHookPayload, fallbackCwd:
     if (!file) return '';
     const { off, lessons } = await briefingOff(root);
     if (off) return '';
-    return fileBriefingText(briefFile(root, file, { session, agent: 'claude', ...(lessons ? { lessons } : {}) }));
+    return fileBriefingText(briefFile(root, file, { session, agent: 'claude', written, later, ...(lessons ? { lessons } : {}) }));
 }
 
 function gitOut(cwd: string, args: string[]): string | undefined {

@@ -22,7 +22,7 @@ import path from 'path';
 import { printRepoSetup } from './doctor.js';
 import { describePushGate, installGitPushHook, pushHookTarget } from './hooks-git.js';
 import { hooksInitCommand, installMachineHooks, localCliCommand, pinnedCliCommand, projectHookPaths } from './hooks.js';
-import { initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
+import { buildPatternIndex, initCommand, registerProjectMcp, resolveMCPServerConfig } from './init.js';
 import { writeAgentInstructions } from './init-handshake.js';
 import { disableHere, enableHere, MCP_NAME_TAKEN, recordRepository, registerUserMcp } from './personal.js';
 import { applyConfigMigrations, isOldEditHook } from './setup-migrations.js';
@@ -90,6 +90,8 @@ async function personalSetup(cwd: string, brief: boolean): Promise<void> {
     const hooks = await installMachineHooks({ block: true, dlp: true, brief });
     const push = installGitPushHook(cwd, { local: localCliCommand(cwd), portable: pinnedCliCommand() }, { workingTree: false });
     const mcp = registerUserMcp(resolveMCPServerConfig());
+    // Here, where a person waits for setup anyway, not at an agent's first prompt or edit.
+    await buildPatternIndex(cwd, false, true);
     console.log('');
     console.log(chalk.green('✔ Switched on for this repository (a marker and .rigour/ in .git/info/exclude; nothing to commit)'));
     console.log(chalk.green(`✔ Agent hooks for ${hooks.agents.map(agent => AGENT_NAME[agent]).join(', ')}, the agents installed here, once per machine (${hooks.written} config(s) merged or written; they stay silent in repositories you have not switched on)`));
@@ -109,6 +111,7 @@ async function teamSetup(cwd: string, options: SetupOptions): Promise<void> {
         // The same options the team's install was written with, so a teammate's setup changes no committed file.
         await hooksInitCommand(cwd, { block: true, dlp: true, brief: options.brief !== false, quiet: true });
         await registerProjectMcp(cwd, true);
+        await buildPatternIndex(cwd, false, true); // a teammate joining: the index is each clone's own
         if (options.instructions) await writeAgentInstructions(cwd);
     } else await initCommand(cwd, { instructions: options.instructions, brief: options.brief !== false, quiet: true });
 }
