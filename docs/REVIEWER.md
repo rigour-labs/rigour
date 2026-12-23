@@ -13,7 +13,7 @@ for your own runs. Start with one judge; add more when the backtest says they ea
 | Judge | One run of one agent CLI reviewing the change. |
 | Vendor | Who makes the model behind a judge: Anthropic (`claude`), OpenAI (`codex`), Cursor (`cursor`), or, for the `api` judge, the maker of the model you name. Judges from different vendors have different blind spots. |
 | Panel | Two or three judges from different vendors whose findings are matched, and whose disagreements are settled by evidence. |
-| Cross-examination | The one follow-up question a judge is asked about findings it did not raise: confirm or refute, quoting `file:line`. |
+| Cross-examination | The one follow-up question a judge is asked about findings it did not raise: confirm or refute, quoting the code at its `file:line`. |
 | Floor | A setting in `rigour.yml` that no person's choice may go below. |
 
 ## What each judge checks
@@ -359,11 +359,13 @@ The panel never trusts one model's word, and it does not pay to ask every questi
    judge wrote as one finding, they are grouped together.
 3. **A finding most judges raised is confirmed.** No more model calls.
 4. **Everything else is cross-examined, once.** Each judge gets one batched question about the
-   findings it did not raise: confirm or refute, quoting the code (`file:line`). An answer whose
-   `file:line` is not in your checkout counts as unsure.
+   findings it did not raise: confirm or refute, with the code that shows it quoted at its `file:line`.
+   The quote is checked against your checkout as a finding's is: an answer without one, or whose quote
+   is not there, counts as unsure. A finding had to quote its code; so does throwing it out.
 5. **The majority decides.** Confirmed: a strict majority raised it or confirmed it with evidence.
-   Dropped: refuted with evidence at least as often as it was supported, and every judge answered,
-   none unsure. Disputed: everything else.
+   Dropped: more judges refuted it with evidence than supported it, and every judge answered, none
+   unsure. Disputed: everything else, one judge against one included: with two judges a finding is
+   never thrown out on the other's word, only kept from blocking.
 
 Only confirmed findings block. Disputed ones are shown and never block. In the delta reviews of later
 pushes, a finding the judges disputed is not asked about again while its file is unchanged, so a

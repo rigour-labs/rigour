@@ -293,15 +293,16 @@ reviewer raised the items below, and you did not. Judge each one against the cod
 the file, follow the callers and callees you need, and use the diff at ${diffFile}.
 
 For each item answer "confirm" when the code shows the problem is real, or "refute" when the code
-shows it is not, and quote the file:line that shows it in "evidence". When you cannot tell from
-the code, answer "unsure". An answer without file:line evidence counts as unsure. Do not raise
-new items.
+shows it is not. Name the file:line that shows it in "evidence", with why, and copy the code there
+exactly in "quote" (one to three lines). The quote is checked against the checkout: an answer whose
+quote is missing, or is not at that line, counts as unsure. When you cannot tell from the code,
+answer "unsure". Do not raise new items.
 
 Items:
 ${JSON.stringify(items, null, 2)}
 
 Your final message must be ONLY this JSON, starting with { and ending with }:
-{"answers":[{"id":"...","call":"confirm"|"refute"|"unsure","evidence":"file:line ..."}]}`;
+{"answers":[{"id":"...","call":"confirm"|"refute"|"unsure","evidence":"file:line ...","quote":"<the code at that line, copied exactly>"}]}`;
 }
 
 /** Where every answer format starts: what a section added to a prompt goes before, so the format stays last. */

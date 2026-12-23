@@ -907,7 +907,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
                 items: judgeItems,
                 // Only what judges actually disagreed on: a finding parked by the item cap was never asked.
                 previousDisputed: (previousPanel?.items ?? []).filter(d => d.status === 'disputed' && d.cross?.length).map(d => d.item),
-                evidenced: text => evidenceNames(text).some(([file, line]) => verify(file, line)),
+                evidenced: answer => !!answer.quote?.trim() && evidenceNames(answer.evidence ?? '').some(([file, line]) => verify(file, line, answer.quote)),
                 touched,
                 maxItems: settings.panel_max_items,
                 // Judges cross-examine at the same time, checked before any starts: each one allowed is reserved (a run, and
