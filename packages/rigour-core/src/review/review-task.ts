@@ -13,6 +13,7 @@ import { rankChangedFunctions, type FunctionRisk } from '../deep/risk.js';
 import { changedLinesByFile, parseDiff, removedByFile } from '../utils/diff.js';
 import { isReviewed, reviewedKeys, type ReviewedKey } from './ledger.js';
 import { activeLessons, DEFAULT_LESSON_MODE, lessonsForDiff, lessonView, type LessonMode, type LessonView } from '../review-learning/team-lessons.js';
+import { habitsForFiles } from '../habits/habit-lessons.js';
 import { rulesForDiff } from '../review-learning/repo-rules.js';
 
 export interface ReviewTaskItem {
@@ -30,12 +31,15 @@ export interface ReviewTask {
     items: ReviewTaskItem[];
     /** Risky functions already reviewed at their current content. */
     alreadyReviewed: number;
-    /** The team's past review lessons that apply to this change. */
+    /** The team's past review lessons that apply to this change, then the habits it confirmed for these files. */
     lessons: LessonView[];
     /** The repository's own rules (AGENTS.md, …) that name what this change touches. */
     rules: Array<{ source: string; text: string }>;
     instructions: string;
 }
+
+/** The most of the team's confirmed habits a review mentions. */
+const HABITS = 3;
 
 const QUESTIONS: Record<string, string> = {
     'data-write': 'Is the write safe under concurrent calls (no check-then-act), idempotent on retry, and does an upsert/conflict clause do what the caller expects?',
@@ -55,7 +59,8 @@ export function buildReviewTask(
     const ranked = rankChangedFunctions(cwd, changedLinesByFile(changed), removedByFile(diff), activeLessons(cwd, lessonMode));
     const risky = ranked.filter(f => f.score >= (policy.min_score ?? DEFAULT_MIN_SCORE)).slice(0, policy.max_functions ?? DEFAULT_MAX_FUNCTIONS);
     const pending = risky.filter(f => !isReviewed(reviewed, { file: f.file, function: f.name, hash: f.hash }));
-    const lessons = lessonsForDiff(cwd, diff, lessonMode).map(lessonView);
+    const habits = lessonMode === 'off' ? [] : habitsForFiles(cwd, Object.keys(changed), HABITS).map(told => told.lesson);
+    const lessons = [...lessonsForDiff(cwd, diff, lessonMode), ...habits].map(lessonView);
     return {
         items: pending.map(toItem),
         alreadyReviewed: risky.length - pending.length,

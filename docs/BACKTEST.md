@@ -68,7 +68,7 @@ One round per human review:
 | --- | --- |
 | `id` | The round's name, used by `--round` |
 | `commit` | The commit the person reviewed (at least 7 characters). It must exist in your clone; fetch the branch it was reviewed on if it does not |
-| `base` | Where the reviewed commit left the main branch (their merge-base), so the round reviews only the branch's own changes, never main's |
+| `base` | Where the reviewed commit left the branch it merges into (their merge-base), so the round reviews only the change's own commits, never that branch's |
 | `reviewed_at` | Optional. With `--reviewer`, reviews and comments posted from this time on are hidden from the reviewer, and it reads the pull request description as it was at that time (from GitHub's edit history). If that version cannot be recovered, it gets no description, never today's |
 | `pr` | Optional. The pull request the reviewer reads, since the round's checkout is detached. Without it, `--reviewer` reviews the commit **blind**: no human review, no description, and GitHub is never asked |
 | `points` | What the person said. Each has an `id`, a `point` (the sentence, for the report) and a match |
@@ -89,7 +89,7 @@ This reads the pull request's reviews through `gh` and writes one round per revi
 
 - An inline comment becomes a point with its file (as an escaped pattern) and a window of 10 lines either side of its line. A comment with no line is marked `needs`.
 - Each bulleted or numbered line in the review body, and each bold or heading block (`**1. The retry window is unbounded**`), becomes a point with no file, marked `needs`: add its `file` and `text` patterns once. The body is read as `rigour learn-reviews` reads it, so the ledger and the learner see the same points.
-- `base` is the merge-base of the reviewed commit and the main branch as it was when the review was posted. A branch that merged main in is measured from the newest main it contains. When a round's base is older than that, `rigour backtest` warns: the diff would include main's own commits, and anything found on them would be scored as the branch's.
+- `base` is the merge-base of the reviewed commit and the branch the pull request merges into, as it was when the review was posted. That branch is fetched when your clone does not have it; when it was deleted since, main is used. A branch that merged main in is measured from the newest main it contains. When a round's base is older than that, `rigour backtest` warns: the diff would include main's own commits, and anything found on them would be scored as the branch's.
 - `must_not_flag` is left empty for you to fill in.
 
 Rounds already in the ledger with the same `id` are replaced; others are kept. The command prints how many points still need a pattern. Set `review.github_account` in `rigour.yml` (or `RIGOUR_GITHUB_ACCOUNT`) when `gh` holds several accounts.
@@ -191,11 +191,11 @@ Judges (4 round(s), 11 human point(s))
 
 Kappa is Cohen's kappa over the ledger's points: agreement beyond chance on which points each judge raised. Above 0.8 the report adds that the judges share blind spots and a second one adds little. A judge whose catches the others always make too is not earning its runs. Dollars appear only when the CLIs report them, and the cost per caught point divides by every point caught in those rounds, by any check or judge.
 
-To decide whether `escalate: risk` is safe, run the same rounds with it and with `escalate: always`, and compare: switch only if no point the always-on judges caught goes missing. Write each setting into its own copy of `rigour.yml` and pass it with `-c`, which uses that file exactly, on every round, whatever the commits had:
+To decide whether one judge is enough, run the same rounds with `mode: single` and with `mode: full`, and compare: keep one only if no point the second judge caught goes missing. Write each setting into its own copy of `rigour.yml` and pass it with `-c`, which uses that file exactly, on every round, whatever the commits had:
 
 ```bash
-rigour backtest --reviewer -c rigour.risk.yml --json > risk.json
-rigour backtest --reviewer -c rigour.always.yml --json > always.json
+rigour backtest --reviewer -c rigour.single.yml --json > single.json
+rigour backtest --reviewer -c rigour.full.yml --json > full.json
 ```
 
 ### Comparing prompts

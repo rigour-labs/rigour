@@ -252,6 +252,7 @@ export const UNIVERSAL_CONFIG: Config = {
             enabled: true,
             block: false,
         },
+        team_rules: { enabled: true, ask_agent: true },
         verification_integrity: { enabled: true },
         migration_order: {
             enabled: false,
@@ -298,13 +299,17 @@ export const UNIVERSAL_CONFIG: Config = {
         enabled: true,
         max_items: 10,
     },
+    plan: {
+        guard: 'on',
+        warn_lines: 400,
+        warn_files: 10,
+    },
     learning: {
         outcomes: { mode: 'off', window_days: 30, demote_after: 2 },
     },
     review: {
         include_heuristics: false,
         show_preexisting: false,
-        coverage: false,
         review_points: false,
         max_review_points: 5,
         goal: 'off',
@@ -322,10 +327,8 @@ export const UNIVERSAL_CONFIG: Config = {
             max_usd_per_review: 2,
             dismissals: false,
             judges: 2,
-            escalate: 'always',
             judge_order: 'listed',
             prompt: 'steps',
-            tiers: { cheap: {} },
             judge_env: {},
             reasoning: {},
             run_code: 'off',

@@ -31,6 +31,12 @@ describe('running a command', () => {
         }
     });
 
+    it('says a command that wrote too much did, not that it could not start', async () => {
+        const loud = await defaultExec(process.execPath, ['-e', 'const mb = "x".repeat(1024 * 1024); for (let i = 0; i < 80; i++) process.stdout.write(mb)'], { cwd: os.tmpdir(), timeoutMs: 60_000 });
+        expect(loud.exitCode).not.toBe(0);
+        expect(loud.stderr).toMatch(/wrote more than Rigour reads \(64 MB\)/);
+    }, 60_000);
+
     it('says why a command that never answered failed: not started, or timed out', async () => {
         const missing = await defaultExec('rigour-no-such-command', [], { cwd: os.tmpdir(), timeoutMs: 30_000 });
         expect(missing.exitCode).not.toBe(0);

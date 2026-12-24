@@ -24,3 +24,7 @@
 .gov-summary-text { flex: 1 1 320px; min-width: 0; color: var(--text-dim); }
 .gov-summary-text strong { color: var(--text-primary); font-weight: 600; }
 .gov-summary-fixes { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-dim); }
+.gov-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; }
+.gov-accepted { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border-dim); font-size: 14px; }
+.gov-accepted > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .gov-rule { grid-template-columns: minmax(0, 1fr); } }

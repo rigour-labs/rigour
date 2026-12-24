@@ -1,23 +1,25 @@
 /**
  * The repository's own code, in the briefing: a function, hook or class that already does what the agent is about to
  * write, read from the pattern index (`patterns.json`). For a task, by the goal's words against the names in the index;
- * for an edit, by what the edit itself declares against them, and the two bodies compared.
+ * for an edit, by what the edit itself declares against them (the lookup made for that), and the two bodies compared.
  *
  * Local and deterministic: no model, no network. The index is a list made earlier, so every hit is looked up in its
  * file before it is said: a helper since deleted or renamed is never named, one that moved is cited where it is now.
  */
-import fs from 'fs';
 import path from 'path';
-import { getDefaultIndexPath, patternsOf } from '../pattern-index/indexer.js';
-import type { PatternEntry, PatternIndex, PatternType } from '../pattern-index/types.js';
+import { asItIsNow, calledAs, clip, declaredIn, differsSaid, originalOf, readText, type Original } from '../pattern-index/copies.js';
+import { generateEmbedding } from '../pattern-index/embeddings.js';
+import { hashContent } from '../pattern-index/indexer-helpers.js';
+import { getDefaultIndexPath, indexStamp, readIndex, readKnownCode } from '../pattern-index/index-store.js';
+import type { ReadCode } from '../pattern-index/lookup.js';
+import { isCalledCode, REUSABLE, reusableEntries } from '../pattern-index/reusable.js';
+import type { PatternEntry, PatternIndex } from '../pattern-index/types.js';
+import { meaningIsKept, withVectors } from '../pattern-index/vectors.js';
 import { isSpecific } from '../review-learning/lessons.js';
-import { sharedCount, stems } from './words.js';
+import { likelyCode, namesByFile, type Task } from './likely-code.js';
+import { mayHold, sharedCount, stems } from './words.js';
 import type { BriefingItem } from './briefing.js';
 
-/** What can be reused by calling it. Types, constants and routes are named alike in many places without being the same thing. */
-const REUSABLE = new Set<PatternType>(['function', 'hook', 'component', 'class', 'middleware', 'handler', 'factory', 'store', 'decorator']);
-/** A name declared in more places than this is a convention here (`run`, `GET`, `loader`), not a helper to reuse. */
-const MOST_HOMES = 2;
 /** The most helpers a task's briefing names: one line, not a catalogue. */
 const HELPERS_FOR_GOAL = 3;
 /** How alike two bodies are when a name is only similar: the share of token pairs they have in common. */
@@ -26,75 +28,87 @@ const ALIKE_BODY = 0.6;
 const MIN_BODY_TOKENS = 12;
 /** Similar names whose bodies are read, at most, per edit. */
 const BODIES_READ = 8;
-const TEST_PATH = /(^|[/._-])(test|tests|spec|specs|__tests__|__mocks__|fixtures?|test-support)([/._-]|$)/i;
 /** A text that may declare a function or a class, in the languages the index reads: checked before the index is read. */
-const DECLARES = /\b(function|class|def|func|fn)\s+[A-Za-z_(]|\b(const|let|var)\s+[A-Za-z_$][\w$]*\s*(:[^=]+)?=\s*(async\b|function\b|[(<]|[A-Za-z_$][\w$]*\s*=>)/;
+const DECLARES = new RegExp([
+    /\b(function|class|def|func|fn|fun|trait|module)\s+[&A-Za-z_(<]/,
+    /\b(const|let|var)\s+[A-Za-z_$][\w$]*\s*(:[^=]+)?=\s*(async\b|function\b|[(<]|[A-Za-z_$][\w$]*\s*=>)/,
+    // A class's property that holds a function: `private load = async () => {`.
+    /^\s*(?:[a-z]+\s+)*[#\w$]+\s*=\s*(?:async\b|\([^()]*\)[^;={}]*=>)/,
+    // A method on one line, then the end of one whose parameters fill several.
+    /^\s*(?!(?:if|for|while|switch|catch|using|lock|return|else)\b)(?:[\w<>[\],.?]+\s+)*[#\w]+\s*\([^;]*\)[^;(){}]*\{\s*$/,
+    /^\s*\}?\)\s*(?::[^;]*)?\{\s*$/,
+].map(r => r.source).join('|'), 'm');
 
 /** Whether an edit may declare something worth looking up; when not, the index is never opened. */
 export function mayDeclare(written: string): boolean {
     return DECLARES.test(written);
 }
 
-let lastRead: { file: string; stamp: string; index: PatternIndex | undefined } | undefined;
-
-/** The checkout's pattern index, kept while its file is unchanged (an MCP server lives long); undefined when there is none. */
-function readIndex(cwd: string): PatternIndex | undefined {
-    const file = getDefaultIndexPath(cwd);
-    try {
-        const stat = fs.statSync(file);
-        const stamp = `${stat.mtimeMs}:${stat.size}`;
-        if (lastRead?.file === file && lastRead.stamp === stamp) return lastRead.index;
-        // Without its vectors, which no name is compared by: on an embedded index they are nine tenths of the file.
-        const index = JSON.parse(fs.readFileSync(file, 'utf8').replace(/"embedding":\s*\[[^\]]*\]/g, '"embedding": null')) as PatternIndex;
-        lastRead = { file, stamp, index: Array.isArray(index?.patterns) ? index : undefined };
-        return lastRead.index;
-    } catch {
-        return undefined;
-    }
+/**
+ * The goal's vector, for finding code by what it does whatever it is called: only where the on-device model is installed
+ * and this index was embedded by it, so nobody else waits for one. Undefined otherwise.
+ */
+export async function goalMeaning(cwd: string, goal: string | undefined): Promise<number[] | undefined> {
+    if (!goal?.trim() || !meaningIsKept(getDefaultIndexPath(cwd))) return undefined;
+    const vector = await generateEmbedding(goal.trim().slice(0, 1000));
+    return vector.length ? vector : undefined;
 }
 
-/** An entry's file as the briefing says it: an index written on Windows by an earlier version holds backslashes. */
-const slashed = (file: string) => file.split(path.sep).join('/');
+let lastRead: { file: string; stamp: string; index: PatternIndex | undefined } | undefined;
 
-/** The index's reusable code by name: callable from elsewhere, not a test's, and not a name half the repository declares. */
-function reusable(index: PatternIndex): PatternEntry[] {
-    const homes = new Map<string, Set<string>>();
-    const found: PatternEntry[] = [];
-    for (const p of index.patterns) {
-        if (!p.exported || !REUSABLE.has(p.type) || TEST_PATH.test(p.file)) continue;
-        const name = p.name.toLowerCase();
-        const files = homes.get(name) ?? new Set();
-        homes.set(name, files.add(p.file));
-        found.push(p);
+/** The checkout's pattern index, kept while its files are unchanged (an MCP server lives long); undefined when there is none. */
+function currentIndex(cwd: string): PatternIndex | undefined {
+    const file = getDefaultIndexPath(cwd);
+    const stamp = indexStamp(file);
+    if (lastRead?.file !== file || lastRead.stamp !== stamp) {
+        const index = readIndex(file);
+        lastRead = { file, stamp, index: Array.isArray(index?.patterns) ? index : undefined };
     }
-    return found.filter(p => homes.get(p.name.toLowerCase())!.size <= MOST_HOMES);
+    return lastRead.index;
+}
+
+/** For a task: the code its words name, then the code that may do it in other words; an item each, where there is any. */
+export function existingCodeForGoal(cwd: string, goal: string, task: Omit<Task, 'goal'> = {}): BriefingItem[] {
+    const index = goal.trim() ? currentIndex(cwd) : undefined;
+    if (!index) return [];
+    const named = namedCode(cwd, goal, index);
+    // The vectors stay packed (embeddings.ts): only those of code that can be called are compared.
+    const { patterns } = task.meaning ? withVectors(index, getDefaultIndexPath(cwd), true) : index;
+    const likely = likelyCode(cwd, patterns, { goal, ...task }).filter(p => !named.some(n => n.name === p.name));
+    return [...(named.length ? [namedItem(named)] : []), ...(likely.length ? [likelyItem(likely)] : [])];
+}
+
+/** The candidates, by file: names only, since the agent opens what sounds right. */
+function likelyItem(likely: PatternEntry[]): BriefingItem {
+    return { kind: 'likely', text: `This codebase may have it already. Candidates, by their names only and not checked; open the ones that sound right before writing your own:\n${namesByFile(likely).map(line => `   ${line}`).join('\n')}\n  `, cite: 'the code index', id: `likely:${[...new Set(likely.map(p => p.file))].join(',')}` };
+}
+
+function namedItem(found: PatternEntry[]): BriefingItem {
+    const list = found.map(f => `${calledAs(f)} in ${f.file}:${f.line}${f.description ? ` ("${clip(f.description, 80)}")` : ''}`).join('; ');
+    return { kind: 'code', text: `Already in this codebase; look here before writing your own: ${list}.`, cite: 'the code index, checked just now', id: `code:${found.map(f => `${f.file}#${f.name}`).join(',')}` };
 }
 
 /**
- * For a task: the code the goal names, at most three, in one item. A goal names it when it holds the identifier itself
+ * The code the goal names, at most three. A goal names it when it holds the identifier itself
  * (`formatMoney`), or all the words of its name side by side, in any order and form ("compare prompts",
  * "comparing the prompts"). Words merely scattered over the goal name nothing: with this repository's own commit subjects
  * as goals, two in three of the names those gave were of code the commit never touched, against half of these.
  */
-export function existingCodeForGoal(cwd: string, goal: string): BriefingItem | undefined {
+function namedCode(cwd: string, goal: string, index: PatternIndex): PatternEntry[] {
     const said = goal.split(/[^A-Za-z0-9_$]+/).filter(Boolean).map(word => ({ word, stems: [...stems(word)] }));
-    if (!said.some(w => w.stems.length)) return undefined;
-    const index = readIndex(cwd);
-    if (!index) return undefined;
+    if (!said.some(w => w.stems.length)) return [];
     const literal = new Set(said.map(w => w.word).filter(isSpecific));
-    const hits = reusable(index)
+    const hits = reusableEntries(index.patterns)
         .map(p => ({ p, words: stems(p.name) }))
         .filter(({ p, words }) => literal.has(p.name) || (words.size >= 2 && sideBySide(said.map(w => w.stems), words)))
         .sort((a, b) => Number(literal.has(b.p.name)) - Number(literal.has(a.p.name)) || b.words.size - a.words.size || a.p.name.localeCompare(b.p.name));
-    const found: Located[] = [];
+    const found: PatternEntry[] = [];
     for (const { p } of hits) {
-        const at = locate(cwd, p);
-        if (at && !found.some(f => f.p.name === at.p.name)) found.push(at);
+        const at = asItIsNow(cwd, p, now => now.exported);
+        if (at && !found.some(f => f.name === at.name)) found.push(at);
         if (found.length === HELPERS_FOR_GOAL) break;
     }
-    if (!found.length) return undefined;
-    const list = found.map(f => `${called(f.p)} in ${f.file}:${f.line}${f.p.description ? ` ("${clip(f.p.description, 80)}")` : ''}`).join('; ');
-    return { kind: 'code', text: `Already in this codebase; look here before writing your own: ${list}.`, cite: 'the code index, checked just now', id: `code:${found.map(f => `${f.file}#${f.p.name}`).join(',')}` };
+    return found;
 }
 
 /**
@@ -121,77 +135,90 @@ export interface Reinvention {
 }
 
 /**
- * For an edit: the first thing it declares (and its file does not yet) that the codebase already has. The same name
- * exported elsewhere is enough when the name is specific; a similar name, or a plain one, only when the bodies are alike.
+ * For an edit: the first thing it declares (and its file does not yet) that the codebase already has. The same code is
+ * enough under any name; the same name when it is specific and is no class's method; a similar name, or a plain one,
+ * only when the bodies are alike.
  */
 export function existingCodeForEdit(cwd: string, file: string, written: string): Reinvention | undefined {
-    if (!mayDeclare(written) || TEST_PATH.test(file)) return undefined;
-    const index = readIndex(cwd);
-    if (!index) return undefined;
+    if (!mayDeclare(written) || !isCalledCode(file)) return undefined;
     const target = path.join(cwd, file);
-    const own = new Set((onDisk(target)?.match(/[A-Za-z_$][\w$]*/g)) ?? []);
-    const lines = written.split('\n');
-    const planned = patternsOf(target, written, cwd).filter(p => REUSABLE.has(p.type) && !own.has(p.name));
-    if (!planned.length) return undefined;
-    const candidates = reusable(index).filter(p => slashed(p.file) !== file);
+    const rest = readText(target);
+    const own = new Set((rest?.match(/[A-Za-z_$][\w$]*/g)) ?? []);
+    const planned = declaredIn(target, written, cwd).filter(p => REUSABLE.has(p.type) && !own.has(p.name));
+    const known = planned.length ? readKnownCode(getDefaultIndexPath(cwd)) : undefined;
+    if (!known) return undefined;
     for (const plan of planned) {
-        const body = tokens(lines.slice(plan.line - 1, plan.endLine).join('\n'), plan.name);
+        const original = plan.shapeHash ? originalOf(cwd, plan, { text: written, rest }, known.withShape(plan.shapeHash), p => p.file !== file) : undefined;
+        if (original) return copied(plan, original);
+    }
+    const lines = written.split('\n');
+    for (const plan of planned) {
         const words = stems(plan.name);
-        const near = candidates.flatMap(p => {
-            const same = p.name.toLowerCase() === plan.name.toLowerCase();
-            const theirs = same ? words : stems(p.name);
-            const overlap = same ? 1 : sharedCount(words, theirs) / Math.max(words.size, theirs.size, 1);
-            return same || overlap >= 0.5 ? [{ p, same, overlap }] : [];
-        }).sort((a, b) => Number(b.same) - Number(a.same) || b.overlap - a.overlap).slice(0, BODIES_READ);
-        let best: { at: Located; same: boolean; alike: number } | undefined;
-        for (const { p, same } of near) {
-            const at = locate(cwd, p);
-            if (!at) continue;
-            const alike = likeness(body, tokens(at.source, p.name));
-            if (!(same && isSpecific(p.name)) && alike < ALIKE_BODY) continue;
-            if (!best || Number(same) + alike > Number(best.same) + best.alike) best = { at, same, alike };
-        }
-        if (!best) continue;
-        const { at, same, alike } = best;
-        const where = `${at.file}:${at.line}`;
-        const how = alike >= ALIKE_BODY ? `${same ? 'the same name and ' : ''}nearly the same code` : 'the same name';
-        return {
-            planned: plan.name, existing: `${at.p.name} in ${where}`,
-            item: { kind: 'code', text: `\`${plan.name}\` looks like it exists already (${how}): ${called(at.p)} in ${where}. Reuse it if it does what you need, instead of a second one.`, cite: 'the code index, checked just now', id: `code:${at.file}#${at.p.name}` },
-        };
+        const named = plan.name.toLowerCase();
+        const candidates = known.callable(name => name === named || mayHold(name, words)).filter(p => p.file !== file);
+        const found = alikeByName(cwd, plan, lines, candidates);
+        if (found) return found;
     }
     return undefined;
 }
 
-interface Located { p: PatternEntry; file: string; line: number; source: string }
-
-/** Where a pattern is in its file as it stands now, and its source; undefined when the file no longer declares it. */
-function locate(cwd: string, p: PatternEntry): Located | undefined {
-    const file = slashed(p.file);
-    const text = onDisk(path.join(cwd, file));
-    if (text === undefined || !text.includes(p.name)) return undefined;
-    const now = patternsOf(path.join(cwd, file), text, cwd).filter(q => q.name === p.name && q.exported)
-        .sort((a, b) => Math.abs(a.line - p.line) - Math.abs(b.line - p.line))[0];
-    return now ? { p: now, file, line: now.line, source: text.split('\n').slice(now.line - 1, now.endLine).join('\n') } : undefined;
+/** The planned function is one the codebase has, word for word or with its variables renamed; or has its words over something else, and is only alike. */
+function copied(plan: PatternEntry, { entry: original, renamed, differs }: Original): Reinvention {
+    if (differs.length) return looksLike(plan, original, `nearly the same code; ${differsSaid(differs)}`);
+    const where = `${original.file}:${original.line}`;
+    const how = `${original.name === plan.name ? 'the same name and ' : ''}${renamed ? 'the same code with other variable names' : 'the same code'}`;
+    const reach = original.exported ? 'Use that one instead of a second copy' : 'It is not exported: export it, or move it where both can use it, instead of a second copy';
+    return {
+        planned: plan.name, existing: `${original.name} in ${where}`,
+        item: { kind: 'code', text: `\`${plan.name}\` exists already (${how}): ${calledAs(original)} in ${where}. ${reach}; if you are moving it, take it out there.`, cite: 'the code index, checked just now', id: `code:${original.file}#${original.name}` },
+    };
 }
 
-function onDisk(file: string): string | undefined {
-    try {
-        return fs.readFileSync(file, 'utf8');
-    } catch {
-        return undefined;
+/** The code whose name is the plan's or shares half its words, nearest first: as many as have their bodies read. */
+function nearByName(plan: PatternEntry, candidates: ReadCode[]): Array<{ p: ReadCode; same: boolean }> {
+    const words = stems(plan.name);
+    return candidates.flatMap(p => {
+        const same = p.name.toLowerCase() === plan.name.toLowerCase();
+        const theirs = same ? words : stems(p.name);
+        const overlap = same ? 1 : sharedCount(words, theirs) / Math.max(words.size, theirs.size, 1);
+        return same || overlap >= 0.5 ? [{ p, same, overlap }] : [];
+    }).sort((a, b) => Number(b.same) - Number(a.same) || b.overlap - a.overlap).slice(0, BODIES_READ);
+}
+
+function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidates: ReadCode[]): Reinvention | undefined {
+    const body = tokens(lines.slice(plan.line - 1, plan.endLine).join('\n'), plan.name);
+    let best: { p: ReadCode; same: boolean; alike: number } | undefined;
+    for (const { p, same } of nearByName(plan, candidates)) {
+        const source = sourceOf(cwd, p);
+        if (source === undefined) continue;
+        const alike = likeness(body, tokens(source, p.name));
+        // Two classes with a method of one name are how interfaces work: only the code says one is the other's copy.
+        const named = same && isSpecific(p.name) && p.type !== 'method' && plan.type !== 'method';
+        if (!named && alike < ALIKE_BODY) continue;
+        if (!best || Number(same) + alike > Number(best.same) + best.alike) best = { p, same, alike };
     }
+    const at = best && callableNow(cwd, best.p);
+    if (!best || !at) return undefined;
+    const { same, alike } = best;
+    return looksLike(plan, at, alike >= ALIKE_BODY ? `${same ? 'the same name and ' : ''}nearly the same code` : 'the same name');
 }
 
-/** How a pattern is called: `formatMoney(cents: number): string`, a signature that already says its name as it is. */
-function called(p: PatternEntry): string {
-    const signature = p.signature.replace(/\s+/g, ' ').trim();
-    return `\`${clip(signature.includes(p.name) ? signature : `${p.name}${signature}`, 100)}\``;
+function looksLike(plan: PatternEntry, at: PatternEntry, how: string): Reinvention {
+    const where = `${at.file}:${at.line}`;
+    return {
+        planned: plan.name, existing: `${at.name} in ${where}`,
+        item: { kind: 'code', text: `\`${plan.name}\` looks like it exists already (${how}): ${calledAs(at)} in ${where}. Reuse it if it does what you need, instead of a second one.`, cite: 'the code index, checked just now', id: `code:${at.file}#${at.name}` },
+    };
 }
 
-function clip(text: string, max: number): string {
-    const plain = text.replace(/\s+/g, ' ').trim();
-    return plain.length <= max ? plain : `${plain.slice(0, max - 1).trimEnd()}…`;
+const callableNow = (cwd: string, p: ReadCode) => asItIsNow(cwd, p, now => now.exported);
+
+/** The lines of code that can be called, as its file stands; undefined when it no longer can. What a file declares is only read again when its text is not the one the index read. */
+function sourceOf(cwd: string, p: ReadCode): string | undefined {
+    const text = readText(path.join(cwd, p.file));
+    if (text === undefined) return undefined;
+    const at = p.fileHash === hashContent(text) ? p : callableNow(cwd, p);
+    return at && text.split('\n').slice(at.line - 1, at.endLine).join('\n');
 }
 
 /** A body's tokens without comments, and without its own name, so a copy under another name reads the same. */

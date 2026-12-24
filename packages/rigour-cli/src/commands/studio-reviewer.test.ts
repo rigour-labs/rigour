@@ -29,7 +29,7 @@ describe('the reviewer in Studio', () => {
     it('shows the defaults, where each value comes from, and which agent CLIs exist', async () => {
         const view = await loadStudioReviewer(repo);
         expect(view).toMatchObject({ branch: 'feature', teamFile: false, user: {}, effective: { enabled: false, mode: 'single', source: { mode: 'team' } } });
-        expect(view.team).toMatchObject({ mode: 'single', judges: 2, escalate: 'always' });
+        expect(view.team).toMatchObject({ mode: 'single', judges: 2 });
         expect(view.available.map(a => a.name)).toEqual(['claude', 'cursor', 'codex']);
     });
 

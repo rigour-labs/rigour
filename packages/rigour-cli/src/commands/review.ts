@@ -26,7 +26,7 @@ import { reviewRevision, whatWasChecked, type Checked } from './review-checked.j
 import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } from './review-reviewer.js';
 import { printHuman, type HumanContext } from './review-human.js';
 import { printScope } from './review-scope.js';
-import { loadConfig, UsageError } from './review-config.js';
+import { reviewConfig, UsageError } from './review-config.js';
 import { deepProvider } from './deep-provider.js';
 import { buildCiReviewSummary, renderGithubSummary } from './review-summary.js';
 import { EXIT_PASS, EXIT_FAIL, EXIT_CONFIG_ERROR, EXIT_INTERNAL_ERROR } from './exit-codes.js';
@@ -92,7 +92,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         if ((options.contextFile || options.related || options.mcp) && !options.reviewer) throw new UsageError('--context-file, --related and --mcp are for the model reviewer: add --reviewer.');
         if (options.panel) console.error(chalk.yellow('--panel does nothing: the panel was removed. --full asks two judges.'));
         if (options.orchestrator) console.error(chalk.yellow('--orchestrator does nothing: the orchestrator was removed. One judge reads the whole change.'));
-        const config = await loadConfig(cwd, options, trustedRef);
+        const config = await reviewConfig(cwd, options, trustedRef);
         const diff = await readDiff(cwd, options);
         const isDeep = !!options.deep || !!options.pro || !!options.max || !!options.apiKey;
         if (options.diffTests && !options.max && !options.apiKey) {
@@ -333,6 +333,9 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         muted: result.muted,
         dismissed: result.dismissed,
         preexisting: result.preexisting,
+        rules: result.rules ?? [],
+        rules_unplaced: result.rulesUnplaced ?? 0,
+        rules_dropped: result.rulesDropped ?? [],
         control_files_changed: result.controlFilesChanged,
         hints: result.hints,
         gate_errors: result.gateErrors,
@@ -352,6 +355,8 @@ function printCi(result: ReviewResult): void {
     const note = scoreNote(score, true);
     if (result.findings.length === 0) {
         console.log(`${result.status === 'ERROR' ? 'ERROR' : 'PASS'}${scoreStr}`);
+        const unchecked = (result.rules ?? []).filter(r => r.state === 'not-checked').length;
+        if (unchecked) console.log(`  ${unchecked} must rule${unchecked === 1 ? '' : 's'} of the team not checked (rigour review lists ${unchecked === 1 ? 'it' : 'them'})`);
         if (note) console.log(`  ${note}`);
         return;
     }

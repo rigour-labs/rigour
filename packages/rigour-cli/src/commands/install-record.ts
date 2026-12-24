@@ -11,17 +11,23 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { jsonText } from './json-file.js';
 
 const RECORD = path.join('.rigour', 'installed.json');
 
-interface InstallRecord { created: Record<string, string> }
+interface InstallRecord {
+    created: Record<string, string>;
+    /** A config the person had, as it was, where taking Rigour's entries out of the JSON would not write it back to the byte. */
+    originals?: Record<string, string>;
+}
 
 const sha = (content: string) => crypto.createHash('sha256').update(content).digest('hex');
 
 export function readInstallRecord(cwd: string): InstallRecord {
     try {
         const parsed = JSON.parse(fs.readFileSync(path.join(cwd, RECORD), 'utf8'));
-        return { created: parsed && typeof parsed.created === 'object' ? parsed.created : {} };
+        const texts = (value: unknown) => (value && typeof value === 'object' ? value as Record<string, string> : {});
+        return { created: texts(parsed?.created), originals: texts(parsed?.originals) };
     } catch {
         return { created: {} };
     }
@@ -31,8 +37,48 @@ export function readInstallRecord(cwd: string): InstallRecord {
 export function recordCreated(cwd: string, relPath: string, content: string): void {
     const record = readInstallRecord(cwd);
     record.created[relPath.split(path.sep).join('/')] = sha(content);
+    writeRecord(cwd, record);
+}
+
+function writeRecord(cwd: string, record: InstallRecord): void {
     fs.mkdirSync(path.join(cwd, '.rigour'), { recursive: true });
-    fs.writeFileSync(path.join(cwd, RECORD), JSON.stringify(record, null, 2) + '\n');
+    // Only this user reads it: an original kept here may hold what the person's settings hold.
+    fs.writeFileSync(path.join(cwd, RECORD), JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
+}
+
+/**
+ * Before Rigour merges into a config the person has: keeps the file as it is, where writing its JSON again would not
+ * give the same bytes (their own spacing, their line ends), so uninstall can. `next`: the text with Rigour's entries.
+ */
+export function recordOriginal(cwd: string, relPath: string, current: string, next: string): void {
+    const parsed = JSON.parse(current);
+    if (JSON.stringify(withoutRigour(parsed)) !== JSON.stringify(parsed)) return; // an install is in it already: not the original
+    if (jsonText(withoutRigour(JSON.parse(next)), next) === current) return;
+    const record = readInstallRecord(cwd);
+    writeRecord(cwd, { ...record, originals: { ...record.originals, [relPath.split(path.sep).join('/')]: current } });
+}
+
+/** The same settings, whatever is empty or added by the format alone. */
+function settingsOf(value: unknown): string {
+    const full = (child: unknown) => !(Array.isArray(child) ? child.length === 0 : isObject(child) && Object.keys(child).length === 0);
+    if (!isObject(value)) return JSON.stringify(value);
+    const { version: _format, ...rest } = value;
+    const hooks = isObject(rest.hooks) ? Object.fromEntries(Object.entries(rest.hooks).filter(([, list]) => full(list))) : rest.hooks;
+    return JSON.stringify(Object.fromEntries(Object.entries({ ...rest, ...(hooks === undefined ? {} : { hooks }) }).filter(([key, child]) => !['hooks', 'mcpServers'].includes(key) || full(child))));
+}
+
+/**
+ * A config with every Rigour entry out of it: the text to write, or that the file goes (Rigour made it and nothing else
+ * is in it). Undefined when it holds nothing of Rigour's. Throws for a file that is not JSON.
+ */
+export function configWithoutRigour(record: InstallRecord, relPath: string, text: string): { deletes: true } | { deletes: false; text: string } | undefined {
+    const parsed: unknown = JSON.parse(text);
+    const stripped = withoutRigour(parsed);
+    if (JSON.stringify(stripped) === JSON.stringify(parsed)) return undefined;
+    if (isEmptyConfig(stripped) && relPath in record.created) return { deletes: true };
+    const original = record.originals?.[relPath];
+    const same = original !== undefined && settingsOf(JSON.parse(original)) === settingsOf(stripped);
+    return { deletes: false, text: same ? original : jsonText(stripped, text) };
 }
 
 /** Whether a recorded file still holds exactly what Rigour wrote (nobody edited it). */
@@ -58,8 +104,8 @@ export function isRigourScript(text: string): boolean {
 }
 
 /** A hook command Rigour installed: it names Rigour and one of its hook subcommands (the briefing's included). */
-function isRigourCommand(command: string): boolean {
-    return /rigour/i.test(command) && /\bhooks\s+(check|stop|push|review-background|brief|brief-file)\b/.test(command);
+export function isRigourCommand(command: string): boolean {
+    return /rigour/i.test(command) && /\bhooks\s+(run|check|stop|push|review-background|brief|brief-file)\b/.test(command);
 }
 
 /**

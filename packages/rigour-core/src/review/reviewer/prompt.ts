@@ -7,7 +7,6 @@
  * severe it feels.
  */
 import { createHash } from 'crypto';
-import { COVERAGE_FORMAT, coverageStep } from './coverage.js';
 
 export interface PromptInputs {
     repoRoot: string;
@@ -28,8 +27,6 @@ export interface PromptInputs {
     mergeBlock: string;
     /** The last step, unnumbered: the goal the description declares (goalStep), or empty when the goal check is off or declares nothing to judge. */
     goalBlock?: string;
-    /** The coverage step (coverage.ts coverageStep), or empty when coverage is off or nothing parses into units. */
-    coverageBlock?: string;
     /** Whether the change touches data (reads, writes, migrations, awaits in a loop): the data passes are asked for only then. Undefined: asked. */
     dataAccess?: boolean;
     /** An independent review: the rules are the ones read at its trusted base and listed in the team knowledge file, never the checkout's own rules files. */
@@ -178,7 +175,7 @@ function numberedSteps(v: PromptInputs): string {
 const stepsTask = (v: PromptInputs) => `Do these steps in order. Report only what you verified in the code, with file:line for everything.
 
 ${numberedSteps(v)}
-${v.goalBlock ?? ''}${v.coverageBlock ?? ''}
+${v.goalBlock ?? ''}
 The lists from the steps other than findings are your working notes: people see them, and they never block on their
 own, with one exception: a requirement rule you mark broken, with its quote verified, blocks. A miss blocks only when you also put it in findings, with all three of:
 - input: the concrete input, state or sequence that goes wrong (a user edits, a retry, two runs at once);
@@ -220,7 +217,7 @@ every call site.
 Answer every point of every human review in prior_points, with the severity its reviewer gave it: resolved only
 when the code at this commit settles it everywhere it applies, and quoted where it is still open. For every
 lesson and every rule listed in the team knowledge file, say in lessons and rules whether this change repeats or
-breaks it.${v.goalBlock ?? ''}${v.coverageBlock ?? ''}
+breaks it.${v.goalBlock ?? ''}
 
 Each finding gives: class (correctness, production-cost, dead-code, duplication, stale-claim, helper-bypass,
 repo-rule${v.reviewPoints ? ', review' : ''}); file and line; quote, one to three lines copied exactly from there, which Rigour checks; input,
@@ -268,7 +265,7 @@ Your final message must be ONLY this JSON, starting with { and ending with }, no
 {"prior_points":[{"point":"...","review":"<login> <submitted_at>","severity":"blocking"|"should-fix"|"non-blocking","resolved":true|false,"evidence":"file:line ...","file":"<when not resolved>","line":0,"quote":"<when not resolved: the code that shows it still open>","absent":"<when not resolved because something is missing: the exact text you searched the checkout for>","checked_siblings":["file:line"]}],
 ${v.short ? '' : WORKING_LISTS} "lessons":[{"lesson":"<the lesson as listed>","applies":true|false,"file":"...","line":0,"evidence":"..."}],
  "rules":[{"id":"<the rule's id as listed>","status":"followed"|"broken"|"not-applicable","file":"...","line":0,"quote":"<when broken: the code that breaks it, copied exactly>","evidence":"..."}],
-${v.goalBlock ? GOAL_FORMAT : ''}${v.coverageBlock ? COVERAGE_FORMAT : ''} "findings":[{"class":"...","severity":"blocking"|"should","file":"...","line":0,"issue":"...","why":"...","input":"...","consequence":"<wrong outcome for that input, or the cost; empty for an opinion>","quote":"<the code at file:line, copied exactly>","absent":"<for a missing call or check: the exact text that is missing>"${v.reviewPoints ? ',"suggestion":"<review only: what to change>","confidence":0.0' : ''}}],
+${v.goalBlock ? GOAL_FORMAT : ''} "findings":[{"class":"...","severity":"blocking"|"should","file":"...","line":0,"issue":"...","why":"...","input":"...","consequence":"<wrong outcome for that input, or the cost; empty for an opinion>","quote":"<the code at file:line, copied exactly>","absent":"<for a missing call or check: the exact text that is missing>"${v.reviewPoints ? ',"suggestion":"<review only: what to change>","confidence":0.0' : ''}}],
  "carried":["<delta mode: ids of previous open items that still stand>"],
  "resolved_previous":[{"id":"<delta mode: id of a previous open item now fixed>","evidence":"file:line and the fix"}]}`;
 }
@@ -339,9 +336,17 @@ The declared goal. The pull request description declares what this change is for
 
 const EVERY_SECTION = {
     repoRoot: '<repo>', branch: '<branch>', head: '<head>', base: '<base>', baseSha: '<sha>', mode: 'full', reviewsFile: '<r>', humanCount: 0,
-    prBodyFile: '<b>', diffstatFile: '<s>', diffFile: '<d>', hintsFile: '<h>', contextFile: '<c>', deltaBlock: '', mergeBlock: '', coverageBlock: coverageStep('<u>'), reviewPoints: true, maxReviewPoints: 5,
+    prBodyFile: '<b>', diffstatFile: '<s>', diffFile: '<d>', hintsFile: '<h>', contextFile: '<c>', deltaBlock: '', mergeBlock: '', reviewPoints: true, maxReviewPoints: 5,
 } as const;
-const versionOf = (shape: Partial<PromptInputs>) => createHash('sha256').update(renderPrompt({ ...EVERY_SECTION, ...shape })).digest('hex').slice(0, 12);
+/**
+ * The version each prompt had while it still held the opt-in section on changed units. Without that section its text is
+ * the same to the byte, so the verdicts most reviews kept still answer. A change to the text ends the match by itself.
+ */
+const SAME_TEXT_AS: Record<string, string> = { '89bac2723b4b': 'e8b0e8ada011', '463fe0f61a4f': 'f8880d1aeeec', 'de2f64ecd21a': '9bc26a94675d' };
+const versionOf = (shape: Partial<PromptInputs>) => {
+    const version = createHash('sha256').update(renderPrompt({ ...EVERY_SECTION, ...shape })).digest('hex').slice(0, 12);
+    return SAME_TEXT_AS[version] ?? version;
+};
 export const PROMPT_VERSION = versionOf({});
 /** The prompts a team or a host opts into: each has its own part of a verdict's key, so changing one re-runs nobody else's reviews. */
 export const SHORT_PROMPT_KEY = `short prompt ${versionOf({ short: true })}`;

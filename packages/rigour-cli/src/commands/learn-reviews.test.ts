@@ -7,6 +7,9 @@ import { readCompiledChecks, readLessons } from '@rigour-labs/core';
 import { learnReviewsCommand } from './learn-reviews.js';
 import { commentBody } from './review-post.js';
 
+// A person at their terminal types what it asks for; that an agent cannot is only-a-person.test.ts's to show.
+vi.mock('./rules-person.js', async original => ({ ...await original<typeof import('./rules-person.js')>(), decidedByAPerson: async () => undefined }));
+
 let repo: string;
 beforeEach(() => {
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-reviews-cli-'));
@@ -76,7 +79,37 @@ describe('rigour learn-reviews --use-wording', () => {
     });
 });
 
+describe('rigour learn-reviews --use-wording --as', () => {
+    it('says a candidate in a person\'s own words, and leaves promoting it to them', async () => {
+        const file = path.join(repo, '.rigour', 'review-lessons.json');
+        fs.writeFileSync(file, JSON.stringify({ version: 1, lessons: [{ id: 'P1', text: 'this again, see my last comment', file: '', symbols: [], state: 'candidate', createdAt: '', updatedAt: '', evidence: [{ kind: 'point', pr: 1, comment: 'c1', author: 'ann' }] }] }));
+        const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        await learnReviewsCommand(repo, { useWording: 'P1', as: 'Give every retry a limit and a backoff.' });
+        expect(readLessons(repo)[0]).toMatchObject({ text: 'Give every retry a limit and a backoff.', state: 'candidate' });
+        expect(out.mock.calls.flat().join('\n')).toContain('--promote P1 makes it a lesson');
+        await learnReviewsCommand(repo, { useWording: 'P1', as: 'Short' });
+        expect(err.mock.calls.flat().join('\n')).toContain('one sentence of 12 to 220 characters');
+        expect(process.exitCode).toBe(1);
+        process.exitCode = 0;
+    });
+});
+
 describe('rigour learn-reviews --scope', () => {
+    it('gives a lesson with no file the folder a person names, and lists it so', async () => {
+        const file = path.join(repo, '.rigour', 'review-lessons.json');
+        const store = JSON.parse(fs.readFileSync(file, 'utf8'));
+        store.lessons[0].file = '';
+        fs.writeFileSync(file, JSON.stringify(store));
+        fs.mkdirSync(path.join(repo, 'src/orders'), { recursive: true });
+        const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await learnReviewsCommand(repo, { scope: 'L1', to: 'src/orders' });
+        await learnReviewsCommand(repo, { list: true });
+        const said = out.mock.calls.flat().join('\n');
+        expect(said).toContain('Reaches changes to src/orders/**: Never call');
+        expect(said).toContain('[src/orders/**]');
+    });
+
     it("widens a lesson to every change on a person's word, lists it so, and refuses a reach it does not know", async () => {
         const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -87,7 +120,7 @@ describe('rigour learn-reviews --scope', () => {
         await learnReviewsCommand(repo, { list: true });
         expect(out.mock.calls.flat().join('\n')).toContain('[every change]');
         await learnReviewsCommand(repo, { scope: 'L1', to: 'everywhere' });
-        expect(err.mock.calls.flat().join('\n')).toContain('--to is file, folder or repo');
+        expect(err.mock.calls.flat().join('\n')).toContain('It is file, folder or repo, or a folder or glob of this repository');
         expect(process.exitCode).toBe(1);
         process.exitCode = 0;
     });
@@ -101,6 +134,16 @@ describe('rigour learn-reviews --list', () => {
         const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         await learnReviewsCommand(repo, { list: true });
         expect(out.mock.calls.flat().join('\n')).toContain('back to candidate: only review bots raised it (no person)');
+    });
+
+    it('says who raised a candidate again and again and how to promote it, and promotes nothing itself', async () => {
+        const file = path.join(repo, '.rigour', 'review-lessons.json');
+        const person = (pr: number, author: string) => ({ kind: 'point', pr, comment: `c${pr}`, author, source: 'person', prAuthor: `author-${pr}` });
+        fs.writeFileSync(file, JSON.stringify({ version: 1, lessons: [{ id: 'P1', text: 'Bound every retry.', file: 'src/load.ts', symbols: [], state: 'candidate', createdAt: '', updatedAt: '', evidence: [person(1, 'ann'), person(2, 'bob')] }] }));
+        const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await learnReviewsCommand(repo, { list: true });
+        expect(out.mock.calls.flat().join('\n')).toContain('raised by ann, bob on #1, #2: if it is how your team works, --promote P1');
+        expect(readLessons(repo)[0].state).toBe('candidate');
     });
 
     it('hides candidates only review bots raised, counts them, and lists them with --include-bots', async () => {

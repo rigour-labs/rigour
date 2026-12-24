@@ -21,8 +21,6 @@ export interface ReviewRecord {
     instructions?: { path: string; from: string; hash?: string; served: boolean };
     /** How the judges ran, when it is not the plain review: instructions not served or cut, run_code refused. */
     caveats?: string[];
-    /** The route the change took and why, in one line, with any of the routing switches on (routing.ts). */
-    route?: string;
     /** Checked by Rigour against the checkout. */
     verified: {
         blocking: OpenItem[];
@@ -44,8 +42,6 @@ export interface ReviewRecord {
     reported: { human_reviews: number };
     /** Reviewed without pull request context: no pull request, description or human review was read (`--blind`). */
     blind?: true;
-    /** Changed units the reviewer accounted for (coverage.ts): given, accounted, not reviewed, not offered. */
-    coverage?: { units: number; accounted: number; not_reviewed: string[]; not_offered: number };
     /** Decisions people made. */
     people: { dismissed: number };
     /** sha256 of everything above, keys sorted, so a copy can be checked against the original. */
@@ -66,7 +62,6 @@ export interface RecordInput {
     blind?: boolean;
     instructions?: ReviewRecord['instructions'];
     caveats?: string[];
-    route?: string;
 }
 
 export function buildRecord(input: RecordInput): ReviewRecord {
@@ -94,8 +89,6 @@ export function buildRecord(input: RecordInput): ReviewRecord {
         ...(input.blind ? { blind: true as const } : {}),
         ...(input.instructions ? { instructions: input.instructions } : {}),
         ...(input.caveats?.length ? { caveats: input.caveats } : {}),
-        ...(input.route ? { route: input.route } : {}),
-        ...(input.verdict.coverage ? { coverage: { units: input.verdict.coverage.units, accounted: input.verdict.coverage.accounted, not_reviewed: input.verdict.coverage.notReviewed, not_offered: input.verdict.coverage.notOffered } } : {}),
     };
     return { ...body, integrity: integrityOf(body) };
 }
@@ -138,24 +131,17 @@ export function recordLines(r: ReviewRecord, shouldFixShown = 5): string[] {
     return lines;
 }
 
-/** "Accounted for 7 of 8 changed units; not reviewed: a.go :: Close; 3 more not offered." */
-export function coverageLine(c: NonNullable<ReviewRecord['coverage']>): string {
-    return `Accounted for ${c.accounted} of ${c.units} changed unit${c.units === 1 ? '' : 's'}${c.not_reviewed.length ? `; not reviewed: ${c.not_reviewed.join(', ')}` : ''}${c.not_offered ? `; ${c.not_offered} more not offered (past the limit)` : ''}.`;
-}
-
-/** The review's count lines, when it has them: review points, and how much of the change was accounted for. */
+/** The review's count line, when it has one: review points. */
 function countLines(r: ReviewRecord): string[] {
     const v = r.verified;
     return [
         ...(v.review_points ? [`Review points, never blocking: ${v.review_points.shown}${v.review_points.hidden ? ` shown, ${v.review_points.hidden} more in the record` : ''}${v.review_points.outside_change ? `; ${v.review_points.outside_change} outside the change, not shown` : ''}.`] : []),
-        ...(r.coverage ? [coverageLine(r.coverage)] : []),
     ];
 }
 
 /** The team's instructions the judges were given, and how the judges ran when it is not the plain review. */
 function setupLines(r: ReviewRecord): string[] {
     return [
-        ...(r.route ? [`Route: ${r.route}.`] : []),
         ...(r.instructions?.served ? [`Team review instructions: \`${r.instructions.path}\` from ${r.instructions.from}${r.instructions.hash ? ` (sha256 ${r.instructions.hash})` : ''}.`] : []),
         ...(r.caveats ?? []).map(caveat => `- ${caveat}`),
     ];

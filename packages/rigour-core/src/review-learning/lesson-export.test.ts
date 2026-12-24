@@ -95,14 +95,14 @@ describe('exportLessons', () => {
         expect(exportLessons(repo, file)).toMatchObject({ lessons: 2 });
     });
 
-    it('keeps a lesson that people raised on several pull requests a lesson, without saying who they are', () => {
+    it('names nobody who raised a lesson, and keeps two people two', () => {
         const point = (pr: number, author: string, prAuthor: string) => ({ kind: 'point', pr, comment: `${pr}`, author, prAuthor, source: 'person', at: `2026-11-${pr}T00:00:00Z` });
-        const recurring = { ...lesson('again', 'verified', 'Close the handle'), promotedBy: 'recurrence', evidence: [point(10, 'dev-a', 'dev-c'), point(28, 'dev-b', 'dev-d')] };
-        keep(recurring);
+        keep({ ...lesson('again', 'verified', 'Close the handle'), evidence: [point(10, 'dev-a', 'dev-c'), point(28, 'dev-b', 'dev-d'), { kind: 'accepted', pr: 10, comment: 'yes', author: 'dev-a', at: '2026-11-29T00:00:00Z' }] });
         expect(activeLessons(repo)).toHaveLength(1);
         const file = path.join(root, 'lessons.json');
         exportLessons(repo, file);
         expect(fs.readFileSync(file, 'utf8')).not.toMatch(/dev-[a-d]/);
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).lessons[0].evidence.map((e: { author: string }) => e.author)).toEqual(['person-1', 'person-3', 'person-1']);
         expect(elsewhere(file)).toEqual(['Close the handle']);
     });
 

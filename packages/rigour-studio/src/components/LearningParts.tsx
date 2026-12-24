@@ -49,8 +49,10 @@ export interface Journey {
     reclassified?: { detail: string; evidence: string[] };
     /** A corrected wording for a lesson a person decided; it changes only when they take it. */
     suggestedText?: { text: string; why: string };
-    /** How far a review lesson reaches: its file, its folder, or every change (a team standard). */
-    reach?: { scope: 'file' | 'folder' | 'repo'; hasFile: boolean };
+    /** How far a review lesson reaches: its file, its folder, every change (a team standard), or the files a person named. */
+    reach?: { scope: 'file' | 'folder' | 'repo'; hasFile: boolean; files?: string };
+    /** Who raised a candidate on several pull requests, and which. */
+    raisedAgain?: string;
     /** A candidate only review bots raised, with nothing waiting on a person: hidden until a person asks to see bot points. */
     fromBots?: true;
     /** A person's last decision on this review lesson (promoted, rejected, not a rule) can be taken back to a candidate. */
@@ -62,6 +64,8 @@ export interface Journey {
     };
     /** Other lessons agents are given with the same words but different evidence. */
     conflicts?: string[];
+    /** Why agents are not told it although it is in force: a habit most files no longer follow. */
+    notTold?: string;
     /** A review lesson's trail: who made each point at which pull request, and who decided and why. */
     evidence?: EvidenceItem[];
 }
@@ -137,7 +141,7 @@ export const RetireButton: React.FC<{ id: string; onTakeBack?: (id: string) => v
 
 type DecideReview = (id: string, decision: 'accepted' | 'rejected' | 'dismissed' | 'not-a-rule' | 'took-back' | 'reworded') => void;
 /** `quietNoShare`: why sharing waits, said once above the list; rows with that same reason do not repeat it. */
-interface LessonCardProps { quietNoShare?: string; lesson: Journey; onDecide: (id: string, state: 'validated' | 'promoted' | 'rejected') => void; onDecideReview?: DecideReview; onScope?: (id: string, to: 'file' | 'folder' | 'repo') => void; onTakeBack?: (id: string) => void }
+interface LessonCardProps { quietNoShare?: string; lesson: Journey; onDecide: (id: string, state: 'validated' | 'promoted' | 'rejected') => void; onDecideReview?: DecideReview; onScope?: (id: string, to: string) => void; onReword?: (id: string, text: string) => void; onTakeBack?: (id: string) => void }
 
 /** Repeats are counted for lessons from fixes only: the three numbers of a fix lesson's journey. */
 const FixJourney: React.FC<{ lesson: Journey }> = ({ lesson }) => (
@@ -161,7 +165,7 @@ export const LessonCard: React.FC<LessonCardProps> = props => {
             {fix && <FixJourney lesson={lesson} />}
             {lesson.team && <TeamDecisions team={lesson.team} />}
             <ReviewEvidence {...props} />
-            {lesson.reach && <Reach lesson={lesson} reach={lesson.reach} onScope={props.onScope} />}
+            {lesson.reach && <Reach lesson={lesson} reach={lesson.reach} onScope={props.onScope} onReword={props.onReword} />}
             {actionHint(props) && <div className="ui-meta mem-hint">{actionHint(props)}</div>}
             <div className="ui-list-foot">
                 <span className="ui-meta">{originNote(lesson)}{fix ? '' : ` · Agents told: ${timesTold(lesson.told)}`}</span>
@@ -203,7 +207,7 @@ const ReviewEvidence: React.FC<LessonCardProps> = ({ lesson, onDecideReview }) =
                 <div><Chip tone="warn">back to candidate</Chip> <span className="ui-meta">{lesson.reclassified.detail}</span></div>
                 {lesson.reclassified.evidence.map(line => <div key={line} className="ui-meta">{line}</div>)}
                 <div className="ui-list-foot">
-                    <span className="ui-meta">A later fix on its lines used to make this a lesson by itself; now a person decides. Keep telling agents?</span>
+                    <span className="ui-meta">A later fix on its lines, or the same point raised again, used to make this a lesson by itself; now a person decides. Keep telling agents?</span>
                     <div className="ui-actions">
                         <button className="st-btn primary" onClick={() => onDecideReview?.(lesson.id, 'accepted')} type="button">Promote</button>
                         <button className="st-btn" onClick={() => onDecideReview?.(lesson.id, 'dismissed')} type="button">Dismiss</button>
@@ -242,8 +246,9 @@ const awaitsDecision = (lesson: Journey) => lesson.canDecide && !lesson.takenBac
 /** What the buttons on a lesson's row decide, said on its own line above them; undefined when the buttons say enough. */
 function actionHint({ lesson, quietNoShare }: LessonCardProps): string | undefined {
     const pending = awaitsDecision(lesson);
-    if (pending && lesson.origin === 'pr') return 'From review, not confirmed yet. Promote it if this is how your team works, so agents get told.';
+    if (pending && lesson.origin === 'pr') return `From review, not confirmed yet${lesson.raisedAgain ? `: ${lesson.raisedAgain}` : ''}. Promote it if this is how your team works, so agents get told.`;
     if (pending && lesson.scope === 'team' && lesson.noShare && lesson.noShare !== quietNoShare) return lesson.noShare;
+    if (lesson.notTold) return lesson.notTold;
     if (lesson.canTakeBack) return TAKE_BACK_SAYS[lesson.state] ?? 'Decided.';
     return undefined;
 }
@@ -289,14 +294,25 @@ const LessonActions: React.FC<LessonCardProps> = props => {
 
 const REACH_LABEL: Record<'file' | 'folder' | 'repo', string> = { file: 'its file', folder: 'its folder', repo: 'team standard' };
 
-/** How far a review lesson reaches, and a person's choice to widen or narrow it (recorded with their git email). */
-const Reach: React.FC<{ lesson: Journey; reach: NonNullable<Journey['reach']>; onScope?: (id: string, to: 'file' | 'folder' | 'repo') => void }> = ({ lesson, reach, onScope }) => {
-    const choices: Array<['file' | 'folder' | 'repo', string]> = ([['repo', 'Make team standard'], ['folder', 'Folder only'], ['file', 'This file only']] as Array<['file' | 'folder' | 'repo', string]>)
-        .filter(([to]) => to !== reach.scope && (reach.hasFile || to === 'repo'));
+function reachWords(reach: NonNullable<Journey['reach']>): string {
+    if (reach.files !== undefined) return reach.files || 'a folder this checkout does not have';
+    return reach.hasFile || reach.scope === 'repo' ? REACH_LABEL[reach.scope] : 'changes it is about';
+}
+
+/** How far a review lesson reaches and what it says, and a person's choice to change either (recorded with their git email). */
+const Reach: React.FC<{ lesson: Journey; reach: NonNullable<Journey['reach']> } & Pick<LessonCardProps, 'onScope' | 'onReword'>> = ({ lesson, reach, onScope, onReword }) => {
+    const ask = (question: string, now: string, then?: (id: string, answer: string) => void) => {
+        const answer = window.prompt(question, now)?.trim();
+        if (answer && answer !== now) then?.(lesson.id, answer);
+    };
+    const choices: Array<['file' | 'folder' | 'repo', string]> = ([['repo', 'Make team standard'], ['folder', 'Folder only'], ['file', reach.hasFile ? 'This file only' : 'Changes it is about']] as Array<['file' | 'folder' | 'repo', string]>)
+        .filter(([to]) => (to !== reach.scope || reach.files !== undefined) && (reach.hasFile || to === 'repo' || (to === 'file' && reach.scope !== 'file')));
     return (
         <div className="mem-reach">
-            <span className="ui-chip">reaches: {reach.hasFile || reach.scope === 'repo' ? REACH_LABEL[reach.scope] : 'changes it is about'}</span>
+            <span className="ui-chip">reaches: {reachWords(reach)}</span>
             {choices.map(([to, label]) => <button key={to} className="ui-link mem-reach-link" onClick={() => onScope?.(lesson.id, to)} type="button">{label}</button>)}
+            <button className="ui-link mem-reach-link" onClick={() => ask('The folder or glob it is for, like src/orders or src/orders/**/*.ts', reach.files ?? '', onScope)} type="button">Name the files…</button>
+            <button className="ui-link mem-reach-link" onClick={() => ask('The practice, in your own words (one sentence)', lesson.text, onReword)} type="button">Reword…</button>
         </div>
     );
 };

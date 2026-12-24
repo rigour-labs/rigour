@@ -26,14 +26,14 @@ export interface PrRounds {
 export async function roundsForPr(cwd: string, pr: number, config: Config, exec: Exec = defaultExec, options: { approvedHead?: boolean } = {}): Promise<PrRounds> {
     const env = await githubEnv(cwd, config.review?.github_account ?? process.env.RIGOUR_GITHUB_ACCOUNT, exec);
     const gh = (args: string[]) => exec('gh', args, { cwd, timeoutMs: GH_TIMEOUT_MS, env });
-    const view = await gh(['pr', 'view', String(pr), '--json', 'author', '-q', '.author.login']);
+    const view = await gh(['pr', 'view', String(pr), '--json', 'author,baseRefName', '-q', '[.author.login, .baseRefName] | @tsv']);
     if (view.exitCode !== 0) throw new Error(`could not read pull request ${pr}: ${view.stderr.trim() || 'is gh signed in?'}`);
-    const author = view.stdout.trim();
+    const [author, into] = view.stdout.trim().split('\t');
     const reviews = await gh(['api', `repos/{owner}/{repo}/pulls/${pr}/reviews`, '--paginate']);
     if (reviews.exitCode !== 0) throw new Error(`could not read the reviews of pull request ${pr}: ${reviews.stderr.trim()}`);
     const byPerson = parseJsonArrays(reviews.stdout).filter((r: any) => r?.user && r.user.type !== 'Bot' && !/bot/i.test(r.user.login) && r.user.login !== author);
     const humans = byPerson.filter((r: any) => r.body?.trim() || r.state === 'CHANGES_REQUESTED');
-    const mainRef = branchBase(cwd)?.mainRef ?? 'origin/main';
+    const mainRef = await mergedInto(cwd, into, exec) ?? branchBase(cwd)?.mainRef ?? 'origin/main';
     const rounds: LedgerRound[] = [];
     for (const [index, review] of humans.entries()) {
         const comments = await gh(['api', `repos/{owner}/{repo}/pulls/${pr}/reviews/${review.id}/comments`, '--paginate']);
@@ -121,7 +121,22 @@ function existingLedger(file: string): Ledger {
 }
 
 /**
- * What the reviewer saw the change against: the merge-base of the reviewed commit and main as of the review.
+ * The branch the pull request merges into, as this clone has it, else fetched: a team that merges into `develop` can
+ * leave main months behind, and everything since would be reviewed as this change. Undefined when it is gone (a stacked
+ * pull request's base, deleted after its own merge).
+ */
+async function mergedInto(cwd: string, branch: string | undefined, exec: Exec): Promise<string | undefined> {
+    if (!branch) return undefined;
+    const git = (args: string[], timeoutMs = GH_TIMEOUT_MS) => exec('git', args, { cwd, timeoutMs });
+    const here = `refs/remotes/origin/${branch}`;
+    if ((await git(['rev-parse', '--verify', '-q', `${here}^{commit}`])).exitCode === 0) return here;
+    if ((await git(['fetch', '-q', 'origin', `refs/heads/${branch}`], 5 * GH_TIMEOUT_MS)).exitCode !== 0) return undefined;
+    const fetched = await git(['rev-parse', '--verify', '-q', 'FETCH_HEAD^{commit}']);
+    return fetched.exitCode === 0 ? fetched.stdout.trim() || undefined : undefined;
+}
+
+/**
+ * What the reviewer saw the change against: the merge-base of the reviewed commit and the branch it merges into, as of the review.
  * Not main itself: a branch that merged main in already has main's newer commits, and diffing from an older
  * main would review them as the branch's own. Main as of the review when the commit is not fetched here.
  */

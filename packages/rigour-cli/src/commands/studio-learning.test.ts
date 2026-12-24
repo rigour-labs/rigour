@@ -301,7 +301,13 @@ describe('how far a review lesson reaches, from Studio', () => {
             expect(decideReviewLesson(repo, { id: 'd1b2c3d4e5f6', decision: 'scope', to: 'repo' })).toEqual({ id: 'd1b2c3d4e5f6', state: 'verified' });
             expect(readLessons(repo)[0]).toMatchObject({ scope: 'repo' });
             expect(readLessons(repo)[0].evidence.at(-1)).toMatchObject({ kind: 'scoped', author: 'lead@team.example', detail: 'repo: decided in Studio' });
-            expect(() => decideReviewLesson(repo, { id: 'd1b2c3d4e5f6', decision: 'scope', to: 'everywhere' })).toThrow('to is file, folder or repo');
+            expect(() => decideReviewLesson(repo, { id: 'd1b2c3d4e5f6', decision: 'scope', to: 'everywhere' })).toThrow('It is file, folder or repo, or a folder or glob');
+            fs.mkdirSync(path.join(repo, 'src/jobs'), { recursive: true });
+            decideReviewLesson(repo, { id: 'd1b2c3d4e5f6', decision: 'scope', to: 'src/jobs' });
+            expect(buildLearning({ now, lessons: [], reviewLessons: readLessons(repo), stories: [], events: [] }).lessons[0].reach).toEqual({ scope: 'folder', hasFile: true, files: 'src/jobs/**' });
+            decideReviewLesson(repo, { id: 'd1b2c3d4e5f6', decision: 'reworded', text: 'Filter in SQL, never after a full read.' });
+            expect(readLessons(repo)[0].text).toBe('Filter in SQL, never after a full read.');
+            decideReviewLesson(repo, { id: 'd1b2c3d4e5f6', decision: 'scope', to: 'repo' });
             execFileSync('git', ['-C', repo, 'config', 'user.email', '']);
             expect(() => decideReviewLesson(repo, { id: 'd1b2c3d4e5f6', decision: 'scope', to: 'file' })).toThrow('no git email is set');
             expect(readLessons(repo)[0].scope).toBe('repo'); // refused: nothing changed

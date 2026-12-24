@@ -1,0 +1,61 @@
+name: Meaning and proof
+
+# Two things no unit test can show, on a machine that has them: whether a briefing finds existing code for a task in other
+# words (the on-device model, scripts/eval/reworded-tasks.mjs), and what a plan's proof test can reach where the system
+# confines it (sandbox-exec, bubblewrap). Runs when either changes, and by hand.
+on:
+  push:
+    paths:
+      - packages/rigour-core/src/brief/existing-code*.ts
+      - packages/rigour-core/src/brief/likely-code*.ts
+      - packages/rigour-core/src/brief/synonyms.ts
+      - packages/rigour-core/src/pattern-index/embeddings.ts
+      - packages/rigour-core/src/pattern-index/semantic-runtime.ts
+      - packages/rigour-core/src/plan/confined*.ts
+      - packages/rigour-core/src/plan/plan-proof*.ts
+      - packages/rigour-core/src/plan/plan-runners.ts
+      - scripts/eval/reworded-tasks.*
+      - .github/workflows/meaning-and-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Meaning and proof (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-24.04, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - name: Bubblewrap, with the AppArmor rule docs/REVIEWER.md gives
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y bubblewrap
+          sed -n '/^abi <abi\/4.0>,$/,/^}$/p' docs/REVIEWER.md | sudo tee /etc/apparmor.d/bwrap
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+      - name: A proof test, confined for real
+        env:
+          RIGOUR_TEST_CONFINES: '1'
+        run: pnpm --filter @rigour-labs/core exec vitest run --testTimeout 60000 src/plan/confined.test.ts src/plan/plan-proof.test.ts
+      - name: Semantic search, as rigour setup installs it
+        run: |
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try" && git init -q
+          node "$GITHUB_WORKSPACE/packages/rigour-cli/dist/bin.js" setup --semantic
+      - name: Existing code found for a task in other words
+        run: node scripts/eval/reworded-tasks.mjs --misses --scores

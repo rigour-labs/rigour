@@ -68,7 +68,6 @@ export interface UserReviewerSettings {
   enabled?: boolean;
   mode?: 'single' | 'cross' | 'full';
   judges?: 2 | 3;
-  escalate?: 'always' | 'risk';
   /** A lower cap for your own runs; never above the team's. */
   max_runs_per_day?: number;
   max_usd_per_day?: number;

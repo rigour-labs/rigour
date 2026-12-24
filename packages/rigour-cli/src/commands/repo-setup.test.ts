@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appendTaskEvent } from '@rigour-labs/core';
 import { checkRepoSetup } from './repo-setup.js';
 import { cliCommandLine } from './hook-cli.js';
 import { launcherScript, machineLoader, repoLoader } from './launcher.js';
@@ -27,6 +28,19 @@ describe('checkRepoSetup', () => {
         expect(await byId('edit')).toMatchObject({ state: 'set up', detail: 'Configured; has not fired here yet' });
         write('.rigour/events.jsonl', JSON.stringify({ type: 'hook_check', timestamp: '2026-10-09T11:50:00Z' }) + '\n');
         expect(await byId('edit')).toMatchObject({ state: 'working', detail: '1 edit check this week · last 10 min ago' });
+    });
+
+    it('tells a Codex that has run Rigour\'s hooks from one that never did, since it skips an untrusted hook silently', async () => {
+        execFileSync('git', ['-C', cwd, 'init', '-q', '-b', 'main']);
+        expect(await byId('codex')).toBeUndefined();
+        write('.codex/hooks.json', JSON.stringify({ hooks: { PostToolUse: [{ hooks: [{ command: 'rigour hooks run --tool codex --block' }] }], Stop: [{ hooks: [{ command: 'rigour hooks run --tool codex --block' }] }] } }));
+        expect(await byId('codex')).toMatchObject({ state: 'set up', detail: 'Installed; none has ever run here', fix: expect.stringContaining('type /hooks') });
+        expect((await byId('edit')).name).toBe('Checks Codex as it writes');
+        expect((await byId('stop')).state).toBe('set up');
+        appendTaskEvent(cwd, { kind: 'edit-check', agent: 'claude' });
+        expect((await byId('codex')).state).toBe('set up'); // another agent's
+        appendTaskEvent(cwd, { kind: 'edit-check', agent: 'codex' });
+        expect(await byId('codex')).toMatchObject({ state: 'working', detail: expect.stringMatching(/^the check after an edit last ran /) });
     });
 
     it('calls out the old hook that checked nothing', async () => {

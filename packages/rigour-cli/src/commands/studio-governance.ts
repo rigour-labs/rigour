@@ -91,7 +91,7 @@ function prReviewerState(checks: Array<{ id: string; state: string }>): 'on' | '
     return pr.state === 'broken' ? 'broken' : 'on';
 }
 
-/** Codex reads AGENTS.md (init.ts detects it the same way) or its own folder; it runs no hooks. */
+/** Codex reads AGENTS.md or its own folder. */
 function codexHere(cwd: string): boolean {
     return fs.existsSync(path.join(cwd, 'AGENTS.md')) || fs.existsSync(path.join(cwd, '.codex'));
 }

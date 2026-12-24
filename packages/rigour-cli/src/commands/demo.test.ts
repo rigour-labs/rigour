@@ -84,7 +84,9 @@ describe('demoCommand', () => {
         expect(plain.out).toContain('✘ 2 things to fix before this is ready');
         expect(plain.out).toContain('[credential-redirect]');
         expect(plain.out).toContain("Import 'webhook-signer-pro' does not resolve");
-        expect(plain.out).toContain('✔ Nothing to fix in what this changed.');
+        // The sample's two must rules need the agent's answer, and the demo's review has none: said, never passed over.
+        expect(plain.out).toContain('✔ The checks found nothing to fix in what this changed.');
+        expect(plain.out).toContain("Your team's must rules. Not checked, though this change touches what they are about: 2");
     });
 
     it('learns a rule from the fix with rigour learn, and the next review catches the same bug with it', () => {

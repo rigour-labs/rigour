@@ -5,7 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { learnFromReviews, type TrustedBot } from './learn-from-reviews.js';
-import { decideLesson, lessonState, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson } from './lessons.js';
+import { decideLesson, quietBotCandidate, raisedAgain, readLessons, type LessonEvidence, type ReviewLesson } from './lessons.js';
 import { lessonsForDiff } from './team-lessons.js';
 
 let repo: string;
@@ -69,9 +69,9 @@ describe('a trusted review bot', () => {
     it('never promotes on its own: recurrence counts only people; a person promotes it', async () => {
         const point = (pr: number, prAuthor: string, source: 'bot' | 'person', author: string, trusted?: true): LessonEvidence => ({ kind: 'point', pr, comment: `c${pr}`, author, source, prAuthor, ...(trusted ? { trusted } : {}), postedAt: `2026-10-0${pr}T00:00:00Z` });
         const lesson = (...evidence: LessonEvidence[]): ReviewLesson => ({ id: 'l1', text: 'Make the insert idempotent', file: 'src/orders.ts', symbols: [], state: 'candidate', evidence, createdAt: '', updatedAt: '' });
-        expect(lessonState(lesson(point(1, 'dev-a', 'person', 'reviewer-a'), point(2, 'dev-b', 'person', 'reviewer-b')))).toMatchObject({ state: 'verified', promotedBy: 'recurrence' });
-        expect(lessonState(lesson(point(1, 'dev-a', 'bot', 'acme-review[bot]', true), point(2, 'dev-b', 'bot', 'acme-review[bot]', true)))).toEqual({ state: 'candidate' });
-        expect(lessonState(lesson(point(1, 'dev-a', 'person', 'reviewer-a'), point(2, 'dev-b', 'bot', 'acme-review[bot]', true)))).toEqual({ state: 'candidate' });
+        expect(raisedAgain(lesson(point(1, 'dev-a', 'person', 'reviewer-a'), point(2, 'dev-b', 'person', 'reviewer-b')))).toBe('raised by reviewer-a, reviewer-b on #1, #2');
+        expect(raisedAgain(lesson(point(1, 'dev-a', 'bot', 'acme-review[bot]', true), point(2, 'dev-b', 'bot', 'acme-review[bot]', true)))).toBeUndefined();
+        expect(raisedAgain(lesson(point(1, 'dev-a', 'person', 'reviewer-a'), point(2, 'dev-b', 'bot', 'acme-review[bot]', true)))).toBeUndefined();
         await learn([{ login: 'acme-review[bot]', marker: MARKER }]);
         decideLesson(repo, byText('Make the insert idempotent').id, 'accepted', 'reviewer-a@example.com');
         expect(byText('Make the insert idempotent')).toMatchObject({ state: 'verified', promotedBy: 'person' });

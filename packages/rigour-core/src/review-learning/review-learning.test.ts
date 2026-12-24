@@ -9,7 +9,7 @@ import { outcomeFor } from './outcomes.js';
 import { rulesFromReviews } from './rules-from-reviews.js';
 import { describeLesson, lessonView } from './team-lessons.js';
 import { seedLessons } from './seed-lessons.test-support.js';
-import { acceptSuggestedText, decideLesson, isSpecific, lessonState, lessonText, lessonsFromReview, matchLessons, mergeLessons, pendingDecision, quietBotCandidate, raisedOnlyByBots, readLessons, type LessonEvidence, type ReviewLesson, updateLessons } from './lessons.js';
+import { acceptSuggestedText, decideLesson, isSpecific, lessonState, lessonText, lessonsFromReview, matchLessons, mergeLessons, pendingDecision, quietBotCandidate, raisedAgain, raisedOnlyByBots, readLessons, type LessonEvidence, type ReviewLesson, updateLessons } from './lessons.js';
 import { activeLessons, lessonsForDiff, lessonsSection } from './team-lessons.js';
 
 let repo: string;
@@ -112,48 +112,49 @@ describe('lessons', () => {
         }
     });
 
-    it('makes a candidate a lesson only on evidence, and keeps every piece of it', () => {
+    it('makes a candidate a lesson only when a person says so: raised again and again, it says who raised it, for them to decide', () => {
         const point = (pr: number, prAuthor: string, source: 'person' | 'bot' = 'person', reviewer = `reviewer-of-${pr}`): LessonEvidence => ({ kind: 'point', pr, comment: `c${pr}${prAuthor}`, author: reviewer, source, prAuthor });
         const lesson = (...evidence: LessonEvidence[]): ReviewLesson => ({ id: 'x', text: 'Use upsert', file: 'src/orders.ts', symbols: [], state: 'candidate', evidence, createdAt: '', updatedAt: '' });
         expect(lessonState(lesson(point(1, 'ann')))).toEqual({ state: 'candidate' });
         expect(lessonState(lesson(point(1, 'ann'), point(2, 'ann')))).toEqual({ state: 'candidate' }); // two PRs, one author: weak, not enough
         expect(lessonState(lesson(point(1, 'ann'), point(2, 'bob', 'bot')))).toEqual({ state: 'candidate' }); // a bot's point never counts: one person on one PR
-        expect(lessonState(lesson(point(1, 'ann'), point(2, 'bob')))).toEqual({ state: 'verified', promotedBy: 'recurrence' }); // two people, two PRs, two authors
+        const again = lesson(point(1, 'ann'), point(2, 'bob')); // two people, two PRs, two authors
+        expect(lessonState(again)).toEqual({ state: 'candidate' });
+        expect(raisedAgain(again)).toBe('raised by reviewer-of-1, reviewer-of-2 on #1, #2');
+        expect([raisedAgain(lesson(point(1, 'ann'))), raisedAgain(lesson(point(1, 'ann'), point(2, 'ann'))), raisedAgain(lesson(point(1, 'ann'), point(2, 'bob', 'bot')))]).toEqual([undefined, undefined, undefined]);
         expect(lessonState(lesson(point(1, 'ann', 'bot', 'rabbit[bot]'), point(2, 'bob', 'bot', 'helper[bot]')))).toEqual({ state: 'candidate' }); // two bots agreeing, no person: never verified
         const said = (e: LessonEvidence, text: string): LessonEvidence => ({ ...e, text });
         expect(lessonState(lesson(said(point(1, 'ann', 'bot', 'helper[bot]'), 'Around line 60-103: update the callers.'), said(point(2, 'bob', 'bot', 'helper[bot]'), 'Around line 12-14: update the loader.')))).toEqual({ state: 'candidate' }); // a bot rewording its own point is one source
         expect(lessonState(lesson(said(point(1, 'ann', 'bot', 'helper[bot]'), 'Consider more tests.'), said(point(2, 'bob', 'bot', 'helper[bot]'), 'Consider more tests.')))).toEqual({ state: 'candidate' }); // one bot's template on every PR is one source
-        // One reviewer re-raising it: a standard only on 3 or more PRs over 7 or more days.
+        // One reviewer re-raising it counts only on 3 or more PRs over 7 or more days.
         const on = (e: LessonEvidence, postedAt: string): LessonEvidence => ({ ...e, postedAt });
-        expect(lessonState(lesson(on(point(1, 'ann', 'person', 'lead'), '2026-09-01T00:00:00Z'), on(point(2, 'bob', 'person', 'lead'), '2026-09-04T00:00:00Z')))).toEqual({ state: 'candidate' });
-        expect(lessonState(lesson(on(point(1, 'ann', 'person', 'lead'), '2026-09-01T00:00:00Z'), on(point(2, 'bob', 'person', 'lead'), '2026-09-02T00:00:00Z'), on(point(3, 'cy', 'person', 'lead'), '2026-09-04T00:00:00Z')))).toEqual({ state: 'candidate' });
-        expect(lessonState(lesson(on(point(1, 'ann', 'person', 'lead'), '2026-09-01T00:00:00Z'), on(point(2, 'bob', 'person', 'lead'), '2026-09-05T00:00:00Z'), on(point(3, 'cy', 'person', 'lead'), '2026-09-10T00:00:00Z')))).toEqual({ state: 'verified', promotedBy: 'recurrence' });
-        expect(lessonState(lesson(point(1, 'ann'), point(2, 'bob'), { kind: 'norule', pr: 1, comment: 'n', author: '' }))).toEqual({ state: 'candidate' }); // no rule in it: never promoted again
+        expect(raisedAgain(lesson(on(point(1, 'ann', 'person', 'lead'), '2026-09-01T00:00:00Z'), on(point(2, 'bob', 'person', 'lead'), '2026-09-04T00:00:00Z')))).toBeUndefined();
+        expect(raisedAgain(lesson(on(point(1, 'ann', 'person', 'lead'), '2026-09-01T00:00:00Z'), on(point(2, 'bob', 'person', 'lead'), '2026-09-02T00:00:00Z'), on(point(3, 'cy', 'person', 'lead'), '2026-09-04T00:00:00Z')))).toBeUndefined();
+        expect(raisedAgain(lesson(on(point(1, 'ann', 'person', 'lead'), '2026-09-01T00:00:00Z'), on(point(2, 'bob', 'person', 'lead'), '2026-09-05T00:00:00Z'), on(point(3, 'cy', 'person', 'lead'), '2026-09-10T00:00:00Z')))).toBe('raised by lead on #1, #2, #3');
         const outcome: LessonEvidence = { kind: 'outcome', pr: 1, comment: 'o', author: '', detail: 'fixed later by abc' };
-        const counter: LessonEvidence = { kind: 'counter', pr: 1, comment: 'k', author: '', detail: 'unchanged 40 days' };
         expect(lessonState(lesson(point(1, 'ann', 'bot'), outcome))).toEqual({ state: 'candidate' }); // an outcome is evidence for a person, never a promotion
-        expect(lessonState(lesson(point(1, 'ann'), point(2, 'bob'), counter))).toEqual({ state: 'candidate' }); // counter-evidence holds recurrence back
         const accepted: LessonEvidence = { kind: 'accepted', pr: 1, comment: 'y', author: 'lead@x' };
         const rejected: LessonEvidence = { kind: 'rejected', pr: 1, comment: 'n', author: 'lead@x' };
+        expect(raisedAgain(lesson(point(1, 'ann'), point(2, 'bob'), { kind: 'dismissed', pr: 1, comment: 'd', author: 'lead@x' }))).toBeUndefined(); // a person looked at it
         expect(lessonState(lesson(point(1, 'ann'), outcome, rejected))).toEqual({ state: 'rejected' }); // a person's decision wins
         expect(lessonState(lesson(point(1, 'ann'), rejected, accepted))).toEqual({ state: 'verified', promotedBy: 'person' }); // the latest decision
         expect(lessonState({ ...lesson({ pr: 1, comment: 'old', author: 'r' }), state: 'verified' })).toEqual({ state: 'verified', promotedBy: 'legacy' }); // a record from before evidence keeps its state
     });
 
-    it('takes a lesson an outcome alone promoted back to a candidate, once, with why, and leaves every other lesson as it was', () => {
+    it('takes a lesson an outcome or recurrence promoted back to a candidate, once, with why, and leaves a person\'s as it was', () => {
         const point = (pr: number, prAuthor: string, reviewer: string): LessonEvidence => ({ kind: 'point', pr, comment: `c${pr}`, author: reviewer, prAuthor });
         const outcome: LessonEvidence = { kind: 'outcome', pr: 1, comment: 'outcome-abc', author: '', detail: 'fixed later by abc "fix: x"' };
         const stored = (id: string, evidence: LessonEvidence[], promotedBy: ReviewLesson['promotedBy']): ReviewLesson => ({ id, text: id, file: 'src/a.ts', symbols: [], state: 'verified', promotedBy, evidence, createdAt: '', updatedAt: '' });
         seedLessons(repo, [
             stored('only-outcome', [point(1, 'ann', 'r1'), outcome], 'outcome'),
-            stored('also-recurs', [point(1, 'ann', 'r1'), point(2, 'bob', 'r2'), outcome], 'outcome'),
+            stored('recurs', [point(1, 'ann', 'r1'), point(2, 'bob', 'r2')], 'recurrence'),
             stored('person', [point(1, 'ann', 'r1'), outcome, { kind: 'accepted', pr: 1, comment: 'y', author: 'lead@x' }], 'person'),
         ]);
         const [only, recurs, person] = readLessons(repo);
         expect(only).toMatchObject({ state: 'candidate', evidence: [point(1, 'ann', 'r1'), outcome, { kind: 'reclassified', comment: 'reclassified-only-outcome', detail: 'promoted by the exact-line rule, which no longer promotes on its own' }] });
         expect(only.promotedBy).toBeUndefined();
-        expect(recurs).toMatchObject({ state: 'verified', promotedBy: 'recurrence' });
-        expect(recurs.evidence.some(e => e.kind === 'reclassified')).toBe(false);
+        expect(recurs).toMatchObject({ state: 'candidate', evidence: [{}, {}, { kind: 'reclassified', detail: 'raised on several pull requests, which no longer makes it a lesson without a person' }] });
+        expect(pendingDecision(recurs)?.kind).toBe('reclassified');
         expect(person).toMatchObject({ state: 'verified', promotedBy: 'person', evidence: [point(1, 'ann', 'r1'), outcome, { kind: 'accepted' }] });
         // Kept by the next write, and never added twice.
         updateLessons(repo, () => undefined);
@@ -412,11 +413,12 @@ describe('a lesson with no file', () => {
 });
 
 describe('team standards', () => {
-    it('verifies a standard when the same point recurs in another author\'s PR, and serves it only to a change it is about', () => {
+    it('joins the same point raised in another author\'s PR into one standard, and serves it only to a change it is about once a person accepts it', () => {
         const standard = (pr: number, text: string): ReviewLesson => ({ id: `s${pr}`, text, file: '', symbols: [], state: 'candidate', evidence: [{ kind: 'point', pr, comment: `r${pr}`, author: `reviewer${pr}`, prAuthor: `dev${pr}` }], createdAt: '', updatedAt: '' });
         const merged = mergeLessons([], [standard(1, 'Bound both ends of every time window a job reads.'), standard(2, 'Bound both ends of the time window this job reads.')]);
         expect(merged.lessons).toHaveLength(1);
-        expect(merged.lessons[0].state).toBe('verified');
+        expect(merged.lessons[0].state).toBe('candidate');
+        merged.lessons[0].evidence.push({ kind: 'accepted', pr: 2, comment: 'yes', author: 'lead@x' });
         const unrelated = mergeLessons(merged.lessons, [standard(3, 'Log the request id on every error.')]);
         expect(unrelated.lessons).toHaveLength(2);
         expect(matchLessons(unrelated.lessons, { files: ['src/jobs/scan.ts'], symbols: new Set(['timeWindowStart', 'readRows']) }).map(l => l.text)).toEqual(['Bound both ends of every time window a job reads.']);

@@ -2,7 +2,7 @@
 import fs from 'fs-extra';
 import path from 'path';
 import yaml from 'yaml';
-import { ConfigSchema, readStateFile, type Config } from '@rigour-labs/core';
+import { ConfigSchema, loadCountedConfig, looserLine, readStateFile, type Config } from '@rigour-labs/core';
 
 /** A mistake in how the command was called (exit code 2), not an internal error. */
 export class UsageError extends Error {}
@@ -29,6 +29,17 @@ export async function loadConfig(cwd: string, options: { config?: string }, trus
     if (await fs.pathExists(configPath)) return ConfigSchema.parse(yaml.parse(await fs.readFile(configPath, 'utf-8')));
     if (options.config) throw new UsageError(`Config file not found: ${configPath}`);
     return ConfigSchema.parse({});
+}
+
+/**
+ * The settings `rigour review` goes by: loadConfig's, and for the checkout's own rigour.yml as the stop hook and the
+ * push gate count it (core counted-config.ts), so the three agree. What does not count is said on stderr.
+ */
+export async function reviewConfig(cwd: string, options: { config?: string }, trustedRef?: string): Promise<Config> {
+    if (trustedRef || options.config) return loadConfig(cwd, options, trustedRef);
+    const { config, looser } = loadCountedConfig(cwd);
+    if (looser.length) console.error(`Not counted, since no person is on record for it here: ${looser.map(looserLine).join('; ')}. A person allows one with: rigour allow <setting>`);
+    return config;
 }
 
 /**

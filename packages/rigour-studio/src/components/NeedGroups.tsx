@@ -16,9 +16,11 @@ function messagePattern(title: string): string {
         .trim();
 }
 
-/** "61 findings need you, of 5 kinds"; the kinds only when some kind repeats. */
-export function needsHeading(groups: NeedGroup[]): string {
+/** "61 findings need you, of 5 kinds", the kinds only when some kind repeats; with questions, "2 questions and 3 findings need you". */
+export function needsHeading(groups: NeedGroup[], questions = 0): string {
     const findings = groups.reduce((n, g) => n + g.needs.length, 0);
+    if (questions && findings) return `${plural(questions, 'question')} and ${plural(findings, 'finding')} need you.`;
+    if (questions) return `${plural(questions, 'question needs', 'questions need')} you.`;
     if (findings === 0) return 'Nothing needs you.';
     const need = `${plural(findings, 'finding needs', 'findings need')} you`;
     return findings === groups.length ? `${need}.` : `${need}, of ${plural(groups.length, 'kind')}.`;
@@ -57,11 +59,16 @@ export const NeedGroupCard: React.FC<{ group: NeedGroup; onDone: () => void }> =
 
 const NeedCard: React.FC<{ need: OpenNeed; onDone: () => void }> = ({ need, onDone }) => {
     const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+    const [why, setWhy] = useState<string | undefined>();
+    /** A rule the team wrote, broken: a person accepts it, it is not a wrong finding. */
+    const isRule = need.rule === 'team-rule';
     const dismiss = async () => {
-        const reason = window.prompt('Why is this not a bug? Rigour keeps the reason with the dismissal.');
+        const reason = window.prompt(isRule ? 'Why is it right to break the rule here? Rigour keeps the reason, with your name, for this line only.' : 'Why is this not a bug? Rigour keeps the reason with the dismissal.');
         if (!reason?.trim() || !need.key) return;
         const res = await studioWrite('/api/dismiss', 'POST', JSON.stringify({ key: need.key, reason }));
-        if (res.ok) onDone(); else setState('failed');
+        if (res.ok) return onDone();
+        setWhy((await res.json().catch(() => ({}))).error);
+        setState('failed');
     };
     const copy = async () => {
         try {
@@ -76,8 +83,8 @@ const NeedCard: React.FC<{ need: OpenNeed; onDone: () => void }> = ({ need, onDo
             <div className="st-mono st-sub ui-ellipsis" style={{ marginTop: 4 }} title={need.file}>{need.file}</div>
             <div className="week-need-actions">
                 <button className="st-btn primary" onClick={copy} type="button">{state === 'copied' ? 'Copied: paste it to your agent' : 'Copy for my agent'}</button>
-                {need.key && <button className="st-btn" onClick={dismiss} type="button">It's fine, not a bug</button>}
-                {state === 'failed' && <span className="st-sub">That didn't work. Open Studio from the link in your terminal and try again.</span>}
+                {need.key && <button className="st-btn" onClick={dismiss} type="button">{isRule ? 'Accept it here' : 'It\'s fine, not a bug'}</button>}
+                {state === 'failed' && <span className="st-sub">That didn't work. {why ?? 'Open Studio from the link in your terminal and try again.'}</span>}
             </div>
         </div>
     );

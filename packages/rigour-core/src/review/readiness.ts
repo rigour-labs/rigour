@@ -6,8 +6,7 @@
  *
  * Technically ready:
  *   not ready  a blocking finding, or an open item from the model reviewer;
- *   unknown    the review is ERROR, or this run asked for the model review and it gave no verdict, or left changed
- *              units unreviewed;
+ *   unknown    the review is ERROR, or this run asked for the model review and it gave no verdict;
  *   ready      everything that ran passed and nothing this run asked for was left unverified; what did not run, what
  *              could not run and what was noted are caveats, never hidden.
  * Product ready (readiness-product.ts):
@@ -89,8 +88,6 @@ function unknownReasons({ review, reviewer, reviewerAsked, storedNotTrusted }: R
     if (!reviewerAsked) return reasons;
     const missing = reviewerMissing(reviewer, storedNotTrusted);
     if (missing) reasons.push(`model review asked for, ${missing}`);
-    const notReviewed = reviewer?.record?.coverage?.not_reviewed?.length ?? 0;
-    if (!missing && notReviewed) reasons.push(`model review asked for, ${plural(notReviewed, 'changed unit')} not reviewed`);
     return reasons;
 }
 
@@ -118,15 +115,11 @@ function caveatsOf({ review, reviewer, reviewerAsked, storedNotTrusted }: Readin
     return caveats;
 }
 
-/** A model review this run did not ask for: not run, or the stored verdict on this commit, with what it left unreviewed. */
+/** A model review this run did not ask for: not run, or the stored verdict on this commit. */
 function modelCaveats(reviewer: ReviewerResult | undefined, storedNotTrusted: string | undefined): string[] {
     const missing = reviewerMissing(reviewer, storedNotTrusted);
     if (missing) return [`model review ${missing}`];
-    const notReviewed = reviewer?.record?.coverage?.not_reviewed?.length ?? 0;
-    return [
-        `model review from the stored verdict on this commit${reviewer?.record?.at ? ` (${reviewer.record.at})` : ''}`,
-        ...(notReviewed ? [`${plural(notReviewed, 'changed unit')} not reviewed by the model`] : []),
-    ];
+    return [`model review from the stored verdict on this commit${reviewer?.record?.at ? ` (${reviewer.record.at})` : ''}`];
 }
 
 export function plural(n: number, noun: string): string {

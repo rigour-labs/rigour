@@ -300,7 +300,7 @@ function listThreads(dir: string): string[] {
 }
 
 /** A branch's thread file: a readable form of its name, and a hash of the exact name, so `a/b` and `a_b` never share one. */
-function branchFile(branch: string): string {
+export function branchFile(branch: string): string {
     return `${branch.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)}-${createHash('sha1').update(branch).digest('hex').slice(0, 8)}.jsonl`;
 }
 

@@ -7,12 +7,12 @@ import path from 'path';
 import { Logger } from '../../utils/logger.js';
 import { ZodError } from 'zod';
 import { LearnedRuleSchema, type LearnedRule } from './types.js';
-import { sharedStateDir } from '../../utils/local-state.js';
+import { sharedFile, sharedFileToWrite } from '../../utils/shared-files.js';
 
 export const LEARNED_RULES_DIR = path.join('.rigour', 'rules');
 
 export function saveLearnedRule(cwd: string, rule: LearnedRule): string {
-    const dir = path.join(sharedStateDir(cwd), 'rules');
+    const dir = sharedFileToWrite(cwd, LEARNED_RULES_DIR);
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${rule.id}.json`);
     fs.writeFileSync(file, `${JSON.stringify(LearnedRuleSchema.parse(rule), null, 2)}\n`);
@@ -25,7 +25,7 @@ export function saveLearnedRule(cwd: string, rule: LearnedRule): string {
  * reports the same line twice. Returns the file and the ids it replaced.
  */
 export function replaceLearnedRule(cwd: string, rule: LearnedRule): { file: string; replaced: string[] } {
-    const dir = path.join(cwd, LEARNED_RULES_DIR);
+    const dir = sharedFile(cwd, LEARNED_RULES_DIR);
     const replaced: string[] = [];
     if (fs.existsSync(dir)) {
         const pattern = canonical(rule.pattern);
@@ -55,7 +55,7 @@ function canonical(value: unknown): string {
 }
 
 export function loadLearnedRules(cwd: string): LearnedRule[] {
-    const dir = path.join(cwd, LEARNED_RULES_DIR);
+    const dir = sharedFile(cwd, LEARNED_RULES_DIR);
     if (!fs.existsSync(dir)) return [];
     const rules: LearnedRule[] = [];
     for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.json')).sort()) {

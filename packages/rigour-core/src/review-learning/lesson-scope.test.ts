@@ -1,9 +1,11 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildFileBriefing, fileBriefingText } from '../brief/briefing.js';
-import { matchLessons, readLessons, scopeLesson, type ReviewLesson } from './lessons.js';
+import { reachNamed, reachesFile } from './lesson-reach.js';
+import { decideLesson, matchLessons, readLessons, scopeLesson, updateLessons, type ReviewLesson } from './lessons.js';
 import { seedLessons } from './seed-lessons.test-support.js';
 
 const REPO_STANDARDS = 10; // the cap lessons.ts serves
@@ -46,14 +48,66 @@ describe('a person scoping a lesson', () => {
     beforeEach(() => { repo = fs.mkdtempSync(path.join(os.tmpdir(), 'lesson-scope-')); });
     afterEach(() => { fs.rmSync(repo, { recursive: true, force: true }); });
 
-    it('is recorded with who and why, can be taken back to the file, and a team standard has no folder', () => {
+    it('is recorded with who and why, can be taken back to the file, and one learned on no file has no folder of its own', () => {
         seedLessons(repo, [lesson('scan', 'src/orders.ts', 'Filter in the query.', [1]), lesson('std', '', 'Bound every window.', [2])]);
         expect(scopeLesson(repo, 'scan', 'repo', 'lead@team.example', 'the reviewer raises it everywhere')?.scope).toBe('repo');
         expect(readLessons(repo)[0].evidence.at(-1)).toMatchObject({ kind: 'scoped', author: 'lead@team.example', detail: 'repo: the reviewer raises it everywhere' });
         expect(readLessons(repo)[0].state).toBe('verified'); // a scope says nothing about whether it is right
         expect(scopeLesson(repo, 'scan', 'file', 'lead@team.example')?.scope).toBeUndefined();
-        expect(() => scopeLesson(repo, 'std', 'folder', 'lead@team.example')).toThrow('a team standard has no folder');
+        expect(() => scopeLesson(repo, 'std', 'folder', 'lead@team.example')).toThrow('it has no folder: name one (src/orders), or a glob');
         expect(scopeLesson(repo, 'missing', 'repo', 'lead@team.example')).toBeUndefined();
+    });
+
+    it('gives a lesson with no file the folder or glob they name: every change there gets it, whatever its words, and no other does', () => {
+        for (const dir of ['src/orders/jobs', 'src/users', 'src/[id]']) fs.mkdirSync(path.join(repo, dir), { recursive: true });
+        seedLessons(repo, [lesson('std', '', 'Bound every retry window at both ends.', [2])]);
+        const about = { files: ['src/users/retry-window.ts'], symbols: new Set(['boundRetryWindow']) };
+        expect(matchLessons(readLessons(repo), about).map(l => l.id)).toEqual(['std']); // by its words, before anyone says where
+        const to = (named: string) => scopeLesson(repo, 'std', reachNamed(repo, named), 'lead@team.example', 'jobs only');
+        const reached = (...files: string[]) => files.filter(f => matchLessons(readLessons(repo), { files: [f], symbols: new Set() }).length > 0);
+        expect(to('src/orders/')).toMatchObject({ scope: 'folder', state: 'verified' });
+        expect(readLessons(repo)[0].evidence.at(-1)).toMatchObject({ kind: 'scoped', author: 'lead@team.example', detail: 'folder: jobs only', files: 'src/orders/**' });
+        expect(matchLessons(readLessons(repo), about)).toEqual([]);
+        expect(reached('src/orders/save.ts', 'src/orders/jobs/run.py', 'src/orders.ts', 'src/ordersold/a.ts')).toEqual(['src/orders/save.ts', 'src/orders/jobs/run.py']);
+        expect(fileBriefingText(buildFileBriefing(repo, 'src/orders/new.ts'))).toContain('1. src/orders/**: Bound every retry window at both ends. (learned in PR #2)');
+        expect(buildFileBriefing(repo, 'src/users/new.ts').items).toEqual([]);
+        to('src/orders/**/*.ts');
+        expect(reached('src/orders/save.ts', 'src/orders/jobs/run.ts', 'src/orders/jobs/run.py')).toEqual(['src/orders/save.ts', 'src/orders/jobs/run.ts']);
+        to('**/*.sql');
+        expect(reached('db/one.sql', 'src/orders/save.ts')).toEqual(['db/one.sql']);
+        to('src/[id]');
+        expect(reached('src/[id]/page.ts', 'src/i/page.ts')).toEqual(['src/[id]/page.ts']);
+        scopeLesson(repo, 'std', 'file', 'lead@team.example');
+        expect(matchLessons(readLessons(repo), about).map(l => l.id)).toEqual(['std']); // by its words again
+    });
+
+    it('narrows a lesson learned on a file to the files they name, that file included only when it is one of them', () => {
+        fs.mkdirSync(path.join(repo, 'src/jobs'), { recursive: true });
+        seedLessons(repo, [lesson('scan', 'src/orders.ts', 'Filter in the query.', [1])]);
+        const scoped = scopeLesson(repo, 'scan', reachNamed(repo, 'src/jobs'), 'lead@team.example')!;
+        expect(['src/orders.ts', 'src/jobs/nightly.ts'].map(f => reachesFile(scoped, f))).toEqual([false, true]);
+        expect(matchLessons([scoped], { files: ['src/orders.ts'], symbols: new Set(['loadOrders', 'orderStatus']) })).toEqual([]);
+    });
+
+    it('refuses what is no folder or glob of one here, saying what is', () => {
+        fs.mkdirSync(path.join(repo, 'src'));
+        fs.writeFileSync(path.join(repo, 'src/orders.ts'), '');
+        for (const to of ['src/ordres', '../other', '/tmp', 'src/orders.ts', 'src/*/api/**', '.', '**', '', undefined]) {
+            expect(() => reachNamed(repo, to)).toThrow('file, folder or repo, or a folder or glob of this repository, like src/orders');
+        }
+    });
+
+    it('counts only as the person decided it: files an agent writes over theirs are not followed', () => {
+        execFileSync('git', ['-C', repo, 'init', '-q']);
+        fs.mkdirSync(path.join(repo, 'src/orders'), { recursive: true });
+        seedLessons(repo, [lesson('std', '', 'Bound every retry window at both ends.', [2])]);
+        decideLesson(repo, 'std', 'accepted', 'lead@team.example');
+        scopeLesson(repo, 'std', reachNamed(repo, 'src/orders'), 'lead@team.example');
+        const reaches = (file: string) => reachesFile(readLessons(repo)[0], file);
+        expect([reaches('src/orders/a.ts'), reaches('src/users/a.ts')]).toEqual([true, false]);
+        updateLessons(repo, stored => { stored[0].evidence.at(-1)!.files = '**/*.ts'; });
+        expect([reaches('src/orders/a.ts'), reaches('src/users/a.ts')]).toEqual([false, false]);
+        expect(readLessons(repo)[0].state).toBe('verified'); // the rest of what they decided holds
     });
 
     it("reaches the brief on a new file's first edit and the judge's lessons for a change to it", () => {

@@ -140,7 +140,7 @@ describe('the guard on a machine-level hook', () => {
             expect(result.status, shell[0]).toBe(0);
             expect(result.stdout, shell[0]).toContain('must call `withLock()`');
         }
-    });
+    }, 60_000); // four processes, two of them PowerShell
 
     it("finds the project from the payload's cwd when the agent names none", () => {
         enableHere(repo);

@@ -4,7 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { compiledChecksOn, decideCompiledCheck, proposeCompiledChecks, readCompiledChecks, suspension } from './compiled-lessons.js';
-import type { ReviewLesson } from './lessons.js';
+import { decideLesson, type ReviewLesson } from './lessons.js';
 import { execFileSync } from 'child_process';
 import { appendTaskEvent } from '../task/thread.js';
 
@@ -25,7 +25,7 @@ const compiledLessonFailures = (cwd: string, changed: Record<string, Set<number>
 const config = (block = false) => ConfigSchema.parse({ version: 1, gates: { compiled_lessons: { block } } });
 
 describe('compiled lessons', () => {
-    it('proposes a check only for a lesson a person confirmed or that recurred, and only when a template fits', () => {
+    it('proposes a check only for a lesson a person confirmed, and only when a template fits', () => {
         lessons([
             lesson('L1', 'Never call `fetchAll` in a request handler: it reads the whole table.', ['fetchAll'], ['accepted']),
             lesson('L2', 'Use `loadPage` instead of `fetchAll` here.', ['loadPage', 'fetchAll'], ['correction']),
@@ -118,13 +118,10 @@ describe('compiled lessons', () => {
         fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
         fs.writeFileSync(path.join(cwd, 'src/load.ts'), 'const rows = fetchAll(db);\n');
         expect(compiledLessonFailures(cwd, { 'src/load.ts': new Set([1]) }, config())).toHaveLength(1);
-        const file = path.join(cwd, '.rigour', 'review-lessons.json');
-        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        data.lessons[0].evidence.push({ kind: 'rejected', pr: 1, comment: 'r', author: 'bo@example.com' });
-        fs.writeFileSync(file, JSON.stringify(data));
+        const rejected = decideLesson(cwd, 'L1', 'rejected', 'bo@example.com')!;
         expect(compiledLessonFailures(cwd, { 'src/load.ts': new Set([1]) }, config())).toEqual([]);
         const check = readCompiledChecks(cwd)[0];
-        expect(suspension(check, new Map([[data.lessons[0].id, data.lessons[0]]]))).toContain('no longer qualifies (rejected)');
+        expect(suspension(check, new Map([[rejected.id, rejected]]))).toContain('no longer qualifies (rejected)');
         decideCompiledCheck(cwd, 'c-L1', 'withdrawn', 'bo@example.com');
         expect(() => decideCompiledCheck(cwd, 'c-L1', 'active', 'ana@example.com')).toThrow('no longer qualifies');
     });

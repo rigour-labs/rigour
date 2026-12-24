@@ -11,6 +11,9 @@ import { ghChildEnv, ghOfflineRefusal } from '../../utils/github-offline.js';
 export type Exec = (command: string, args: string[], options: { cwd: string; timeoutMs: number; env?: Record<string, string>; unset?: string[]; detached?: boolean; onSpawn?: (pid: number) => void }) =>
     Promise<{ exitCode: number; stdout: string; stderr: string }>;
 
+/** The most a command may write before it is stopped. */
+const MAX_OUTPUT_MB = 64;
+
 export const defaultExec: Exec = async (command, args, options) => {
     // RIGOUR_OFFLINE=1: a gh call that would reach public GitHub is not started; its caller reads the reason as stderr.
     const refused = command === 'gh' ? ghOfflineRefusal(args, options.cwd) : undefined;
@@ -20,9 +23,11 @@ export const defaultExec: Exec = async (command, args, options) => {
     if (host.GH_HOST) options = { ...options, env: { ...host, ...options.env } };
     // stdin is /dev/null, not an empty pipe: an agent CLI that reads stdin sees its end at once, and a command that exits
     // before an empty write lands (git rev-parse) cannot fail the run with EPIPE, as it did on Linux.
-    const child = execa(command, args, { cwd: options.cwd, reject: false, timeout: options.timeoutMs, stdin: 'ignore', ...childEnv(options), maxBuffer: 64 * 1024 * 1024, ...(options.detached ? { detached: true } : {}) });
+    const child = execa(command, args, { cwd: options.cwd, reject: false, timeout: options.timeoutMs, stdin: 'ignore', ...childEnv(options), maxBuffer: MAX_OUTPUT_MB * 1024 * 1024, ...(options.detached ? { detached: true } : {}) });
     if (options.onSpawn && child.pid) options.onSpawn(child.pid);
     const result = await child;
+    // Stopped for writing too much, a command complains of the closed pipe: that is not the reason to give.
+    if (/maxBuffer/i.test((result as { originalMessage?: string }).originalMessage ?? '')) return { exitCode: result.exitCode || 1, stdout: '', stderr: `${path.basename(command)} wrote more than Rigour reads (${MAX_OUTPUT_MB} MB)` };
     const stderr = String(result.stderr ?? '');
     // A command that could not start, timed out or was killed writes nothing itself: say which, never an empty failure.
     return { exitCode: result.exitCode ?? 1, stdout: String(result.stdout ?? ''), stderr: stderr || (result.failed ? failure(command, result, options.timeoutMs) : '') };

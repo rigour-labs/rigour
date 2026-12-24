@@ -39,15 +39,18 @@ export function printTask(task: ReviewTask): void {
         console.log(`  ${chalk.yellow(`${item.file}:${item.start}`)} ${chalk.bold(item.function)}`);
         for (const question of item.questions) console.log(chalk.dim(`    - ${question}`));
     }
-    if (task.rules.length) {
-        console.log(chalk.bold('\n  Repository rules that apply:'));
-        for (const rule of task.rules) console.log(chalk.dim(`    - [${rule.source}] ${rule.text}`));
-    }
-    if (task.lessons.length) {
-        console.log(chalk.bold('\n  Your team asked for these in past reviews:'));
-        for (const lesson of task.lessons) console.log(chalk.dim(`    - ${lesson.file}: ${lesson.text} (PR ${lesson.prs.map(n => `#${n}`).join(', ')})`));
-    }
+    printKnown(task);
     console.log(chalk.cyan('\n  When checked: rigour review-ack <file> <function> --verdict no_issue|fixed --note "what you checked"\n'));
+}
+
+/** What the team wrote, asked for and does, that this change touches. */
+function printKnown({ rules, lessons }: ReviewTask): void {
+    const section = (title: string, lines: string[]) => {
+        if (lines.length) console.log([chalk.bold(`\n  ${title}:`), ...lines.map(line => chalk.dim(`    - ${line}`))].join('\n'));
+    };
+    section('Repository rules that apply', rules.map(rule => `[${rule.source}] ${rule.text}`));
+    section('Your team asked for these in past reviews', lessons.filter(l => !l.habit).map(l => `${l.file}: ${l.text} (PR ${l.prs.map(n => `#${n}`).join(', ')})`));
+    section('How your team does it (a habit, not a rule)', lessons.filter(l => l.habit).map(l => l.text));
 }
 
 export function reviewAckCommand(cwd: string, file: string, fn: string, options: { verdict?: string; note?: string }): void {

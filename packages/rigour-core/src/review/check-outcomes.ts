@@ -18,7 +18,9 @@ import { telemetryCheckId } from '../telemetry/check-ids.js';
 import { countUsage } from '../telemetry/telemetry.js';
 import { readStateFile } from './trusted-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
-import { localStatePath, sharedStateDir } from '../utils/local-state.js';
+import { localStatePath } from '../utils/local-state.js';
+import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 
 const OUTCOMES_FILE = path.join('.rigour', 'check-outcomes.json');
 const REPORTED_FILE = 'reported-findings.json';
@@ -62,17 +64,23 @@ export function isMuted(outcome: CheckOutcome | undefined): boolean {
 
 /** Outcomes in the working tree, or at `ref` for an independent review (trusted-state.ts). */
 export function readOutcomes(cwd: string, ref?: string): Record<string, CheckOutcome> {
-    if (!ref) return readJson(path.join(cwd, OUTCOMES_FILE)) ?? {};
+    if (!ref) return readJson(sharedFile(cwd, OUTCOMES_FILE)) ?? {};
     try { return JSON.parse(readStateFile(cwd, OUTCOMES_FILE, ref) ?? '{}'); } catch { return {}; }
 }
 
 export function recordOutcome(cwd: string, check: string, kind: keyof CheckOutcome): void {
     if (!assertOwnRepository(cwd)) return;
-    const outcomes = readOutcomes(cwd);
-    const current = outcomes[check] ?? { fixed: 0, dismissed: 0 };
-    outcomes[check] = { ...current, [kind]: current[kind] + 1 };
-    try { sharedStateDir(cwd); } catch { /* writeJson below is best-effort too */ }
-    writeJson(path.join(cwd, OUTCOMES_FILE), outcomes);
+    try {
+        const file = sharedFileToWrite(cwd, OUTCOMES_FILE);
+        // Agents in several worktrees count into the same file.
+        withFileLock(file, 'the check outcomes', () => {
+            const outcomes = readOutcomes(cwd);
+            const current = outcomes[check] ?? { fixed: 0, dismissed: 0 };
+            writeJsonAtomic(file, { ...outcomes, [check]: { ...current, [kind]: current[kind] + 1 } });
+        });
+    } catch {
+        // Learning is best-effort; a read-only checkout still reviews.
+    }
     // The same outcome, counted for opt-in telemetry by the check's gate id only, and only if it is one of Rigour's own.
     countUsage(`finding_${kind}:${telemetryCheckId(gateOf(check))}`);
 }

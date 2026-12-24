@@ -5,9 +5,9 @@
  *
  * Every point is a candidate, whoever wrote it: a person, an AI posting under a person's login, a
  * review bot. Who wrote it, and whether the pull request changed those lines, are recorded and never
- * decide anything: agents apply review comments on their own, and people paste AI text. Evidence
- * decides (lessons.ts lessonState): what later happened to the lines (outcomes.ts), a person's
- * decision, or the same point recurring across pull requests by different authors. The pull
+ * decide anything: agents apply review comments on their own, and people paste AI text. A person
+ * decides (lessons.ts lessonState), shown what later happened to the lines (outcomes.ts) and whether
+ * the same point was raised again on pull requests by different authors. The pull
  * request's author commenting on their own pull request is not a review point.
  *
  * Who may raise a point at all is not open, though: anyone can comment on a public repository's pull requests, so a
@@ -20,7 +20,8 @@ import { outcomeFor, revertOf } from './outcomes.js';
 import fs from 'fs';
 import path from 'path';
 import type { NotRequestReason } from './requests.js';
-import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
+import { carryDecisions } from './counted-lessons.js';
+import { inTheirWords, lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, raisedAgain, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
 import { mayWrite, readReplies, recordReplies, type PrReplies, type RepliesLearned } from './review-replies.js';
 import { readTeamDecisionCache } from './team-decisions.js';
 import { rulesFromReviews, type RuleWriter } from './rules-from-reviews.js';
@@ -77,6 +78,8 @@ export interface LearnFromReviewsResult {
     promoted: Record<'outcome' | 'correction' | 'person' | 'recurrence' | 'legacy', number>;
     rejected: number;
     heldBack: number;
+    /** Candidates people raised on several pull requests: the ones most worth a person's decision. */
+    raisedAgain: number;
     /** With writeRules: points rewritten as rules, and points the model called no rule (dropped). */
     rules?: number;
     notRules?: number;
@@ -138,10 +141,11 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
     }
     // Rules are written for what evidence promoted, once: the model is paid only for lessons that will be served.
     let written: Awaited<ReturnType<typeof rulesFromReviews>> | undefined;
-    const unwritten = merged.lessons.filter(l => l.state === 'verified' && !l.evidence.some(e => e.said));
+    const unwritten = merged.lessons.filter(l => l.state === 'verified' && !l.evidence.some(e => e.said) && !inTheirWords(l));
     if (options.writeRules && unwritten.length) {
         written = await rulesFromReviews(unwritten, options.writeRules);
         auditRules(cwd, unwritten, written.lessons);
+        carryDecisions(cwd, unwritten, written.lessons, lessonState);
         const replaced = new Set(unwritten.map(l => l.id));
         merged.lessons = [...merged.lessons.filter(l => !replaced.has(l.id)), ...written.lessons.map(l => ({ ...l, ...lessonState(l) }))];
     }
@@ -158,6 +162,7 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
         skipped,
         promoted, rejected: merged.lessons.filter(l => l.state === 'rejected').length,
         heldBack: merged.lessons.filter(l => l.state === 'candidate' && l.evidence.some(e => e.kind === 'counter')).length,
+        raisedAgain: merged.lessons.filter(raisedAgain).length,
         ...(replies ? { replies } : {}),
         ...(written ? { rules: written.rules, notRules: written.dropped } : {}),
         added: merged.added, verified: merged.lessons.filter(l => l.state === 'verified').length, total: merged.lessons.length,
@@ -359,7 +364,7 @@ function auditRules(cwd: string, points: ReviewLesson[], kept: ReviewLesson[]): 
         return JSON.stringify({ at, pr: e.pr, author: e.author, said: p.text, rule: rule && rule.text !== p.text ? rule.text : rule ? '(kept as said)' : null });
     });
     const file = path.join(path.dirname(lessonsPath(cwd)), 'review-rules-log.jsonl');
-    if (path.dirname(file) === path.join(cwd, '.rigour')) sharedStateDir(cwd);
+    if (path.basename(path.dirname(file)) === '.rigour') sharedStateDir(path.dirname(path.dirname(file)));
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${lines.join('\n')}\n`);
 }

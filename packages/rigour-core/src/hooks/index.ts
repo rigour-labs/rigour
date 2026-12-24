@@ -26,6 +26,6 @@ export { DLP_TOOL_MATCHER, generateDLPHookFiles } from './dlp-templates.js';
 export type { GeneratedDLPHookFile } from './dlp-templates.js';
 
 // Stop review ("before you say done")
-export { changeReview, stopReview, stopMessage, teamMessage, STOP_MAX_ATTEMPTS } from './stop-review.js';
+export { changeReview, changeSoFar, stopReview, stopMessage, teamMessage, STOP_MAX_ATTEMPTS } from './stop-review.js';
 export type { ChangeReview, StopDecision, TeamGuidance } from './stop-review.js';
-export { recordSessionBaseline, sessionBaseline, nextStopAttempt, clearStopAttempts, workFingerprint, alreadyReviewed, recordReviewed, untaught, recordTaught } from './session-state.js';
+export { recordSessionBaseline, sessionBaseline, nextStopAttempt, clearStopAttempts, heldLast, workFingerprint, alreadyReviewed, recordReviewed, untaught, recordTaught } from './session-state.js';

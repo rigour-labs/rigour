@@ -3,7 +3,7 @@
  *
  * Handlers for: rigour_remember, rigour_forget (rigour_recall is in memory-recall.ts)
  *
- * Three scopes: `repo` (memory.json in this checkout's local state, inside its git directory), `user`
+ * Three scopes: `repo` (memory.json in the git directory every worktree of the repository shares), `user`
  * (~/.rigour/memory.json, every repository) and `team` (stored for the repo and
  * shared as a team lesson candidate; teammates' agents receive it once a
  * person promotes it).
@@ -14,7 +14,7 @@
  * @since v2.17.0 — extracted from monolithic index.ts
  * @since v4.2.0  — DLP gate on memory persistence
  */
-import { loadMemory, saveMemory, USER_MEMORY_OFF, userMemoryEnabled, type LocalMemoryScope } from '../utils/config.js';
+import { changeMemory, USER_MEMORY_OFF, userMemoryEnabled, type LocalMemoryScope } from '../utils/config.js';
 import {
     scanInputForCredentials,
     formatDLPAlert,
@@ -144,9 +144,7 @@ export async function handleRemember(cwd: string, key: string, value: string, sc
 
     // Clean — proceed with storage. A team memory is kept for this repository too.
     const local: LocalMemoryScope = scope === 'user' ? 'user' : 'repo';
-    const store = await loadMemory(cwd, local);
-    store.memories[key] = { value, timestamp: new Date().toISOString() };
-    await saveMemory(cwd, store, local);
+    changeMemory(cwd, local, notes => { notes[key] = { value, timestamp: new Date().toISOString() }; });
     await appendDLPAudit(cwd, { type: 'memory_stored', key, scope, timestamp: new Date().toISOString() });
     const sharing = scope === 'team' ? await shareWithTeam(cwd, key, value) : '';
 
@@ -216,11 +214,7 @@ async function sentNow(cwd: string, lessonId: string): Promise<string> {
 
 export async function handleForget(cwd: string, key: string, scope: LocalMemoryScope = 'repo'): Promise<ToolResult> {
     if (scope === 'user' && !userMemoryEnabled()) return { content: [{ type: "text", text: `NOTHING FORGOTTEN: ${USER_MEMORY_OFF}` }] };
-    const store = await loadMemory(cwd, scope);
-    if (!store.memories[key]) {
-        return { content: [{ type: "text", text: `NO MEMORY FOUND for key "${key}" in ${scope} memory. Nothing to forget.` }] };
-    }
-    delete store.memories[key];
-    await saveMemory(cwd, store, scope);
+    const forgotten = changeMemory(cwd, scope, notes => key in notes && delete notes[key]);
+    if (!forgotten) return { content: [{ type: "text", text: `NO MEMORY FOUND for key "${key}" in ${scope} memory. Nothing to forget.` }] };
     return { content: [{ type: "text", text: `MEMORY DELETED: "${key}" has been removed from ${scope} memory.` }] };
 }

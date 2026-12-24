@@ -152,7 +152,7 @@
         },
         "gates.duplicate_functions": {
             "title": "Duplicate functions in the change",
-            "summary": "Reports a function a change adds or edits whose body is the same as another function's in the files the change touched. Teams turn it off as a whole.",
+            "summary": "Reports a function a change adds whose body the repository already has, under any name, or that it edits into a copy of another in the files it touched. Teams turn it off as a whole.",
             "blocks": "Notes by default; block: true makes them block"
         },
         "gates.orphan_files": {
@@ -164,6 +164,11 @@
             "title": "The team's lessons, compiled into checks",
             "summary": "Runs the checks a person compiled from verified review lessons (rigour learn-reviews --compile, then --approve-check): a symbol a lesson forbids, or one it requires a partner for, on a changed line. Only person-approved checks run.",
             "blocks": "Never by default; block: true makes them block"
+        },
+        "gates.team_rules": {
+            "title": "The rules your team wrote",
+            "summary": "Checks a change against the must rules in AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules and Copilot instructions: by their words where they ban something by name, else by asking the agent that wrote the change. What breaking one rule does is set under rules.",
+            "blocks": "A broken must rule blocks; one nothing checked is said, never passed"
         },
         "gates.verification_integrity": {
             "title": "Test changes",
@@ -229,6 +234,11 @@
             "title": "Output",
             "summary": "Where rigour check writes its JSON report, and where explain, export-audit, the MCP server and the stop hook look for it.",
             "blocks": ""
+        },
+        "plan": {
+            "title": "The approved plan",
+            "summary": "How the work is held to a plan a person approved (docs/PLAN.md). None of it does anything until a plan is approved.",
+            "blocks": "An edit outside the plan waits for a person's yes; the round's size is only said"
         },
         "review": {
             "title": "Review",
@@ -362,13 +372,16 @@
         "gates.redundancy.wire_contracts": "Glob patterns for files whose types another service reads, so their properties are never reported as written but never read.",
         "gates.redundancy.schema_migrations": "Folders of SQL migrations (relative, absolute or starting with ~/, possibly in another repository) replayed in file-name order to learn which columns are NOT NULL; missing folders are skipped.",
         "gates.optional_params.enabled": "Turns the optional-only-for-tests parameter check on or off.",
-        "gates.duplicate_functions.enabled": "Turns the duplicate-function check on the changed files on or off.",
+        "gates.duplicate_functions.enabled": "Turns on or off the check for a function whose body the repository already has.",
         "gates.duplicate_functions.block": "Off by default: a duplicated function body is a note, since generated code and deliberate per-module copies exist. On: it blocks.",
         "gates.orphan_files.enabled": "Turns the unused-new-file check on or off.",
         "gates.orphan_files.allow": "Glob patterns for files that are never reported because a tool loads them by path.",
         "gates.orphan_files.block": "Make an orphaned file block. Off by default: it is reported as a note.",
         "gates.compiled_lessons.enabled": "Turns the compiled-lesson checks on or off.",
         "gates.compiled_lessons.block": "Make a compiled lesson's finding block. Off by default: it is reported as a note.",
+        "gates.team_rules.enabled": "Turns the check of your team's written rules on or off.",
+        "gates.team_rules.ask_agent": "The stop hook asks the agent about each must rule its change touches that no words can settle. Off: those rules are only reported as not checked.",
+        "rules": "What breaking one of your team's written rules does: a map from the rule's id to mode (stop, warn or off) and the rule's words, for whoever reads the file. rigour rules lists the ids; rigour rules set, or Studio, writes this. A rule not here follows its wording: an order stops, advice warns.",
         "gates.verification_integrity.enabled": "Show advisory evidence of test changes during review.",
         "gates.migration_order.enabled": "Turns the out-of-order migration check on or off.",
         "gates.migration_order.dirs": "Glob patterns matched against the directory of each added .sql file; only migrations in matching directories are checked.",
@@ -423,14 +436,16 @@
         "hooks.report_only": "A team's first week: the edit check, the stop review and the push gate (git's pre-push hook too) say what they would have blocked and block nothing. A real credential is still refused: before a tool call, and by the push gate when the push would add one. `rigour setup --team --report-only` sets it; `rigour setup --team --block` sets it to `false`. Unset, a person can choose it for their clone with `rigour setup --report-only` (a marker in .git, nothing committed); an explicit `false` is the team's floor, which no person's switch lowers.",
         "brief.enabled": "The kill switch for briefings: false stops the prompt hook, rigour brief and rigour_brief alike. rigour setup installs the prompt hook unless given --no-brief (rigour hooks init only with --brief); RIGOUR_BRIEF=0 stops briefings for one person.",
         "brief.max_items": "The most items a briefing gives, between 1 and 10.",
+        "plan.guard": "Holds an agent to the plan a person approved: on (an edit outside it waits for a person's yes, and the finish asks for a test of each new behaviour), warn (only said), or off (plans are not read). Does nothing until a plan is approved. A looser value counts once it is on the main branch; RIGOUR_PLAN=off or warn is one person's own choice.",
+        "plan.warn_lines": "Says once that a round is getting too big to review well when it passes this many changed lines since the plan was approved or the last push, and again at each doubling; tests and generated files are not counted, and it never blocks.",
+        "plan.warn_files": "The same for the number of changed files.",
         "output.report_path": "The file, relative to the repository root, that rigour check writes its JSON report to and that other commands read it from.",
         "review.include_heuristics": "When true, heuristic findings (size, complexity, guessed intent) can decide the verdict and block, instead of only findings that prove a defect.",
         "review.show_preexisting": "When true, a review also reports rule findings the base commit already had, instead of only those the change introduced.",
         "review.review_points": "When the model reviewer runs, it also raises review points: what a careful reviewer would ask to change though nothing goes wrong today (one job done twice, a cheaper path on the code's frequent path, a lock or copy it does not need, a branch that forgets an error or callback). Never a block. At most review.max_review_points per review, the most confident first; the rest are counted. Each needs a quote Rigour finds at the line it names.",
         "review.max_review_points": "The most review points one review asks for and shows, from 1 to 100; the rest are counted. rigour review --find-everything has no limit.",
-        "review.coverage": "When the model reviewer runs, it accounts for every changed unit (a function, or a hunk named by its enclosing code): a finding, or what it checked and why it holds. A unit it leaves out gets one follow-up run, then is reported as not reviewed, never passed. At most 25 units per review, riskiest and largest first; the rest are counted as not offered.",
         "learning.outcomes.mode": "Reads what happened after each pull request merged (CI on its merge commit, later commits and fixes on its files, a revert) with rigour outcomes: off, on, or required, which stops a person, RIGOUR_OUTCOMES or --no-outcomes turning it off (team; a person sets outcomes in settings.json).",
-        "learning.outcomes.demote_after": "How many later pull requests, from more than one author or merged at least a week apart, that a review found repeating a lesson and that then settled clean (CI passed, no fix on its file, no revert) take back a lesson an outcome or recurrence promoted; at least 2.",
+        "learning.outcomes.demote_after": "How many later pull requests, from more than one author or merged at least a week apart, that a review found repeating a lesson and that then settled clean (CI passed, no fix on its file, no revert) take back a lesson recurrence promoted in an earlier version and a person kept; at least 2.",
         "learning.outcomes.window_days": "How many days after a merge later commits on its files count, from 7 to 90; a record is settled once its window has closed and CI has an answer.",
         "review.goal": "Checks a change against the goal its pull request's description declares (Scope, Out of scope, Done when): off, on, or required, which stops a person, RIGOUR_GOAL or --no-goal turning it off (team; a person sets goal in settings.json).",
         "review.github_account": "The gh account whose token Rigour uses to read the pull request and its reviews, and that rigour learn-reviews reads past reviews as; ignored when GH_TOKEN is set, and RIGOUR_GITHUB_ACCOUNT is used when this is unset.",
@@ -446,10 +461,8 @@
         "review.reviewer.dismissals": "When true, people may dismiss a reviewer finding as not a bug and it is not reported again (team only).",
         "review.reviewer.max_runs_per_day": "A cap on agent runs per repository per local day (40 by default), the rule writer and the deep review's cloud model included; past it a review is skipped, or unavailable when the team requires the reviewer, and a person may only set a lower cap (team or person).",
         "review.reviewer.max_usd_per_day": "A cap, in US dollars as reported by the agent CLIs and APIs, on spend per repository per local day ($10 by default): the reviewer, the rule writer and the deep review's cloud model; past it a review is skipped, or unavailable when the team requires the reviewer, and a person may only set a lower cap (team or person).",
-        "review.reviewer.max_usd_per_review": "A cap, in US dollars, on what one review spends ($2 by default), checked before each judge, retry and follow-up it starts, and for one rule-writing or deep run, and held inside a run where the judge can stop itself (a claude judge is given what is left with --max-budget-usd; the API judge stops before its next turn): past it the review stops there, says why, and keeps what it had; a person may only set a lower cap (team or person).",
+        "review.reviewer.max_usd_per_review": "A cap, in US dollars, on what one review spends ($2 by default), checked before each judge and retry it starts, and for one rule-writing or deep run, and held inside a run where the judge can stop itself (a claude judge is given what is left with --max-budget-usd; the API judge stops before its next turn): past it the review stops there, says why, and keeps what it had; a person may only set a lower cap (team or person).",
         "review.reviewer.judges": "How many judges, each from a different vendor, a full review uses (2 or 3), limited by the vendors installed; under a team floor a person cannot lower it (team or person).",
-        "review.reviewer.escalate": "With risk, a full review uses one judge unless the change has a risky function, a human review exists or the run is rigour review --full; always uses every judge on every review; a team floor forces always (team or person).",
-        "review.reviewer.tiers.cheap": "Cheap-model-first tiering, off by default and experimental (team only): a cheaper model per reviewer name, used for a change with no risk signal (no human reviews, carried items, migration, security finding, goal or risky function); anything else, and the retry of a cheap answer that is not a verdict, runs the team's model. Turns itself off when its reviews cost more on average than one judge would have.",
         "review.reviewer.judge_order": "listed (default) or record: record moves a judge of review.reviewer.reviewers back when its own last run said its plan is out of room, or when people dismissed more of its findings here as not a bug (at least 5 fixed or dismissed, more than 15 points behind the best); none is removed, and the review says why (team only).",
         "review.reviewer.prompt": "steps (default) or short: the instructions a judge is given. steps walks it through numbered steps; short says what to find and how to show it, and leaves the method to the judge. rigour backtest --compare-prompts measures both on your own history. (team only).",
         "review.reviewer.judge_env": "Environment variables a judge's CLI must not see, per reviewer name, e.g. codex: { unset: [OPENAI_API_KEY] } when that variable holds a key meant for another service; RIGOUR_API_KEY is never passed to a judge (team only).",

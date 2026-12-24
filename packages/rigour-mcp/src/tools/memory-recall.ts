@@ -1,7 +1,7 @@
 /**
  * rigour_recall: memories back to the agent.
  *
- * - `key`: that memory, from this repository, else from the user's own memory.
+ * - `key`: that memory: what the team approved under it, and this repository's own, else the user's.
  * - `query`: the few memories that match by meaning (local, see core
  *   memory/recall.ts); lessons this machine has validated or a person promoted,
  *   such as a kind of defect agents keep fixing; and team knowledge from
@@ -14,7 +14,7 @@
  *
  * Every returned memory passes the credential scan first; nothing is cached.
  */
-import { formatDLPAlert, createDLPAuditEntry, isTrustedLesson, listKnowledgeLessons, loadTeamConfiguration, rankByMeaning, rankMemories, recordLessonsServed, scanInputForCredentials, searchTeamKnowledge, type MemoryEntry } from '@rigour-labs/core';
+import { approvedNotes, formatDLPAlert, createDLPAuditEntry, isTrustedLesson, listKnowledgeLessons, loadTeamConfiguration, olderNotes, rankByMeaning, rankMemories, recordLessonsServed, scanInputForCredentials, searchTeamKnowledge, type MemoryEntry } from '@rigour-labs/core';
 import { loadMemory } from '../utils/config.js';
 import { teamLessonsFor, type TeamLessonsState } from '../utils/team-pull.js';
 import type { GuidanceMeta, ToolResult } from '../utils/context-telemetry.js';
@@ -55,14 +55,29 @@ async function localEntries(cwd: string): Promise<MemoryEntry[]> {
 
 async function recallKey(cwd: string, key: string, entries: MemoryEntry[], candidateText: string): Promise<ToolResult> {
     const memory = entries.find(e => e.key === key);
+    const approved = approvedNotes(cwd).find(note => note.key === key && scanInputForCredentials(note.value).status !== 'blocked');
+    if (approved && approved.value !== memory?.value) return recallApproved(cwd, key, approved, memory, candidateText);
     if (!memory) {
         const text = `NO MEMORY FOUND for key "${key}". Pass \`query\` to search by meaning, or use rigour_remember to store it.${await getIndexHealthBlock(cwd)}`;
         return wrapRecallResult(text, candidateText, 'miss');
     }
     const blocked = await blockedReason(cwd, memory);
     if (blocked) return { content: [{ type: 'text', text: blocked }] };
-    const text = `RECALLED MEMORY [${key}] (${memory.scope}):\n${memory.value}\n\n(Stored: ${memory.timestamp})${await getIndexHealthBlock(cwd)}`;
+    const text = `RECALLED MEMORY [${key}] (${memory.scope}${approved ? ', approved by the team' : ''}):\n${memory.value}\n\n(Stored: ${memory.timestamp})${earlierValues(cwd, key)}${await getIndexHealthBlock(cwd)}`;
     return wrapRecallResult(text, candidateText, 'miss', 0, guidance(key, `Apply recalled memory "${key}" where relevant.`, [key]));
+}
+
+/** The team's word under a key, and what an agent saved under it here when that says something else. */
+async function recallApproved(cwd: string, key: string, approved: ReturnType<typeof approvedNotes>[number], memory: MemoryEntry | undefined, candidateText: string): Promise<ToolResult> {
+    const own = memory && !(await blockedReason(cwd, memory)) ? `\n\nAn agent saved this under the same key here, not confirmed by a person (${memory.timestamp}):\n${memory.value}` : '';
+    const text = `RECALLED MEMORY [${key}] (approved by ${approved.team ? 'the team' : 'a person here'}):\n${approved.value}\n\n(Approved: ${approved.timestamp})${own}${await getIndexHealthBlock(cwd)}`;
+    return wrapRecallResult(text, candidateText, 'miss', 0, guidance(key, `Apply recalled memory "${key}" where relevant.`, [key]));
+}
+
+/** What other worktrees had under the key before the repository kept its notes once, when it said something else. */
+function earlierValues(cwd: string, key: string): string {
+    const older = olderNotes(cwd, key).filter(note => scanInputForCredentials(note.value).status !== 'blocked');
+    return older.length ? `\n\nSaved earlier under this key in another worktree:\n${older.map(note => `- ${note.value} (${note.timestamp ?? 'no date'})`).join('\n')}` : '';
 }
 
 async function recallQuery(cwd: string, query: string, entries: MemoryEntry[], candidateText: string, teamState: TeamLessonsState): Promise<ToolResult> {

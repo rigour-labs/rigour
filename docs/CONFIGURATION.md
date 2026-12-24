@@ -11,6 +11,10 @@ person's combine. Every setting, with its default, is in the [Configuration refe
 | Your own settings: `settings.json` in your Rigour home (`~/.rigour`, or the home of the [profile](./PROFILES.md) the repository uses) | You, in every repository on this machine: model keys and your reviewer choices. | `rigour settings set-key <provider> <key>`, `rigour settings set <key> <value>`, or your settings in Studio's Setup page. |
 | Flags and environment variables | One run, or a hook or CI job that takes no flags. | See [Environment variables](#environment-variables). |
 
+A change to `rigour.yml` that lets more through than your team's copy does counts for your agents' work only once a person
+allows it (`rigour allow <setting>`) or it is merged; a stricter one counts at once. See
+[What only a person decides](./PERSON_DECISIONS.md).
+
 You do not need a `rigour.yml`. Without one, every check runs with its defaults, which are chosen to report
 only what Rigour can show is wrong. `rigour setup --team` writes one, so the team has a file to change
 when it needs to.
@@ -126,8 +130,8 @@ as in a required pull request check, run it with `--independent`:
 rigour review --base origin/main --independent
 ```
 
-It reads `rigour.yml`, the dismissals and the record of past findings as they are on the base, not as the
-branch left them, and counts no review an agent recorded for itself. `rigour review` also names any change
+It reads `rigour.yml`, the dismissals, [the rules your team wrote](./RULES.md) with the breaks people accepted,
+and the record of past findings as they are on the base, not as the branch left them, and counts no review an agent recorded for itself. `rigour review` also names any change
 the branch makes to Rigour's own settings, so a person reviewing it sees that. See
 [Pull requests and CI](./CI.md).
 
