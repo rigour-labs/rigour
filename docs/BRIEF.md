@@ -135,6 +135,16 @@ even when the original is not exported, and the line says so.
 name, and once more with their parameters and local variables numbered. A body under 25 tokens is not compared: a
 getter or a one-line delegation is alike by nature.
 
+What the two take and return, their defaults and types, and what the names they use stand for in their own files (an
+import, a constant, a helper, a field a constructor sets) are compared next. Only when those are the same too is an agent
+told to use the one there is. When they are not, it is told that the code is nearly the same, and what differs:
+
+```text
+Rigour, on this edit of src/pay/currency.ts: `toSmallest` looks like it exists already (nearly the same code; `zeroDecimal` is not the same there): …
+```
+
+A name neither file declares, such as an inherited field, is not compared.
+
 **What an edit costs.** The index is kept in the checkout's git directory (`.git/rigour/`). An edit adds what it
 changed to a small file beside `patterns.json`, whatever the size of the repository, and what the agent is about to write
 is compared with a short list made for that. `patterns.json` itself is written again, whole, once about 1 MB was added.
@@ -145,7 +155,7 @@ background, from a process the next session's first briefing starts; until then 
 briefing says nothing about code, and an agent's first checked edit builds one. An index an earlier version of Rigour
 wrote is read again whole, once, by the first briefing or edit. Before a session's first briefing (`rigour brief` and
 `rigour_brief` too), files changed since they were indexed, such as by a pull, are read again, up to 200 of them; past
-that the index is used as it is until `rigour index`. What is said to exist is looked up in its file first, so a helper
+that the briefing uses the index as it is, and one process of its own brings it up to date meanwhile. What is said to exist is looked up in its file first, so a helper
 that was deleted or renamed is never named, and one that moved is cited where it is now.
 
 **What it misses.** Without the on-device model it knows words, not meaning. On the 15 intents of
