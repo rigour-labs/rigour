@@ -1,7 +1,6 @@
 /** What a proof run is kept from: secrets always; other folders, the network and logins where the system can. */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
-import net from 'net';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -81,21 +80,22 @@ describe('a proof run', () => {
 
     it.runIf(CONFINES)('writes only in its folders and reaches only this machine', async () => {
         const [root, tmp, elsewhere] = [folder('root'), folder('tmp'), folder('elsewhere')];
-        const server = net.createServer(socket => socket.end()).listen(0, '127.0.0.1');
-        await new Promise(resolve => server.once('listening', resolve));
         const script = `const fs = require('fs'), net = require('net');
             const can = file => { try { fs.writeFileSync(file, 'x'); return true; } catch (e) { return e.code; } };
-            const out = [can(${JSON.stringify(path.join(root, 'in'))}), can(${JSON.stringify(path.join(tmp, 'in'))}), can(${JSON.stringify(path.join(elsewhere, 'out'))})];
-            const s = net.connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
-            const end = said => { console.log(JSON.stringify([...out, said])); process.exit(0); };
-            s.on('connect', () => end('connected')).on('error', e => end(e.code)).on('timeout', () => end('timeout'));`;
+            const reach = to => new Promise(said => { const s = net.connect({ timeout: 3000, ...to }); s.on('connect', () => said('connected')).on('error', e => said(e.code)).on('timeout', () => said('timeout')); });
+            const own = net.createServer(c => c.end()).listen(0, async () => {
+                console.log(JSON.stringify([can(${JSON.stringify(path.join(root, 'in'))}), can(${JSON.stringify(path.join(tmp, 'in'))}), can(${JSON.stringify(path.join(elsewhere, 'out'))}),
+                    await reach({ host: '1.1.1.1', port: 443 }), await reach({ host: 'example.com', port: 443 }), await reach({ host: '127.0.0.1', port: own.address().port })]));
+                process.exit(0);
+            });`;
         const command = confined({ bin: process.execPath, args: ['-e', script] }, { root, top: elsewhere, cwd: root, tmp })!;
         const run = spawnSync(command.bin, command.args, { cwd: root, encoding: 'utf8', timeout: 30_000 });
-        server.close();
-        const [inRoot, inTmp, outside, network] = JSON.parse(run.stdout || `["${run.stderr.replace(/\W/g, ' ')}"]`);
+        const [inRoot, inTmp, outside, network, named, own] = JSON.parse(run.stdout || `["${run.stderr.replace(/\W/g, ' ')}"]`);
         expect([inRoot, inTmp]).toEqual([true, true]);
         expect(outside).toMatch(KEPT_FROM);
         expect(network).toMatch(KEPT_FROM);
+        expect(named).toMatch(KEPT_FROM);
+        expect(own).toBe('connected');
         expect(fs.existsSync(path.join(elsewhere, 'out'))).toBe(false);
     }, 60_000);
 });

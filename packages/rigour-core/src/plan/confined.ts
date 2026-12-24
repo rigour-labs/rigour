@@ -58,7 +58,9 @@ function macProfile(writable: string[], logins: string[]): string {
     return [
         '(version 1)', '(allow default)',
         '(deny file-write*)', `(allow file-write* (subpath "/dev") ${each(writable)})`,
-        '(deny network*)', `(allow network* (local ip "localhost:*") (remote ip "localhost:*") ${each(writable)})`,
+        // Listening is allowed at any address, which a server that names none asks for; calling out, to this machine alone. "local ip" says nothing of where a call goes.
+        '(deny network*)', '(allow network-bind (local ip "*:*"))', '(allow network-inbound (local ip "*:*"))', '(allow network-outbound (remote ip "localhost:*"))',
+        `(allow network* ${each(writable)})`, // sockets that are files
         ...(logins.length ? [`(deny file-read* ${each(logins)})`] : []),
     ].join('\n');
 }
