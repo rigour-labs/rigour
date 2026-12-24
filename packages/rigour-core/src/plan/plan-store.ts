@@ -27,7 +27,7 @@ export interface TestRef { file: string; name: string }
 export interface Proof {
     state: 'proven' | 'weak' | 'fails' | 'no-difference' | 'not-run';
     note: string;
-    /** What it was run on: the same behaviour on the same code is not run twice. */
+    /** What it was run on: the same behaviour on the same code is not run twice. Empty when nothing was started, so it is tried again. */
     of: string;
 }
 

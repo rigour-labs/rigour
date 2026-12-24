@@ -83,10 +83,13 @@ function hasBubblewrap(): boolean {
 type System = 'darwin' | 'linux';
 
 /** Said where nothing can confine a test: who can run it instead. */
-export const UNCONFINED = `nothing on this machine can keep a test an agent names away from your files and the network${process.platform === 'linux' ? ' (bubblewrap can, once installed)' : ''}. A person can run it in their own terminal: rigour plan check`;
+export const UNCONFINED = { again: true as const, notRun: `nothing on this machine can keep a test an agent names away from your files and the network${process.platform === 'linux' ? ' (bubblewrap can, once installed)' : ''}. A person can run it in their own terminal: rigour plan check` };
+
+/** What the confining program itself says when it could not start the test, as inside another sandbox, which macOS does not allow. */
+export const NOT_CONFINED = /^(?:sandbox-exec|bwrap): /;
 
 /** What this machine can confine a program with; undefined when nothing here can. */
-function systemHere(): System | undefined {
+export function systemHere(): System | undefined {
     if (process.platform === 'darwin') return fs.existsSync('/usr/bin/sandbox-exec') ? 'darwin' : undefined;
     return process.platform === 'linux' && hasBubblewrap() ? 'linux' : undefined;
 }

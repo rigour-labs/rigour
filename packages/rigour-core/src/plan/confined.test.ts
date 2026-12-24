@@ -34,10 +34,21 @@ describe('a proof run', () => {
         const root = folder('open');
         write(root, 'a.test.mjs', "import test from 'node:test';\nimport fs from 'node:fs';\ntest('ran', () => fs.writeFileSync('ran', ''));\n");
         const run = (byPerson: boolean) => runTests({ name: 'node', dir: '' }, { top: root, root }, ['a.test.mjs'], 30_000, byPerson);
-        expect(await run(false)).toEqual({ notRun: UNCONFINED });
+        expect(await run(false)).toEqual(UNCONFINED);
         expect(fs.existsSync(path.join(root, 'ran'))).toBe(false);
         await run(true);
         expect(fs.existsSync(path.join(root, 'ran'))).toBe(true);
+    }, 60_000);
+
+    it.runIf(process.platform === 'linux')('that the system refuses to confine, as inside another sandbox, is not run open: it is said and tried again', async () => {
+        const root = folder('nested');
+        write(root, 'a.test.mjs', "import test from 'node:test';\nimport fs from 'node:fs';\ntest('ran', () => fs.writeFileSync('ran', ''));\n");
+        fs.writeFileSync(path.join(root, 'bwrap'), '#!/bin/sh\nfor last; do :; done\n[ "$last" = true ] && exit 0\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n', { mode: 0o755 });
+        vi.stubEnv('PATH', `${root}${path.delimiter}${process.env.PATH}`);
+        vi.resetModules();
+        const nested = await import('./plan-runners.js');
+        expect(await nested.runTests({ name: 'node', dir: '' }, { top: root, root }, ['a.test.mjs'], 30_000)).toEqual({ notRun: 'node gave no result: bwrap: setting up uid map: Permission denied', again: true });
+        expect(fs.existsSync(path.join(root, 'ran'))).toBe(false);
     }, 60_000);
 
     it('names what it may write, and hides logins', () => {

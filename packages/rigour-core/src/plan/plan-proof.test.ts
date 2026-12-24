@@ -7,7 +7,8 @@ import { listBehaviours } from './plan-behaviours.js';
 import { planDiff } from './plan-diff.js';
 import { prove } from './plan-proof.js';
 import { approved, listed, repoWith, type Repo } from './test-helpers.test-support.js';
-import type { Behaviour } from './plan-store.js';
+import { proofCopy } from './proof-copy.js';
+import type { Behaviour, Proof } from './plan-store.js';
 
 const LONG = 60_000;
 const JOB = 'export function run(queue) {\n    return queue.jobs.map(job => job.id);\n}\n';
@@ -27,6 +28,9 @@ async function proofOf(repo: Repo, behaviour: Behaviour, change: () => void) {
     here.plan.behaviours = [behaviour];
     return (await prove(here, planDiff(here)!, { timeoutMs: LONG, byPerson: true })).get(behaviour.behaviour);
 }
+
+/** Every file under the checkout's git folder; git itself refreshes `index`, and a plan's approval keeps a commit. */
+const gitFiles = (dir: string): string[] => fs.readdirSync(path.join(dir, '.git'), { recursive: true, encoding: 'utf8' }).filter(file => !/^objects\b/.test(file)).sort();
 
 const skip = listed({ behaviour: 'skips when busy', test: { file: FILE, name: 'skips when busy' } });
 
@@ -74,6 +78,26 @@ describe('a behaviour and its test, run without the change and with it', () => {
         expect(proof).toMatchObject({ state: 'no-difference', note: expect.stringContaining('not a test of ordinary work') });
     }, LONG);
 
+    it('new code had no ordinary work before it, so a test of that is not held against it', async () => {
+        const repo = start();
+        const at = (name: string) => ({ file: 'src/csv.test.mjs', name });
+        const proof = await proofOf(repo, listed({ behaviour: 'quotes a comma', rule: true, where: [{ file: 'src/csv.mjs', code: 'export const cell' }], test: at('quotes'), unchanged: at('plain') }), () => {
+            repo.write('src/csv.mjs', "export const cell = text => (text.includes(',') ? `\"${text}\"` : text);\n");
+            repo.write('src/csv.test.mjs', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { cell } from './csv.mjs';\ntest('quotes', () => assert.equal(cell('a,b'), '\"a,b\"'));\ntest('plain', () => assert.equal(cell('a'), 'a'));\n");
+        });
+        expect(proof).toMatchObject({ state: 'weak' });
+    }, LONG);
+
+    it('a rule in old code whose test of ordinary work cannot load there is held, and told what to name', async () => {
+        const repo = start();
+        const at = (name: string) => ({ file: FILE, name });
+        const proof = await proofOf(repo, listed({ behaviour: 'skips when busy', rule: true, where: [{ file: 'src/job.mjs', code: 'if (queue.busy) return [];' }], test: at('skips when busy'), unchanged: at('syncs every job') }), () => {
+            repo.write('src/job.mjs', `${BUSY}export const LIMIT = 3;\n`);
+            repo.write(FILE, node(`${ORDINARY}\n${SKIPS}\ntest('limit', () => assert.equal(LIMIT, 3));`, 'run, LIMIT'));
+        });
+        expect(proof).toMatchObject({ state: 'no-difference', note: expect.stringContaining('from a file that needs nothing the change adds') });
+    }, LONG);
+
     it('could not run is neither: no runner, or a file git ignores that only the checkout has', async () => {
         const repo = start();
         const none = { file: 'src/job.test.ts', name: 'x' };
@@ -102,6 +126,59 @@ describe('a behaviour and its test, run without the change and with it', () => {
 });
 
 describe('a proof run and what is around it', () => {
+    it('writes nothing in the checkout\'s git folder, and what a test does to git is gone before the next run', async () => {
+        const repo = start();
+        repo.git('tag', 'v1');
+        repo.write('.git/worktrees', 'a worktree cannot be made here');
+        const before = gitFiles(repo.dir);
+        const proof = await proofOf(repo, skip, () => {
+            repo.write('src/job.mjs', BUSY);
+            repo.write(FILE, node(`import { execFileSync } from 'node:child_process';\nimport fs from 'node:fs';\nconst git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();\ntest('skips when busy', () => { git('checkout', '-q', '-b', 'made-by-a-test'); assert.equal(git('describe', '--tags', 'main'), 'v1'); assert.equal(fs.existsSync('left'), false); fs.writeFileSync('left', ''); assert.deepEqual(run({ busy: true, jobs: [1] }), []); });`));
+        });
+        expect(proof).toMatchObject({ state: 'proven' });
+        expect(repo.git('branch', '--format=%(refname:short)').split('\n').sort()).toEqual(['feat/sync', 'main']);
+        expect(gitFiles(repo.dir).filter(file => !before.includes(file))).toEqual([]);
+    }, LONG);
+
+    it('is made in a repository with only its last commits, or with a filter of its own', async () => {
+        const repo = start();
+        repo.git('commit', '-q', '--allow-empty', '-m', 'second');
+        const shallow = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'proof-shallow-')));
+        repo.git('clone', '-q', '--depth', '1', '--branch', 'feat/sync', `file://${repo.dir}`, shallow);
+        const copy = proofCopy(shallow, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: shallow, encoding: 'utf8' }).trim());
+        if ('notRun' in copy) throw new Error(copy.notRun);
+        const log = execFileSync('git', ['log', '--format=%s'], { cwd: copy.dir, encoding: 'utf8' }).trim();
+        const ownGit = fs.statSync(path.join(copy.dir, '.git')).isDirectory();
+        copy.remove();
+        expect([log, ownGit, fs.existsSync(copy.dir)]).toEqual(['second', true, false]);
+        repo.git('config', 'filter.up.smudge', 'tr a-z A-Z');
+        repo.write('.gitattributes', '*.up filter=up\n');
+        repo.write('a.up', 'text\n');
+        repo.git('add', '-A');
+        repo.git('commit', '-q', '-m', 'filtered');
+        const filtered = proofCopy(repo.dir, repo.git('rev-parse', 'HEAD'));
+        if ('notRun' in filtered) throw new Error(filtered.notRun);
+        const text = fs.readFileSync(path.join(filtered.dir, 'a.up'), 'utf8').trim();
+        filtered.remove();
+        expect([text, repo.git('worktree', 'list').split('\n').length]).toEqual(['TEXT', 1]);
+    }, LONG);
+
+    it('that did not start is tried again, one that ran and could not tell is not', async () => {
+        const repo = start();
+        const here = approved(repo, '1. Skip in `src/job.mjs`');
+        repo.write('src/job.mjs', BUSY);
+        const tried = async (timeoutMs: number, proof?: Proof) => (await prove({ ...here, plan: { ...here.plan, behaviours: [{ ...skip, ...(proof ? { proof } : {}) }] } }, planDiff(here)!, { timeoutMs, byPerson: true })).get(skip.behaviour);
+        repo.write(FILE, node(SKIPS));
+        const unstarted = await tried(0);
+        expect(unstarted).toMatchObject({ state: 'not-run', note: 'there was no time left' });
+        expect(await tried(LONG, unstarted)).toMatchObject({ state: 'proven' });
+        repo.write(FILE, node("test('skips when busy', async () => { await new Promise(done => setTimeout(done, 30_000)); });"));
+        const late = await tried(3000);
+        expect(late).toMatchObject({ state: 'not-run' });
+        expect(late!.note).toContain('took longer');
+        expect(await tried(LONG, late)).toBeUndefined();
+    }, LONG);
+
     it('from a push in a linked worktree, leaves the real branch alone when a test makes a repository of its own', async () => {
         const repo = repoWith({ 'package.json': '{"name":"sync","type":"module"}', 'src/job.mjs': JOB }, 'main');
         const linked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'proof-wt-')), 'wt');
