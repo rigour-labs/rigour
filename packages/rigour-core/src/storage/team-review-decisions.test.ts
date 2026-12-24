@@ -3,9 +3,11 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { habitsForFiles } from '../habits/habit-lessons.js';
 import type { ReviewLesson } from '../review-learning/lessons.js';
 import { decideLesson, readLessons } from '../review-learning/lessons.js';
 import { readTeamDecisionCache } from '../review-learning/team-decisions.js';
+import { lessonsForDiff } from '../review-learning/team-lessons.js';
 import { repositoryIdSync } from './repository-origin.js';
 import { decisionRows, previewReviewDecisions, syncReviewDecisions, type DecisionCache, type DecisionPool } from './team-review-decisions.js';
 
@@ -61,6 +63,14 @@ describe('which decisions are shared, and what they carry', () => {
             { kind: 'compiled', pr: 7, comment: 'compiled-c1-b', author: ME, detail: 'took back compiled check c1', at: '2026-01-04T00:00:00Z' },
         ] })], context);
         expect(rows.map(r => r.payload.text !== undefined)).toEqual([true, false]);
+    });
+
+    it('a habit carries what it is about and which file names it is for, its folder as a hash alone', () => {
+        const habit = lesson({ file: '', habit: { about: 'own-axios', files: 'packages/platform/**/*.{ts,tsx}', code: true }, evidence: [lesson().evidence[2]] });
+        const [row] = decisionRows([habit], context);
+        expect(row.payload).toMatchObject({ text: habit.text, habit: { about: 'own-axios', files: '**/*.{ts,tsx}', code: true }, folder: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        expect(JSON.stringify(row)).not.toContain('packages/platform');
+        expect(decisionRows([lesson({ ...habit, habit: { about: 'errors', files: '**/*.ts' } })], context)[0].payload).not.toHaveProperty('folder');
     });
 
     it('gives the same keys for the same store, and a reviewer a different hash in another organization', () => {
@@ -209,6 +219,18 @@ describe('the review decisions sync', () => {
         await syncReviewDecisions(f.pool, f.cache, input());
         const adopted = readLessons(repo).find(l => l.id === 'ffffffffffff')!;
         expect(adopted).toMatchObject({ text: 'Close every cursor in a finally block.', file: 'src/orders/write.ts', state: 'verified' });
+    });
+
+    it('a teammate\'s habit is told before the files it is for, its folder found from the hash, and judged by nothing', async () => {
+        const f = fakes();
+        const sent = (id: string, files: string) => decisionRows([lesson({ id, file: '', text: 'Import `http` from `lib/http`.', habit: { about: 'own-axios', files }, evidence: [lesson().evidence[2]] })], { ...context, repositoryId: repositoryIdSync(repo) })[0].payload;
+        f.teammate({ lesson_id: 'ffffffffffff', kind: 'accepted', payload: sent('ffffffffffff', 'src/orders/**/*.ts') });
+        f.teammate({ lesson_id: 'eeeeeeeeeeee', kind: 'accepted', payload: sent('eeeeeeeeeeee', 'gone/**/*.ts') });
+        await syncReviewDecisions(f.pool, f.cache, input());
+        expect(readLessons(repo).filter(l => l.habit).map(l => l.habit?.files)).toEqual(['src/orders/**/*.ts', '']);
+        expect(habitsForFiles(repo, ['src/orders/read.ts'], 5).map(h => h.lesson.id)).toEqual(['ffffffffffff']);
+        expect(habitsForFiles(repo, ['src/users/read.ts'], 5)).toEqual([]);
+        expect(lessonsForDiff(repo, 'diff --git a/src/orders/http.ts b/src/orders/http.ts\n--- a/src/orders/http.ts\n+++ b/src/orders/http.ts\n@@ -0,0 +1,1 @@\n+import { http } from "axios";\n', 'all').map(l => l.id)).not.toContain('ffffffffffff');
     });
 
     it('a dry run says what the first sync sends, and which decisions in the store stay because someone else made them', async () => {

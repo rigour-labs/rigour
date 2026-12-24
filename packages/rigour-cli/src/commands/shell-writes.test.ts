@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseStdinFiles } from './hooks.js';
+import { parseStdinFiles } from './hooks-payload.js';
 
 /** The built CLI, as the agent's hooks run it. */
 const bin = path.resolve(__dirname, '../../dist/bin.js');
@@ -52,7 +52,7 @@ describe('the edit check sees what a shell command wrote', () => {
             fs.writeFileSync(path.join(repo, 'src/util.ts'), "import { gone } from './missing';\nexport const a = gone;\n");
         });
         expect(run.status).toBe(2);
-        expect(run.stderr).toContain(`[rigour/hallucinated-imports] ${path.join('src', 'util.ts')}:1: Import './missing' does not resolve to an existing file`);
+        expect(run.stderr).toContain(`[rigour/hallucinated-imports] src/util.ts:1: Import './missing' does not resolve to an existing file`);
     });
 
     it('says nothing about a formatter rewriting a file with no new problem', () => {

@@ -8,8 +8,10 @@ import type { PatternIndex } from '../pattern-index/types.js';
 import { meaningIsKept, withVectors } from '../pattern-index/vectors.js';
 import { assertOwnRepository } from '../utils/profile.js';
 import { affectedDependents, currentDependencyGraph, updateDependencyGraph } from './dependency-graph.js';
+import { catchUpInBackground } from './catch-up.js';
 import { embedInBackground } from './embed-job.js';
 import { getAutomaticIndexStatus, writeStatus } from './index-status.js';
+import { seedIndex } from './seed-index.js';
 
 export { getAutomaticIndexStatus, recordIndexChoice, type AutomaticIndexStatus, type SemanticIndexStatus } from './index-status.js';
 
@@ -25,7 +27,14 @@ function projectRelativeFiles(cwd: string, files: string[]): string[] {
 /** The index as this version reads the code: one an earlier version wrote holds fewer files and no methods, and is read again whole, once. */
 async function upgraded(cwd: string, existing: PatternIndex): Promise<PatternIndex> {
     if (isCurrentIndex(existing)) return existing;
-    const index = await new PatternIndexer(cwd, { useEmbeddings: false }).updateIndex(existing);
+    return readWhole(cwd, existing);
+}
+
+async function readWhole(cwd: string, existing: PatternIndex): Promise<PatternIndex> {
+    const now = new Date().toISOString();
+    const read = await new PatternIndexer(cwd, { useEmbeddings: false }).updateIndex(existing);
+    // Every file was just looked at: one written again with the text it had must not count as changed for ever.
+    const index = { ...read, files: read.files.map(file => ({ ...file, indexedAt: now })) };
     if (!assertOwnRepository(cwd)) return index;
     await savePatternIndex(index, getDefaultIndexPath(cwd));
     await currentDependencyGraph(cwd, index);
@@ -36,6 +45,7 @@ export async function ensureAutomaticIndex(
     cwd: string,
     options: { backgroundSemantic?: boolean } = {},
 ): Promise<PatternIndex> {
+    await seedIndex(cwd).catch(() => false); // a new worktree starts from another one's; failing that, from nothing
     const indexPath = getDefaultIndexPath(cwd);
     const existing = readIndex(indexPath);
     const index = existing ? await upgraded(cwd, existing) : await new PatternIndexer(cwd, { useEmbeddings: false }).buildIndex();
@@ -82,10 +92,11 @@ const REFRESH_FILES = 200;
  * Brings the index up to date with files that changed outside an agent's edits (a pull, a teammate's branch, a person's
  * editor), before a session's briefing reads it: those written since each was indexed, by file time, without reading the
  * rest. Returns how many were read again; 0 when there is no index (an explicit setup or the first edit builds it) or
- * too many changed (`rigour index` rebuilds it). An index an earlier version wrote is read again whole, once. The
+ * too many changed, which a process of its own then reads (catch-up.ts). An index an earlier version wrote is read again whole, once. The
  * vectors its new entries lack are made in the background, for the next briefing.
  */
 export async function refreshAutomaticIndex(cwd: string): Promise<number> {
+    await seedIndex(cwd).catch(() => false);
     const indexPath = getDefaultIndexPath(cwd);
     if (!indexHead(indexPath) || !assertOwnRepository(cwd)) return 0;
     const existing = readIndex(indexPath);
@@ -98,11 +109,21 @@ export async function refreshAutomaticIndex(cwd: string): Promise<number> {
         if (changed.length <= REFRESH_FILES) {
             addChanges(indexPath, await indexer.readChanges(changed, holderOf(existing)));
             count = changed.length;
+        } else {
+            catchUpInBackground(cwd);
         }
         await foldWhenDue(cwd);
     }
     await embedInBackground(cwd);
     return count;
+}
+
+/** Reads every file whose text changed since the index was made, however many: the work of the process catch-up.ts starts. */
+export async function catchUpIndex(cwd: string): Promise<void> {
+    const existing = readIndex(getDefaultIndexPath(cwd));
+    if (!existing?.files || !existing.patterns) return;
+    await readWhole(cwd, existing);
+    await embedInBackground(cwd);
 }
 
 function holderOf(index: PatternIndex): (file: string) => boolean {
@@ -126,7 +147,8 @@ function changedSinceIndexed(cwd: string, { files }: PatternIndex, indexer: Patt
 /** Whether a file was written since, or is gone (deleted, not yet staged). */
 function writtenSince(file: string, indexedAt: string): boolean {
     try {
-        return fs.statSync(file).mtimeMs > (Date.parse(indexedAt) || 0);
+        const { mtimeMs, ctimeMs } = fs.statSync(file);
+        return Math.max(mtimeMs, ctimeMs) > (Date.parse(indexedAt) || 0); // one moved here or unpacked keeps an old time of writing
     } catch {
         return true;
     }

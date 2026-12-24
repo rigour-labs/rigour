@@ -235,6 +235,11 @@
             "summary": "Where rigour check writes its JSON report, and where explain, export-audit, the MCP server and the stop hook look for it.",
             "blocks": ""
         },
+        "plan": {
+            "title": "The approved plan",
+            "summary": "How the work is held to a plan a person approved (docs/PLAN.md). None of it does anything until a plan is approved.",
+            "blocks": "An edit outside the plan waits for a person's yes; the round's size is only said"
+        },
         "review": {
             "title": "Review",
             "summary": "How rigour review, the rigour_review tool, the stop hook and the push hook decide a verdict.",
@@ -431,6 +436,9 @@
         "hooks.report_only": "A team's first week: the edit check, the stop review and the push gate (git's pre-push hook too) say what they would have blocked and block nothing. A real credential is still refused: before a tool call, and by the push gate when the push would add one. `rigour setup --team --report-only` sets it; `rigour setup --team --block` sets it to `false`. Unset, a person can choose it for their clone with `rigour setup --report-only` (a marker in .git, nothing committed); an explicit `false` is the team's floor, which no person's switch lowers.",
         "brief.enabled": "The kill switch for briefings: false stops the prompt hook, rigour brief and rigour_brief alike. rigour setup installs the prompt hook unless given --no-brief (rigour hooks init only with --brief); RIGOUR_BRIEF=0 stops briefings for one person.",
         "brief.max_items": "The most items a briefing gives, between 1 and 10.",
+        "plan.guard": "Holds an agent to the plan a person approved: on (an edit outside it waits for a person's yes, and the finish asks for a test of each new behaviour), warn (only said), or off (plans are not read). Does nothing until a plan is approved. A looser value counts once it is on the main branch; RIGOUR_PLAN=off or warn is one person's own choice.",
+        "plan.warn_lines": "Says once that a round is getting too big to review well when it passes this many changed lines since the plan was approved or the last push, and again at each doubling; tests and generated files are not counted, and it never blocks.",
+        "plan.warn_files": "The same for the number of changed files.",
         "output.report_path": "The file, relative to the repository root, that rigour check writes its JSON report to and that other commands read it from.",
         "review.include_heuristics": "When true, heuristic findings (size, complexity, guessed intent) can decide the verdict and block, instead of only findings that prove a defect.",
         "review.show_preexisting": "When true, a review also reports rule findings the base commit already had, instead of only those the change introduced.",

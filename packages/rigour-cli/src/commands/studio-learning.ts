@@ -7,8 +7,9 @@
  * lesson's subject prefix). Counts that Rigour cannot know here are null, never 0: PR catches
  * recorded on another machine (CI) never reach this one.
  */
-import { acceptSuggestedText, scopeLesson, decideCompiledCheck, decideLesson, fixLessonPrefix, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, localOutcomeMetrics, pendingDecision, quietBotCandidate, type OutcomeMetrics, listKnowledgeLessons, readLessons, lastDecision, takeBackable, readTeamDecisionCache, loadTeamConfiguration, readTeamAccess, decidesTeammatesCandidates, type TeamDecisionCache, type TeamRole, type AgentEvent, type LessonRecord, type ReviewLesson, type Story } from '@rigour-labs/core';
+import { acceptSuggestedText, correctionOf, scopeLesson, habitHolds, decideCompiledCheck, decideLesson, fixLessonPrefix, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, localOutcomeMetrics, pendingDecision, quietBotCandidate, type OutcomeMetrics, listKnowledgeLessons, readLessons, lastDecision, takeBackable, readTeamDecisionCache, loadTeamConfiguration, readTeamAccess, decidesTeammatesCandidates, type TeamDecisionCache, type TeamRole, type AgentEvent, type LessonRecord, type ReviewLesson, type Story } from '@rigour-labs/core';
 import { decider } from './git-identity.js';
+import { mustBeAPersons } from './studio-rules.js';
 import { checkoutRoots, eventsAcross, storiesAcross } from './studio-checkouts.js';
 import { briefedSince, contradictions, evidenceTrail, type EvidenceItem } from './studio-learning-health.js';
 
@@ -66,6 +67,8 @@ export interface LessonJourney {
     };
     /** Other lessons agents are given with the same words but different evidence (core getApplicableLessons). */
     conflicts?: string[];
+    /** Why agents are not told it although it is in force: a habit most files no longer follow. */
+    notTold?: string;
     /** A review lesson's trail: who made each point at which pull request, and who decided and why. */
     evidence?: EvidenceItem[];
 }
@@ -119,7 +122,7 @@ export function buildLearning(input: { now: Date; lessons: LessonRecord[]; revie
             text: l.text,
             origin: 'pr' as const,
             // Where it was learned: the review points, not the outcome or decision evidence added since.
-            learnedFrom: learnedFromPoints(l.evidence.filter(e => (e.kind ?? 'point') === 'point')),
+            learnedFrom: l.habit ? `From a habit of your team, for \`${l.habit.files}\`` : correctionOf(l) ? `From ${correctionOf(l)}` : learnedFromPoints(l.evidence.filter(e => (e.kind ?? 'point') === 'point')),
             learnedAt: l.createdAt,
             state: l.state,
             scope: 'this repo' as const,
@@ -128,7 +131,7 @@ export function buildLearning(input: { now: Date; lessons: LessonRecord[]; revie
             reachedPr: null,
             ...decisionFor(l),
             ...(l.suggestedText ? { suggestedText: { text: l.suggestedText, why: l.suggestedWhy ?? 'reworded' } } : {}),
-            reach: { scope: l.scope ?? ('file' as const), hasFile: !!l.file },
+            ...(l.habit ? {} : { reach: { scope: l.scope ?? ('file' as const), hasFile: !!l.file } }),
             evidence: evidenceTrail(l),
             ...(quietBotCandidate(l) ? { fromBots: true as const } : {}),
             ...(takeBackable(l) ? { canTakeBack: true as const } : {}),
@@ -234,6 +237,9 @@ function decisionFor(lesson: ReviewLesson): Pick<LessonJourney, 'canDecide' | 't
     return { canDecide: lesson.state === 'candidate' };
 }
 
+/** Whoever is at this browser, as the person's record names them. */
+const here = (cwd: string) => ({ by: decider(cwd), via: 'studio' as const });
+
 /** The reason a person gave in Studio, else that they decided there. */
 function studioWhy(why: unknown): string {
     return typeof why === 'string' && why.trim() ? why.trim() : 'decided in Studio';
@@ -245,12 +251,13 @@ const REVIEW_DECISIONS = new Set<ReviewDecision>(['accepted', 'rejected', 'dismi
 
 /** A person's decision on a review lesson from Studio, recorded as `rigour learn-reviews --promote / --reject` records it: with their git email, and final. */
 export function decideReviewLesson(cwd: string, body: unknown): { id: string; state: string } {
+    mustBeAPersons();
     const { id, decision, why } = (body ?? {}) as { id?: unknown; decision?: unknown; why?: unknown };
     if (typeof id !== 'string' || !/^[0-9a-f]{12}$/.test(id)) throw new Error('a review lesson id (12 hex characters) is required');
     if (decision === 'reworded') return rewordFromStudio(cwd, id);
     if (decision === 'scope') return scopeFromStudio(cwd, id, (body as { to?: unknown }).to, why);
     if (!REVIEW_DECISIONS.has(decision as ReviewDecision)) throw new Error('decision is accepted, rejected, dismissed, not-a-rule, took-back, reworded or scope');
-    const lesson = decideLesson(cwd, id, decision as ReviewDecision, decider(cwd), studioWhy(why));
+    const lesson = decideLesson(cwd, id, decision as ReviewDecision, here(cwd), studioWhy(why));
     if (!lesson) throw new Error(`no review lesson ${id}`);
     return { id: lesson.id, state: lesson.state };
 }
@@ -261,14 +268,14 @@ export function decideReviewLesson(cwd: string, body: unknown): { id: string; st
  */
 function scopeFromStudio(cwd: string, id: string, to: unknown, why: unknown): { id: string; state: string } {
     if (to !== 'file' && to !== 'folder' && to !== 'repo') throw new Error('to is file, folder or repo');
-    const lesson = scopeLesson(cwd, id, to, decider(cwd), studioWhy(why));
+    const lesson = scopeLesson(cwd, id, to, here(cwd), studioWhy(why));
     if (!lesson) throw new Error(`no review lesson ${id}`);
     return { id: lesson.id, state: lesson.state };
 }
 
 /** A person takes a decided lesson's suggested wording from Studio, recorded as `--use-wording` records it. */
 function rewordFromStudio(cwd: string, id: string): { id: string; state: string } {
-    const lesson = acceptSuggestedText(cwd, id, decider(cwd));
+    const lesson = acceptSuggestedText(cwd, id, here(cwd));
     if (!lesson) throw new Error(`no review lesson ${id} with a suggested wording`);
     return { id: lesson.id, state: lesson.state };
 }
@@ -278,11 +285,11 @@ function rewordFromStudio(cwd: string, id: string): { id: string; state: string 
  * records it: with their git email, committed with the check. With no git email set, it is refused.
  */
 export function decideCompiledCheckFromStudio(cwd: string, body: unknown): CompiledCheck {
+    mustBeAPersons();
     const { id, state } = (body ?? {}) as { id?: unknown; state?: unknown };
     if (typeof id !== 'string' || !/^c-[\w-]+$/.test(id)) throw new Error('a compiled check id is required');
     if (state !== 'active' && state !== 'withdrawn') throw new Error('state is active or withdrawn');
-    const by = decider(cwd);
-    const check = decideCompiledCheck(cwd, id, state, by);
+    const check = decideCompiledCheck(cwd, id, state, here(cwd));
     if (!check) throw new Error(`no compiled check ${id}`);
     return check;
 }
@@ -307,6 +314,7 @@ export async function loadLearning(cwd: string, now = new Date(), weeks = WEEKS,
         ...j,
         ...forViewer(j, who),
         ...(byId.has(j.id) ? teamOn(byId.get(j.id)!, sharing) : {}),
+        ...(byId.get(j.id)?.habit && !habitHolds(cwd, byId.get(j.id)!) ? { notTold: 'Most files do it another way now, so agents are not told it until they do again.' } : {}),
         ...(conflicts.get(j.id)?.length ? { conflicts: conflicts.get(j.id) } : {}),
     }));
     const outcomes = localOutcomeMetrics(cwd);

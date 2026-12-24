@@ -7,7 +7,7 @@
  * file before it is said: a helper since deleted or renamed is never named, one that moved is cited where it is now.
  */
 import path from 'path';
-import { asItIsNow, calledAs, clip, declaredIn, originalOf, readText } from '../pattern-index/copies.js';
+import { asItIsNow, calledAs, clip, declaredIn, differsSaid, originalOf, readText, type Original } from '../pattern-index/copies.js';
 import { generateEmbedding } from '../pattern-index/embeddings.js';
 import { hashContent } from '../pattern-index/indexer-helpers.js';
 import { getDefaultIndexPath, indexStamp, readIndex, readKnownCode } from '../pattern-index/index-store.js';
@@ -142,13 +142,14 @@ export interface Reinvention {
 export function existingCodeForEdit(cwd: string, file: string, written: string): Reinvention | undefined {
     if (!mayDeclare(written) || !isCalledCode(file)) return undefined;
     const target = path.join(cwd, file);
-    const own = new Set((readText(target)?.match(/[A-Za-z_$][\w$]*/g)) ?? []);
+    const rest = readText(target);
+    const own = new Set((rest?.match(/[A-Za-z_$][\w$]*/g)) ?? []);
     const planned = declaredIn(target, written, cwd).filter(p => REUSABLE.has(p.type) && !own.has(p.name));
     const known = planned.length ? readKnownCode(getDefaultIndexPath(cwd)) : undefined;
     if (!known) return undefined;
     for (const plan of planned) {
-        const original = plan.shapeHash ? originalOf(cwd, plan, known.withShape(plan.shapeHash), p => p.file !== file) : undefined;
-        if (original) return copied(plan, original.entry, original.renamed);
+        const original = plan.shapeHash ? originalOf(cwd, plan, { text: written, rest }, known.withShape(plan.shapeHash), p => p.file !== file) : undefined;
+        if (original) return copied(plan, original);
     }
     const lines = written.split('\n');
     for (const plan of planned) {
@@ -161,8 +162,9 @@ export function existingCodeForEdit(cwd: string, file: string, written: string):
     return undefined;
 }
 
-/** The planned function is one the codebase has, word for word or with its variables renamed. */
-function copied(plan: PatternEntry, original: PatternEntry, renamed: boolean): Reinvention {
+/** The planned function is one the codebase has, word for word or with its variables renamed; or has its words over something else, and is only alike. */
+function copied(plan: PatternEntry, { entry: original, renamed, differs }: Original): Reinvention {
+    if (differs.length) return looksLike(plan, original, `nearly the same code; ${differsSaid(differs)}`);
     const where = `${original.file}:${original.line}`;
     const how = `${original.name === plan.name ? 'the same name and ' : ''}${renamed ? 'the same code with other variable names' : 'the same code'}`;
     const reach = original.exported ? 'Use that one instead of a second copy' : 'It is not exported: export it, or move it where both can use it, instead of a second copy';
@@ -198,8 +200,11 @@ function alikeByName(cwd: string, plan: PatternEntry, lines: string[], candidate
     const at = best && callableNow(cwd, best.p);
     if (!best || !at) return undefined;
     const { same, alike } = best;
+    return looksLike(plan, at, alike >= ALIKE_BODY ? `${same ? 'the same name and ' : ''}nearly the same code` : 'the same name');
+}
+
+function looksLike(plan: PatternEntry, at: PatternEntry, how: string): Reinvention {
     const where = `${at.file}:${at.line}`;
-    const how = alike >= ALIKE_BODY ? `${same ? 'the same name and ' : ''}nearly the same code` : 'the same name';
     return {
         planned: plan.name, existing: `${at.name} in ${where}`,
         item: { kind: 'code', text: `\`${plan.name}\` looks like it exists already (${how}): ${calledAs(at)} in ${where}. Reuse it if it does what you need, instead of a second one.`, cite: 'the code index, checked just now', id: `code:${at.file}#${at.name}` },

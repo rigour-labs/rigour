@@ -18,6 +18,9 @@ import { gitSourceProblem } from './git-base.js';
 /** Readers of this diff expect a/ and b/; a user's diff.noprefix or diff.mnemonicPrefix would change them. */
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
 
+/** And names as they are: git would write `caf\303\251.ts`, in quotes, which names no file. */
+const PLAIN_NAMES = ['-c', 'core.quotePath=false'];
+
 export type DiffSource = { mode: 'working' } | { mode: 'base'; base: string } | { mode: 'since'; commit: string };
 
 export class GitDiffError extends Error {}
@@ -50,7 +53,7 @@ function untrackedFiles(cwd: string): string[] {
 
 /** `git diff --no-index` exits 1 when the files differ, which for a new file is always. */
 function newFileDiff(cwd: string, file: string): string {
-    const result = spawnSync('git', ['diff', ...DIFF_FLAGS, '--no-index', '--', '/dev/null', file], {
+    const result = spawnSync('git', [...PLAIN_NAMES, 'diff', ...DIFF_FLAGS, '--no-index', '--', '/dev/null', file], {
         cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     });
     if (result.status !== 0 && result.status !== 1) throw new GitDiffError(`git diff for new file ${file} failed: ${result.stderr.trim()}`);
@@ -62,7 +65,7 @@ function hasHead(cwd: string): boolean {
 }
 
 function git(cwd: string, args: string[]): string {
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const result = spawnSync('git', [...PLAIN_NAMES, ...args], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     if (result.error) throw new GitDiffError(`git is not available: ${result.error.message}`);
     if (result.status !== 0) throw new GitDiffError(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
     return result.stdout;

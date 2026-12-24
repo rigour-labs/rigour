@@ -689,10 +689,14 @@ wording is kept as evidence). Who wrote it, and whether the pull request changed
 those lines before merging, are recorded on the candidate and decide nothing: people paste AI text,
 and agents apply review comments on their own. A candidate becomes a **lesson** only on evidence:
 
-- **a person's correction**: they changed what an agent wrote. The after-edit hook keeps each file as
-  the agent left it (in `.git/rigour/agent-writes/`, never part of the repository); at the stop and the push, a file that
-  now reads differently, other than by whitespace or a git checkout or pull, becomes a lesson with the
-  change as its words. The rule writer then states the rule behind it, or finds none in a cosmetic edit;
+- **a person's correction**: they changed what an agent wrote, committed or not. The after-edit hook keeps each file as
+  the agent left it, and Rigour compares before the agent writes the file again or commits, when it stops, and at the
+  push. A formatter's work (layout, quotes, semicolons, trailing commas, the order of imports), a changed comment, and
+  what git brought from someone else (a pull, a merge, a rebase, a checkout, a cherry-pick) are not corrections. The
+  agent that is there words the change as one rule (`rigour learn-reviews --word <key> --as "…"`), and you are asked
+  whether that is the rule you meant, with the lines you changed. Left unworded, you are asked about the change itself in
+  the next session. A yes makes it a lesson, credited to you and the day ("Pat's correction, Dec 23"); a no is not asked
+  again.
 - **a person's decision**: `--promote <id>` (with `--why`), or **Promote** on the candidate's card in Studio's **How it
   learns**, recorded with their git email. Three outcomes, distinct:
   - **promote** (`--promote`, **Promote**): a lesson; agents are told it;
@@ -734,11 +738,12 @@ and agents apply review comments on their own. A candidate becomes a **lesson** 
   round:", "Addressed:") is a status report, unless a bullet asks for something. `rigour learn-reviews` counts them: "N skipped: not a
   request", by why.
 
-**Where they are kept: in the checkout, not in Rigour's home.** Candidates and lessons are written to the checkout's
-`.rigour/review-lessons.json` (or `RIGOUR_REVIEW_LESSONS`), not to your Rigour home or profile home. A throwaway
-worktree or a fresh clone starts with none: run `rigour learn-reviews` where you will work, and decide on candidates
-there. Decisions you make in a checkout you then delete are lost unless a team database received them first
-(`rigour team sync`), or you committed the file.
+**Where they are kept: with the repository, not in Rigour's home.** Candidates and lessons are written to
+`.rigour/review-lessons.json` in the main checkout (or `RIGOUR_REVIEW_LESSONS`), not to your Rigour home or profile home,
+and every worktree of the repository reads and writes that one file; a worktree you delete takes nothing with it. Where
+the team commits the file, each checkout has its own, as git gives it. A fresh clone starts with none: run
+`rigour learn-reviews` there. Decisions you make in a clone you then delete are lost unless a team database received
+them first (`rigour team sync`), or you committed the file.
 
 A candidate only review bots raised is never served, not even with `gates.deep.review_lessons: all`; it
 reaches agents once a person promotes it, or a person's point joins it and recurrence promotes it. Lessons an

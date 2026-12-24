@@ -4,7 +4,8 @@
  * people overruled Rigour, how fast agents fixed what it reported, and how much it has learned.
  * Rankings are of lessons and checks, never of people.
  */
-import { isMuted, precisionOf, readOutcomes, type CheckOutcome, type CheckPrecision, type Story } from '@rigour-labs/core';
+import path from 'path';
+import { isMuted, precisionOf, readOutcomes, sharedFile, type CheckOutcome, type CheckPrecision, type Story } from '@rigour-labs/core';
 import { checkoutRoots, storiesAcross } from './studio-checkouts.js';
 import { loadLearning, type LessonJourney, type StudioLearning } from './studio-learning.js';
 import { readDismissals, type Dismissal } from './studio-week.js';
@@ -67,10 +68,11 @@ export async function loadProgress(cwd: string, now = new Date()): Promise<Studi
     return buildProgress({ now, stories: storiesAcross(roots), dismissals: readDismissals(cwd), learning, checks: precisionsAcross(roots) });
 }
 
-/** Each check's fixed and dismissed counts summed over every checkout, then scored as in check-outcomes. */
+/** Each check's fixed and dismissed counts summed over every checkout's own, then scored as in check-outcomes; worktrees that share one file count once. */
 export function precisionsAcross(roots: string[]): CheckPrecision[] {
     const totals: Record<string, CheckOutcome> = {};
-    for (const root of roots) {
+    const files = new Map(roots.map(root => [sharedFile(root, path.join('.rigour', 'check-outcomes.json')), root]));
+    for (const root of files.values()) {
         for (const [check, outcome] of Object.entries(readOutcomes(root))) {
             const t = totals[check] ?? { fixed: 0, dismissed: 0 };
             totals[check] = { fixed: t.fixed + outcome.fixed, dismissed: t.dismissed + outcome.dismissed };

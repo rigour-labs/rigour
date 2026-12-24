@@ -2,7 +2,7 @@ import fs from 'fs';
 import { execFileSync } from 'node:child_process';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../types/index.js';
 import { runToolchain } from './toolchain.js';
 import { compilerDiagnostics } from './typecheck-baseline.js';
@@ -55,6 +55,13 @@ describe('runToolchain', () => {
     it('says a program that is not there could not run, rather than failing the change', async () => {
         const results = await runToolchain(dir, ['src/a.ts'], config({ typecheck: 'rigour-no-such-program --noEmit' }));
         expect(results.find(r => r.tool === 'typecheck')).toMatchObject({ status: 'unavailable', command: expect.stringContaining('rigour-no-such-program --noEmit could not run') });
+    });
+
+    it('keeps from the tools which repository a git hook runs for, so a test\'s own repository is not the real one', async () => {
+        vi.stubEnv('GIT_DIR', path.join(dir, 'real.git'));
+        fs.writeFileSync(path.join(dir, 'says.js'), "process.exit(Object.keys(process.env).some(name => name.startsWith('GIT_')) ? 1 : 0);");
+        const results = await runToolchain(dir, ['src/a.ts'], config({ test: 'node says.js' })).finally(() => vi.unstubAllEnvs());
+        expect(results.find(r => r.tool === 'test')!.status).toBe('pass');
     });
 
     it('says a program cmd.exe could not find could not run (Windows runs a program without .exe through cmd)', async () => {

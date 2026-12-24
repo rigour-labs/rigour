@@ -8,11 +8,12 @@ import fs from 'fs';
 import path from 'path';
 import type { Config, Failure } from '../types/index.js';
 import { namesFile, placingPaths, readAllRepoRules, readRepoRules, ruleCovers, type RepoRule } from '../review-learning/repo-rules.js';
-import { addedLines, removedByFile, type AddedLine } from '../utils/diff.js';
+import { addedLines, parseDiff, removedByFile, type AddedLine } from '../utils/diff.js';
 import { findingKey } from '../review/quiet.js';
 import { baseRef } from './person-state.js';
 import { answersFor, rememberQuestions, type RuleAnswer } from './rule-answers.js';
 import { breakOf, countedOverrides, rememberBreaks, type RuleBreak, type RuleOverride } from './rule-overrides.js';
+import { readWordings } from './wording-state.js';
 import { breaksIn, howChecked, isCodeFile, readBans, type Ban } from './rule-words.js';
 
 export const TEAM_RULE = 'team-rule';
@@ -195,11 +196,15 @@ export function checkRules(input: RuleCheckInput): RuleCheck {
 /** A rule file the change edits, by name: only then is the base read a second time. */
 const RULES_IN = /(^|\/)(AGENTS|CLAUDE|REVIEW)\.md$|^\.github\/copilot-instructions\.md$|^\.cursor\/rules\//;
 
-/** The must rules this change takes out: an agent that deletes a rule to get past it passes here, so the review says it did. */
+/**
+ * The must rules this change takes out: an agent that deletes a rule to get past it passes here, so the review says it
+ * did. One a person had reworded (rule-wording.ts) is there still, under its new words.
+ */
 export function droppedRules(cwd: string, diff: string): NonNullable<RuleCheck['dropped']> {
     if (![...diff.matchAll(/^--- a\/(.+)$/gm)].some(m => RULES_IN.test(m[1].trim()))) return [];
     const now = new Set(readAllRepoRules(cwd).map(r => r.id));
-    return readRepoRules(cwd, baseRef(cwd)).filter(r => r.requirement && !now.has(r.id)).map(({ source, line, text }) => ({ source, ...(line ? { line } : {}), text }));
+    const reworded = new Map(readWordings(cwd).reworded.map(r => [r.rule, r.now]));
+    return readRepoRules(cwd, baseRef(cwd)).filter(r => r.requirement && !now.has(r.id) && !now.has(reworded.get(r.id) ?? '')).map(({ source, line, text }) => ({ source, ...(line ? { line } : {}), text }));
 }
 
 /**
@@ -215,6 +220,14 @@ export function editBreaks(cwd: string, config: Config, file: string, before: st
     const found = readRepoRules(cwd).map((rule): Found => ({ rule, broken: byWords(rule, readBans(rule).bans.filter(ban => ban.kind !== 'path'), change), status: status(rule, 'broken', [file]) })).filter(f => f.broken.length > 0);
     if (found.length === 0) return [];
     return withOverrides(found, countedOverrides(cwd)).failures.map(f => ({ stops: !f.advisory, line: f.line!, message: `${f.title} (${f.details.split(' says: ')[0]}). ${f.hint}` }));
+}
+
+/** What a rule would have done to one change: found it broken by its words, had its agent asked, or nothing. */
+export function onChange(rule: RepoRule, diff: string): 'broken' | 'asked' | undefined {
+    const change = changeOf(diff, Object.keys(parseDiff(diff)));
+    const { bans, complete } = readBans(rule);
+    if (byWords(rule, bans, change).length) return 'broken';
+    return !complete && filesFor(rule, change).length ? 'asked' : undefined;
 }
 
 /** What the answer or the override that follows needs to know: kept for this machine only, and never able to fail a review. */

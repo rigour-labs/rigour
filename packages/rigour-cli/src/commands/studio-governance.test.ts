@@ -49,6 +49,13 @@ describe('governance coverage', () => {
         expect([coverage.covered, coverage.possible]).toEqual([5, 13]);
     });
 
+    it('shows Codex\'s own hooks once setup installed them', () => {
+        const config = JSON.stringify({ hooks: { PostToolUse: [{ hooks: [{ command: 'rigour hooks run --tool codex' }] }], Stop: [{ hooks: [{ command: 'rigour hooks run --tool codex' }] }] } });
+        const rows = buildCoverage({ now, agents: [{ name: 'Codex', config }], codex: true, pushGate: false, prReviewer: 'off', events: [], threads: [thread('edit-check', '2026-10-08T10:00:00Z', { agent: 'codex' })] }).rows;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].cells).toMatchObject({ edit: { configured: 'on', seen: '2026-10-08T10:00:00Z' }, stop: { configured: 'on' } });
+    });
+
     it('reads the event log only where no thread was kept', () => {
         const coverage = buildCoverage({
             now, agents, codex: false, pushGate: false, prReviewer: 'off', threads: [],

@@ -62,6 +62,8 @@ export interface Journey {
     };
     /** Other lessons agents are given with the same words but different evidence. */
     conflicts?: string[];
+    /** Why agents are not told it although it is in force: a habit most files no longer follow. */
+    notTold?: string;
     /** A review lesson's trail: who made each point at which pull request, and who decided and why. */
     evidence?: EvidenceItem[];
 }
@@ -244,6 +246,7 @@ function actionHint({ lesson, quietNoShare }: LessonCardProps): string | undefin
     const pending = awaitsDecision(lesson);
     if (pending && lesson.origin === 'pr') return 'From review, not confirmed yet. Promote it if this is how your team works, so agents get told.';
     if (pending && lesson.scope === 'team' && lesson.noShare && lesson.noShare !== quietNoShare) return lesson.noShare;
+    if (lesson.notTold) return lesson.notTold;
     if (lesson.canTakeBack) return TAKE_BACK_SAYS[lesson.state] ?? 'Decided.';
     return undefined;
 }

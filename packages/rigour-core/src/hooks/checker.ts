@@ -11,17 +11,19 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
-import yaml from 'yaml';
-import { ConfigSchema, Config } from '../types/index.js';
+import type { Config } from '../types/index.js';
+import { loadCountedConfig } from '../person/counted-config.js';
 import { HallucinatedImportsGate } from '../gates/hallucinated-imports/index.js';
 import type { HookCheckerResult } from './types.js';
 import { scanInputForCredentials } from './input-validator.js';
 import { evaluateWriteScope, loadAgentScopesFromDisk, normalizeRelPath } from '../firewall/scope-enforcement.js';
+import { claimNotices, operatorLocks } from '../firewall/scope-claims.js';
 import { lazyDatabases, type Databases, type WriteJudgement } from '../gates/write-contract/index.js';
 import type { Sources } from '../gates/write-contract/sources.js';
 import { editDownstream, editFindings, editSources, writeInfo } from './write-downstream.js';
 import { changedLines } from './changed-lines.js';
 import { inLocalState } from '../utils/local-state.js';
+import { inRepositoryState } from '../utils/repository-state.js';
 import { editBreaks } from '../rules/rule-check.js';
 
 /**
@@ -38,8 +40,10 @@ export interface CheckerOptions {
     files: string[];
     timeout_ms?: number;
     block_on_failure?: boolean;
-    /** Bound writer identity — required when agent scopes are registered */
+    /** The writing agent's id, where the host gives one: required where an operator locked the scopes (firewall/scope-claims.ts). */
     agentId?: string;
+    /** The agent's session, so an agent's own claim is never held against it. */
+    session?: string;
     /** How long the write contract may follow rows beyond the edited file, per edit (ms); 300 by default. */
     write_budget_ms?: number;
     /**
@@ -70,18 +74,6 @@ function isIgnored(relPath: string, patterns: string[]): boolean {
 }
 
 /**
- * Load rigour config from cwd, falling back to defaults.
- */
-async function loadConfig(cwd: string): Promise<Config> {
-    const configPath = path.join(cwd, 'rigour.yml');
-    if (await fs.pathExists(configPath)) {
-        const raw = yaml.parse(await fs.readFile(configPath, 'utf-8'));
-        return ConfigSchema.parse(raw);
-    }
-    return ConfigSchema.parse({});
-}
-
-/**
  * Resolve a file path to absolute, read its content, and return metadata.
  */
 async function resolveFile(filePath: string, cwd: string): Promise<{ absPath: string; relPath: string; content: string } | null> {
@@ -90,7 +82,7 @@ async function resolveFile(filePath: string, cwd: string): Promise<{ absPath: st
         return null;
     }
     const content = await fs.readFile(absPath, 'utf-8');
-    const relPath = path.relative(cwd, absPath);
+    const relPath = path.relative(cwd, absPath).split(path.sep).join('/'); // as git and every other finding names it
     return { absPath, relPath, content };
 }
 
@@ -158,12 +150,16 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
     let timedOut = false;
 
     try {
-        const config = await loadConfig(cwd);
+        const { config } = loadCountedConfig(cwd);
         const deadline = start + timeout_ms;
 
         const ignorePatterns = config.ignore ?? [];
         const databases = lazyDatabases(cwd, config.gates.write_contract?.migrations ?? [], ignorePatterns);
         const agentScopes = await loadAgentScopesFromDisk(cwd);
+        const locked = operatorLocks(cwd, agentScopes);
+        if (agentScopes.length && !locked && !options.stateless) {
+            notes.push(...claimNotices(cwd, files.map(file => normalizeRelPath(cwd, file)), { agentId, session: options.session }).map(n => ({ gate: 'agent-scope', severity: 'low' as const, ...n })));
+        }
         // Reads the checkout's manifests once for the run.
         const importGate = new HallucinatedImportsGate(config.gates.hallucinated_imports);
 
@@ -175,12 +171,12 @@ export async function runHookChecker(options: CheckerOptions): Promise<HookCheck
 
             const relPath = normalizeRelPath(cwd, filePath);
             // Before scan exclusions: .rigour/ and the local state in the git directory remain protected by the hook.
-            if (isRigourState(relPath) || inLocalState(cwd, filePath)) {
+            if (isRigourState(relPath) || inLocalState(cwd, filePath) || inRepositoryState(cwd, filePath)) {
                 failures.push(rigourStateFailure(relPath));
                 continue;
             }
 
-            const scope = evaluateWriteScope(cwd, relPath, agentScopes, agentId);
+            const scope = evaluateWriteScope(cwd, relPath, locked ? agentScopes : [], agentId);
             // A denied grant stays denied for ignored or removed files.
             if (scope.ruleId === 'scope.operator-grant-required') {
                 failures.push({ gate: 'agent-scope', file: relPath, message: scope.reason, severity: 'critical' });

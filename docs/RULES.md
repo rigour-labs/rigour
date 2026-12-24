@@ -47,6 +47,38 @@ rigour rules answer <id> --verdict kept|broken|not-applicable --quote "<a line o
 
 The answer holds until a file it is about changes.
 
+## A rule nothing can check, worded so that something can
+
+In 11 public projects, half of the must rules (225 of 447) name no file or code. Rigour runs no model, so the agent you already use reads
+the code and words such a rule again, and you decide:
+
+```text
+Customer messages must never hold internal details.
+Every message in `src/messages/` must go through `publicText()`, so that it holds no internal details.
+```
+
+- **When it is asked.** As an agent finishes with nothing left to settle, it is asked about one such rule: one from a
+  rules file of a folder it changed, or one that shares words with its change. At most one a day in a repository, each
+  rule once, never while an earlier wording waits for you, and never in a report-only week or where `ask_agent` is off.
+  To start it yourself, `rigour rules` marks these rules; ask your agent to run `rigour rules word <id>`.
+- **What the agent does.** It proposes a wording with `rigour rules word <id> --as '…'`, or says with
+  `--judgment '<why>'` that no file or code settles the rule. That is remembered, shown in `rigour rules`, and not asked
+  again.
+- **What is refused.** A wording that still names nothing Rigour can match to a change, names a file or code that is not
+  there where the rule applies, is no longer an order or says *should* where the rule did not, or would be more than that
+  one rule in its place. Rigour does not judge whether the new wording asks the same thing. It says when the number of
+  orders differs, and shows you both.
+- **What you see.** The old words, the new ones, what they name and in how many files, and how many of the last 50
+  commits they would have stopped or asked about. A rule about a wide folder is asked about often: that count tells you.
+- **Your answer.** In the chat, with `rigour answer <id> yes|no`, or in Studio. A no is final. A yes changes that rule in
+  its file, with its marker, indentation, wrapping and line endings kept, and leaves the change for you to commit. What
+  hangs under the rule (nested points, an example, a *Why*) stays. If the rule's words changed since, nothing is written
+  and the question is withdrawn.
+
+Rigour does not offer this for a rules file git does not track, one that says it is generated, one in a vendored folder,
+or a link to a file outside the repository. A new wording most often names a folder or a function, and is then checked by
+asking the agent, whose answer is its own word. Only a ban by name is checked by its words.
+
 ## When one is broken
 
 | Moment | By its words | Asked of the agent |
@@ -69,7 +101,7 @@ Sometimes breaking the rule is right. A person accepts it, for that line, with a
 rigour dismiss <key> --reason "the vendor's callback has no type"
 ```
 
-It shows the rule and the line, and asks at the terminal. Studio's *It needs you* list does the same. The reason, the
+It shows the rule and the line, and asks at the terminal. Studio's *Needs you* list does the same. The reason, the
 person's git email and the line go to `.rigour/rule-overrides.json`: commit it with the change. If the line changes, the
 rule holds again.
 
@@ -77,12 +109,13 @@ An agent cannot do this for a person in passing:
 
 - the command refuses in a shell Claude Code, Cursor's agent, Codex, Gemini CLI or Cline runs, and anywhere there is no
   terminal to answer at;
-- Studio refuses when an agent started it;
+- Studio refuses when an agent started it, or when it was not started at a terminal;
 - an entry written straight into `.rigour/rule-overrides.json`, or a mode loosened in `rigour.yml`, counts only once it
   is on the base branch, or when Rigour's own record outside the repository (`~/.rigour`) says a person made it here.
 
 An agent can also edit the rule itself. On its own machine the edited file is the one read, so the push and the review
-name every must rule the change took out or reworded, for you to look at.
+name every must rule the change took out or reworded, for you to look at. A wording you said yes to is not named on your
+machine; a check without your record, as in CI, still names it.
 
 This guards against an agent deciding for you, not against one set on it: a program that runs as you can write what you
 can. The check that a change cannot talk its way past is the one that reads the base alone:

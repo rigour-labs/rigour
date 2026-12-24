@@ -29,6 +29,7 @@ export async function checkPyImports(
     const pySourceRoots = await findPythonSourceRoots(cwd, projectFiles);
     const pyInstalledPkgs = await loadPythonInstalledPackages(cwd, projectFiles);
     const inString = tripleQuotedLines(lines);
+    const pythonFolders = foldersWithPython(projectFiles);
 
     for (let i = 0; i < lines.length; i++) {
         if (inString.has(i)) continue;
@@ -61,16 +62,7 @@ export async function checkPyImports(
             const moduleParts = moduleRest.replace(/\./g, '/');
             const candidateBase = path.join(baseDir, moduleParts).replace(/\\/g, '/');
 
-            const candidates = [
-                candidateBase + '.py',
-                candidateBase + '/__init__.py',
-            ];
-
-            const isNamespacePackage = [...projectFiles].some(f =>
-                f.startsWith(candidateBase + '/') && f.endsWith('.py')
-            );
-
-            if (!candidates.some(c => projectFiles.has(c)) && !isNamespacePackage) {
+            if (!holdsModule(candidateBase)) {
                 hallucinated.push({
                     file, line: i + 1, importPath: modulePath, type: 'python',
                     reason: `Relative module '${modulePath}' not found in project`,
@@ -84,37 +76,36 @@ export async function checkPyImports(
             }
 
             let foundLocal = false;
-            const searchRoots = ['', ...pySourceRoots];
-
-            for (const root of searchRoots) {
+            for (const root of ['', ...pySourceRoots]) {
                 const prefix = root ? root + '/' : '';
-                const pyFile = prefix + topLevel + '.py';
-                const pyInit = prefix + topLevel + '/__init__.py';
-                const dirPrefix = prefix + topLevel + '/';
-
-                const isLocalModule = projectFiles.has(pyFile) || projectFiles.has(pyInit) ||
-                    [...projectFiles].some(f => f.startsWith(dirPrefix) && f.endsWith('.py'));
-
-                if (!isLocalModule) continue;
+                if (!inProject(prefix + topLevel)) continue;
                 foundLocal = true;
-
-                const fullModulePath = prefix + modulePath.replace(/\./g, '/');
-                const candidates = [
-                    fullModulePath + '.py',
-                    fullModulePath + '/__init__.py',
-                ];
-                const exists = candidates.some(c => projectFiles.has(c));
-                if (exists) break;
-
-                if (modulePath.includes('.')) {
-                    hallucinated.push({
-                        file, line: i + 1, importPath: modulePath, type: 'python',
-                        reason: `Module '${modulePath}' partially resolves but target not found`,
-                    });
-                }
-                break;
+                if (holdsModule(prefix + modulePath.replace(/\./g, '/'))) return;
+            }
+            // A package can be built from any folder (`src/shop/shop/`): one that holds the whole module clears it, and one that does not says nothing (`adapters/redis/` is not redis).
+            const elsewhere = () => [...pythonFolders].some(dir => dir.endsWith(`/${topLevel}`) && holdsModule(`${path.posix.dirname(dir)}/${modulePath.replace(/\./g, '/')}`));
+            if (foundLocal && !elsewhere()) {
+                hallucinated.push({
+                    file, line: i + 1, importPath: modulePath, type: 'python',
+                    reason: `Module '${modulePath}' partially resolves but target not found`,
+                });
             }
             if (!foundLocal) await checkPyPackage(topLevel, modulePath, i);
+        }
+    }
+
+    /** A module's file, or a folder with Python files, with or without `__init__.py`. */
+    function inProject(at: string): boolean {
+        return projectFiles.has(`${at}.py`) || pythonFolders.has(at);
+    }
+
+    /** The same, or a stub or compiled module on disk. */
+    function holdsModule(at: string): boolean {
+        if (inProject(at) || ['.pyi', '.pyx', '.pxd'].some(ext => fs.existsSync(path.join(cwd, at + ext)))) return true;
+        try {
+            return fs.readdirSync(path.dirname(path.join(cwd, at))).some(entry => entry.startsWith(`${path.basename(at)}.`) && /\.(so|pyd)$/.test(entry));
+        } catch {
+            return false;
         }
     }
 
@@ -144,6 +135,18 @@ export async function checkPyImports(
             });
         }
     }
+}
+
+const foldersOf = new WeakMap<Set<string>, Set<string>>();
+/** Every folder with a Python file in it or below it. */
+function foldersWithPython(projectFiles: Set<string>): Set<string> {
+    let folders = foldersOf.get(projectFiles);
+    if (!folders) {
+        folders = new Set();
+        for (const f of projectFiles) if (f.endsWith('.py')) for (let dir = path.posix.dirname(f); dir !== '.' && dir !== '/' && !folders.has(dir); dir = path.posix.dirname(dir)) folders.add(dir);
+        foldersOf.set(projectFiles, folders);
+    }
+    return folders;
 }
 
 /**

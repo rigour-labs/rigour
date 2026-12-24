@@ -3,9 +3,10 @@
  * Whether a briefing points at existing code when the task says it in other words. A small codebase is written to a
  * temporary folder (reworded-tasks.json, and the functions of pattern-intent.json among them), indexed, and asked
  * each set's tasks. Listed: tasks with a right answer whose list holds it. Noise: unrelated tasks that got a list.
- * By words always; by meaning too where the on-device model is installed.
+ * By words always; by meaning too where the on-device model is installed. What decides which names are listed is chosen on
+ * `chosenOn` and the intents, never on `tasks`: those say how well it does.
  *
- *   pnpm build && node scripts/eval/reworded-tasks.mjs [--misses]
+ *   pnpm build && node scripts/eval/reworded-tasks.mjs [--misses] [--scores]
  */
 import fs from 'fs';
 import os from 'os';
@@ -15,6 +16,7 @@ import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.join(here, '../../packages/rigour-core/dist');
 const { existingCodeForGoal, goalMeaning } = await import(`${core}/brief/existing-code.js`);
+const { cosineSimilarity, unpackVector } = await import(`${core}/pattern-index/embeddings.js`);
 const { getDefaultIndexPath, PatternIndexer, savePatternIndex } = await import(`${core}/pattern-index/indexer.js`);
 const read = name => JSON.parse(fs.readFileSync(path.join(here, name), 'utf8'));
 
@@ -39,10 +41,15 @@ try {
             continue;
         }
         await savePatternIndex(index, getDefaultIndexPath(repo));
-        for (const [name, tasks] of [['reworded', reworded.tasks], ['intents', intents.queries]]) {
+        for (const [name, tasks] of [['reworded', reworded.tasks], ['chosen-on', reworded.chosenOn], ['intents', intents.queries]]) {
             let wanted = 0, listed = 0, unrelated = 0, noisy = 0;
             for (const { q, expect } of tasks) {
                 const meaning = mode === 'meaning' ? await goalMeaning(repo, q) : undefined;
+                if (meaning && process.argv.includes('--scores')) {
+                    const ranked = index.patterns.filter(p => p.embedding?.length).map(p => ({ name: p.name, score: cosineSimilarity(meaning, typeof p.embedding === 'string' ? unpackVector(p.embedding) : p.embedding) })).sort((a, b) => b.score - a.score);
+                    const at = ranked.findIndex(r => expect.includes(r.name));
+                    console.log(`  ${name} ${expect.length ? `right one is number ${at + 1} at ${ranked[at]?.score.toFixed(3)}` : 'unrelated'}; best ${ranked[0].score.toFixed(3)}, fifth ${ranked[4]?.score.toFixed(3)}: ${q}`);
+                }
                 const text = existingCodeForGoal(repo, q, { meaning }).map(item => item.text).join('\n');
                 const right = expect.some(e => new RegExp(`\\b${e}\\b`).test(text));
                 if (expect.length) { wanted++; if (right) listed++; } else { unrelated++; if (text) noisy++; }

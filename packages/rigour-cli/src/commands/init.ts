@@ -1,5 +1,6 @@
 import fs from 'fs-extra';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import chalk from 'chalk';
 import yaml from 'yaml';
 import { DiscoveryService, loadSettings } from '@rigour-labs/core';
@@ -7,12 +8,14 @@ import { hooksInitCommand } from './hooks.js';
 import { DEVIN_HOOKS, windsurfHooksPath } from './windsurf-hooks.js';
 import { randomUUID } from 'crypto';
 import { writeAgentInstructions } from './init-handshake.js';
-import { isRigourMcpEntry, recordCreated } from './install-record.js';
+import { CODEX_INLINE, registerCodexMcp } from './codex-config.js';
+import { CODEX_HOOKS } from './hooks-for-codex.js';
+import { isRigourMcpEntry, recordCreated, recordOriginal } from './install-record.js';
 import { askTelemetryOnce } from './telemetry-consent.js';
 import { getCliVersion } from '../utils/cli-version.js';
 import { jsonText } from './json-file.js';
 import { assertOwnRepository } from '@rigour-labs/core/profile';
-import { localStatePath } from '@rigour-labs/core';
+import { localStatePath, memoryFile } from '@rigour-labs/core';
 
 // Helper to log events for Rigour Studio
 async function logStudioEvent(cwd: string, event: any) {
@@ -75,7 +78,7 @@ function detectAllIDEs(cwd: string): DetectedIDE[] {
     if (fs.existsSync(path.join(cwd, '.gemini'))) {
         detected.push('gemini');
     }
-    if (fs.existsSync(path.join(cwd, 'AGENTS.md'))) {
+    if (fs.existsSync(path.join(cwd, '.codex'))) { // AGENTS.md is read by many agents: it says nothing about this one
         detected.push('codex');
     }
     if (fs.existsSync(path.join(cwd, '.vscode'))) {
@@ -104,7 +107,7 @@ function detectAllIDEs(cwd: string): DetectedIDE[] {
     return detected.length > 0 ? detected : ['unknown'];
 }
 
-const HOOK_AGENTS: DetectedIDE[] = ['claude', 'cursor', 'cline', 'windsurf'];
+const HOOK_AGENTS: DetectedIDE[] = ['claude', 'codex', 'cursor', 'cline', 'windsurf'];
 
 /** The agents to give hooks and the MCP server: the ones asked for, else the ones this repository shows signs of, else Claude Code. */
 function agentsToSetUp(cwd: string, asked?: string): DetectedIDE[] {
@@ -261,8 +264,8 @@ export async function initCommand(cwd: string, options: InitOptions = {}) {
 
     if (!quiet) console.log(chalk.blue('\nRigour is ready. Run `rigour review` to check your work.'));
 
-    // Bootstrap initial memory for the Studio, in this checkout's local state (never the working tree)
-    const memPath = localStatePath(cwd, "memory.json");
+    // Bootstrap initial memory for the Studio, in the repository's state in its git directory (never the working tree)
+    const memPath = memoryFile(cwd, 'repo');
     await fs.ensureDir(path.dirname(memPath));
     if (!(await fs.pathExists(memPath))) {
         await fs.writeJson(memPath, {
@@ -316,6 +319,7 @@ async function checkPrerequisites(): Promise<void> {
 // Maps detected IDE to hook tool name
 const IDE_TO_HOOK_TOOL: Record<string, string> = {
     claude: 'claude',
+    codex: 'codex',
     cursor: 'cursor',
     cline: 'cline',
     windsurf: 'windsurf',
@@ -323,6 +327,7 @@ const IDE_TO_HOOK_TOOL: Record<string, string> = {
 
 const PRIMARY_HOOK_PATH: Record<string, string> = {
     claude: '.claude/settings.json',
+    codex: CODEX_HOOKS,
     cursor: '.cursor/hooks.json',
     cline: '.clinerules/hooks/PostToolUse',
 };
@@ -373,7 +378,7 @@ async function initHooksForAllDetectedTools(
     brief: boolean,
     quiet: boolean,
 ): Promise<string[]> {
-    // No hook support for vscode, gemini, codex. One run for every agent: one summary, one DLP note, one git hook line.
+    // No hook support for vscode, gemini. One run for every agent: one summary, one DLP note, one git hook line.
     const hookTools = detectedIDEs.map(ide => IDE_TO_HOOK_TOOL[ide]).filter((tool): tool is string => !!tool);
     if (hookTools.length === 0) return [];
     try {
@@ -397,7 +402,7 @@ async function initHooksForAllDetectedTools(
  */
 export function resolveMCPServerConfig(): { command: string; args: string[] } {
     // ESM has no __dirname — derive from import.meta.url
-    const thisDir = path.dirname(new URL(import.meta.url).pathname);
+    const thisDir = path.dirname(fileURLToPath(import.meta.url));
     // thisDir is packages/rigour-cli/dist/commands/
     // Sibling MCP package is at packages/rigour-mcp/dist/index.js
     const localMcpEntry = path.resolve(thisDir, '../../../rigour-mcp/dist/index.js');
@@ -441,7 +446,7 @@ export async function registerProjectMcp(cwd: string, quiet = false): Promise<vo
     await initMCPForDetectedTools(cwd, agentsToSetUp(cwd), false, quiet);
 }
 
-/** The Rigour MCP server for the agents set up: Cursor in .cursor/mcp.json, Claude Code in .mcp.json. */
+/** The Rigour MCP server for the agents set up: Cursor in .cursor/mcp.json, Claude Code in .mcp.json, Codex in .codex/config.toml. */
 async function initMCPForDetectedTools(
     cwd: string,
     detectedIDEs: DetectedIDE[],
@@ -456,12 +461,19 @@ async function initMCPForDetectedTools(
                 await setupCursorMCP(cwd, mcpServerConfig, force, quiet);
             } else if (ide === 'claude') {
                 await setupClaudeMCP(cwd, mcpServerConfig, force, quiet);
-            }
+            } else if (ide === 'codex') setupCodexMCP(cwd, mcpServerConfig, quiet);
             // Other IDEs: MCP not yet supported or handled differently
         } catch {
             // Non-fatal
         }
     }
+}
+
+function setupCodexMCP(cwd: string, serverConfig: { command: string; args: string[] }, quiet: boolean): void {
+    const state = registerCodexMcp(path.join(cwd, '.codex'), serverConfig, cwd, '.codex/config.toml');
+    if (state === 'taken') console.log(chalk.yellow("  Kept .codex/config.toml: a server named rigour in it is not Rigour's."));
+    else if (state === 'inline') console.log(chalk.yellow(`  Kept .codex/config.toml: ${CODEX_INLINE}`));
+    else if (state !== 'present' && !quiet) console.log(chalk.green('✔ Registered Rigour MCP server (.codex/config.toml)'));
 }
 
 async function setupCursorMCP(
@@ -491,7 +503,9 @@ async function setupCursorMCP(
     const { entry, kept } = pinnedMcpEntry(existing.mcpServers.rigour, serverConfig);
     existing.mcpServers.rigour = entry;
 
-    await fs.writeFile(mcpPath, jsonText(existing, before));
+    const next = jsonText(existing, before);
+    if (before !== undefined) recordOriginal(cwd, '.cursor/mcp.json', before, next);
+    await fs.writeFile(mcpPath, next);
     if (created) recordCreated(cwd, path.join('.cursor', 'mcp.json'), await fs.readFile(mcpPath, 'utf-8'));
     // Quiet (rigour setup --team lists the file): said only when the team's own keys on the entry were kept.
     if (!quiet || kept) console.log(chalk.green(`✔ Registered Rigour MCP server (.cursor/mcp.json${kept ? ', your other settings kept' : ''})`));
@@ -524,7 +538,9 @@ async function setupClaudeMCP(
     if (!existing.mcpServers) existing.mcpServers = {};
     const { entry, kept } = pinnedMcpEntry(existing.mcpServers.rigour, serverConfig);
     existing.mcpServers.rigour = entry;
-    await fs.writeFile(mcpPath, jsonText(existing, before));
+    const next = jsonText(existing, before);
+    if (before !== undefined) recordOriginal(cwd, '.mcp.json', before, next);
+    await fs.writeFile(mcpPath, next);
     if (created) recordCreated(cwd, '.mcp.json', await fs.readFile(mcpPath, 'utf-8'));
 
     // The old, unread location.

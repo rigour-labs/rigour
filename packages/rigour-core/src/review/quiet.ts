@@ -11,7 +11,8 @@
  * blocking. A team that wants them back sets review.include_heuristics.
  *
  * A finding a person judged "not a bug" is dismissed by its key and never
- * reported again (.rigour/dismissed.json, meant to be committed). An
+ * reported again (.rigour/dismissed.json, meant to be committed). Only a
+ * person's counts: one the team has, or one a person made here (person/counted.ts). An
  * independent review reads it from the base (trusted-state.ts), so a change
  * cannot dismiss its own findings.
  */
@@ -22,7 +23,12 @@ import type { Failure } from '../types/index.js';
 import { checkId, isMuted, readOutcomes, recordOutcome, reportedCheck } from './check-outcomes.js';
 import { readStateFile } from './trusted-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { writeJsonAtomic } from '../utils/file-lock.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
+import { countedKeys } from '../person/counted.js';
+import { recordDecision, recordDecisions, type Decision } from '../person/decisions.js';
+import { teamText } from '../person/team-base.js';
+import { personOf } from '../utils/person.js';
 import { stableKeyMaterial } from './finding-identity.js';
 
 const PROVEN_GATES = new Set(['compiled-lesson', 'semantic-bugs', 'hallucinated-imports', 'security-patterns', 'deep-analysis', 'diff-tests', 'unused-export', 'orphan-file', 'offset-paging', 'unbounded-window', 'duplicate-function', 'partial-fix', 'partial-wiring', 'migration-order',
@@ -124,13 +130,25 @@ export function quietSplit(cwd: string, findings: Failure[], includeHeuristics =
     return split;
 }
 
-export function dismissedKeys(cwd: string, ref?: string): Set<string> {
+function keysIn(text: string | null | undefined): string[] {
     try {
-        const parsed = JSON.parse(readStateFile(cwd, DISMISSED_FILE, ref) ?? '');
-        return new Set(Array.isArray(parsed?.entries) ? parsed.entries.map((e: any) => e?.key).filter((k: unknown) => typeof k === 'string') : []);
+        const parsed = JSON.parse(text ?? '');
+        return Array.isArray(parsed?.entries) ? parsed.entries.map((e: any) => e?.key).filter((k: unknown): k is string => typeof k === 'string') : [];
     } catch {
-        return new Set();
+        return [];
     }
+}
+
+/** The findings dismissed: at `ref` as that commit has them; in a working tree, those the team has and those a person dismissed here. */
+export function dismissedKeys(cwd: string, ref?: string): Set<string> {
+    const present = keysIn(readStateFile(cwd, DISMISSED_FILE, ref));
+    return ref ? new Set(present) : countedKeys(cwd, 'dismissals', 'dismissal', present, () => keysIn(teamText(cwd, DISMISSED_FILE)));
+}
+
+/** Dismissals written here that do not count: nobody is on record for them (person/counted.ts). */
+export function uncountedDismissals(cwd: string): string[] {
+    const counted = dismissedKeys(cwd);
+    return keysIn(readStateFile(cwd, DISMISSED_FILE)).filter(key => !counted.has(key));
 }
 
 /**
@@ -140,7 +158,7 @@ export function dismissedKeys(cwd: string, ref?: string): Set<string> {
  */
 export function upgradeDismissals(cwd: string, pairs: Array<{ legacy: string; key: string }>): number {
     if (pairs.length === 0 || !assertOwnRepository(cwd)) return 0;
-    const file = path.join(cwd, DISMISSED_FILE);
+    const file = sharedFile(cwd, DISMISSED_FILE);
     let entries: Array<{ key: string; reason: string; at: string; check?: string; legacyKey?: string }>;
     try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -156,14 +174,21 @@ export function upgradeDismissals(cwd: string, pairs: Array<{ legacy: string; ke
         entries.push({ ...old, key, legacyKey: legacy });
         added++;
     }
-    if (added) fs.writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2) + '\n');
+    if (added) {
+        writeJsonAtomic(file, { version: 1, entries });
+        // The same decision under the finding's key today, so it counts as the old one did.
+        const counted = dismissedKeys(cwd);
+        recordDecisions(cwd, pairs.filter(p => counted.has(p.legacy)).map(p => ({ kind: 'dismissal', key: p.key, answer: 'yes', by: 'there before', via: 'upgrade' })));
+    }
     return added;
 }
 
-/** Record "not a bug" for a finding key; idempotent. */
-export function dismissFinding(cwd: string, key: string, reason: string, at = new Date().toISOString()): boolean {
+/** Record "not a bug" for a finding key; idempotent. The caller has made sure a person is deciding. */
+export function dismissFinding(cwd: string, key: string, reason: string, via: Decision['via'] = 'terminal'): boolean {
     if (!/^[0-9a-f]{16}$/.test(key) || !assertOwnRepository(cwd)) return false;
-    const file = path.join(cwd, DISMISSED_FILE);
+    dismissedKeys(cwd); // what was there before is taken stock of before this one is added
+    recordDecision(cwd, { kind: 'dismissal', key, answer: 'yes', by: personOf(cwd), via, note: reason.trim() });
+    const file = sharedFile(cwd, DISMISSED_FILE);
     let entries: Array<{ key: string; reason: string; at: string; check?: string }> = [];
     try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -174,9 +199,8 @@ export function dismissFinding(cwd: string, key: string, reason: string, at = ne
     if (entries.some(e => e.key === key)) return true;
     // The check this key came from (remembered when review reported it) feeds its precision.
     const check = reportedCheck(cwd, key);
-    entries.push({ key, reason: reason.trim(), at, ...(check ? { check } : {}) });
+    entries.push({ key, reason: reason.trim(), at: new Date().toISOString(), ...(check ? { check } : {}) });
     if (check) recordOutcome(cwd, check, 'dismissed');
-    sharedStateDir(cwd);
-    fs.writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2) + '\n');
+    writeJsonAtomic(sharedFileToWrite(cwd, DISMISSED_FILE), { version: 1, entries });
     return true;
 }

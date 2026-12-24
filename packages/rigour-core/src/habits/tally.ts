@@ -13,10 +13,15 @@ export interface Repository {
     packages: string[];
     /** Whether a linter, a formatter or a written rule already decides it for these files. */
     decided: (trait: Trait, way: string, files: string[]) => boolean;
+    /** Whether a person said yes to the habit with this key: it is one until far fewer files follow it. */
+    confirmed?: (key: string) => boolean;
 }
 
 const MIN_FILES = 20;
 const MIN_SHARE = 0.9;
+/** A habit a person confirmed is no longer one when fewer than this do it, or are left to show it: some files that differ are no other way of working. */
+const STILL_SHARE = 0.75;
+const STILL_FILES = 10;
 /**
  * In a repository that is mixed, a folder is a habit of its own only when it would be this unlikely by chance, were its
  * files like the rest (eighteen of twenty proves nothing where four in five do the same everywhere)...
@@ -37,23 +42,29 @@ export interface Found { way: string; folder: string; follows: Sighting[]; shown
 /** A habit nearly all of whose followers are in one package is that package's: no other is told of it. */
 const ONE_PACKAGE_SHARE = 0.95;
 
+/** The same habit has the same key next month. */
+const keyOf = (about: string, way: string, folder: string): string => `code:${about}=${way}@${folder || '.'}`;
+
 export function habitsOf(trait: Trait, repository: Repository): Habit[] {
     return placesOf(trait, repository).map(found => habitFrom(trait, found));
 }
 
 /** Where a trait is a habit nobody wrote down yet, the whole repository first. */
-export function placesOf(trait: Trait, { packages, decided }: Repository): Found[] {
-    const everywhere = passing(trait, trait.sightings, '');
+export function placesOf(trait: Trait, repository: Repository): Found[] {
+    const { packages, decided } = repository;
+    const confirmed = (way: string, folder: string) => !!repository.confirmed?.(keyOf(trait.about, way, folder));
+    const everywhere = passing(trait, trait.sightings, '', confirmed);
     const found = everywhere ? [everywhere] : [];
     for (const [folder, sightings] of trait.within === 'repository' ? [] : places(trait, packages)) {
-        const here = passing(trait, sightings, folder);
+        const here = passing(trait, sightings, folder, confirmed);
         if (!here || here.way === everywhere?.way || found.some(f => f.folder && here.folder.startsWith(`${f.folder}/`))) continue;
-        if (!everywhere && !standsOut(here, trait.sightings)) continue;
+        if (!everywhere && !confirmed(here.way, folder) && !standsOut(here, trait.sightings)) continue;
         found.push(here);
     }
     const placed = trait.within === 'repository' ? found : found.map(f => inItsPackage(trait, f, packages));
     const whole = placed.filter(f => !f.folder);
-    const parts = placed.filter(f => f.folder).sort((a, b) => b.follows.length - a.follows.length || compare(a.folder, b.folder)).slice(0, MAX_PLACES);
+    const parts = placed.filter(f => f.folder).sort((a, b) => b.follows.length - a.follows.length || compare(a.folder, b.folder))
+        .filter((f, i) => i < MAX_PLACES || confirmed(f.way, f.folder));
     return [...whole, ...parts].filter(f => !decided(trait, f.way, f.follows.map(s => s.file)));
 }
 
@@ -86,16 +97,17 @@ function standsOut(here: Found, everywhere: Sighting[]): boolean {
 }
 
 /** The way that passes the bar here, the most followed first; undefined when none does or none is worth asking about. */
-function passing(trait: Trait, sightings: Sighting[], folder: string): Found | undefined {
-    if (sightings.length < MIN_FILES) return undefined;
+function passing(trait: Trait, sightings: Sighting[], folder: string, confirmed: (way: string, folder: string) => boolean = () => false): Found | undefined {
+    if (sightings.length < STILL_FILES) return undefined;
+    const passes = (way: string, shown: number, share: number) => (shown >= MIN_FILES && share >= MIN_SHARE) || (shown >= STILL_FILES && share >= STILL_SHARE && confirmed(way, folder));
     const ways = [...new Set(sightings.flatMap(s => s.ways))].map(way => {
         const shown = shows(way, sightings);
         return { way, shown, follows: shown.filter(s => s.ways.includes(way)) };
-    }).filter(w => w.shown.length >= MIN_FILES && w.follows.length / w.shown.length >= MIN_SHARE);
+    }).filter(w => passes(w.way, w.shown.length, w.follows.length / w.shown.length));
     ways.sort((a, b) => Number(a.way === trait.broad) - Number(b.way === trait.broad) || b.follows.length - a.follows.length || compare(a.way, b.way));
     for (const { way, shown, follows } of ways) {
         const words = trait.say(way, spread(follows, EXAMPLES));
-        if (words) return { way, folder, shown, follows, words };
+        if (words) return { way, folder, shown: shown.filter(s => !s.otherOwn || s.ways.includes(way)), follows, words };
     }
     return undefined;
 }
@@ -113,7 +125,7 @@ function places({ sightings, within }: Trait, packages: string[]): Array<[string
         }
     }
     const depthOf = (folder: string) => folder.split('/').length;
-    return [...byFolder].filter(([, list]) => list.length >= MIN_FILES)
+    return [...byFolder].filter(([, list]) => list.length >= STILL_FILES)
         .sort(([a], [b]) => depthOf(a) - depthOf(b) || compare(a, b));
 }
 
@@ -132,7 +144,7 @@ export function habitFrom(trait: Pick<Trait, 'about' | 'files'>, { way, folder, 
         exceptions: spread(shown.filter(s => !s.ways.includes(way)), EXCEPTIONS),
     };
     return {
-        key: `code:${trait.about}=${way}@${folder || '.'}`,
+        key: keyOf(trait.about, way, folder),
         about: trait.about,
         text: words.text,
         scope: `${folder ? `${folder}/` : ''}**/${trait.files}`,

@@ -23,6 +23,7 @@ import { changedFunctions, functionName, isExported } from '../changed-functions
 import { safeCalls, testFileSource, type Runner } from './calls.js';
 import { installedBin } from '../../utils/installed-bin.js';
 import { scratchDir } from '../../utils/scratch-dir.js';
+import { withoutGit } from '../../utils/without-git.js';
 import { removeWorktreeOnTermination } from '../../review/reviewer/throwaway-worktree.js';
 
 export interface DiffTestInput {
@@ -153,7 +154,7 @@ async function record(root: string, head: string, target: Target, calls: string[
         const command = runner && `${runner} ${target.runner === 'vitest' ? 'run ' : ''}${path.relative(packageDir, testFile)}`;
         if (!command || evaluateTypedCommand(command).decision !== 'allow') return {};
         const [bin, ...args] = command.split(' ');
-        await execa(bin, args, { cwd: packageDir, env: { ...process.env, RIGOUR_DIFF_OUT: outFile, CI: '1' }, timeout: timeoutMs, reject: false });
+        await execa(bin, args, { cwd: packageDir, extendEnv: false, env: { ...withoutGit(), RIGOUR_DIFF_OUT: outFile, CI: '1' }, timeout: timeoutMs, reject: false });
         return fs.existsSync(outFile) ? JSON.parse(fs.readFileSync(outFile, 'utf8')) : {};
     } finally {
         fs.rmSync(testFile, { force: true });
@@ -162,7 +163,7 @@ async function record(root: string, head: string, target: Target, calls: string[
 }
 
 /** The base worktree has no installed packages: link the head's node_modules into it. */
-function linkDependencies(head: string, base: string): void {
+export function linkDependencies(head: string, base: string): void {
     const walk = (dir: string, depth: number): void => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             const from = path.join(dir, entry.name);

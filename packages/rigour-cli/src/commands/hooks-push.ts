@@ -25,12 +25,13 @@ import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { gateInOwnProfile } from './push-elsewhere.js';
 import {
-    appendTaskEvent, branchBase, branchFailures, isCredentialFinding, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
+    appendTaskEvent, branchBase, checkoutTop, branchFailures, isCredentialFinding, loadCountedConfig, uncountedNotes, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     Logger, type Config, type Failure, type ReviewerResult, type RuleStatus,
 } from '@rigour-labs/core';
 import { loadHookConfig, writeHookLog } from './hooks-stop.js';
 import { recordToolStart, toolCallId } from './shell-writes.js';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
+import { planAtPush } from '../agents/plan-finish.js';
 import { HEAD_PUSH, pushedCredentialLines, pushedCredentials, type PushedRange } from './push-history.js';
 
 /** The typed checks' time limit at push: a minute, since a person waits on it. */
@@ -45,20 +46,17 @@ export interface PushGateResult {
 
 export async function hooksPushCommand(stdin: string, fallbackCwd: string): Promise<PushGateResult> {
     const payload = parse(stdin);
-    // Every shell call: when it started, so the edit check after it finds the files it wrote (shell-writes.ts).
-    const started = repositoryOf(payload.cwd ?? fallbackCwd);
-    const call = toolCallId(payload);
-    if (started && call) recordToolStart(started, call); // for another profile's repository, kept by the call's id alone
     const command = String(payload.tool_input?.command ?? '');
-    if (!isPush(command)) return { exitCode: 0, message: '' };
     const from = payload.cwd ?? fallbackCwd;
+    shellCallStarts(from, command, toolCallId(payload));
+    if (!isPush(command)) return { exitCode: 0, message: '' };
     const target = pushTarget(command); // `cd ../x` and `git -C ../x` are where the agent's shell was
     const repo = repositoryOf(target ? path.resolve(from, target) : from);
     if (!repo) return { exitCode: 0, message: '' };
     // A push to a repository of another profile is gated under that profile, never with this one's state.
     const conflict = hookProfileConflict(repo);
     if (conflict) return await gateInOwnProfile(repo, payload, conflict);
-    return pushGate(repo);
+    return pushGate(repo, HEAD_PUSH, { session: String(payload.session_id ?? payload.conversation_id ?? '') || undefined });
 }
 
 /**
@@ -78,17 +76,17 @@ export function pushHookOutput(result: { exitCode: number; message: string }, gi
  * less what any remote has, unless git's pre-push says more. The gates' own logging goes to a log file in the git
  * directory, overwritten on each push: the output is the verdict and the findings, and names the log only on a failure.
  */
-export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Promise<PushGateResult> {
+export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH, agent?: { session?: string }): Promise<PushGateResult> {
     const repo = repositoryOf(dir);
     if (!repo) return { exitCode: 0, message: '' };
     const config = await loadHookConfig(repo);
     const logged: string[] = [];
-    const run = () => gateRun(repo, pushed, config);
+    const run = () => gateRun(repo, pushed, config, agent);
     // RIGOUR_VERBOSE: the gates' logging on stderr as it happens, as before.
     const { failures, branch } = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
     const log = writePushLog(repo, [...(logged.length ? [`## log\n${logged.join('\n')}`] : []), ...failures.log]);
     if (branch) appendTaskEvent(repo, { kind: 'push', passed: failures.lines.length === 0, failed: failures.lines.length });
-    const advice = couldNotRunAdvice(failures.couldNotRun);
+    const advice = [couldNotRunAdvice(failures.couldNotRun), ...uncounted(repo)].filter(Boolean).join('\n');
     if (failures.lines.length === 0) return { exitCode: 0, message: [advice, branch ? await backgroundReviewNote(repo, branch.mainRef, config) : ''].filter(Boolean).join('\n') };
     const against = `${path.basename(repo)}${branch ? ` against ${branch.mainRef.replace(/^refs\/(remotes\/|heads\/)/, '')}` : ''}${log ? ` (full output: ${log})` : ''}`;
     if (reportOnly(repo, config)) return reportOnlyResult(failures, against, advice);
@@ -98,19 +96,53 @@ export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Pr
     };
 }
 
+/** The repositories a command works in: where the agent's shell is, and where the command first goes (`cd ../x`, `git -C ../x`). */
+export function repositoriesOf(from: string, command: string): string[] {
+    const here = repositoryOf(from);
+    const target = pushTarget(command);
+    const there = target === undefined ? undefined : path.resolve(from, target);
+    const other = there && checkoutTop(there) !== checkoutTop(from) ? repositoryOf(there) : undefined;
+    return [here, other].filter((repo): repo is string => !!repo);
+}
+
+/** Every shell call: when it started, so the check after it finds what it wrote (shell-writes.ts), and before a commit takes it in, what a person changed so far. */
+export function shellCallStarts(from: string, command: string, call: string | undefined): void {
+    for (const repo of repositoriesOf(from, command)) {
+        if (call) recordToolStart(repo, call); // for another profile's repository, kept by the call's id alone
+        if (isCommit(command)) takeCorrections(repo);
+    }
+}
+
+/** A person's edits to an agent's work, kept to ask about: never in the way of the command or the push. */
+function takeCorrections(repo: string): void {
+    try {
+        if (!hookProfileConflict(repo)) captureHumanEdits(repo);
+    } catch {
+        // learning never blocks
+    }
+}
+
+/** What was written here that only a person may decide, said once (core uncounted.ts). */
+function uncounted(repo: string): string[] {
+    try {
+        const { looser, changed } = loadCountedConfig(repo);
+        return uncountedNotes(repo, looser, changed).map(note => `Rigour: ${note}`);
+    } catch {
+        return [];
+    }
+}
+
 /** Every gate the push runs: the pushed commits' credentials, then (with a main branch to measure against) the branch's. */
-async function gateRun(repo: string, pushed: PushedRange, config: Config): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
+async function gateRun(repo: string, pushed: PushedRange, config: Config, agent?: { session?: string }): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
     const out: GateFailures = { lines: [], credentials: [], credentialFound: false, couldNotRun: [], log: [], help: [] };
     const historyFiles = pushedCommitCredentials(repo, pushed, config, out);
     const branch = branchBase(repo);
     if (!branch) return { failures: out }; // no main branch to measure against: only the credential check applies
     const base = mergeBaseOf(repo, branch.mainRef);
-    try {
-        captureHumanEdits(repo); // a person's change to what an agent wrote, before it leaves the machine
-    } catch {
-        // learning never blocks a push
-    }
+    takeCorrections(repo); // a person's change to what an agent wrote, before it leaves the machine
     await gates(repo, base, branch.mainRef, config, out, historyFiles);
+    // The plan a person approved, when there is one (agents/plan-finish.ts); git's own hook runs it for a person's push too.
+    out.lines.push(...await planAtPush(repo, agent));
     return { failures: out, branch };
 }
 
@@ -305,6 +337,11 @@ function reviewerLines(result: ReviewerResult): string[] {
  */
 export function isPush(command: string): boolean {
     return /(?:^|[;&|\n]\s*)git(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+push(?:\s|$)/.test(command.trim()) && !/--dry-run\b/.test(command);
+}
+
+/** A command that makes a commit: `git commit`, or `git -C dir commit`, where a command starts. */
+export function isCommit(command: string): boolean {
+    return /(?:^|[;&|\n(]\s*)git(?:\s+-[cC]\s+(?:"[^"]*"|'[^']*'|\S+))*\s+commit(?:[\s)]|$)/.test(command.trim());
 }
 
 /** The directory the push runs in: `cd <dir> && git push` or `git -C <dir> push`. */

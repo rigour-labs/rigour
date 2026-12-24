@@ -20,19 +20,39 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
 4. Already in this codebase; look here before writing your own: `withBackoff(run, tries)` in src/lib/backoff.ts:8. (the code index, checked just now)
 ```
 
-## Two moments
+## When an agent is briefed
 
 - **The first edit of a file** (the main one). The first time a session edits a file, the agent is told what the team
   asks of that file: the requirement rules that name it or its folder, the lessons learned on it, then those a person
   widened to its folder or to the whole repository (`rigour learn-reviews --scope <id> --to folder|repo`, see
-  [the reviewer](./REVIEWER.md)), the points settled against on it, a saved note about it; then, where those leave
+  [the reviewer](./REVIEWER.md)), the points settled against on it, a note the team approved or an agent saved about it; then, where those leave
   room, the file's recent
   fixes and the files that usually change with it (from git history), and the guidance rules that name it. At most
-  three, each cited; nothing when nothing applies. Once per file per session. Beside those three, on this edit or a
+  three, each cited; nothing when nothing applies. Once per file per session. Beside those three: up to three of the
+  [habits a person confirmed](./HABITS.md) for files like it, each once a session. And on this edit or a
   later one: the code that exists already, when the edit writes it again. This is when the task's files are known,
   and so when a briefing can be specific.
-- **The start of a session.** From the session's first prompt, up to ten items for the task as a whole. At that moment
-  often only the goal's words are known, so this briefing is the thinner of the two.
+- **The prompt that starts a task.** Up to ten items for the task as a whole: at a session's first prompt, and again at
+  a later one that starts another task. At that moment often only the goal's words are known, so this briefing is the
+  thinner of the two.
+
+**Another task in the same session.** A prompt starts one when it asks for something to be made or changed and names at
+least two things the work so far never named, when it names another ticket, or when it says so ("next task: …", "the same
+for the invoices"); so does a switch to a branch whose name says none of the work in hand. "Yes", "continue", "fix the
+tests", a question, a pasted error, or a prompt that begins with "also" goes on with the task and is not briefed. The
+rule reads words alone and leans to no. On 45 example prompts it was settled on it is right on all, on 40 written
+beside them and kept apart on 39 (it briefs once where nobody needed it); both lists are ours, not a sample of real
+sessions. The second briefing leaves out what the session was told already, and when nothing is new nothing is said.
+
+**After the context was shortened** (compaction) the agent gets the task's briefing again, and each file's word again at
+its next edit. After `/clear` the next prompt starts over. A resumed session keeps what it was told.
+
+**A subagent** starts with the rules that stop the work, for the task its session was briefed for, in at most about
+1,000 characters, and gets each file's word before its own first edit of it. Claude Code and Codex only: Cursor's hook for a
+subagent takes no context.
+
+In Codex, whose one edit can touch many files, the first four files of a patch are briefed. For a shell command, only a
+file it names as its target (`> a.ts`, `tee a.ts`) is.
 
 ## Order and limits
 
@@ -43,10 +63,11 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
    point as its reviewer wrote it, which no person has confirmed: often a remark about that one pull request ("Is this
    name final?", a reply to the author), not an instruction for the next task. That is why the default serves verified lessons
    only. A new team sees few lessons in its briefings until a person confirms some (Studio, or
-   `rigour learn-reviews --promote`): by design, a person decides what the team's agents are told. Candidates and
-   lessons live in the checkout (`.rigour/review-lessons.json`), so a throwaway worktree briefs with none until
-   `rigour learn-reviews` runs there (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
-3. Points the team settled against, so the agent neither does them nor raises them.
+   `rigour learn-reviews --promote`): by design, a person decides what the team's agents are told. Every worktree of
+   the repository briefs with the same ones (see [REVIEWER.md](./REVIEWER.md#how-it-learns)).
+3. Points the team settled against, so the agent neither does them nor raises them. Then the notes a person approved for
+   the team about the task: up to three, marked `[approved]`. Then the [habits](./HABITS.md) a person confirmed for
+   those files: up to five.
 4. Code that exists already for the task (one item, up to three functions, hooks, classes or methods).
 5. Notes agents saved about the task: up to two, marked `[note]`.
 6. How the repository builds and tests (one item).
@@ -114,6 +135,16 @@ even when the original is not exported, and the line says so.
 name, and once more with their parameters and local variables numbered. A body under 25 tokens is not compared: a
 getter or a one-line delegation is alike by nature.
 
+What the two take and return, their defaults and types, and what the names they use stand for in their own files (an
+import, a constant, a helper, a field a constructor sets) are compared next. Only when those are the same too is an agent
+told to use the one there is. When they are not, it is told that the code is nearly the same, and what differs:
+
+```text
+Rigour, on this edit of src/pay/currency.ts: `toSmallest` looks like it exists already (nearly the same code; `zeroDecimal` is not the same there): …
+```
+
+A name neither file declares, such as an inherited field, is not compared.
+
 **What an edit costs.** The index is kept in the checkout's git directory (`.git/rigour/`). An edit adds what it
 changed to a small file beside `patterns.json`, whatever the size of the repository, and what the agent is about to write
 is compared with a short list made for that. `patterns.json` itself is written again, whole, once about 1 MB was added.
@@ -124,14 +155,18 @@ background, from a process the next session's first briefing starts; until then 
 briefing says nothing about code, and an agent's first checked edit builds one. An index an earlier version of Rigour
 wrote is read again whole, once, by the first briefing or edit. Before a session's first briefing (`rigour brief` and
 `rigour_brief` too), files changed since they were indexed, such as by a pull, are read again, up to 200 of them; past
-that the index is used as it is until `rigour index`. What is said to exist is looked up in its file first, so a helper
+that the briefing uses the index as it is, and one process of its own brings it up to date meanwhile. What is said to exist is looked up in its file first, so a helper
 that was deleted or renamed is never named, and one that moved is cited where it is now.
 
 **What it misses.** Without the on-device model it knows words, not meaning. On the 15 intents of
 `scripts/eval/pattern-intent.json`, all worded differently from the code, the list holds the right function for 11, and
-on the 15 tasks of `reworded-tasks.json` for 8 (`node scripts/eval/reworded-tasks.mjs`). On large public repositories
-expect less: asked 15 new tasks in other words, it listed the right function for 4. A copy that was changed in more
+on the 15 tasks of `reworded-tasks.json` for 8, and on 15 harder ones in the same file for 1. With the model it holds 15,
+13 and 11 (`node scripts/eval/reworded-tasks.mjs`). On large public repositories, by words, expect less: asked 15 new tasks in other words, it listed the right function for 4. A copy that was changed in more
 than its names, a function without a name of its own (a callback), and an accessor or a constructor are not found.
+
+**A new worktree** starts from the index of the repository's worktree that was indexed last: only the files that differ
+are read again, and the vectors of the on-device model are kept. On Cal.com (4,466 files) the first brief takes about
+1 second for it, or 2.4 with vectors, instead of the 6 to 7 seconds a full build takes there.
 
 ## Notes agents saved
 
@@ -151,11 +186,29 @@ agent's briefing without it calling `rigour_recall`:
 **A note is not a lesson.** A lesson was confirmed by a person or by what happened after a merge; a note is what one
 agent wrote down. So a note is marked `[note]` with who saved it and when, comes after the team's own word, never blocks,
 and the briefing's first line says to check it against the code. The two are kept apart where they are stored, too:
-nothing is moved or merged, and `rigour_recall` and `rigour_forget` work on the same notes as before. A note holding
-a credential is not served, nor one that is JSON (state an agent saved for itself), nor user notes under
-`RIGOUR_USER_MEMORY=off`. Notes live in the checkout, as lessons do: a throwaway worktree has none of its own. A note
-shared with the team (`scope: team`) reaches the briefing on the machine that saved it; a teammate's agent still gets
-it from `rigour_recall`.
+`rigour_recall` and `rigour_forget` work on the notes, never on a lesson. A note holding a credential is not served, nor
+one that is JSON (state an agent saved for itself), nor user notes under `RIGOUR_USER_MEMORY=off`.
+
+**One memory for every worktree.** The notes are in the git directory the repository's worktrees share
+(`.git/rigour/memory.json`), so what an agent saved in one worktree, or in a folder of it, is in the brief of the next.
+Lessons, dismissals and learned rules are shared the same way unless the team commits them
+([Security](./SECURITY.md#in-the-git-directory)). Earlier versions kept a copy per worktree: those are taken in the first
+time the notes are used. Where two worktrees had different words under one key, the newer is the note, and
+`rigour_recall` with that key shows the older too. `rigour doctor` says where the memory is and how much of it a brief
+can use.
+
+**A note the team approved.** A note saved for the team (`scope: team`) that a person then shared in Studio is the
+team's word: it is marked `[approved]`, comes before what agents noted, and takes the place of an agent's own note under
+the same key, whose title is still listed. It is given in the repository it was saved in, on every machine:
+
+```text
+3. [approved] Outbound calls time out after 10 seconds. ("timeouts", approved by the team on 2026-12-20)
+```
+
+With a [team database](./TEAM_DATABASE.md), what the team approved and decided is fetched when a session starts, in the
+background: the session's first prompt is answered with what this machine had already, and never waits. So the first
+brief on a machine that never fetched has nothing of the team's yet (through the `rigour_brief` tool it waits up to 8
+seconds). When the database cannot be reached the brief says nothing of it, and `rigour doctor` says when and why.
 
 ## A repository with no record yet
 
@@ -192,7 +245,7 @@ else the likeliest one the goal points at.
 A briefing is read from the repository's top, wherever in it the agent or the command starts, so a session started in
 a subfolder is briefed with the same rules and lessons, and the same `rigour.yml` switch, as one started at the root.
 
-The goal is what the task is for: the session's first prompt (the hook), the argument or tool parameter (`rigour brief`,
+The goal is what the task is for: the prompt that started it (the hook), the argument or tool parameter (`rigour brief`,
 `rigour_brief`), else the pull request's title and description (`rigour brief`, when `gh` can read them within five
 seconds), else the branch name. The files are the ones given, else the branch's own changes and the tracked files whose
 path names a word of the goal, likeliest first: by how many of the goal's words the path names and how often the last
@@ -204,7 +257,9 @@ shares the goal's words kept changing counts too. The name of a default branch (
 
 | Agent | How |
 | --- | --- |
-| Claude Code | `rigour setup` installs it (`--no-brief` leaves it out); `rigour hooks init --brief` adds the briefing to Claude Code's hooks: each file's first edit is briefed by the credential-scan hook that already runs before every tool (`--brief`, one process for both), or by an edit hook of its own (`rigour hooks brief-file`) when that scan is off; the session's first prompt by a prompt hook (`rigour hooks brief`) |
+| Claude Code | `rigour setup` installs it (`--no-brief` leaves it out); `rigour hooks init --brief` adds the briefing to Claude Code's hooks: each file's first edit is briefed by the credential-scan hook that already runs before every tool (`--brief`, one process for both), or by an edit hook of its own (`rigour hooks brief-file`) when that scan is off; the prompt that starts a task by a prompt hook (`rigour hooks brief`); a shortened context and a subagent by `rigour hooks run --tool claude` |
+| Codex | `rigour setup` installs it, for `~/.codex` or a repository's `.codex/`; it runs once you [trust the hooks](./AGENTS.md#codex) |
+| Cursor | `rigour setup` installs it: on `beforeSubmitPrompt` and `preToolUse`, with the must rules alone at `sessionStart` too |
 | Any agent with MCP | `rigour_brief` with `files` and no `goal` before editing them (the team's word on each), or with a `goal` for the task as a whole |
 | A person, a script, any agent with a shell | `rigour brief [goal] [--files a,b] [--json]` (the JSON holds the goal, the files, the items and `text`, exactly what the plain output prints) |
 
@@ -221,11 +276,12 @@ as the scan alone, before every edit. When the team's own word on a file leaves 
 the last 2,000 commits: on Vite (10,061 commits, 3,061 files) that `git log` takes about 0.25 s, and `rigour brief`
 with a goal takes about 2 to 2.5 s end to end on a shared machine (7.5.1 took 1.5 to 2.4 s there), most of it starting Node.
 
-An edit that declares no function or class does not open the index and costs what it did. One that does looks it up:
-60 ms on this repository (932 indexed files, 7,800 entries), 130 to 170 ms on Rails and Cal.com (19,600 and 13,600
-entries), median of 7 runs. After each edit the index is brought up to date, in 170 ms here and about 200 ms on those
-two. A session's first prompt takes 0.3 to 0.6 s more, once, and about a second more again when 150 files changed since
-the last session. Building the index takes 3 s here, 2.5 s on Rails and 6.5 s on Cal.com (4,466 files), once.
+An edit that declares no function or class does not open the index and costs what it did. One that does looks it up in
+about 25 ms, on this repository, Rails and Cal.com alike. After an edit the index takes the file in: 25 to 30 ms on Rails
+and Cal.com (19,600 and 13,600 entries), 90 ms here, and up to 150 ms where the file itself is large; the size of the
+repository, and vectors in the index, add nothing (median of 9 runs). A prompt that starts a task takes 0.3 to 0.6 s
+more, and about a second more again when 150 files changed since the last one; any other prompt only reads what the
+session was told. Building the index takes 3 s here, 2.5 s on Rails and 6.5 s on Cal.com (4,466 files), once.
 
 ## Off, and the kill switch
 

@@ -3,6 +3,8 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { sshHostName } from '../utils/ssh-host.js';
+import { realPath } from '../utils/local-state.js';
+import { repositoryOf } from '../utils/worktrees.js';
 
 function normalizeRemote(remote: string): string {
     return remote.trim().replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, '').toLowerCase();
@@ -66,7 +68,14 @@ export async function originOf(cwd: string): Promise<string | undefined> {
 /** A repository's stable id: the SHA-256 of its origin remote, or of its path without one. */
 export function repositoryIdSync(cwd: string): string {
     // Non-git workspaces retain a stable path-derived local identity.
-    return createHash('sha256').update(originOfSync(cwd) ?? path.resolve(cwd)).digest('hex');
+    return createHash('sha256').update(originOfSync(cwd) ?? pathOf(cwd)).digest('hex');
+}
+
+/** The path a repository with no remote is known by: its main checkout's, from any worktree of it, as git writes it (no link, no short Windows name). */
+function pathOf(cwd: string): string {
+    const top = path.resolve(cwd);
+    const repository = repositoryOf(top);
+    return realPath(repository?.linked && repository.main ? path.join(repository.main, repository.inside) : top);
 }
 
 export async function getRepositoryId(cwd: string): Promise<string> {
@@ -85,9 +94,10 @@ export function sameRepositoryIds(cwd: string): string[] {
 /** The repositories behind sameRepositoryIds, each with the origin it is recorded as: this checkout's own first. */
 export function sameRepositories(cwd: string): Array<{ id: string; canonicalUri: string }> {
     const remote = originRemote(cwd);
-    const ownUri = remote ? normalizeRemote(remote) : path.resolve(cwd);
+    const ownUri = remote ? normalizeRemote(remote) : pathOf(cwd);
     const own = { id: createHash('sha256').update(ownUri).digest('hex'), canonicalUri: ownUri };
-    const canonical = remote ? canonicalRemote(remote) : undefined;
+    // With no remote, the other id is the one an earlier version gave this worktree, or this spelling of its path, by itself.
+    const canonical = remote ? canonicalRemote(remote) : path.resolve(cwd);
     if (!canonical) return [own];
     const other = { id: createHash('sha256').update(canonical).digest('hex'), canonicalUri: canonical };
     return other.id === own.id ? [own] : [own, other];

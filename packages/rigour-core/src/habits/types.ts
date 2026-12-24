@@ -57,6 +57,8 @@ export interface Sighting {
     file: string;
     ways: string[];
     unclear?: string[];
+    /** It takes another of the project's own ways, not the one the habit is instead of: the team is that much less of one mind, but it is no exception to name or count. */
+    otherOwn?: boolean;
 }
 
 /** How a way of doing something is worded: what new code should do, and what the files do. */

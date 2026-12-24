@@ -11,14 +11,14 @@
 import fs from 'fs';
 import path from 'path';
 import { writeJsonAtomic } from '../utils/file-lock.js';
-import { readLessons, readStoredLessons, type ReviewLesson } from './lessons.js';
+import { readLessons, ownLessons, type ReviewLesson } from './lessons.js';
 
 export interface LessonExport { lessons: number; verified: number; own: boolean }
 
 export function exportLessons(cwd: string, file: string, options: { own?: boolean } = {}): LessonExport {
-    const known = options.own ? readStoredLessons(cwd).filter(l => !receivedFromTeam(l)) : readLessons(cwd);
-    // Points dropped as one-offs are never served and tell a judge nothing.
-    const lessons = known.filter(l => l.state !== 'dropped').map(nameless(new Map()));
+    const known = options.own ? ownLessons(cwd).lessons.filter(l => !receivedFromTeam(l)) : readLessons(cwd);
+    // Points dropped as one-offs are never served and tell a judge nothing; a habit is told to agents and never judged.
+    const lessons = known.filter(l => l.state !== 'dropped' && !l.habit).map(nameless(new Map()));
     fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
     writeJsonAtomic(path.resolve(file), { lessons });
     return { lessons: lessons.length, verified: lessons.filter(l => l.state === 'verified').length, own: !!options.own };

@@ -1,11 +1,13 @@
 /**
  * DLP feedback learning — reduces false positives over time from hook-driven user corrections.
- * Fingerprints are stored per-project in .rigour/dlp-feedback.json.
+ * Fingerprints are kept once for the repository, whichever worktree learned them (utils/repository-state.ts).
  */
 import { createHash } from 'crypto';
 import fs from 'fs-extra';
 import path from 'path';
+import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { localStatePath } from '../utils/local-state.js';
+import { repositoryStatePath } from '../utils/repository-state.js';
 
 export interface DLPFeedbackEntry {
     fingerprint: string;
@@ -84,30 +86,31 @@ function extractValueShape(match: string): string {
 }
 
 function feedbackPath(cwd: string): string {
-    return localStatePath(cwd, 'dlp-feedback.json');
+    return repositoryStatePath(cwd, 'dlp-feedback.json');
 }
 
 export function lastBlockPath(cwd: string): string {
     return localStatePath(cwd, 'dlp-last-block.json');
 }
 
-async function loadStore(cwd: string): Promise<DLPFeedbackStore> {
-    const filePath = feedbackPath(cwd);
-    if (!await fs.pathExists(filePath)) {
-        return { version: 1, entries: [] };
-    }
-    try {
-        const data = await fs.readJson(filePath) as DLPFeedbackStore;
-        if (data?.version === 1 && Array.isArray(data.entries)) return data;
-    } catch {
-        // corrupt — reset
-    }
-    return { version: 1, entries: [] };
+/** Reads, changes and writes the corrections under their lock: every worktree of the repository shares the file. */
+function changeStore(cwd: string, change: (store: DLPFeedbackStore) => void): void {
+    const file = feedbackPath(cwd);
+    withFileLock(file, "The credential scan's corrections", () => {
+        const store = loadDLPFeedbackStoreSync(cwd);
+        change(store);
+        writeJsonAtomic(file, store);
+    });
 }
 
-async function saveStore(cwd: string, store: DLPFeedbackStore): Promise<void> {
-    await fs.ensureDir(path.dirname(feedbackPath(cwd)));
-    await fs.writeJson(feedbackPath(cwd), store, { spaces: 2 });
+/** One more false positive of this kind. */
+function learn(store: DLPFeedbackStore, fingerprint: string, type: string, source: DLPFeedbackEntry['source']): void {
+    const lastSeenAt = new Date().toISOString();
+    const existing = store.entries.find(e => e.fingerprint === fingerprint);
+    if (existing) {
+        existing.hits += 1;
+        existing.lastSeenAt = lastSeenAt;
+    } else store.entries.push({ fingerprint, type, shape: '[redacted]', hits: 1, lastSeenAt, source });
 }
 
 export async function recordDLPFeedback(
@@ -122,30 +125,13 @@ export async function recordDLPFeedback(
 ): Promise<string | null> {
     if (!isLearnableDLPDetection(entry)) return null;
     const fingerprint = feedbackFingerprint(entry.type, entry.match);
-    const store = await loadStore(cwd);
-    const existing = store.entries.find(e => e.fingerprint === fingerprint);
-    const now = new Date().toISOString();
-
-    if (existing) {
-        existing.hits += 1;
-        existing.lastSeenAt = now;
-    } else {
-        store.entries.push({
-            fingerprint,
-            type: entry.type,
-            shape: '[redacted]',
-            hits: 1,
-            lastSeenAt: now,
-            source: entry.source ?? 'hook',
-        });
-    }
-
-    if (store.entries.length > 500) {
-        store.entries.sort((a, b) => b.hits - a.hits || b.lastSeenAt.localeCompare(a.lastSeenAt));
-        store.entries = store.entries.slice(0, 500);
-    }
-
-    await saveStore(cwd, store);
+    changeStore(cwd, store => {
+        learn(store, fingerprint, entry.type, entry.source ?? 'hook');
+        if (store.entries.length > 500) {
+            store.entries.sort((a, b) => b.hits - a.hits || b.lastSeenAt.localeCompare(a.lastSeenAt));
+            store.entries = store.entries.slice(0, 500);
+        }
+    });
     return fingerprint;
 }
 
@@ -156,8 +142,7 @@ export async function isLearnedAllow(
     _line?: string
 ): Promise<boolean> {
     if (!cwd) return false;
-    const store = await loadStore(cwd);
-    return isLearnedAllowSync(store, type, match);
+    return isLearnedAllowSync(loadDLPFeedbackStoreSync(cwd), type, match);
 }
 
 export function isLearnedAllowSync(
@@ -171,12 +156,11 @@ export function isLearnedAllowSync(
 }
 
 export async function loadDLPFeedbackStore(cwd: string): Promise<DLPFeedbackStore> {
-    return loadStore(cwd);
+    return loadDLPFeedbackStoreSync(cwd);
 }
 
 export async function getLearnedAllowCount(cwd: string): Promise<number> {
-    const store = await loadStore(cwd);
-    return store.entries.length;
+    return loadDLPFeedbackStoreSync(cwd).entries.length;
 }
 
 /** Synchronous load for hot-path DLP scanning (<50ms budget). */
@@ -255,29 +239,7 @@ export async function allowLastDLPBlock(cwd: string, source: DLPFeedbackEntry['s
         || manifestAge < 0
         || manifestAge > DLP_BLOCK_MANIFEST_TTL_MS
         || !Array.isArray(manifest.detections)) return 0;
-    const store = await loadStore(cwd);
-    const now = new Date().toISOString();
-    let count = 0;
-    for (const d of manifest.detections ?? []) {
-        if (!isLearnableDLPDetection(d)) continue;
-        const existing = store.entries.find(e => e.fingerprint === d.fingerprint);
-        if (existing) {
-            existing.hits += 1;
-            existing.lastSeenAt = now;
-        } else {
-            store.entries.push({
-                fingerprint: d.fingerprint,
-                type: d.type,
-                shape: '[redacted]',
-                hits: 1,
-                lastSeenAt: now,
-                source,
-            });
-        }
-        count++;
-    }
-    if (count > 0) {
-        await saveStore(cwd, store);
-    }
-    return count;
+    const learned = manifest.detections.filter(isLearnableDLPDetection);
+    if (learned.length) changeStore(cwd, store => { for (const d of learned) learn(store, d.fingerprint, d.type, source); });
+    return learned.length;
 }

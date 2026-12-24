@@ -299,6 +299,11 @@ export const UNIVERSAL_CONFIG: Config = {
         enabled: true,
         max_items: 10,
     },
+    plan: {
+        guard: 'on',
+        warn_lines: 400,
+        warn_files: 10,
+    },
     learning: {
         outcomes: { mode: 'off', window_days: 30, demote_after: 2 },
     },

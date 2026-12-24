@@ -123,7 +123,7 @@ function traitFor(outside: string, standIns: StandIn[], facts: JsFacts[]): Trait
     const sightings = facts.filter(f => !homes.has(f.file)).flatMap((f): Sighting[] => {
         const ways = [...homes].filter(([, list]) => list.some(s => s.house.names.get(s.name)?.has(f.file))).map(([home]) => home);
         const direct = goesDirect(f);
-        return ways.length || direct ? [{ file: f.file, ways: direct ? [] : ways }] : [];
+        return ways.length || direct ? [{ file: f.file, ways: direct ? [] : ways, ...(direct ? {} : { otherOwn: true }) }] : [];
     });
     const instead = insteadOf(outside, whole ? new Set() : names);
     const said = new Map([...homes].map(([home, list]) => [home, importOf(home, list)]));

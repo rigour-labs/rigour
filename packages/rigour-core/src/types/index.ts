@@ -427,6 +427,14 @@ export const ConfigSchema = z.object({
         /** At most this many items, never more than 10. */
         max_items: z.number().int().min(1).max(10).optional().default(10),
     }).optional().default({}),
+    /** The work held to the plan a person approved (plan/); nothing here does anything until one is. */
+    plan: z.object({
+        /** `on`: an edit outside the approved plan waits for a person's yes. `warn`: it is only said. `off`: plans are not read. A looser value counts once it is on the base. */
+        guard: z.enum(['off', 'warn', 'on']).optional().default('on'),
+        /** A round that changes more lines or files than this (tests and generated files not counted) is said once, and again at each doubling. */
+        warn_lines: z.number().int().min(1).optional().default(400),
+        warn_files: z.number().int().min(1).optional().default(10),
+    }).optional().default({}),
     /** What Rigour learns from, beyond the reviews themselves. */
     learning: z.object({
         /** What happened after each pull request merged (outcomes/outcome.ts): CI on the merge commit, later commits on its files, a revert. */

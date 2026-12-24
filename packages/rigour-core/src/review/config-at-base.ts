@@ -32,7 +32,7 @@ function sameAtBase(cwd: string, ref: string | undefined, address: CheckoutAddre
 const shortRef = (ref: string) => (/^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 9) : ref);
 
 /** rigour.yml as committed at `ref`, parsed, or undefined (none there, or it does not parse). */
-function configAt(cwd: string, ref: string): Config | undefined {
+export function configAt(cwd: string, ref: string): Config | undefined {
     const text = readStateFile(cwd, 'rigour.yml', ref);
     if (text === null) return undefined;
     try {

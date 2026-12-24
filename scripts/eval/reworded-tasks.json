@@ -40,5 +40,27 @@
     { "q": "Train a model that ranks articles by taste", "expect": [] },
     { "q": "Track the parcel on a map", "expect": [] },
     { "q": "Fix the typo in the readme", "expect": [] }
+  ],
+  "chosenOn": [
+    { "q": "Warn people who are about to pay for something that is sold out", "expect": ["isInStock"] },
+    { "q": "Tell a client again that they still owe us", "expect": ["sendInvoiceReminder"] },
+    { "q": "Every night, clean the temporary folder", "expect": ["scheduleNightly"] },
+    { "q": "Only staff may open this page", "expect": ["requireAdmin"] },
+    { "q": "Mark the words someone looked for in yellow", "expect": ["highlightMatches"] },
+    { "q": "Let people stop paying us each month", "expect": ["cancelSubscription"] },
+    { "q": "Fetch more rows when the reader reaches the bottom", "expect": ["loadNextPage"] },
+    { "q": "Make pictures of members smaller before we keep them", "expect": ["resizeAvatar"] },
+    { "q": "Tell the visitor that their connection dropped", "expect": ["useOnlineStatus"] },
+    { "q": "Two records are the same human, make them one", "expect": ["mergeDuplicateAccounts"] },
+    { "q": "Show the bill in euros for buyers in Europe", "expect": ["convertCurrency"] },
+    { "q": "Give new members two free weeks", "expect": ["startTrial"] },
+    { "q": "Show J.D. when there is no picture of John Doe", "expect": ["initialsOf"] },
+    { "q": "Delete the copies of the database we no longer need", "expect": ["removeOldBackups"] },
+    { "q": "Search should find José when someone writes jose", "expect": ["normalizeQuery"] },
+    { "q": "Upgrade the compiler", "expect": [] },
+    { "q": "Explain the architecture in a diagram", "expect": [] },
+    { "q": "Play a sound when the game ends", "expect": [] },
+    { "q": "Predict the weather for tomorrow", "expect": [] },
+    { "q": "Rename the main branch", "expect": [] }
   ]
 }

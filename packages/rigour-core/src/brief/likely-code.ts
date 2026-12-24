@@ -32,6 +32,11 @@ const AGAIN = 0.5;
 /** How far down from the best a candidate may be; and what the best must score, against one word never seen here, to be worth a line at all. */
 const NEAR_BEST = 0.4;
 const STANDS_OUT = 0.62;
+/**
+ * By meaning, one that reaches the floor makes a list worth giving; this much puts others on it. The right one is often
+ * the second or third (chosen on `chosenOn` in scripts/eval/reworded-tasks.json: 11 of its 15 tasks instead of 8, and no list more).
+ */
+const ON_THE_LIST = 0.2;
 /** How rare a word must be, against one never seen here, for it alone to name a function. */
 const TELLING = 0.75;
 /** How much of its score a name may lose for the words in it the task never said. */
@@ -77,8 +82,8 @@ function byMeaning(entries: PatternEntry[], meaning: number[] | undefined): Patt
     if (!meaning?.length) return [];
     // As the index file keeps them: a reader that compares no names leaves its vectors packed.
     const vector = (p: PatternEntry) => (typeof p.embedding === 'string' ? unpackVector(p.embedding) : p.embedding ?? []);
-    return entries.map(p => ({ p, score: cosineSimilarity(meaning, vector(p)) }))
-        .filter(r => r.score >= SEMANTIC_MATCH_FLOOR).sort((a, b) => b.score - a.score).slice(0, MOST_NAMES).map(r => r.p);
+    const near = entries.map(p => ({ p, score: cosineSimilarity(meaning, vector(p)) })).filter(r => r.score >= ON_THE_LIST).sort((a, b) => b.score - a.score);
+    return near.length && near[0].score >= SEMANTIC_MATCH_FLOOR ? near.slice(0, MOST_NAMES).map(r => r.p) : [];
 }
 
 function byWords(entries: PatternEntry[], { goal, files = [] }: Task): PatternEntry[] {

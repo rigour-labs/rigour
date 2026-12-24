@@ -18,9 +18,9 @@ Acme's web team keeps its code in `github.com/acme/*` and shares lessons through
 | Lee | `member` | Codes with a different agent from Sam |
 
 Everyone uses whichever agent they like. Sam's is Claude Code and Lee's is Cursor. The checks and the push gate work
-the same under both. The brief reaches them differently: Claude Code is briefed automatically before each file's first
-edit, and any agent with MCP, Cursor included, gets the same lessons from the `rigour_brief` tool at the start of a
-task ([Coding agents and MCP](./AGENTS.md)).
+the same under both, and both are briefed by themselves: at the start of a task and before each file's first edit. An
+agent without Rigour's hooks gets the same lessons from the `rigour_brief` MCP tool
+([Coding agents and MCP](./AGENTS.md)).
 
 ## Day 1: Sam joins
 
@@ -53,9 +53,9 @@ them.
 
 Lee asks their agent to add retries to a nightly job, in `src/jobs/retry.ts`.
 
-- **Before it starts**, Lee's agent is briefed through `rigour_brief` on what the team asks of the files it will
+- **Before it starts**, Lee's agent is briefed on what the team asks of the files it will
   touch. Nothing about retry windows yet: the team has never written it down.
-- **On every edit**, Rigour checks what the agent just wrote (under Claude Code, also files it wrote through the
+- **On every edit**, Rigour checks what the agent just wrote (under Claude Code and Codex, also files it wrote through the
   shell). A secret or a proven problem is stopped there; the rest is a note, so the agent fixes it while the file is
   still open.
 - **Before the agent says "done"**, the stop review checks the whole change. Anything it would block, the agent

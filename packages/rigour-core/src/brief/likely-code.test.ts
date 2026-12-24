@@ -50,6 +50,13 @@ describe('candidates by their words', () => {
 });
 
 describe('candidates by meaning, with the on-device model', () => {
+    it('lists the near ones beside one that stands out, and nothing when none does', async () => {
+        const { patterns } = await new PatternIndexer(repo).buildIndex();
+        const at = (scores: Record<string, number>) => namesByFile(likelyCode(repo, patterns.filter(p => p.name in scores).map(p => ({ ...p, embedding: [scores[p.name], Math.sqrt(1 - scores[p.name] ** 2)] })), { goal: 'zzz', meaning: [1, 0] })).map(line => line.split(': ')[1]);
+        expect(at({ slugify: 0.35, debounce: 0.25, loadForecast: 0.15 })).toEqual(['slugify', 'debounce']);
+        expect(at({ slugify: 0.28, debounce: 0.25 })).toEqual([]);
+    });
+
     it('finds what shares no word with the task, only where the index holds vectors', async () => {
         const goal = 'hold on till keys settle';
         await savePatternIndex(await new PatternIndexer(repo).buildIndex(), getDefaultIndexPath(repo));

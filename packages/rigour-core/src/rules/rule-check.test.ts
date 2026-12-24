@@ -240,8 +240,12 @@ describe('editBreaks', () => {
 describe('agentRunning', () => {
     it('knows an agent\'s shell, and leaves an editor\'s terminal to the person', () => {
         expect(agentRunning({ CLAUDECODE: '1' })).toBe('Claude Code');
+        // An editor extension sets CLAUDECODE in the person's own terminal too; a tool call's shell alone is a child session.
+        expect(agentRunning({ CLAUDECODE: '1' }, true)).toBeUndefined();
+        expect(agentRunning({ CLAUDECODE: '1', CLAUDE_CODE_CHILD_SESSION: '1' }, true)).toBe('Claude Code');
         expect(agentRunning({ CURSOR_AGENT: '1' })).toBe('Cursor');
         expect(agentRunning({ CODEX_SANDBOX: 'seatbelt' })).toBe('Codex');
+        expect(agentRunning({ CODEX_THREAD_ID: 't', CODEX_CI: '1' }, true)).toBe('Codex'); // outside its sandbox
         expect(agentRunning({ CURSOR_TRACE_ID: 'x', TERM_PROGRAM: 'vscode' })).toBeUndefined();
     });
 });

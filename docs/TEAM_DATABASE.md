@@ -162,6 +162,7 @@ most 500 characters; a rewording's previous wording is left out), and:
 | `payload.text` | The lesson's wording, only for a decision that approves it (accepted, reworded, a compiled check approved), at most 400 characters |
 | `payload.scope` | For a scope decision: `file`, `folder` or `repo` |
 | `payload.file`, `payload.folder` | SHA-256 hashes of the repository id and the lesson's file or folder, never the path |
+| `payload.habit` | Only for a [habit](./HABITS.md) a person confirmed: what it is about (`own-axios`), which file names it is for (`**/*.{ts,tsx}`, `**/outputs/*`) and whether it was counted in the code. The folder it holds in is `payload.folder`, as a hash. Its wording is in `payload.text` as the person approved it, and can name a module of yours |
 | `payload.points` | For each review point the lesson was learned from: pull request number, comment id, `person` or `bot`, when it was posted, and the reviewer as a hash of the login salted per organization (see [Data and security notes](#data-and-security-notes)). Never the comment's text |
 
 ### Your team's decisions on review lessons
@@ -174,7 +175,7 @@ commits that file. A fresh clone has none until its first sync.
 
 Every reader (the brief, review, Studio, `rigour learn-reviews --list`) sees the lessons with the team's decisions folded
 in: each received decision is on its lesson's trail with the teammate's display name, and a lesson this clone never
-learned is added from the wording they approved, its file found by hashing this checkout's tracked files. For each
+learned is added from the wording they approved, its file (a habit's folder) found by hashing this checkout's tracked files. For each
 question (accepted or rejected, how far it reaches, its wording) the latest person decision wins:
 
 - a teammate's decision, and a decision of yours already sent, count from when the team database received it;
@@ -323,7 +324,7 @@ rigour team configure \
 
 `configure` connects and runs the same checks as `rigour team doctor` before it saves anything. If a check fails, it prints why and saves nothing. On success it writes `~/.rigour/team.json` with file mode 600. That file includes the database URL.
 
-From then on, sharing is automatic. The MCP server syncs when an agent first calls one of its tools in a repository, and again after each tool call, and Studio syncs every 30 seconds while it runs. `rigour team sync` does it by hand. Each sync takes up to 200 queued items, oldest first, and sends those the rules allow. It then receives your own lessons and the team's promoted lessons that changed since its last pull (less 15 minutes, in case a teammate's clock runs behind) into the local store.
+From then on, sharing is automatic. An agent's session with Rigour's briefing hook starts a sync in the background (at most one a minute for a repository), the MCP server syncs when an agent first calls one of its tools in a repository, and again after each tool call, and Studio syncs every 30 seconds while it runs. `rigour team sync` does it by hand. Each sync takes up to 200 queued items, oldest first, and sends those the rules allow. It then receives your own lessons and the team's promoted lessons that changed since its last pull (less 15 minutes, in case a teammate's clock runs behind) into the local store.
 
 ### A fresh clone or a cloud reviewer
 
@@ -332,7 +333,7 @@ lessons with no setup beyond team mode: the database URL (`RIGOUR_TEAM_DATABASE_
 (`RIGOUR_ORGANIZATION_ID`, `RIGOUR_TEAM_ID`, `RIGOUR_ACTOR_ID`) from [Settings from the environment](#settings-from-the-environment)
 are enough, with no `team.json` and no `.rigour` folder in the clone. On a machine that has never pulled the team's
 lessons, the first `rigour_recall` waits up to 8 seconds for the first sync, so it answers with them rather than from an
-empty store. If the sync takes longer, the recall says the team's lessons are still being fetched; if the team database
+empty store, and so does the first `rigour_brief`. If the sync takes longer, the recall says the team's lessons are still being fetched; if the team database
 can't be reached, it says so and why, and the next tool call tries again. A machine that has pulled before answers at
 once while the sync runs. A recall with no arguments lists the lessons too, after the clone's own memories: the team's
 promoted lessons from all its repositories, and this repository's validated ones. Lessons a person promoted reach every
