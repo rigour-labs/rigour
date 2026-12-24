@@ -1,5 +1,6 @@
 import fs from 'fs-extra';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import chalk from 'chalk';
 import yaml from 'yaml';
 import { DiscoveryService, loadSettings } from '@rigour-labs/core';
@@ -401,7 +402,7 @@ async function initHooksForAllDetectedTools(
  */
 export function resolveMCPServerConfig(): { command: string; args: string[] } {
     // ESM has no __dirname — derive from import.meta.url
-    const thisDir = path.dirname(new URL(import.meta.url).pathname);
+    const thisDir = path.dirname(fileURLToPath(import.meta.url));
     // thisDir is packages/rigour-cli/dist/commands/
     // Sibling MCP package is at packages/rigour-mcp/dist/index.js
     const localMcpEntry = path.resolve(thisDir, '../../../rigour-mcp/dist/index.js');

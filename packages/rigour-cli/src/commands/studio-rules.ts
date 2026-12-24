@@ -22,6 +22,19 @@ export function mustBeAPersons(env: NodeJS.ProcessEnv = process.env): void {
     if (agent) throw new Error(`This Studio was started by ${agent}, and this is a person's decision. Start it yourself: rigour studio, in your own terminal.`);
 }
 
+/**
+ * Why this Studio decides nothing for a person, or undefined when it may: asked of every write that is a decision.
+ * Besides an agent's own Studio, one nobody started at a terminal: an agent that hides what it is still has none.
+ */
+export function whyNotAPersons(terminal: boolean, env: NodeJS.ProcessEnv = process.env): string | undefined {
+    try {
+        mustBeAPersons(env);
+    } catch (error) {
+        return (error as Error).message;
+    }
+    return terminal ? undefined : 'This Studio was not started at a terminal, so it cannot tell that a person is deciding. Start it yourself: rigour studio, in your own terminal.';
+}
+
 export function loadStudioRules(cwd: string): StudioRules {
     const accepted = [...countedOverrides(cwd).values()].map(({ key, text, source, file, code, reason, by, at }) => ({ key, text, source, file, code, reason, by, at }));
     return { rules: listRules(cwd), accepted, teamFile: fs.existsSync(path.join(cwd, 'rigour.yml')) };

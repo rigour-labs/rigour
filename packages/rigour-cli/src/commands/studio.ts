@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'child_process';
 import http from 'http';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { randomUUID } from 'crypto';
+import { fileURLToPath } from 'url';
 import { followStudioEvents } from './studio-events.js';
 import { resolveStudioVersion } from './studio-contracts.js';
 import { loadStudioLearnedRules } from './studio-learned-rules.js';
@@ -17,11 +18,16 @@ import { enabledHere } from './personal.js';
 import { lookForHabitsInBackground } from '../agents/habits-look.js';
 import { localStatePath, repositoryTop, rigourUserDir } from '@rigour-labs/core';
 
-type StudioContext = {
+export type StudioContext = {
     cwd: string;
     eventsPath: string;
     guard: StudioGuard;
+    /** Whether Studio was started at a terminal, where a person reads the link that opens it. */
+    terminal: boolean;
 };
+
+/** The one write that decides nothing: it reads the findings again. Every other is a person's to make. */
+const DECIDES_NOTHING = '/api/recheck';
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
     res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -57,6 +63,14 @@ async function handleApiRequest(
     }
 
     const { cwd, eventsPath } = ctx;
+
+    if (req.method !== 'GET' && req.method !== 'HEAD' && url.pathname !== DECIDES_NOTHING) {
+        const refused = (await import('./studio-rules.js')).whyNotAPersons(ctx.terminal);
+        if (refused) {
+            sendJson(res, 403, { error: refused });
+            return true;
+        }
+    }
 
     const { serveReadRoute } = await import('./studio-read-routes.js');
     if (await serveReadRoute(req.method, url, cwd, res, sendJson)) return true;
@@ -97,7 +111,7 @@ async function handleApiRequest(
 
     if (url.pathname === '/api/info') {
         try {
-            const __dirname = path.dirname(new URL(import.meta.url).pathname);
+            const __dirname = path.dirname(fileURLToPath(import.meta.url));
             const cliPkgPath = path.join(__dirname, '../../package.json');
             const mcpPkgCandidates = [
                 path.join(__dirname, '../../../rigour-mcp/package.json'),
@@ -229,7 +243,6 @@ async function handleApiRequest(
                     return;
                 }
                 const { dismissFinding, reportedBreak } = await import('@rigour-labs/core');
-                (await import('./studio-rules.js')).mustBeAPersons();
                 // A broken rule is accepted, not dismissed: its own record, and never from a Studio an agent started.
                 if (reportedBreak(cwd, payload.key)) {
                     const { overrideFromStudio } = await import('./studio-rules.js');
@@ -445,6 +458,28 @@ function readBody(req: IncomingMessage): Promise<string> {
     });
 }
 
+/** Studio's page and API, or its API alone where Vite serves the page. A request it cannot read is refused, and never ends the process. */
+export function studioServer(ctx: StudioContext, studioDist?: string): http.Server {
+    return http.createServer(async (req, res) => {
+        let url: URL;
+        try {
+            url = new URL(req.url || '/', 'http://127.0.0.1');
+        } catch {
+            sendJson(res, 400, { error: 'not a path' });
+            return;
+        }
+        try {
+            if (await handleApiRequest(req, res, url, ctx)) return;
+            if (studioDist) return await serveStaticFile(studioDist, url.pathname, res);
+            res.writeHead(404);
+            res.end();
+        } catch (e: any) {
+            if (!res.headersSent) res.writeHead(500);
+            res.end(e.message || 'Internal error');
+        }
+    });
+}
+
 async function serveStaticFile(studioDist: string, pathname: string, res: ServerResponse): Promise<void> {
     let filePath = path.join(studioDist, pathname === '/' ? 'index.html' : pathname);
     if (!(await fs.pathExists(filePath)) || (await fs.stat(filePath)).isDirectory()) {
@@ -488,7 +523,7 @@ export const studioCommand = new Command('studio')
         const studioPort = String(options.port);
         const apiPort = parseInt(studioPort, 10) + 1;
         const eventsPath = localStatePath(cwd, 'events.jsonl');
-        const __dirname = path.dirname(new URL(import.meta.url).pathname);
+        const __dirname = path.dirname(fileURLToPath(import.meta.url));
         const candidates = [
             path.join(__dirname, '../studio-dist'),
             path.join(__dirname, '../../studio-dist'),
@@ -497,11 +532,11 @@ export const studioCommand = new Command('studio')
         const localStudioDist = candidates.find((p) => fs.pathExistsSync(p)) ?? candidates[0];
         const workspaceRoot = path.join(__dirname, '../../../../');
         const guard = createStudioGuard([studioPort, apiPort]);
-        const ctx: StudioContext = { cwd, eventsPath, guard };
+        const ctx: StudioContext = { cwd, eventsPath, guard, terminal: !!(process.stdin.isTTY || process.stdout.isTTY) };
 
         const { loadTeamConfiguration, syncTeamOutbox } = await import('@rigour-labs/core');
         // Indexing runs in its own process so the server answers while embeddings are computed.
-        spawn(process.execPath, [new URL('./studio-index-worker.js', import.meta.url).pathname, cwd], { stdio: ['ignore', 'ignore', 'inherit'] }).unref();
+        spawn(process.execPath, [fileURLToPath(new URL('./studio-index-worker.js', import.meta.url)), cwd], { stdio: ['ignore', 'ignore', 'inherit'] }).unref();
         lookForHabitsInBackground(cwd); // what it finds is there when the page is next read
         const syncTimer = setInterval(() => {
             void loadTeamConfiguration().then((config) => {
@@ -541,15 +576,7 @@ export const studioCommand = new Command('studio')
                     },
                 );
 
-                const apiServer = http.createServer(async (req, res) => {
-                    const url = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
-                    const handled = await handleApiRequest(req, res, url, ctx);
-                    if (!handled) {
-                        res.writeHead(404);
-                        res.end();
-                    }
-                });
-                apiServer.listen(apiPort, '127.0.0.1', () => {
+                studioServer(ctx).listen(apiPort, '127.0.0.1', () => {
                     console.log(chalk.gray(`API Streamer active on 127.0.0.1:${apiPort}`));
                 });
                 announce(studioLaunchUrl(`http://127.0.0.1:${studioPort}`, guard));
@@ -569,18 +596,7 @@ export const studioCommand = new Command('studio')
 
         // Critical UX fix: serve UI + /api on ONE port so fetch('/api/...') works.
         // Bind loopback only — Studio can accept optional vendor secrets locally.
-        const server = http.createServer(async (req, res) => {
-            const url = new URL(req.url || '', `http://${req.headers.host || '127.0.0.1'}`);
-            try {
-                if (await handleApiRequest(req, res, url, ctx)) return;
-                await serveStaticFile(localStudioDist, url.pathname, res);
-            } catch (e: any) {
-                res.writeHead(500);
-                res.end(e.message || 'Internal error');
-            }
-        });
-
-        server.listen(parseInt(studioPort, 10), '127.0.0.1', () => {
+        studioServer(ctx, localStudioDist).listen(parseInt(studioPort, 10), '127.0.0.1', () => {
             console.log(chalk.gray(`Studio + API on 127.0.0.1:${studioPort}`));
             announce(studioLaunchUrl(`http://127.0.0.1:${studioPort}`, guard));
         });
