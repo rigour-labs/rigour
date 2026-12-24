@@ -656,7 +656,7 @@ read `spent_usd` for what a review cost. The terminal shows the same spent figur
 
 Each judge starts from what your team already knows, written to a file it reads:
 
-- the review lessons your team verified (`gates.deep.review_lessons: all` adds candidates, except those only review bots raised; `off` none), and the repository's rules, for what the change touches: up to thirty file lessons, at most three per touched file, so one file's many lessons never crowd out another file's only one, and never a lesson learned only from the pull request under review, which the judge already reads as the reviewer's own points. A lesson is context: it never blocks on its own;
+- the review lessons a person on your team verified (`gates.deep.review_lessons: all` adds candidates, except those only review bots raised; `off` none), and the repository's rules, for what the change touches: up to thirty file lessons, at most three per touched file, so one file's many lessons never crowd out another file's only one, and never a lesson learned only from the pull request under review, which the judge already reads as the reviewer's own points. A lesson is context: it never blocks on its own;
 - findings the team settled: dismissed as not a bug. Judges are told not to raise them again without something new;
 - the docs that name the changed code.
 
@@ -687,7 +687,7 @@ compiled check) keeps the wording they decided on, and the new one waits beside 
 `rigour learn-reviews --list` until they take it with **Use this wording** or `--use-wording <id>` (the old
 wording is kept as evidence). Who wrote it, and whether the pull request changed
 those lines before merging, are recorded on the candidate and decide nothing: people paste AI text,
-and agents apply review comments on their own. A candidate becomes a **lesson** only on evidence:
+and agents apply review comments on their own. A candidate becomes a **lesson** only when a person says so:
 
 - **a person's correction**: they changed what an agent wrote, committed or not. The after-edit hook keeps each file as
   the agent left it, and Rigour compares before the agent writes the file again or commits, when it stops, and at the
@@ -710,38 +710,38 @@ and agents apply review comments on their own. A candidate becomes a **lesson** 
   Any of the three can be taken back (`--take-back <id>`, **Take back** on the card): the lesson is a candidate again,
   and the decision stays in its history. Every decision (promote,
   reject, not a rule, take back, dismiss, scope, rewording, a compiled check), in the CLI or Studio, is refused when no git email is set in the
-  checkout: a decision recorded as nobody would never reach the team (see [the team database](TEAM_DATABASE.md));
-- **recurrence**, weak alone: the same point raised by people (review bots never count) on two or more pull
-  requests by different authors, and raised by two or more different reviewers, or by one reviewer on three or
-  more pull requests at least seven days apart (by when each point was posted). Only on a person's machine: in CI
-  (`CI`, `GITHUB_ACTIONS` or another CI variable set) recurrence is shown as evidence and the lesson stays a
-  candidate until a person promotes it, since no person is there to decide. A lesson an earlier version
-  verified by a looser rule goes back to a candidate with the rule it missed ("one reviewer, 2 PRs over 3 days;
-  needs ≥3 PRs over ≥7 days or a second reviewer"), shown in Studio and `rigour learn-reviews --list`; a lesson a
-  person promoted, corrected, scoped, re-worded or compiled stays as they left it. Who may raise a point
-  is not open: anyone can comment on a public repository's pull requests, so a point counts only from someone
-  with a role on the repository (GitHub's `author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), a GitHub App
-  (only one the repository installed can post) or a trusted bot (`review.trusted_bots`, below), and on a merged pull
-  request only if it was posted before the merge and its comment not edited after it (GitHub gives a review body
-  no edit time, so a review body edited after the merge still counts). Any installed App counts, trusted or not: an
-  untrusted bot's point is recorded and listed with `--include-bots`, but it is never verified, served or counted
-  toward recurrence until a person promotes it (see below). A point that is only
-  a file path, or a bot's line-range scaffolding with nothing after it, is never a candidate. Neither is a
-  point that asks for nothing: a review tool's status and scaffolding (a verdict banner, an overview heading,
-  "Files reviewed", "Configuration used: defaults", "You can disable this status message in the settings", a footer),
-  a line describing what the pull request does ("Adds caching for…"), praise or thanks, or a status report ("all
-  tests passing", "Addressed in 1a2b3c4", "Reviewed 3 files", "2 of 3 checks passed"). A line is skipped when all of it
-  is such a report or a tool's own words, or when it carries no sign of a request (an instruction, a modal, a question,
-  a "but") and, for praise and status, none of a problem ("CI is green because the job is skipped" is kept); when
-  unsure it is kept. Thanks or a status before the point is left out, and the point learned. In a review body, structure counts too: the list under a
-  change-summary heading ("Changes", "What changed", "Summary", "Overview") describes the change, whatever its
-  verbs, unless a bullet asks for something; in a person's review, where a "Summary" often lists defects as plain
-  statements, a bullet there is skipped only if it also reads as a description ("Splits the parser…"). A collapsed
-  block about the tool itself ("About…", "How to…") or its run ("Review info", "Files selected for processing") is the
-  tool's own, and so are hidden comments and code blocks. A list under a praise heading ("What's
-  good", "Strengths") is praise, and one under a preamble to what was fixed since the last round ("Fixed since the last
-  round:", "Addressed:") is a status report, unless a bullet asks for something. `rigour learn-reviews` counts them: "N skipped: not a
-  request", by why.
+  checkout: a decision recorded as nobody would never reach the team (see [the team database](TEAM_DATABASE.md)).
+
+**The same point raised again is evidence, never a lesson on its own.** When people (review bots never count) raise a
+point on two or more pull requests by different authors, two or more of them, or one of them on three or more pull
+requests at least seven days apart, the learning run counts it and `rigour learn-reviews --list` and Studio say who raised
+it and where, for a person to promote. A lesson an earlier version promoted on that alone is a candidate again, with why, until
+a person promotes it; one a person corrected, scoped, re-worded or compiled stays as they left it.
+
+**Who may raise a point is not open**: anyone can comment on a public repository's pull requests, so a point counts only
+from someone with a role on the repository (GitHub's `author_association` `OWNER`, `MEMBER` or `COLLABORATOR`), a GitHub
+App (only one the repository installed can post) or a trusted bot (`review.trusted_bots`, below), and on a merged pull
+request only if it was posted before the merge and its comment not edited after it (GitHub gives a review body no edit
+time, so a review body edited after the merge still counts). Any installed App counts, trusted or not: an untrusted
+bot's point is recorded and listed with `--include-bots`, but it is never served or counted as raised again until a
+person promotes it (see below).
+
+**What is never a candidate:** a point that is only a file path, or a bot's line-range scaffolding with nothing after
+it, and a point that asks for nothing: a review tool's status and scaffolding (a verdict banner, an overview heading,
+"Files reviewed", "Configuration used: defaults", "You can disable this status message in the settings", a footer), a
+line describing what the pull request does ("Adds caching for…"), praise or thanks, or a status report ("all tests
+passing", "Addressed in 1a2b3c4", "Reviewed 3 files", "2 of 3 checks passed"). A line is skipped when all of it is such
+a report or a tool's own words, or when it carries no sign of a request (an instruction, a modal, a question, a "but")
+and, for praise and status, none of a problem ("CI is green because the job is skipped" is kept); when unsure it is
+kept. Thanks or a status before the point is left out, and the point learned. In a review body, structure counts too:
+the list under a change-summary heading ("Changes", "What changed", "Summary", "Overview") describes the change,
+whatever its verbs, unless a bullet asks for something; in a person's review, where a "Summary" often lists defects as
+plain statements, a bullet there is skipped only if it also reads as a description ("Splits the parser…"). A collapsed
+block about the tool itself ("About…", "How to…") or its run ("Review info", "Files selected for processing") is the
+tool's own, and so are hidden comments and code blocks. A list under a praise heading ("What's good", "Strengths") is
+praise, and one under a preamble to what was fixed since the last round ("Fixed since the last round:", "Addressed:") is
+a status report, unless a bullet asks for something. `rigour learn-reviews` counts them: "N skipped: not a request", by
+why.
 
 **Where they are kept: with the repository, not in Rigour's home.** Candidates and lessons are written to
 `.rigour/review-lessons.json` in the main checkout (or `RIGOUR_REVIEW_LESSONS`), not to your Rigour home or profile home,
@@ -751,8 +751,7 @@ the team commits the file, each checkout has its own, as git gives it. A fresh c
 them first (`rigour team sync`), or you committed the file.
 
 A candidate only review bots raised is never served, not even with `gates.deep.review_lessons: all`; it
-reaches agents once a person promotes it, or a person's point joins it and recurrence promotes it. Lessons an
-earlier version promoted on bots' points alone are back to candidates, each with a `reclassified` record
+reaches agents once a person promotes it. Lessons an earlier version promoted on bots' points alone are back to candidates, each with a `reclassified` record
 saying "only review bots raised it (no person)", in Studio and in `rigour learn-reviews --list`. Other
 candidates only review bots raised are hidden from both by default and counted ("N candidates from review
 bots, hidden"); `--include-bots` or **Show bot points** lists them. Who raised a point comes only from the review
@@ -774,7 +773,7 @@ every workflow in a repository posts as `github-actions[bot]`, so anyone who can
 workflow included) can write as your bot, marker and all. `rigour doctor`, `rigour setup --github` and
 `rigour learn-reviews` (once per run) warn when the list names one. A trusted bot's point is evidence like a person's
 point: its candidates are listed (`rigour learn-reviews --list`, Studio) and served where candidates are served
-(`gates.deep.review_lessons: all`), not hidden as a bot's. It never counts toward recurrence, so a person still
+(`gates.deep.review_lessons: all`), not hidden as a bot's. It never counts as raised again by people, and a person
 decides every promotion (`--promote`). Reading the reviews again applies the list as it is then: a bot taken off it
 is a plain bot again on its points, nothing deleted. Studio names its points "trusted bot", other bots' "bot". Empty
 by default: every bot is untrusted.
@@ -793,7 +792,7 @@ within the window (30 days). With the outcome loop on, evidence can also **take 
 a review of a later pull request found it repeating the lesson, and that pull request merged anyway and
 settled clean (CI passed, no fix on the lesson's file within the window, no revert), that is `against`
 evidence. `learning.outcomes.demote_after` such pull requests (default 2), from more than one author or
-merged at least a week apart, make a lesson that recurrence promoted a candidate again (`demoted`). A pull request
+merged at least a week apart, make a lesson that recurrence promoted in an earlier version, and a person kept, a candidate again (`demoted`). A pull request
 that followed the lesson, or that no review checked against it, never counts, and a lesson a person
 promoted or corrected into being is never taken back; a person promoting it again is final. `--reject <id>` makes an **anti-lesson**: judges are told this team decided
 against it, and it is never served as a lesson. Every piece of evidence stays on the lesson
@@ -922,8 +921,7 @@ rather than overwrite.
 ### Lessons compiled into checks
 
 A verified lesson can become a check that runs without a model, on every review, for free. Only a lesson
-a person confirmed (promoted or corrected) or that recurred across pull requests qualifies; one an
-outcome alone suggested never does. Compilation is a template, not a model: the lesson must name its
+a person confirmed (promoted or corrected) qualifies; one an outcome alone suggested never does. Compilation is a template, not a model: the lesson must name its
 file and its symbols in backticks and say what is wrong in so many words:
 
 | The lesson says | The check reports |

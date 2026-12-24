@@ -184,7 +184,7 @@ question (accepted or rejected, how far it reaches, its wording) the latest pers
   that machine.
 
 The brief cites a lesson a teammate settled with their display name ("approved by Jane D. (team)"). Studio's **Memory** shows each team decision on the lesson's card ("Omar K. (team) rejected it on 2026-10-09: …"), and when a later team decision settled a lesson against your own, says so ("the team decided"), with why your decision is yours only when this machine does not share it. `rigour team
-doctor` says that a clone receives the team's decisions at its first sync. Evidence (a later fix, recurrence) never
+doctor` says that a clone receives the team's decisions at its first sync. Evidence (a later fix, the same point raised again) never
 overrides a person. Deciding on a lesson known only from the team takes it into
 the repository's lessons file first (its wording, file and review points, without the team's decisions), and records
 your decision there.
@@ -235,7 +235,7 @@ with no help from us; run end to end on a test database, the commands take a few
 
 **An empty brief at first is expected.** The brief serves verified lessons only (see [the brief](./BRIEF.md)), and a
 lesson learned from review comments is verified only when a person confirms it (`rigour learn-reviews --promote`, or
-Studio) or the same point recurs from different people. Until someone confirms lessons, teammates' briefings carry the
+Studio). Until someone confirms lessons, teammates' briefings carry the
 repository's rules and few lessons, by design: a person decides what the team's agents are told.
 
 ## What you need

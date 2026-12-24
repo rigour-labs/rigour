@@ -5,7 +5,7 @@
  *
  * The team's decisions are folded in already, so the reader needs no cache of them. Names stay behind: a judge needs
  * what was decided and why, never who decided. Two
- * people stay two, since a lesson learned by recurrence rests on that. `own` leaves out what came from the team database: on a public
+ * people stay two: that a point was raised by both is evidence. `own` leaves out what came from the team database: on a public
  * repository anyone signed in to GitHub can download the file, and only what its public pull requests taught belongs there.
  */
 import fs from 'fs';

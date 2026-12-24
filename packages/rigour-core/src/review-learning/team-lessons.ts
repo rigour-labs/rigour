@@ -10,7 +10,7 @@ import { matchLessons, raisedOnlyByBots, readLessons, type ReviewLesson } from '
 
 export type LessonMode = 'verified' | 'all' | 'off';
 
-/** Lessons a person or repeated evidence verified reach the reviewer unless a team turns them off. */
+/** Lessons a person verified reach the reviewer unless a team turns them off. */
 export const DEFAULT_LESSON_MODE: LessonMode = 'verified';
 
 /** The team's review lessons in play for this mode: none when off, verified ones by default. */

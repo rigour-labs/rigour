@@ -91,24 +91,14 @@ describe('who may raise a review point', () => {
     });
 });
 
-describe('recurrence in CI', () => {
+describe('the same point raised again', () => {
     const members = () => github([
         { number: 7, author: 'dev-a', comments: [{ id: 1, login: 'reviewer-a', association: 'MEMBER' }] },
         { number: 8, author: 'dev-b', comments: [{ id: 2, login: 'reviewer-b', association: 'COLLABORATOR' }] },
     ]);
-    const saved = { CI: process.env.CI, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS };
-    afterEach(() => {
-        for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    });
 
-    it('promotes on a person\'s machine, as before', async () => {
-        expect(await learn(members())).toMatchObject({ verified: 1, promoted: { recurrence: 1 } });
-        expect(readLessons(repo)[0]).toMatchObject({ state: 'verified', promotedBy: 'recurrence' });
-    });
-
-    it('never promotes in CI: the lesson stays a candidate, with its evidence, for a person to decide', async () => {
-        process.env.GITHUB_ACTIONS = 'true';
-        expect(await learn(members())).toMatchObject({ verified: 0, promoted: { recurrence: 0 } });
+    it('stays a candidate, with its evidence, for a person to decide', async () => {
+        expect(await learn(members())).toMatchObject({ verified: 0, raisedAgain: 1, promoted: { recurrence: 0 } });
         const [lesson] = readLessons(repo);
         expect(lesson.state).toBe('candidate');
         expect(lesson.evidence.map(e => e.author).sort()).toEqual(['reviewer-a', 'reviewer-b']);

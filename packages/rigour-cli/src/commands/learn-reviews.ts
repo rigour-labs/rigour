@@ -12,7 +12,7 @@ import chalk from 'chalk';
 import path from 'path';
 import { decider } from './git-identity.js';
 import { decidedByAPerson } from './rules-person.js';
-import { acceptSuggestedText, correctionOf, lessonPrs, wordCorrection, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
+import { acceptSuggestedText, correctionOf, lessonPrs, wordCorrection, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, raisedAgain, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 import { DEFAULT_BOT_LOGIN } from './review-post.js';
 
@@ -82,7 +82,8 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
         if (options.json) return void console.log(JSON.stringify(result, null, 2));
         console.log(chalk.green(`✔ ${options.pr ? `PR #${options.pr}` : `${result.prs} merged PR(s)`}: ${result.candidates.person + result.candidates.bot} new candidate point(s) (${result.candidates.person} under people's logins, ${result.candidates.bot} from review bots${result.candidates.trusted ? `, ${result.candidates.trusted} of them trusted` : ''}), ${skippedCount(result.skipped)} skipped: not a request${skippedWhy(result.skipped)}; ${result.actedOn} of ${result.comments} review comment(s) acted on before the merge (recorded, not evidence).`));
         const p = result.promoted;
-        console.log(`  Lessons on evidence: ${result.verified} (outcome ${p.outcome}, a person's edit of agent work ${p.correction}, a person's decision ${p.person}, recurrence across authors ${p.recurrence}${p.legacy ? `, from before evidence ${p.legacy}` : ''}); ${result.heldBack} held back by counter-evidence; ${result.rejected} rejected.`);
+        console.log(`  Lessons on evidence: ${result.verified} (outcome ${p.outcome}, a person's edit of agent work ${p.correction}, a person's decision ${p.person}, raised again and kept by a person ${p.recurrence}${p.legacy ? `, from before evidence ${p.legacy}` : ''}); ${result.heldBack} held back by counter-evidence; ${result.rejected} rejected.`);
+        if (result.raisedAgain) console.log(`  ${result.raisedAgain} candidate(s) people raised on several pull requests wait for a person to decide (--list, then --promote <id>).`);
         const replied = repliesLine(result.replies);
         if (replied) console.log(replied);
         if (result.rules !== undefined) console.log(`  ${result.rules} written as rules, ${result.notRules} judged no rule (every judgement in .rigour/review-rules-log.jsonl).`);
@@ -170,6 +171,7 @@ function printLesson(l: ReviewLesson): void {
     console.log(`${label[l.state]} ${chalk.dim(l.id)} ${l.file || l.habit?.files || '(no file)'}: ${l.text}${by} ${chalk.dim(`(${from})`)}`);
     const pending = pendingDecision(l);
     if (pending) console.log(chalk.yellow(`          ${pendingReason(pending, l)}`));
+    else if (raisedAgain(l)) console.log(chalk.yellow(`          ${raisedAgain(l)}: if it is how your team works, --promote ${l.id}`));
     if (l.suggestedText) console.log(chalk.cyan(`          corrected wording (${l.suggestedWhy ?? 'reworded'}): ${l.suggestedText}`) + chalk.dim(`  take it: rigour learn-reviews --use-wording ${l.id}`));
 }
 

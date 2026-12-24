@@ -1,6 +1,6 @@
 /**
  * A verified lesson turned into a check that runs without a model. Only lessons a person confirmed (accepted, a
- * correction) or that recurred across pull requests qualify, never one an outcome alone promoted. Compilation is a
+ * correction, or one recurrence had promoted that they kept) qualify, never one an outcome alone promoted. Compilation is a
  * template, not a model: a lesson compiles only when it names its file and its symbols in backticks and says, in so many
  * words, what is wrong:
  *
@@ -81,7 +81,7 @@ const FORBID = [
 ];
 const REQUIRE = /\b(?:always|must|every|needs? to|has to)\b/i;
 
-/** Whether a lesson may be compiled: verified by a person, a correction or recurrence, never by an outcome alone. */
+/** Whether a lesson may be compiled: verified by a person or a correction, or kept by one, never by an outcome alone. */
 function compilable(lesson: ReviewLesson | undefined): boolean {
     if (!lesson) return false;
     const { state, promotedBy } = lessonState(lesson);

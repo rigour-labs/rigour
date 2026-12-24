@@ -104,8 +104,8 @@ about that one change), narrow it to a folder (`--scope <id> --to folder`), or t
 The next sync sends Jane's decision to the team database. Syncs are automatic: the MCP server syncs after its tool
 calls and Studio every 30 seconds, and `rigour team sync` does it by hand.
 
-A point can also become a lesson without anyone deciding, when the same thing recurs across pull requests by
-different authors. Without a person deciding, nothing becomes a rule from one comment alone.
+When people raise the same thing again on pull requests by different authors, the list says so, with who and where. Nothing
+becomes a rule without a person deciding.
 
 **Who can decide:** an `sme` or `owner`. When Sam or Lee, who are members, mark a candidate in their own clone, it
 applies to them, and their sync reports it as `held`: a person the team chose decides what every agent is told.
@@ -126,9 +126,7 @@ Sam, who never saw pull request #12, asks their agent to change the same job.
 - **If an agent writes an unbounded window anyway** and the team has the reviewer on, the review of the next pull
   request finds the repeat and cites the lesson, so Jane does not have to remember it.
 - **A lesson a person decided stays until a person changes it.** Jane can take it back at any time with
-  `--take-back`. A lesson that came only from recurrence can also be taken back by evidence: with outcome tracking
-  turned on (`learning.outcomes.mode`, off by default), a run of changes merged against it with nothing going wrong
-  returns it to a candidate ([Outcomes](./OUTCOMES.md)).
+  `--take-back`.
 
 ## What each person gets
 

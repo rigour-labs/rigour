@@ -106,6 +106,16 @@ describe('rigour learn-reviews --list', () => {
         expect(out.mock.calls.flat().join('\n')).toContain('back to candidate: only review bots raised it (no person)');
     });
 
+    it('says who raised a candidate again and again and how to promote it, and promotes nothing itself', async () => {
+        const file = path.join(repo, '.rigour', 'review-lessons.json');
+        const person = (pr: number, author: string) => ({ kind: 'point', pr, comment: `c${pr}`, author, source: 'person', prAuthor: `author-${pr}` });
+        fs.writeFileSync(file, JSON.stringify({ version: 1, lessons: [{ id: 'P1', text: 'Bound every retry.', file: 'src/load.ts', symbols: [], state: 'candidate', createdAt: '', updatedAt: '', evidence: [person(1, 'ann'), person(2, 'bob')] }] }));
+        const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await learnReviewsCommand(repo, { list: true });
+        expect(out.mock.calls.flat().join('\n')).toContain('raised by ann, bob on #1, #2: if it is how your team works, --promote P1');
+        expect(readLessons(repo)[0].state).toBe('candidate');
+    });
+
     it('hides candidates only review bots raised, counts them, and lists them with --include-bots', async () => {
         const file = path.join(repo, '.rigour', 'review-lessons.json');
         const point = (author: string, source: 'person' | 'bot') => ({ kind: 'point', pr: 3, comment: `c-${author}`, author, source, prAuthor: 'dev' });

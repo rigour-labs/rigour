@@ -25,7 +25,7 @@ const compiledLessonFailures = (cwd: string, changed: Record<string, Set<number>
 const config = (block = false) => ConfigSchema.parse({ version: 1, gates: { compiled_lessons: { block } } });
 
 describe('compiled lessons', () => {
-    it('proposes a check only for a lesson a person confirmed or that recurred, and only when a template fits', () => {
+    it('proposes a check only for a lesson a person confirmed, and only when a template fits', () => {
         lessons([
             lesson('L1', 'Never call `fetchAll` in a request handler: it reads the whole table.', ['fetchAll'], ['accepted']),
             lesson('L2', 'Use `loadPage` instead of `fetchAll` here.', ['loadPage', 'fetchAll'], ['correction']),

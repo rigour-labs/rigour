@@ -17,8 +17,8 @@ function record(pr: number, over: Partial<PrOutcome> = {}): PrOutcome {
     return { pr, mergeSha: `sha${pr}`, mergedAt: '2026-09-01T00:00:00Z', branch: `b${pr}`, author: `author${pr}`, files: ['src/job.ts'], ci: 'success', followUps: [], windowEnd: '2026-10-01T00:00:00Z', settled: true, checkedAt: '2026-10-08T00:00:00Z', ...over };
 }
 const fix = (file = 'src/job.ts') => ({ sha: 'f1x0000000000000', at: '2026-09-05T00:00:00Z', subject: 'fix: lock first', files: [file], fix: true });
-/** Promoted by recurrence: two pull requests, two authors, two reviewers. */
-const recurring = () => lesson([point(1), point(2)]);
+/** Promoted by recurrence in an earlier version, and kept by a person, who set how far it reaches. */
+const recurring = (): ReviewLesson => ({ ...lesson([point(1), point(2), { kind: 'scoped', pr: 1, comment: 'scoped-1', author: 'lead', detail: 'folder' }]), state: 'verified', promotedBy: 'recurrence', scope: 'folder' });
 const none = new Map<number, Set<string>>();
 
 describe('outcome evidence for a lesson', () => {

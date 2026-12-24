@@ -4,12 +4,11 @@
  *
  * Evidence only. Every review point, a person's, an AI's posted under a person's
  * login, or a bot's, is a candidate; who wrote it is recorded, never the gate. A
- * candidate becomes a lesson on evidence (lessonState): an outcome (a later fix
- * to the lines it pointed at), a person accepting it, or, weak alone and never in
- * CI, the same point recurring across pull requests by different authors. Counter-evidence (the
- * lines shipped unchanged and nothing needed fixing within a window) holds it
- * back, and a person rejecting it makes it an anti-lesson the judges are told is
- * settled. Every piece of evidence stays on the lesson. Lessons stay in the
+ * candidate becomes a lesson when a person says so (lessonState): they accept it, or
+ * say yes to the rule behind their own correction. A later fix to the lines it pointed
+ * at, or the same point recurring across pull requests by different authors, is evidence
+ * shown to that person, never a promotion. A person rejecting it makes it an anti-lesson
+ * the judges are told is settled. Every piece of evidence stays on the lesson. Lessons stay in the
  * repository's .rigour/ folder and are sent nowhere except to the user's own model.
  */
 import { spawnSync } from 'child_process';
@@ -23,24 +22,23 @@ import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { countedLessons, LESSONS_FILE, nameOf, recordLessonDecision, type Decider } from './counted-lessons.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, raisesSomething, skippedByPlace, type NotRequestReason } from './requests.js';
-import { isCi } from '../utils/ci.js';
 import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 import { readStateFile } from '../review/trusted-state.js';
 
 const MAX_TEXT = 220;
 const MAX_SYMBOLS = 8;
 /**
- * Recurrence is weak evidence, and only when independent: the same point on this many pull requests,
+ * Recurrence is evidence only when independent: the same point on this many pull requests,
  * by this many different authors, raised by different reviewers or by one person in different words
  * (a senior re-raising a standard counts; a bot rewording its own point on every pull request does not).
  */
 const RECUR_PRS = 2;
 const RECUR_AUTHORS = 2;
-/** One reviewer raising a point again is a standard only across this many pull requests, this many days apart. */
+/** One reviewer raising a point again counts only across this many pull requests, this many days apart. */
 const ONE_REVIEWER_PRS = 3;
 const ONE_REVIEWER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A person's keeping of a verified lesson: its reach, its wording, a check compiled from it. Recurrence never takes those back. */
+/** A person's keeping of a verified lesson: its reach, its wording, a check compiled from it. One recurrence had promoted stays a lesson then. */
 const KEPT_BY_A_PERSON = new Set<EvidenceKind>(['scoped', 'reworded', 'compiled']);
 /** Team standards served with a change, on top of the lessons about its files (an agent's question; a judge takes more), and the words they must share with it. */
 const MAX_STANDARDS = 3;
@@ -164,9 +162,9 @@ export interface ReviewLesson {
 }
 
 /**
- * A lesson's state from its evidence trail. A person's decision wins; then a person's correction; counter-evidence
- * holds a candidate back; recurrence across pull requests and authors is enough only without it. An outcome is
- * evidence, never a promotion. A record from before evidence kinds keeps the state it had.
+ * A lesson's state from its evidence trail: a person's decision, then a person's correction. Everything else, an outcome
+ * and the same point raised again included, is evidence for a person to decide on, never a promotion. A record from
+ * before evidence kinds keeps the state it had.
  */
 /** The person decisions that settle a lesson's state. */
 const STATE_DECISIONS = new Set<EvidenceKind>(['accepted', 'rejected', 'not-a-rule', 'took-back']);
@@ -208,20 +206,14 @@ export function lessonState(lesson: ReviewLesson): Pick<ReviewLesson, 'state' | 
     // Taken back by evidence (outcome-evidence.ts): a person's decision above is the only way back.
     if (kinds.has('demoted')) return { state: 'candidate' };
     if (kinds.has('correction')) return { state: 'verified', promotedBy: 'correction' };
-    // An outcome (a later fix on the point's lines, a revert) no longer promotes on its own: judged by a person against
-    // real history, it was most often unrelated work. It is shown in Studio for a person to promote.
-    if (kinds.has('counter')) return { state: 'candidate' };
-    // A lesson is never verified without a person: review bots agreeing with each other, trusted or not, are not a team's standard.
-    if (raisedByNoPerson(lesson)) return { state: 'candidate' };
-    // In CI no person is at the keyboard: recurrence there is evidence shown for a person to promote, never a promotion.
-    if (!whyNotRecurring(lesson)) return isCi(undefined) ? { state: 'candidate' } : { state: 'verified', promotedBy: 'recurrence' };
-    // A person who kept a verified lesson (its reach, its wording, a compiled check) decided; the rule does not undo it.
+    if (kinds.has('counter') || raisedByNoPerson(lesson)) return { state: 'candidate' };
+    // A person who kept a lesson an earlier version had promoted (its reach, its wording, a compiled check) decided.
     if (lesson.state === 'verified' && lesson.evidence.some(e => e.kind && KEPT_BY_A_PERSON.has(e.kind))) return { state: 'verified', promotedBy: lesson.promotedBy };
     return { state: 'candidate' };
 }
 
 /**
- * Why recurrence does not make this lesson a standard, in the rule's own words; undefined when it does. Only people's
+ * Why this lesson does not count as raised again, in the rule's own words; undefined when it does. Only people's
  * points count: on two or more pull requests by different authors, raised by a second reviewer, or by one reviewer on
  * at least ONE_REVIEWER_PRS pull requests ONE_REVIEWER_DAYS or more apart (when each point was posted).
  */
@@ -239,6 +231,14 @@ function whyNotRecurring(lesson: ReviewLesson): string | undefined {
     return prs >= ONE_REVIEWER_PRS && days >= ONE_REVIEWER_DAYS ? undefined : `one reviewer, ${prs} PRs over ${days} days; ${needs}`;
 }
 
+/** Who raised a candidate nobody decided on, and where, once people raised it again and again: the best evidence there is for a person to look at. */
+export function raisedAgain(lesson: ReviewLesson): string | undefined {
+    if (lesson.state !== 'candidate' || lesson.evidence.some(holdsDecision) || whyNotRecurring(lesson)) return undefined;
+    const people = lesson.evidence.filter(e => (e.kind ?? 'point') === 'point' && e.source !== 'bot');
+    const list = (of: unknown[]) => [...new Set(of)].filter(Boolean).join(', ');
+    return `raised by ${list(people.map(e => e.author)) || 'people'} on ${list(people.map(e => `#${e.pr}`))}`;
+}
+
 /**
  * Every point on the lesson came from a review bot the team did not mark trusted: it is recorded, but never verified,
  * served or listed by default until a person decides. A trusted bot's point counts as a person's here (review.trusted_bots).
@@ -248,7 +248,7 @@ export function raisedOnlyByBots(lesson: ReviewLesson): boolean {
     return points.length > 0 && points.every(e => e.source === 'bot' && !e.trusted);
 }
 
-/** Every point came from a review bot, trusted or not: nothing but a person's decision verifies it. */
+/** Every point came from a review bot, trusted or not. */
 function raisedByNoPerson(lesson: ReviewLesson): boolean {
     const points = lesson.evidence.filter(e => (e.kind ?? 'point') === 'point');
     return points.length > 0 && points.every(e => e.source === 'bot');
@@ -633,24 +633,25 @@ export function quietBotCandidate(lesson: ReviewLesson): boolean {
 
 /** Why a lesson an outcome alone had promoted is a candidate again. */
 const RECLASSIFIED = 'promoted by the exact-line rule, which no longer promotes on its own';
-/** Why a lesson recurrence had promoted on review bots' points alone is a candidate again. */
+/** The same for a lesson recurrence had promoted: on review bots' points alone, and on people's. */
 const BOTS_ONLY = 'only review bots raised it (no person)';
+const RECURRED = 'raised on several pull requests, which no longer makes it a lesson without a person';
 
 /**
  * A lesson stored as verified by a rule that no longer promotes on its own, as every reader sees it now: an outcome
- * (a later fix on its lines, or a revert), or recurrence on review bots' points alone. Its state is worked out again
- * from its evidence, and, when that leaves it a candidate, one `reclassified` record says why. Never deleted, nothing
- * else changed; the next write keeps it, and a lesson that already has the record is left as it is. Recurrence with a
- * person's point, a correction or a person's decision keeps a lesson verified.
+ * (a later fix on its lines, or a revert), or recurrence. Its state is worked out again from its evidence, and, when
+ * that leaves it a candidate, one `reclassified` record says why. Never deleted, nothing else changed; the next write
+ * keeps it. A person's decision, or their keeping of it, keeps a lesson verified.
  */
 function reclassified(lesson: ReviewLesson): ReviewLesson {
     const byRecurrence = lesson.promotedBy === 'recurrence';
-    if (lesson.state !== 'verified' || !(lesson.promotedBy === 'outcome' || byRecurrence) || lesson.evidence.some(e => e.kind === 'reclassified')) return lesson;
+    if (lesson.state !== 'verified' || !(lesson.promotedBy === 'outcome' || byRecurrence)) return lesson;
     const next = lessonState(lesson);
     if (next.state === 'verified') return { ...lesson, ...next };
-    const at = new Date().toISOString();
-    const detail = byRecurrence ? whyNotRecurring(lesson) ?? RECLASSIFIED : RECLASSIFIED;
-    return { ...lesson, state: 'candidate', promotedBy: undefined, evidence: [...lesson.evidence, { kind: 'reclassified', pr: lesson.evidence[0]?.pr ?? 0, comment: `reclassified-${lesson.id}`, author: '', detail, at }] };
+    const back: ReviewLesson = { ...lesson, state: 'candidate', promotedBy: undefined };
+    if (lesson.evidence.some(e => e.kind === 'reclassified')) return back;
+    const detail = byRecurrence ? whyNotRecurring(lesson) ?? RECURRED : RECLASSIFIED;
+    return { ...back, evidence: [...lesson.evidence, { kind: 'reclassified', pr: lesson.evidence[0]?.pr ?? 0, comment: `reclassified-${lesson.id}`, author: '', detail, at: new Date().toISOString() }] };
 }
 
 /** Runs `work` holding the store's lock: two writers (a decision in Studio, a CLI run) never overwrite each other. */
