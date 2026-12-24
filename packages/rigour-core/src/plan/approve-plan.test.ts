@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -128,6 +129,45 @@ describe('how long it holds', () => {
         expect(planInForce(repo.dir)).toBeUndefined();
     });
 
+    it('does not end when main is brought in before any work is done', () => {
+        const repo = repoWith(FILES);
+        const here = approved(repo, PLAN);
+        repo.git('switch', '-q', 'main');
+        repo.write('src/sync/job.ts', 'export const job = 3;\n');
+        repo.git('commit', '-qam', 'a colleague changed the same file');
+        repo.git('switch', '-q', 'feat/sync');
+        repo.git('merge', '-q', 'main');
+        expect(endIfMerged(here)).toBe(false);
+        expect(outside(repo.dir, 'src/other.ts')).toEqual(['src/other.ts']);
+    });
+
+    it('stays with the work through a detached HEAD, a branch made from the branch, and a new name', () => {
+        const repo = repoWith(FILES);
+        approved(repo, PLAN);
+        repo.write('src/sync/job.ts', 'export const job = 2;\n');
+        repo.git('commit', '-qam', 'step 1');
+        const at = () => planInForce(repo.dir)?.branch;
+        repo.git('checkout', '-q', '--detach');
+        expect(at()).toBe('feat/sync');
+        expect(proposePlan(repo.dir, PLAN)).toMatchObject({ refused: expect.stringContaining('not a branch') });
+        repo.git('switch', '-q', 'feat/sync');
+        repo.git('switch', '-q', '-c', 'feat/y');
+        expect(at()).toBe('feat/y');
+        repo.git('branch', '-m', 'feat/z');
+        expect([at(), planRecord(repo.dir)?.inForce]).toEqual(['feat/z', true]);
+    });
+
+    it('is not taken to a branch another session makes later, nor from the session that has it', () => {
+        const repo = repoWith(FILES, 'main');
+        approved(repo, PLAN, 's1');
+        const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'plan-wt-')), 'wt');
+        execFileSync('git', ['worktree', 'add', '-q', '-b', 'fix/unrelated', wt], { cwd: repo.dir, stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: `@${Math.floor(Date.now() / 1000) + 3600} +0000` } });
+        expect(planInForce(wt, 's2')).toBeUndefined();
+        expect(planInForce(wt)).toBeUndefined();
+        expect(planInForce(wt, 's1')).toBeDefined();
+        expect(planInForce(repo.dir, 's1')).toBeDefined();
+    });
+
     it('a person ends it', () => {
         const repo = repoWith(FILES);
         endPlan(approved(repo, PLAN), 'ended by pat');
@@ -172,8 +212,9 @@ describe('something outside the plan', () => {
         const here = approved(repo, `${PLAN.replace('2. Say', '2. `locales/en.json`\n3. Say')}`);
         const free = ['src/sync/job.test.ts', 'pnpm-lock.yaml', 'CHANGELOG.md', 'locales/de.json', 'locales/pt-BR.json', 'out/bundle.js', 'app/test_job.py'];
         expect(outsidePlan(here, free)).toEqual([]);
-        expect(outsidePlan(here, ['src/sync/index.ts'], () => "export * from './job.js';\nexport { label } from './label.js';")).toEqual([]);
-        expect(outsidePlan(here, ['src/sync/index.ts'], () => 'export const busy = true;')).toHaveLength(1);
+        expect(outsidePlan(here, ['src/sync/index.ts'], () => ({ added: "export * from './job.js';\nexport { label } from './label.js';" }))).toEqual([]);
+        expect(outsidePlan(here, ['src/sync/index.ts'], () => ({ added: 'export const busy = true;' }))).toHaveLength(1);
+        expect(outsidePlan(here, ['src/sync/index.ts'], () => ({ added: "export * from './job.js';", removed: 'export const auth = check();' }))).toHaveLength(1);
         expect(outsidePlan(here, ['src/api/routes.test.ts'])).toEqual([{ file: 'src/api/routes.test.ts', excluded: '`src/api/`' }]);
     });
 });

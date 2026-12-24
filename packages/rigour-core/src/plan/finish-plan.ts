@@ -1,12 +1,13 @@
 /**
  * The end of a round of work under an approved plan: what the agent still has to settle, what waits for the person,
- * and what a person should read. Only what the agent can do itself holds it: undo or ask about a file outside the
- * plan, list a behaviour, give it a test. What could not be checked is said to the person and holds nobody.
+ * and what a person should read. Only what the agent can do itself holds it: undo or ask about a file it wrote outside
+ * the plan, list a behaviour, give it a test. What could not be checked is said to the person and holds nobody, and so
+ * is a change no agent was seen to make: a person's own, or a colleague's that a pull brought.
  */
 import { spawnSync } from 'child_process';
 import { openQuestions, type Question } from '../person/questions.js';
 import { covers } from '../goal/goal.js';
-import { askForBehaviour } from './approve-plan.js';
+import { askForBehaviour, someOf } from './approve-plan.js';
 import { account } from './plan-behaviours.js';
 import { planDiff, roundSize, sizeNotice, type PlanDiff } from './plan-diff.js';
 import { isAnyTest, outsidePlan } from './plan-guard.js';
@@ -31,12 +32,19 @@ export interface PlanFinish {
 /** The person's open questions about this plan. */
 export const planQuestions = (here: PlanHere): Question[] => openQuestions(here.top).filter(q => q.kind === 'plan-extra' && q.data?.plan === here.plan.id);
 
-function outsideLines(here: PlanHere, diff: PlanDiff, waiting: Question[]): string[] {
+interface OutsideWork { hold: string[]; others: string[] }
+
+function outsideWork(here: PlanHere, diff: PlanDiff, waiting: Question[]): OutsideWork {
     const added = Map.groupBy(diff.added, at => at.file);
     const asked = new Set(waiting.flatMap(q => (Array.isArray(q.data?.files) ? q.data.files as string[] : [])));
-    return outsidePlan(here, diff.files, file => added.get(file)?.map(at => at.text).join('\n')).filter(o => !asked.has(o.file)).map(o => (o.refused
-        ? `${o.file}: the person said no to changing it. Undo your change to it.`
-        : `${o.file} is ${o.excluded ? `what the plan leaves out ("${o.excluded}")` : 'not in the plan'}. Undo your change to it, or ask: rigour plan add ${o.file} --why "<reason>"`));
+    const out = outsidePlan(here, diff.files, file => ({ added: added.get(file)?.map(at => at.text).join('\n'), removed: diff.removed[file]?.join('\n') })).filter(o => !asked.has(o.file));
+    const [agents, others] = [out.filter(o => here.plan.wrote?.includes(o.file)), out.filter(o => !here.plan.wrote?.includes(o.file))];
+    return {
+        hold: agents.map(o => (o.refused
+            ? `${o.file}: the person said no to changing it. Undo your change to it.`
+            : `${o.file} is ${o.excluded ? `what the plan leaves out ("${o.excluded}")` : 'not in the plan'}. Undo your change to it, or ask: rigour plan add ${o.file} --why "<reason>"`)),
+        others: others.length ? [`also changed outside the plan, by no agent Rigour saw: ${someOf(others.map(o => o.file))}`] : [],
+    };
 }
 
 function missingLines(missing: ReturnType<typeof account>['missing']): string[] {
@@ -92,11 +100,12 @@ export async function finishPlan(at: string, options: { session?: string; proofM
     for (const b of behaviours) if (b.step === 'extra' && !b.yes && !b.no) askForBehaviour(here, b);
     const waiting = planQuestions(here);
     const tested = hasTests(here.top);
-    const hold = [...outsideLines(here, diff, waiting), ...missingLines(missing), ...behaviours.map(b => needs(b, tested)).filter((line): line is string => !!line)];
+    const outside = outsideWork(here, diff, waiting);
+    const hold = [...outside.hold, ...missingLines(missing.filter(s => here.plan.wrote?.includes(s.file))), ...behaviours.map(b => needs(b, tested)).filter((line): line is string => !!line)];
     const size = roundSize(here);
     const big = size && sizeNotice(here.plan, size);
     const finish: Finish = {
-        at: new Date().toISOString(), open: [...hold, ...behaviours.map(b => unsettled(b, tested)).filter((line): line is string => !!line)],
+        at: new Date().toISOString(), open: [...hold, ...outside.others, ...behaviours.map(b => unsettled(b, tested)).filter((line): line is string => !!line)],
         waiting: waiting.map(q => q.ask), notDone: stepsNotDone(here, diff.files), sentences: newSentences(here.top, diff), lines: size?.lines ?? 0, files: size?.files ?? 0,
     };
     const plan = changePlan(here.top, here.branch, stored => {

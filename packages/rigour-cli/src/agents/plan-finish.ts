@@ -89,11 +89,17 @@ export async function planAtStop(stop: Stop, review: () => Promise<string>): Pro
     }
 }
 
-/** What an approved plan still holds an agent's push for, a line each. A person's own push is told on their terminal, never held. */
-export async function planAtPush(repo: string, fromAgent: boolean): Promise<string[]> {
-    const done = planInForce(repo) ? await finishPlan(repo, { proofMs: PUSH_PROOF_MS }) : undefined;
+/**
+ * What an approved plan still holds an agent's push for, a line each. A person's own push is told on their terminal,
+ * never held. `agent`: the push comes from an agent's own hook, in this session; else from git's, which knows neither.
+ */
+export async function planAtPush(repo: string, agent?: { session?: string }): Promise<string[]> {
+    const here = planInForce(repo, agent?.session);
+    // A plan on the main branch holds the session it was approved in, and this may be anybody's push.
+    if (!here || (here.plan.onMain && here.plan.session && here.plan.session !== agent?.session)) return [];
+    const done = await finishPlan(repo, { proofMs: PUSH_PROOF_MS, ...(agent?.session ? { session: agent.session } : {}) });
     if (!done) return [];
-    const held = fromAgent || agentRunning() ? done.hold : [];
+    const held = agent || agentRunning(process.env, true) ? done.hold : [];
     const rest = done.finish.open.filter(line => !held.includes(line));
     if (rest.length) process.stderr.write([`Rigour, on the plan for ${done.here.branch} (not blocking):`, ...rest.map(line => `- ${line}`), ''].join('\n'));
     return held.map(line => `- plan: ${line}`);

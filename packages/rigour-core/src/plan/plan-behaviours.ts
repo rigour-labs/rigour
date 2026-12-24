@@ -4,6 +4,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { insideRepository } from './inside-repository.js';
 import type { PlanDiff } from './plan-diff.js';
 import { newBehaviour, unlisted, type Signal } from './new-behaviour.js';
 import { changePlan, type Behaviour, type PlanHere, type TestRef } from './plan-store.js';
@@ -14,6 +15,7 @@ const record = (value: unknown): Record<string, unknown> => (value && typeof val
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 function linesOf(top: string, file: string): string[] | undefined {
+    if (!insideRepository(top, file)) return undefined;
     try {
         return fs.readFileSync(path.join(top, file), 'utf8').split(/\r?\n/);
     } catch {
@@ -90,7 +92,9 @@ export function account(here: PlanHere, diff: PlanDiff): Accounted {
         if (!files.has(at.file)) files.set(at.file, linesOf(here.top, at.file)?.map(line => line.trim()).join('\n') ?? '');
         return files.get(at.file)!.includes(at.code);
     };
-    const behaviours = here.plan.behaviours.filter(listed => listed.where.some(has)).map(listed => {
+    // What a person said no to is gone once the change no longer adds it: the same line can stand elsewhere in the file.
+    const added = (listed: Behaviour) => listed.where.some(at => diff.added.some(line => line.file === at.file && line.text.trim() === at.code)) || unlisted(signals, [listed]).length < signals.length;
+    const behaviours = here.plan.behaviours.filter(listed => listed.where.some(has) && (!listed.no || added(listed))).map(listed => {
         const own = signals.filter(signal => unlisted([signal], [listed]).length === 0);
         return own.some(signal => signal.within && RULES.has(signal.kind)) ? { ...listed, rule: true } : listed;
     });

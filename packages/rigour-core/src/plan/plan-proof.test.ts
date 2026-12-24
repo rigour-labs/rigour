@@ -1,7 +1,9 @@
-import { spawnSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { listBehaviours } from './plan-behaviours.js';
 import { planDiff } from './plan-diff.js';
 import { prove } from './plan-proof.js';
 import { approved, listed, repoWith, type Repo } from './test-helpers.test-support.js';
@@ -99,8 +101,74 @@ describe('a behaviour and its test, run without the change and with it', () => {
     }, LONG);
 });
 
+describe('a proof run and what is around it', () => {
+    it('from a push in a linked worktree, leaves the real branch alone when a test makes a repository of its own', async () => {
+        const repo = repoWith({ 'package.json': '{"name":"sync","type":"module"}', 'src/job.mjs': JOB }, 'main');
+        const linked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'proof-wt-')), 'wt');
+        repo.git('worktree', 'add', '-q', '-b', 'feat/x', linked);
+        const wt: Repo = { dir: linked, write: (file, text) => fs.writeFileSync(path.join(linked, file), text), git: (...args) => execFileSync('git', args, { cwd: linked, encoding: 'utf8' }).trim() };
+        const head = wt.git('rev-parse', 'feat/x');
+        const fixture = "test('skips when busy', () => { const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'fx-')); fs.writeFileSync(path.join(cwd, 'f'), ''); for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=f', '-c', 'user.email=f@x', 'commit', '-qm', 'FIXTURE']]) assert.equal(spawnSync('git', args, { cwd }).status, 0); assert.deepEqual(run({ busy: true, jobs: [] }), []); assert.deepEqual(run({ busy: true, jobs: [{ id: 1 }] }), []); });";
+        vi.stubEnv('GIT_DIR', path.join(repo.dir, '.git', 'worktrees', 'wt'));
+        vi.stubEnv('GIT_CONFIG_COUNT', '1');
+        vi.stubEnv('GIT_CONFIG_KEY_0', 'user.name');
+        vi.stubEnv('GIT_CONFIG_VALUE_0', 'x');
+        const proof = await proofOf(wt, skip, () => {
+            wt.write('src/job.mjs', BUSY);
+            wt.write(FILE, `import fs from 'node:fs';\nimport os from 'node:os';\nimport path from 'node:path';\nimport { spawnSync } from 'node:child_process';\n${node(fixture)}`);
+        }).finally(() => vi.unstubAllEnvs());
+        expect(proof).toMatchObject({ state: 'proven' });
+        expect([wt.git('rev-parse', 'feat/x'), repo.git('config', 'core.bare')]).toEqual([head, 'false']);
+    }, LONG);
+
+    it('touches nothing outside its copy for a test named with ../, and does not take one', async () => {
+        const repo = start();
+        const keep = fs.mkdtempSync(path.join(os.tmpdir(), 'keep-'));
+        fs.writeFileSync(path.join(keep, 'precious.txt'), 'x');
+        const away = path.relative(repo.dir, keep).split(path.sep).join('/');
+        const here = approved(repo, '1. Skip when busy in `src/job.mjs`');
+        repo.write('src/job.mjs', BUSY);
+        const where = 'src/job.mjs:2';
+        expect(listBehaviours(here, [{ behaviour: 'a', step: 1, where, test: `${away}/precious.txt::x` }]).wrong).toHaveLength(1);
+        // Named while it was there and gone since: the same way up from the copy leads to somebody's file.
+        const beside = fs.mkdtempSync(path.join(os.tmpdir(), 'beside-'));
+        fs.writeFileSync(path.join(beside, 'gone.txt'), 'x');
+        here.plan.behaviours = [listed({ behaviour: 'a', test: { file: '../gone.txt', name: 'x' } })];
+        for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, beside);
+        const proofs = await prove(here, planDiff(here)!, { timeoutMs: LONG }).finally(() => vi.unstubAllEnvs());
+        expect([proofs.get('a')?.state, fs.existsSync(path.join(beside, 'gone.txt'))]).toEqual(['not-run', true]);
+    }, LONG);
+
+    it.skipIf(process.platform === 'win32')('is given a link as a link, never the file it leads to', async () => {
+        const repo = start();
+        const secret = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'login-')), 'id');
+        fs.writeFileSync(secret, 'PRIVATE');
+        const proof = await proofOf(repo, skip, () => {
+            repo.write('src/job.mjs', BUSY);
+            fs.symlinkSync(secret, path.join(repo.dir, 'src/key.test.txt'));
+            repo.write(FILE, `import fs from 'node:fs';\n${node("test('skips when busy', () => { assert.ok(fs.lstatSync(new URL('./key.test.txt', import.meta.url)).isSymbolicLink()); assert.deepEqual(run({ busy: true, jobs: [1] }), []); });")}`);
+        });
+        expect(proof).toMatchObject({ state: 'proven' });
+    }, LONG);
+
+    it('has nothing to say about a test file that does not load either way', async () => {
+        const repo = start();
+        expect(await proofOf(repo, skip, () => { repo.write('src/job.mjs', BUSY); repo.write(FILE, `import 'a-package-nobody-has';\n${node(SKIPS)}`); })).toMatchObject({ state: 'not-run', note: expect.stringContaining('with or without the change') });
+    }, LONG);
+});
+
 const pytest = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-m', 'pytest', '--version']).status === 0;
 describe.skipIf(!pytest)('a Python project', () => {
+    it('in a folder of its own is run from there', async () => {
+        const job = 'def run(queue):\n    return list(queue["jobs"])\n';
+        const repo = repoWith({ 'backend/pyproject.toml': '[tool.pytest.ini_options]\n', 'backend/app/__init__.py': '', 'backend/app/job.py': job, 'backend/tests/test_job.py': '' });
+        const here = approved(repo, '1. Skip when busy in `backend/app/job.py`');
+        repo.write('backend/app/job.py', job.replace('    return', '    if queue.get("busy"):\n        return []\n    return'));
+        repo.write('backend/tests/test_job.py', 'from app.job import run\n\n\ndef test_busy():\n    assert run({"busy": True, "jobs": [1]}) == []\n');
+        here.plan.behaviours = [listed({ behaviour: 'skips', test: { file: 'backend/tests/test_job.py', name: 'test_busy' } })];
+        expect((await prove(here, planDiff(here)!, { timeoutMs: LONG })).get('skips')).toMatchObject({ state: 'proven' });
+    }, LONG);
+
     it('is proven the same way', async () => {
         const job = 'def run(queue):\n    return list(queue["jobs"])\n';
         const repo = repoWith({ 'job.py': job, 'tests/test_job.py': 'from job import run\n\n\ndef test_ordinary():\n    assert run({"jobs": [1]}) == [1]\n' });

@@ -14,7 +14,7 @@ const write = (root: string, file: string, text: string) => {
     fs.writeFileSync(path.join(root, file), text);
 };
 
-const CONFINES = confined({ bin: 'node', args: [] }, { root: os.tmpdir(), cwd: os.tmpdir(), tmp: os.tmpdir() }).bin !== 'node';
+const CONFINES = confined({ bin: 'node', args: [] }, { root: os.tmpdir(), top: '/', cwd: os.tmpdir(), tmp: os.tmpdir() }).bin !== 'node';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -33,19 +33,36 @@ describe('a proof run', () => {
 
     it('names what it may write, and hides logins', () => {
         const [work, home] = [folder('work'), folder('home')];
-        const login = path.join(home, '.ssh');
-        fs.mkdirSync(login);
+        fs.mkdirSync(path.join(home, '.ssh'));
+        const login = fs.realpathSync.native(path.join(home, '.ssh'));
         vi.stubEnv('HOME', home);
         vi.stubEnv('USERPROFILE', home);
-        const at = { root: work, cwd: work, tmp: work };
+        const at = { root: work, top: folder('top'), cwd: work, tmp: work };
         const mac = confined({ bin: 'node', args: ['--test'] }, at, 'darwin');
         expect(mac.args[1]).toContain(`(deny file-read* (subpath ${JSON.stringify(login)}))`);
         expect(mac.args.slice(-2)).toEqual(['node', '--test']);
         const args = confined({ bin: 'node', args: ['--test'] }, at, 'linux').args.join(' ');
         expect(args).toContain('--unshare-net');
         expect(args).toContain('--ro-bind / /');
-        expect(args).toContain(`--bind ${work} ${work}`);
+        expect(args).toContain(`--bind ${fs.realpathSync.native(work)} ${fs.realpathSync.native(work)}`);
         expect(args).toContain(`--tmpfs ${login}`);
+    });
+
+    it('hides what is beside a worktree in an agent\'s own folder, not the worktree, and only reads the checkout itself', () => {
+        const home = fs.realpathSync.native(folder('home'));
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        const top = path.join(home, '.codex', 'worktrees', 'shop');
+        write(home, '.codex/auth.json', '{}');
+        write(top, '.venv/bin/python', '');
+        write(home, '.codex/worktrees/other/a.ts', '');
+        const tmp = fs.realpathSync.native(folder('tmp'));
+        const args = confined({ bin: 'node', args: [] }, { root: top, top, cwd: top, tmp }, 'linux').args.join(' ');
+        expect(args).toContain(`--ro-bind ${os.devNull} ${path.join(home, '.codex', 'auth.json')}`);
+        expect(args).toContain(`--tmpfs ${path.join(home, '.codex', 'worktrees', 'other')}`);
+        expect(args).not.toContain(`--tmpfs ${path.join(home, '.codex')} `);
+        expect(args).not.toContain(`--bind ${top}`);
+        expect(args).toContain(`--bind ${tmp} ${tmp}`);
     });
 
     it.runIf(CONFINES)('writes only in its folders and reaches only this machine', async () => {
@@ -58,7 +75,7 @@ describe('a proof run', () => {
             const s = net.connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
             const end = said => { console.log(JSON.stringify([...out, said])); process.exit(0); };
             s.on('connect', () => end('connected')).on('error', e => end(e.code)).on('timeout', () => end('timeout'));`;
-        const command = confined({ bin: process.execPath, args: ['-e', script] }, { root, cwd: root, tmp });
+        const command = confined({ bin: process.execPath, args: ['-e', script] }, { root, top: elsewhere, cwd: root, tmp });
         const run = spawnSync(command.bin, command.args, { cwd: root, encoding: 'utf8', timeout: 30_000 });
         server.close();
         const [inRoot, inTmp, outside, network] = JSON.parse(run.stdout || `["${run.stderr.replace(/\W/g, ' ')}"]`);
@@ -80,5 +97,17 @@ describe('the runner of a test', () => {
         for (const name of ['vitest', 'jest']) for (const ending of ['', '.cmd']) write(top, `node_modules/.bin/${name}${ending}`, '');
         expect(runnerFor(top, 'packages/old/a.test.js')).toEqual({ name: 'jest', dir: 'packages/old' });
         expect(runnerFor(top, 'packages/new/a.test.js')).toEqual({ name: 'vitest', dir: 'packages/new' });
+        write(top, 'packages/other/package.json', '{"name":"other","devDependencies":{"mocha":"^10.0.0"}}');
+        write(top, 'packages/other/a.test.js', "describe('a', () => {});\n");
+        expect(runnerFor(top, 'packages/other/a.test.js')).toEqual({ notRun: 'its package tests with mocha, which Rigour does not run' });
+    });
+
+    it('is pytest where the Python project starts', () => {
+        const top = folder('services');
+        write(top, 'backend/pyproject.toml', '');
+        write(top, 'backend/tests/unit/test_a.py', '');
+        write(top, 'tools/test_b.py', '');
+        expect(runnerFor(top, 'backend/tests/unit/test_a.py')).toEqual({ name: 'pytest', dir: 'backend' });
+        expect(runnerFor(top, 'tools/test_b.py')).toEqual({ name: 'pytest', dir: '' });
     });
 });

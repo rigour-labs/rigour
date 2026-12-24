@@ -103,7 +103,7 @@ export { outsidePlan, stepOf, type Outside } from './plan/plan-guard.js';
 export { behaviourLine, planMarkdown, planRecord, planText, type PlanRecord } from './plan/plan-record.js';
 export { fileReminder, planReminder } from './plan/plan-remind.js';
 export { changeSession, planSession } from './plan/plan-sessions.js';
-export { changePlan, planInForce, planPlace, plansOf, type PlanHere } from './plan/plan-store.js';
+export { changePlan, planInForce, planPlace, plansOf, wroteUnder, type PlanHere } from './plan/plan-store.js';
 export { isOpenRule } from './rules/reviewer-rule.js';
 export { diffFromGit, GitDiffError, type DiffSource } from './review/git-diff.js';
 export { defaultBaseRef, gitSourceProblem, isGitRepository, type GitSourceOptions } from './review/git-base.js';

@@ -34,6 +34,8 @@ export interface AgentEvent {
     command?: string;
     /** The call's own id: the same before and after it runs. */
     call?: string;
+    /** The session's own record, where the tool says which file it is. */
+    transcript?: string;
     /** The permission mode the session is in, where the tool says. */
     mode?: string;
     /** The subagent it happened in. */
@@ -105,6 +107,7 @@ export function readAgentEvent(stdin: string, fallbackCwd: string, told?: AgentT
         written: edits ? patch?.written ?? writtenBy(input) : '',
         ...(moment === 'command' || moment === 'ran' ? { command: text(input.command) || text(payload.command) } : {}),
         ...(text(payload.tool_use_id) ? { call: text(payload.tool_use_id) } : {}),
+        ...(text(payload.transcript_path) ? { transcript: text(payload.transcript_path) } : {}),
         ...(text(payload.permission_mode) ? { mode: text(payload.permission_mode) } : {}),
         ...(text(payload.agent_id) || text(payload.subagent_id) ? { helper: text(payload.agent_id) || text(payload.subagent_id) } : {}),
         response: payload.tool_response ?? payload.tool_output,

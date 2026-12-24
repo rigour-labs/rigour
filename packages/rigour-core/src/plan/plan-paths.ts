@@ -2,10 +2,11 @@
  * The files a plan names, read from a line of it as a person or an AI writes one: in backticks or plain, absolute or
  * from the repository's top, a folder, a glob, a bare name, or the end of a longer path (`sync/job.ts`). Which of them
  * the plan means to change is in how the line says it: "reuse `x` from `src/util.ts`" names a file to read, "leave
- * `src/api/` alone" one to keep out of.
+ * `src/api/` alone" one to keep out of. Only plain words count as that: a file whose sentence can be read both ways is
+ * one to change, since stopping planned work is worse than missing an edit.
  */
 import path from 'path';
-import { isPath } from '../goal/goal.js';
+import { isGlob, isPath } from '../goal/goal.js';
 import { spawnSync } from 'child_process';
 
 /** The most files a name that is not a whole path may stand for: past that it says nothing (`index.ts`). */
@@ -23,29 +24,37 @@ export function repoFiles(top: string): RepoFiles {
 }
 
 /** Said of a file that is only read: the words right before its name. */
-const READ_ONLY = /\b(?:follow(?:s|ing)?|like|see|mirror(?:s|ing)?|similar to|same (?:as|way as)|patterns? (?:in|from|of)|as in|based on|modell?ed on|reference|refer to|reus(?:e|es|ing)\b[^.;]*\b(?:from|in)|import(?:s|ed|ing)?\b[^.;]*\bfrom|calls?\b[^.;]*\bfrom)\s*:?\s*$/i;
-/** Said of a file to keep out of, before its name or after it. */
-const KEEP_OUT_BEFORE = /(?:\b(?:do(?:es)? not|don['’]t|never|won['’]t|without|not)\s+(?:be\s+)?(?:touch|chang|edit|modif|alter|rewrit)\w*|\bleav(?:e|es|ing))\b[^.;]*$/i;
-const KEEP_OUT_AFTER = /^[^.;,]{0,24}\b(?:unchanged|untouched|alone|as (?:it )?is|out of (?:it|this))\b/i;
+const READ_ONLY = /(?:\b(?:follow(?:s|ing)?|like|see|mirror(?:s|ing)?|similar to|same (?:as|way as)|patterns? (?:in|from|of)|as in|based on|modell?ed on|reference|refer to|reus(?:e|es|ing)\b[^.;,]*\b(?:from|in)|(?<!\b(?:the|of|any|no)\s)us(?:e|es|ing)\b[^.;,]*\bfrom|add(?:s|ing)?\s+(?:an?\s+|the\s+)?imports?\b[^.;,]*\bfrom)|(?:^|[.:;,]|\b(?:and|then))\s*(?:[-*+]\s+|\d+[.)]\s+)?import(?:s|ing)?\b[^.;,]*\bfrom)\s*:?\s*$/i;
+/** Said before those words, the file is where something is taken out. */
+const TAKES_OUT = /\b(?:remov|delet|drop|stop|replac|mov|extract|unused|strip)\w*\b[^.:;,]*$/i;
+
+/** What a sentence can say to keep out of besides the file itself. */
+const ANYTHING_IN = String.raw`(?:(?:anything|any(?:\s+other)?\s+(?:files?|code)|(?:the\s+)?(?:files?|code|contents?)|everything|all\s+files)\s+(?:in|under|inside|of)\s+)`;
+/** Said of a file to keep out of, right before its name: at most two words of its own between, no "in", no "when". */
+const KEEP_OUT_BEFORE = new RegExp(String.raw`(?:\b(?:do(?:es)? not|don['’]t|never|won['’]t|without|not)\s+(?:be\s+)?(?:touch|chang|edit|modif|alter|rewrit)\w*|\bleav(?:e|es|ing)\s+out)\s*:?\s*(?:either\s+)?${ANYTHING_IN}?(?:(?:the|our|its|this|existing|old|legacy|current|public|shared|generated)\s+){0,2}$`, 'i');
+/** Said right after its name, when the file is what is spoken of and not a place something is in. */
+const KEEP_OUT_AFTER = /^\s*(?:\([^)]*\)\s*)?(?:itself\s+|(?:folder|file|module|package|directory)s?\s+)?(?:(?:is|are|stays?|remains?|must (?:stay|be left)|should (?:stay|be left)|will (?:stay|be left)|to be left|left|kept)\s+)?(?:completely\s+|entirely\s+|exactly\s+)?(?:unchanged|untouched|alone|as (?:(?:it|they) )?(?:is|are)|out of (?:it|this))\b/i;
+const PART_OF = /\b(?:of|in|from|for|to|on|with)\s*$/i;
+const ALL_OF = new RegExp(`\\b${ANYTHING_IN}$`, 'i');
 
 /** Files known by a name that has no extension the goal check would read as one. */
 const NAMED_FILE = /^(?:(?:Dockerfile|Makefile|Procfile|Gemfile|Rakefile|Jenkinsfile|Justfile|LICENSE|CODEOWNERS)(?:\.\w+)?|\.(?:env|git|docker|editor|eslint|prettier|npm|nvm|node|babel|browserslist|stylelint)[\w.-]*)$/;
 const isFile = (name: string): boolean => isPath(name) || NAMED_FILE.test(name);
 
-interface Named { token: string; ticked: boolean; before: string; after: string }
+interface Named { token: string; ticked: boolean; from: number; to: number }
 
-/** Every word or backticked run of a line that could be a path, with what stands before and after it. */
+/** Every word or backticked run of a line that could be a path, in order, with where it stands. */
 function candidates(line: string): Named[] {
     const found: Named[] = [];
     const rest = line.replace(/`([^`\n]+)`/g, (whole, inner: string, at: number) => {
-        found.push({ token: inner.trim(), ticked: true, before: line.slice(0, at), after: line.slice(at + whole.length) });
+        found.push({ token: inner.trim(), ticked: true, from: at, to: at + whole.length });
         return ' '.repeat(whole.length);
     });
-    for (const m of rest.matchAll(/[^\s,;()[\]"'<>|]+/g)) {
+    for (const m of rest.matchAll(/(?:[^\s,;()[\]"'<>|]|(?<=^|[\s/])\[{1,2}(?:\.{3})?[\w-]+\]{1,2}(?=[/.]))+/g)) {
         const token = m[0].replace(/^[*_]+(?=[\w.])|[*_.:!?]+$/g, '');
-        if (/[./\\]/.test(token) || NAMED_FILE.test(token)) found.push({ token, ticked: false, before: line.slice(0, m.index), after: line.slice(m.index + m[0].length) });
+        if (/[./\\]/.test(token) || NAMED_FILE.test(token)) found.push({ token, ticked: false, from: m.index, to: m.index + m[0].length });
     }
-    return found;
+    return found.sort((a, b) => a.from - b.from);
 }
 
 /** A path as the repository names it: from its top, with `/`, without a line number. Undefined for one outside it. */
@@ -70,8 +79,8 @@ function byName(name: string, repo: RepoFiles, ticked: boolean): string[] {
 function byPath(named: string, repo: RepoFiles): string[] {
     const plain = named.replace(/\/+$/, '');
     const first = plain.split('/')[0];
-    if (/[*?{[]/.test(named)) return [repo.folders.has(first) || /[*?{[]/.test(first) ? named : `**/${named}`];
     if (repo.files.has(plain) || repo.folders.has(plain)) return [plain];
+    if (isGlob(named)) return [repo.folders.has(first) || isGlob(first) ? named : `**/${named}`];
     const looksWritten = /\/$/.test(named) || isFile(path.posix.basename(plain));
     if (repo.folders.has(first)) return looksWritten || !path.posix.basename(plain).includes('.') ? [plain] : [];
     return inside(plain, repo, looksWritten);
@@ -87,10 +96,31 @@ function inside(plain: string, repo: RepoFiles, looksWritten: boolean): string[]
     return looksWritten ? [plain] : []; // a branch name, a media type and "and/or" have a slash too
 }
 
+/** A name with a space in it, told from a command: the file is there, or the folder it is to be in. */
+function spaced(token: string, repo: RepoFiles): string[] {
+    const named = fromTop(token, repo.top)?.replace(/\/+$/, '');
+    if (!named) return [];
+    if (repo.files.has(named) || repo.folders.has(named)) return [named];
+    const words = named.split(/\s+/);
+    return named.includes('/') && isFile(words.at(-1)!) && !words.slice(0, -1).some(word => /\.\w+$/.test(word)) && repo.folders.has(path.posix.dirname(named)) ? [named] : [];
+}
+
 function meant(token: string, repo: RepoFiles, ticked: boolean): string[] {
-    const named = /\s/.test(token) ? undefined : fromTop(token, repo.top);
+    if (/\s/.test(token)) return ticked ? spaced(token, repo) : [];
+    const named = fromTop(token, repo.top);
     if (!named || (!isFile(named) && !repo.files.has(named))) return [];
     return named.includes('/') ? byPath(named, repo) : byName(named, repo, ticked);
+}
+
+/** Names that follow each other with nothing but "," and "or" between: what is said of them is said of each. */
+function lists(line: string, found: Named[]): Named[][] {
+    const all: Named[][] = [];
+    for (const name of found) {
+        const last = all.at(-1);
+        if (last && /^[\s,]*(?:and|or|nor|&)?\s*$/i.test(line.slice(last.at(-1)!.to, name.from))) last.push(name);
+        else all.push([name]);
+    }
+    return all;
 }
 
 export interface LinePaths { planned: string[]; kept: string[] }
@@ -99,10 +129,12 @@ export interface LinePaths { planned: string[]; kept: string[] }
 export function linePaths(line: string, repo: RepoFiles): LinePaths {
     const planned = new Set<string>();
     const kept = new Set<string>();
-    for (const { token, ticked, before, after } of candidates(line)) {
-        const paths = meant(token, repo, ticked);
-        if (KEEP_OUT_BEFORE.test(before) || KEEP_OUT_AFTER.test(after)) paths.forEach(p => kept.add(p));
-        else if (!READ_ONLY.test(before)) paths.forEach(p => planned.add(p));
+    for (const list of lists(line, candidates(line))) {
+        const paths = list.flatMap(({ token, ticked }) => meant(token, repo, ticked));
+        const [before, after] = [line.slice(0, list[0].from), line.slice(list.at(-1)!.to)];
+        const keptOut = KEEP_OUT_BEFORE.test(before) || (KEEP_OUT_AFTER.test(after) && (!PART_OF.test(before) || ALL_OF.test(before)));
+        if (keptOut) paths.forEach(p => kept.add(p));
+        else if (!READ_ONLY.test(before) || TAKES_OUT.test(before)) paths.forEach(p => planned.add(p));
     }
     return { planned: [...planned], kept: [...kept] };
 }

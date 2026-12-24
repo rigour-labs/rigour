@@ -18,9 +18,20 @@ export type RunResults = { files: Map<string, FileResult> } | { notRun: string }
 type RunnerName = 'vitest' | 'jest' | 'node' | 'pytest';
 export interface Runner { name: RunnerName; /** Where it runs, from the repository's top. */ dir: string }
 
+/** What says where a Python project starts: pytest is run from there, as a person does. */
+const PYTHON_PROJECT = ['pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg', 'setup.py'];
+/** Runners Rigour does not run. A package that declares one is not given another package's vitest or jest. */
+const OTHER_RUNNERS = ['mocha', 'ava', 'jasmine', 'karma', 'tap', 'uvu', 'cypress', '@playwright/test', 'playwright'];
+
+/** The folders from `dir` (from the repository's top) up to the top itself, `''`. */
+function upFrom(dir: string): string[] {
+    const parts = dir === '.' ? [] : dir.split('/').filter(Boolean);
+    return [...parts.map((_, i) => parts.slice(0, parts.length - i).join('/')), ''];
+}
+
 /** The runner a test file belongs to, or why there is none. */
 export function runnerFor(top: string, file: string): Runner | { notRun: string } {
-    if (file.endsWith('.py')) return { name: 'pytest', dir: '' };
+    if (file.endsWith('.py')) return { name: 'pytest', dir: upFrom(path.posix.dirname(file)).find(dir => PYTHON_PROJECT.some(name => fs.existsSync(path.join(top, dir, name)))) ?? '' };
     if (!/\.[cm]?[jt]sx?$/.test(file)) return { notRun: `Rigour does not know how to run ${path.posix.basename(file)}` };
     const facts = new ProjectFacts(top);
     const dir = path.relative(top, facts.packageDir(file) ?? top).split(path.sep).join('/');
@@ -29,14 +40,17 @@ export function runnerFor(top: string, file: string): Runner | { notRun: string 
     if (/['"]node:test['"]/.test(text)) return { name: 'node', dir };
     // The package's own choice before what is installed above it: a workspace can hold both.
     const known = ['vitest', 'jest'] as const;
-    for (const name of [...known.filter(name => facts.declares(file, name)), ...known]) if (installedBin(path.join(top, dir), path.resolve(top), name)) return { name, dir };
+    const declared = known.filter(name => facts.declares(file, name));
+    const other = declared.length ? undefined : OTHER_RUNNERS.find(name => facts.declares(file, name));
+    if (other) return { notRun: `its package tests with ${other}, which Rigour does not run` };
+    for (const name of [...declared, ...known]) if (installedBin(path.join(top, dir), path.resolve(top), name)) return { name, dir };
     return { notRun: 'neither vitest nor jest is installed here' };
 }
 
-/** The Python that has the project's packages: its own environment first. */
-function pythonOf(top: string): string {
+/** The Python that has the project's packages: its own environment first, the one nearest to where it runs. */
+function pythonOf(top: string, dir: string): string {
     const bin = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
-    const own = [process.env.VIRTUAL_ENV, path.join(top, '.venv'), path.join(top, 'venv')].filter((dir): dir is string => !!dir).map(dir => path.join(dir, ...bin)).find(file => fs.existsSync(file));
+    const own = [process.env.VIRTUAL_ENV, ...upFrom(dir).flatMap(up => [path.join(top, up, '.venv'), path.join(top, up, 'venv')])].filter((at): at is string => !!at).map(at => path.join(at, ...bin)).find(file => fs.existsSync(file));
     return own ?? (process.platform === 'win32' ? 'python' : 'python3');
 }
 
@@ -46,8 +60,8 @@ function commandFor(runner: Runner, at: { top: string; root: string }, files: st
     const named = files.map(file => path.relative(cwd, path.join(at.root, file)));
     if (runner.name === 'pytest') {
         // The copy's code before an installed one: a project installed in place would answer with the checkout's.
-        const paths = [at.root, path.join(at.root, 'src'), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
-        return { bin: pythonOf(at.top), args: ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', `--junitxml=${report}`, ...named], env: { PYTHONPATH: paths, PYTHONDONTWRITEBYTECODE: '1' } };
+        const paths = [...new Set([cwd, path.join(cwd, 'src'), at.root, path.join(at.root, 'src')]), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
+        return { bin: pythonOf(at.top, runner.dir), args: ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', `--junitxml=${report}`, ...named], env: { PYTHONPATH: paths, PYTHONDONTWRITEBYTECODE: '1' } };
     }
     if (runner.name === 'node') {
         const tsx = named.some(file => /\.[cm]?tsx?$/.test(file)) && installedBin(cwd, at.root, 'tsx') ? ['--import', 'tsx'] : [];
@@ -66,7 +80,7 @@ export async function runTests(runner: Runner, at: { top: string; root: string }
         const plain = commandFor(runner, at, files, report);
         if (!plain) return { notRun: `${runner.name} is not installed here` };
         const cwd = path.join(at.root, runner.dir);
-        const command = confined(plain, { root: at.root, cwd, tmp: folder });
+        const command = confined(plain, { ...at, cwd, tmp: folder });
         const run = await execa(command.bin, command.args, { cwd, extendEnv: false, env: { ...withoutSecrets(), TMPDIR: folder, TEMP: folder, TMP: folder, CI: '1', FORCE_COLOR: '0', NODE_TEST_CONTEXT: undefined, ...command.env }, timeout: timeoutMs, reject: false, stdin: 'ignore' });
         if (run.timedOut) return { notRun: `the tests took longer than ${Math.round(timeoutMs / 1000)} s` };
         const text = fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : '';
