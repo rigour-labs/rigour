@@ -125,11 +125,20 @@ export function hasCheckableGoal(goal: Goal): boolean {
     return goal.scope.length > 0 || goal.outOfScope.length > 0 || goal.doneWhen.some(item => item.paths.length + item.symbols.length > 0);
 }
 
-/** Whether a file is covered by a declared path: a glob, a folder (with or without a trailing slash), or the file itself. */
+/** A route's folder or file as web frameworks write one: `[id]`, `[...slug]`, `[[...slug]]`, `[id].tsx`. A name, not a glob. */
+const ROUTE_PART = /(^|\/)(\[{1,2}(?:\.{3})?[A-Za-z_][\w-]*\]{1,2})(?=[/.]|$)/g;
+
+/** Whether a declared path is a pattern, and not a name with brackets in it. */
+export const isGlob = (pattern: string): boolean => /[*?[\]{}]/.test(pattern.replace(ROUTE_PART, '$1'));
+
+/** Whether a file is covered by a declared path: a folder (with or without a trailing slash), the file itself, or a glob. */
 export function covers(pattern: string, file: string): boolean {
-    if (/[*?[\]{}]/.test(pattern)) return micromatch.isMatch(file, pattern, { dot: true });
     const folder = pattern.replace(/\/+$/, '');
-    return file === folder || file.startsWith(`${folder}/`);
+    if (file === folder || file.startsWith(`${folder}/`)) return true;
+    if (!/[*?[\]{}]/.test(pattern)) return false;
+    // A route's brackets inside a glob stand for themselves: `?` matches each as the one character it is.
+    const routed = pattern.replace(ROUTE_PART, (_, before: string, part: string) => before + part.replace(/[[\]]/g, '?'));
+    return micromatch.isMatch(file, [pattern, routed], { dot: true });
 }
 
 /** Tests, snapshots, lockfiles, changelogs and release notes follow the code they belong to: never scope drift on their own. */

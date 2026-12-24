@@ -4,7 +4,7 @@
  * short note all differ, and the whole text is always kept, so what is not understood here is still shown to the AI.
  */
 import path from 'path';
-import { covers, headingLine, headingName } from '../goal/goal.js';
+import { covers, headingLine, headingName, isGlob } from '../goal/goal.js';
 import { linePaths, type RepoFiles } from './plan-paths.js';
 
 export interface PlanStep {
@@ -176,7 +176,7 @@ export function parsePlan(text: string, repo: RepoFiles): PlanContent {
 }
 
 /** How narrow a pattern is: a path's own name beats the folder it is in, and a folder the one above it. */
-const narrowness = (pattern: string): number => pattern.split('/').length * 2 - (/[*?{[]/.test(pattern) ? 1 : 0);
+const narrowness = (pattern: string): number => pattern.split('/').length * 2 - (isGlob(pattern) ? 1 : 0);
 
 /** Where the plan puts a file: planned, kept out by name, or not mentioned. The narrowest word on it counts. */
 export function placeOf(plan: Pick<PlanContent, 'files' | 'notIncluded'>, file: string): { planned?: string; excluded?: string } {

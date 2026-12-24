@@ -96,6 +96,38 @@ describe('plans written other ways', () => {
         expect(placeOf(plan, 'src/sync/job.ts')).toEqual({ planned: 'src/sync/job.ts' });
     });
 
+    it.each([
+        'Fix the total that does not change when the quantity is edited in `src/sync/job.ts`', 'Do not change behaviour, only split the handler in `src/sync/job.ts`',
+        'Warn before leaving the page in `src/sync/job.ts`', 'Allow saving without editing the title in `src/sync/job.ts`', 'Remove the unused import of lodash from `src/sync/job.ts`',
+        'Drop the call to sendAll from `src/sync/job.ts`', 'Remove the use of lodash from src/sync/job.ts', 'Split `src/sync/job.ts` so that its behaviour is unchanged',
+        'Keep the output of `src/sync/job.ts` unchanged while splitting it',
+    ])('plans the file of a sentence that only sounds like leaving it alone: %s', step => {
+        const plan = parse(`1. ${step}\n2. Export it in \`src/index.ts\``);
+        expect(plan.steps[0].files).toEqual(['src/sync/job.ts']);
+        expect(placeOf(plan, 'src/sync/job.ts').excluded).toBeUndefined();
+    });
+
+    it.each([
+        ['Do not touch `src/api/`, `src/sync/label.ts` or `src/util/dates.ts`', true], ['Never edit the generated `src/util/dates.ts`', true], ['Leave everything in `src/util/` alone', true],
+        ['`src/util/dates.ts` stays unchanged', true], ['Do not change anything in `src/util/`', true], ['Leave out `src/util/dates.ts`', true],
+        ['Reuse `parse` from `src/util/dates.ts`', false], ['Add an import of `parse` from `src/util/dates.ts`', false], ['Import `parse` from `src/util/dates.ts`', false], ['Do it as in `src/util/dates.ts`', false],
+    ])('keeps out of, or only reads, the file of a plain sentence: %s', (step, out) => {
+        const plan = parse(`1. ${step}\n2. Export it in \`src/index.ts\``);
+        expect(plan.files).toEqual(['src/index.ts']);
+        expect(!!placeOf(plan, 'src/util/dates.ts').excluded).toBe(out);
+    });
+
+    it('takes a route in brackets and a name with a space for the files they are', () => {
+        const app = { ...repo, files: new Set(['app/[id]/page.tsx', 'app/[slug]/edit/page.tsx', 'docs/My Guide.md', 'src/run.js']), folders: new Set(['app', 'app/[id]', 'app/[slug]', 'app/[slug]/edit', 'docs', 'src']) };
+        const files = (text: string) => parsePlan(text, app).files;
+        expect(files('1. Change `app/[id]/`')).toEqual(['app/[id]']);
+        expect(files('1. Change `[slug]/edit/page.tsx` and app/[id]/page.tsx')).toEqual(['app/[slug]/edit/page.tsx', 'app/[id]/page.tsx']);
+        expect(files('1. Write `docs/My Guide.md` and `docs/New Guide.md`, then run `node src/run.js`')).toEqual(['docs/My Guide.md', 'docs/New Guide.md']);
+        expect(placeOf({ files: ['app/[id]/**', 'app/[[...slug]].tsx'], notIncluded: [] }, 'app/[id]/page.tsx').planned).toBeTruthy();
+        expect(placeOf({ files: ['app/[[...slug]].tsx'], notIncluded: [] }, 'app/[[...slug]].tsx').planned).toBeTruthy();
+        expect(placeOf({ files: ['src/[ab].ts', 'src/*.md'], notIncluded: [] }, 'src/a.md').planned).toBe('src/*.md');
+    });
+
     it('the narrowest word counts: a file planned inside a folder left out, and the other way round', () => {
         const plan = { files: ['src/api/routes.ts', 'src/sync'], notIncluded: [{ text: 'the API', paths: ['src/api'] }, { text: 'the label', paths: ['src/sync/label.ts'] }] };
         expect(placeOf(plan, 'src/api/routes.ts').planned).toBe('src/api/routes.ts');
