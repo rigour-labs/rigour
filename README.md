@@ -84,8 +84,10 @@ mistake. Lessons are advice by default: they never block until you say so.
 | When | What Rigour does | Learn more |
 | --- | --- | --- |
 | 📝 **Before an edit** | Gives the agent the few things that matter for the files it is about to change, each with its source. | [Briefing](docs/BRIEF.md) |
+| 🧭 **While it works** | Keeps the plan you approved and asks you before an edit outside it. A broken must rule stops the work, and you can accept it with a reason. | [Plan](docs/PLAN.md) · [Rules](docs/RULES.md) |
 | 🚦 **Before a push** | Reviews the change against the branch it merges into, then runs your type check and related tests. | [Checks](docs/CHECKS.md) |
 | 🔁 **After a fix** | Turns the fix, or a reviewer's comment, into a lesson. A person decides what is kept; nothing is promoted on its own. | [Lessons](docs/LESSONS.md) |
+| 🤝 **When it notices a habit** | Asks you once, with the evidence, whether that is how your team wants it, then tells every agent. | [Habits](docs/HABITS.md) |
 | 👥 **Across a team** | Shares approved lessons through a database you run. It holds lessons and decisions, never your code. | [Team setup](docs/TEAM_SETUP.md) |
 
 ## Works with your tools
@@ -109,8 +111,9 @@ agent's login or a provider you choose. [Security and network access](docs/SECUR
 
 ## What's new in 7.6
 
-A useful brief on a repository with no review history yet, lessons that advise until you make them block, and
-report-only mode that still refuses a real credential. [Release notes](docs/releases/7.6.0.md)
+7.6.1 briefs Claude Code, Codex and Cursor for every task, holds them to the plan you approved and to your team's must
+rules, and leaves every decision to a person. [Release notes](docs/releases/7.6.1.md) ·
+[7.6.0](docs/releases/7.6.0.md)
 
 ## Learn more
 
