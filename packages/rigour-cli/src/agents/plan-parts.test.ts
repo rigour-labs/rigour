@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answerQuestion, openQuestions, planInForce, planRecord } from '@rigour-labs/core';
+import { planAtPush } from './plan-finish.js';
 import { Session } from './test-helpers.test-support.js';
 
 const LONG = 60_000;
@@ -171,6 +172,76 @@ describe('a yes given in Claude Code', () => {
         const start = (session_id: string, source: string) => s.hook({ session_id, hook_event_name: 'SessionStart', source });
         expect((await start('s2', 'clear')).agent).toContain('Retry a failed sync');
         expect(await start('s3', 'resume')).toEqual(quiet);
+    }, LONG);
+});
+
+describe('a yes an agent\'s shell made up', () => {
+    const call = (tool_name: string, tool_use_id: string, tool_input: Record<string, unknown>) => ({ hook_event_name: 'PostToolUse', tool_name, tool_use_id, tool_input, tool_response: {} });
+
+    it('to a plan is none: the question goes to the person, who can still answer it', async () => {
+        const s = new Session('claude', FILES);
+        const reply = await s.fire(call('ExitPlanMode', 'made-up', { plan: PLAN }));
+        expect(planInForce(s.dir)).toBeUndefined();
+        const { id, code } = openQuestions(s.dir)[0];
+        expect([reply.person.includes(`Answer yes ${code}`), reply.agent.includes(code)]).toEqual([true, false]);
+        answerQuestion(s.dir, id, { answer: 'yes', ...pat });
+        expect(planInForce(s.dir)).toBeDefined();
+    }, LONG);
+
+    it('nor under the id of a call of another tool, of one that has its result, or in a file of its own', async () => {
+        for (const calls of [[{ type: 'tool_use', id: 'c', name: 'Bash', input: {} }], [{ type: 'tool_use', id: 'c', name: 'ExitPlanMode', input: {} }, { type: 'tool_result', tool_use_id: 'c', is_error: true }]]) {
+            const s = new Session('claude', FILES);
+            calls.forEach(at => s.record(at));
+            await s.fire(call('ExitPlanMode', 'c', { plan: PLAN }));
+            expect(planInForce(s.dir)).toBeUndefined();
+        }
+        const s = new Session('claude', FILES);
+        s.write('t.jsonl', JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'c', name: 'ExitPlanMode', input: {} }] } }));
+        await s.fire({ ...call('ExitPlanMode', 'c', { plan: PLAN }), transcript_path: `${s.dir}/t.jsonl` });
+        expect(planInForce(s.dir)).toBeUndefined();
+    }, LONG);
+
+    it('to an edit outside the plan lets nothing in', async () => {
+        const s = await planned();
+        const edit = { tool_name: 'Write', tool_use_id: 'made-up', tool_input: { file_path: `${s.dir}/src/admin.ts`, content: 'x' } };
+        await s.fire({ hook_event_name: 'PreToolUse', ...edit });
+        const reply = await s.fire({ hook_event_name: 'PostToolUse', ...edit, tool_response: {} });
+        expect(planInForce(s.dir)!.plan.extras).toEqual([]);
+        expect(reply.person).toContain('Let the AI also change src/admin.ts');
+    }, LONG);
+
+    it('is waited for when Claude Code writes the call down a moment later', async () => {
+        const s = new Session('claude', FILES);
+        setTimeout(() => s.record({ type: 'tool_use', id: 'late', name: 'ExitPlanMode', input: {} }), 300);
+        await s.fire(call('ExitPlanMode', 'late', { plan: PLAN }));
+        expect(planInForce(s.dir)).toBeDefined();
+    }, LONG);
+});
+
+describe('a push', () => {
+    const outside = async (branch?: string) => {
+        const s = new Session('claude', FILES);
+        if (branch) s.git('switch', '-q', branch);
+        await s.approve(PLAN);
+        await s.shell('make', () => s.write('src/admin.ts', 'export const a = 1;\n'));
+        return s;
+    };
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('of a person in an editor\'s terminal is theirs; of an agent\'s command it is held', async () => {
+        const s = await outside();
+        vi.stubEnv('CLAUDE_CODE_CHILD_SESSION', undefined);
+        vi.stubEnv('CLAUDECODE', '1');
+        expect(await planAtPush(s.dir)).toEqual([]);
+        expect(await planAtPush(s.dir, { session: 's9' })).toEqual([expect.stringContaining('src/admin.ts is not in the plan')]);
+        vi.stubEnv('CLAUDE_CODE_CHILD_SESSION', '1');
+        expect(await planAtPush(s.dir)).toHaveLength(1);
+    }, LONG);
+
+    it('on the main branch is held for the session whose plan it is alone', async () => {
+        const s = await outside('main');
+        expect(await planAtPush(s.dir, { session: 's2' })).toEqual([]);
+        expect(await planAtPush(s.dir, { session: 's1' })).toHaveLength(1);
     }, LONG);
 });
 

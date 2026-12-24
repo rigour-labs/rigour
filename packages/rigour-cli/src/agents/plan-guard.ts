@@ -3,16 +3,18 @@
  * (Claude Code), it does, and the call running afterwards is their yes; elsewhere it is refused, and the question waits
  * for them in the chat, Studio or a terminal. The first edit of a file in a session is told which step it is for.
  */
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {
-    allowFiles, askForFiles, changePlan, changeSession, fileReminder, inEarlierPlan, nearsMark, outsidePlan, personOf, planPlace, planSession, roundSize, sizeNotice, someOf,
+    allowFiles, askForFiles, changePlan, changeSession, fileReminder, inEarlierPlan, nearsMark, outsidePlan, personOf, planPlace, planSession, roundSize, sizeNotice, someOf, wroteUnder,
     type Outside, type PlanHere,
 } from '@rigour-labs/core';
 import { filesWrittenSince } from '../commands/shell-writes.js';
 import type { AgentEvent } from './event.js';
 import { joinSays, type Part } from './moments.js';
-import { planAt, showQuestions } from './plan-say.js';
+import { askAgain, planAt, showQuestions } from './plan-say.js';
+import { seenInSession } from './plan-seen.js';
 import { canAskPerson, type Say } from './say.js';
 
 /** git moves files between commits by these: what they write is not the agent's edit. */
@@ -86,12 +88,21 @@ function firstEdits(event: AgentEvent, here: PlanHere, files: string[]): Say | u
     return lines.length ? { context: lines } : undefined;
 }
 
+const textOf = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+const committed = (top: string, file: string): string => spawnSync('git', ['show', `HEAD:${file}`], { cwd: top, encoding: 'utf8', timeout: 5000 }).stdout ?? '';
+
+/** What an edit takes out of the file: the text it replaces where it says so, else all that is there. */
+function replacedBy(event: AgentEvent, file: string): string {
+    const edits = [event.input, ...(Array.isArray(event.input.edits) ? event.input.edits as Array<Record<string, unknown>> : [])].map(edit => edit?.old_string).filter((old): old is string => typeof old === 'string');
+    return edits.length ? edits.join('\n') : textOf(file);
+}
+
 /** Before an edit. */
 export const guardEdit: Part = event => {
     // In plan mode nothing of the repository is written but the plan's own file.
     if (event.mode === 'plan') return undefined;
     return joinSays(placed(event, event.files).map(({ here, files }) => {
-        const outside = outsidePlan(here, files, () => event.written);
+        const outside = outsidePlan(here, files, file => ({ added: event.written, removed: replacedBy(event, path.join(here.top, file)) }));
         return (outside.length ? stopOutside(event, here, outside) : firstEdits(event, here, files)) ?? {};
     }));
 };
@@ -114,15 +125,20 @@ function sizeSay(event: AgentEvent, here: PlanHere, files: string[], written: st
 }
 
 /** After an edit: a call that ran after its question is the person's yes to what it asked. */
-export const afterEdit: Part = event => joinSays(placed(event, event.files).map(({ here, files }, i) => {
+export const afterEdit: Part = async event => joinSays(await Promise.all(placed(event, event.files).map(async ({ here, files }, i) => {
+    wroteUnder(here, files);
     const asked = i === 0 && event.call && event.session ? planSession(here.top, event.session).asked[event.call] : undefined;
     if (asked && files.some(file => asked.includes(file))) {
-        allowFiles(here, asked, { by: personOf(here.top), via: 'chat' });
         changeSession(here.top, event.session, session => { delete session.asked[event.call!]; });
+        if (!await seenInSession(event)) {
+            const question = askForFiles(here, asked);
+            return question ? askAgain(event, here.top, [question]) : {};
+        }
+        allowFiles(here, asked, { by: personOf(here.top), via: 'chat' });
         return joinSays([{ context: [`The person said yes: ${someOf(asked)} is part of the plan now.`] }, sizeSay(event, here, files, event.written) ?? {}]);
     }
     return sizeSay(event, here, files, event.written) ?? {};
-}));
+})));
 
 /** After a command: what it wrote outside the plan, and the question a `rigour plan` command put to the person. */
 export const afterCommand: Part = event => {
@@ -133,7 +149,8 @@ export const afterCommand: Part = event => {
     const written = here && call ? filesWrittenSince(here.top, call, true) : undefined;
     if (!here || !written?.length) return undefined;
     const files = written.map(file => path.relative(here.top, file).split(path.sep).join('/'));
-    const outside = outsidePlan(here, files, file => fs.readFileSync(path.join(here.top, file), 'utf8'));
+    wroteUnder(here, files);
+    const outside = outsidePlan(here, files, file => ({ added: textOf(path.join(here.top, file)), removed: committed(here.top, file) }));
     if (!outside.length) return sizeSay(event, here, files, '');
     const names = outside.map(o => o.file);
     return { context: [`That command wrote ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${names.slice(0, 5).join(' ')} --why "<reason>".`] };

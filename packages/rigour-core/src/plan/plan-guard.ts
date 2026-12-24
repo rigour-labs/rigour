@@ -21,6 +21,9 @@ export interface Outside {
 }
 
 const OTHER_TESTS = /(^|\/)(?:test_[^/]+\.py|conftest\.py|[^/]+_test\.(?:py|go))$/;
+/** What an edit puts in a file, and what it takes out of it. */
+export interface Written { added?: string; removed?: string }
+
 const BARREL = /(^|\/)(?:index\.[cm]?[jt]sx?|__init__\.py|mod\.rs)$/;
 const PASSES_ON = /^\s*(?:export\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+['"][^'"]+['"];?|from\s+\.\S*\s+import\s.+|(?:pub\s+)?(?:mod|use)\s.+;|\/\/.*|#.*)\s*$/;
 const CATALOGUE = /(^|\/)(?:locales?|i18n|lang|languages|translations?|messages)\/.*\.(?:json|ya?ml|po|properties|[jt]s)$/i;
@@ -34,15 +37,19 @@ export const followsCode = (top: string, file: string): boolean => isAnyTest(fil
 
 const catalogue = (file: string): string | undefined => (CATALOGUE.test(file) ? file.replace(LANGUAGE, '$1*') : undefined);
 
-/** A barrel whose new lines only pass on what is beside or below it, where the plan has work. */
-function passesOn(file: string, written: string | undefined, planned: string[]): boolean {
-    if (!BARREL.test(file) || !written?.trim()) return false;
+const onlyPassesOn = (text = ''): boolean => text.split(/\r?\n/).every(line => !line.trim() || PASSES_ON.test(line));
+
+/** A barrel whose new lines only pass on what is beside or below it, where the plan has work; so did the lines they replace. */
+function passesOn(file: string, written: (file: string) => Written, planned: string[]): boolean {
+    if (!BARREL.test(file)) return false;
+    const { added, removed } = written(file);
+    if (!added?.trim()) return false;
     const folder = path.posix.dirname(file);
-    return written.split(/\r?\n/).every(line => !line.trim() || PASSES_ON.test(line)) && (folder === '.' || planned.some(p => p.startsWith(`${folder}/`)));
+    return onlyPassesOn(added) && onlyPassesOn(removed) && (folder === '.' || planned.some(p => p.startsWith(`${folder}/`)));
 }
 
-/** Of these files (from the repository's top, with `/`), those the plan does not cover. `written`: what is put in one. */
-export function outsidePlan(here: PlanHere, files: string[], written: (file: string) => string | undefined = () => undefined): Outside[] {
+/** Of these files (from the repository's top, with `/`), those the plan does not cover. `written`: what an edit does to one, asked of a barrel alone. */
+export function outsidePlan(here: PlanHere, files: string[], written: (file: string) => Written = () => ({})): Outside[] {
     const { content, extras, refused } = here.plan;
     if (content.files.length === 0 && content.notIncluded.every(e => e.paths.length === 0)) return [];
     const planned = [...content.files, ...extras.map(e => e.file)];
@@ -52,7 +59,7 @@ export function outsidePlan(here: PlanHere, files: string[], written: (file: str
         if (extras.some(e => covers(e.file, file)) || file.startsWith('.git/')) continue;
         const place = placeOf(content, file);
         if (place.excluded) out.push({ file, excluded: place.excluded });
-        else if (!place.planned && content.files.length && !followsCode(here.top, file) && !catalogues.has(catalogue(file)) && !passesOn(file, written(file), planned)) {
+        else if (!place.planned && content.files.length && !followsCode(here.top, file) && !catalogues.has(catalogue(file)) && !passesOn(file, written, planned)) {
             out.push({ file, ...(refused.includes(file) ? { refused: true } : {}) });
         }
     }

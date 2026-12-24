@@ -14,6 +14,7 @@ import { branchBase, untrackedFiles } from '../gates/logic-drift-git-base.js';
 import { recordDecision, type Decision, type DecisionKind } from '../person/decisions.js';
 import { askPerson, openQuestions, withdrawQuestion, type Question } from '../person/questions.js';
 import { covers } from '../goal/goal.js';
+import { commitsMade } from './branch-past.js';
 import { parsePlan, type PlanContent } from './parse-plan.js';
 import { repoFiles } from './plan-paths.js';
 import { planSettings } from './plan-settings.js';
@@ -69,7 +70,7 @@ function over(earlier: ApprovedPlan | undefined, next: PlanContent): { content: 
 /** Puts a plan a person said yes to in force on the checkout's branch. Undefined where plans are off, or on no branch. */
 export function approvePlan(cwd: string, text: string, said: PersonSaid): { here: PlanHere; tell: string[] } | undefined {
     const place = planPlace(cwd);
-    if (!place || !text.trim()) return undefined;
+    if (!place || place.detached || !text.trim()) return undefined;
     const settings = planSettings(place.top);
     if (settings.guard === 'off') return undefined;
     if (said.soft) settings.guard = 'warn';
@@ -79,7 +80,7 @@ export function approvePlan(cwd: string, text: string, said: PersonSaid): { here
     const plan: ApprovedPlan = {
         id: sha(`${text}\u0000${at}`), at, by: said.by, via: said.via, content, settings, ...(said.session ? { session: said.session } : {}),
         ...snapshot(place.top), extras: [], refused: [], behaviours: [], news: [],
-        ...(kept === 'all' && earlier ? { base: earlier.base, before: earlier.before, extras: earlier.extras, behaviours: earlier.behaviours } : {}),
+        ...(kept === 'all' && earlier ? { base: earlier.base, before: earlier.before, extras: earlier.extras, behaviours: earlier.behaviours, wrote: earlier.wrote } : {}),
     };
     changePlans(place.top, place.branch, plans => {
         const last = plans.at(-1);
@@ -124,7 +125,7 @@ function splitAdvice(content: PlanContent): string | undefined {
 /** What Rigour reads in a plan before anyone approves it, or why it could not be approved here. */
 export function previewPlan(cwd: string, text: string): { top: string; branch: string; content: PlanContent } | { refused: string } {
     const place = planPlace(cwd);
-    if (!place) return { refused: 'A plan is kept per branch, and this is not a branch of a git repository.' };
+    if (!place || place.detached) return { refused: 'A plan is kept per branch, and this is not a branch of a git repository.' };
     if (planSettings(place.top).guard === 'off') return { refused: 'Plans are off here (plan.guard: off in rigour.yml, or RIGOUR_PLAN=off).' };
     if (!text.trim()) return { refused: 'The plan is empty.' };
     return { ...place, content: parsePlan(text, repoFiles(place.top)) };
@@ -157,7 +158,7 @@ export function planLines(content: PlanContent): string[] {
 /** The checkout a question was asked in, while it is still on that branch; else the one the answer came from. */
 function askedIn(cwd: string, data: Record<string, unknown>): string {
     const top = String(data.top ?? '');
-    return top && planPlace(top)?.branch === data.branch ? top : cwd;
+    return top && planPlace(top)?.branch === data.branch && !planPlace(top)?.detached ? top : cwd;
 }
 
 type Effect = (cwd: string, question: Question, given: Pick<Decision, 'answer' | 'by' | 'via'>) => string | undefined;
@@ -252,15 +253,25 @@ export function endPlan(here: PlanHere, why: string): void {
     withdrawFor(here.top, here.branch, 'plan-extra');
 }
 
+/** The files changed by commits made on the branch since the plan; those an agent wrote where git keeps no log of the branch. */
+function ownWork({ top, branch, plan }: PlanHere): string[] {
+    const made = commitsMade(top, branch, plan.at);
+    if (made && !made.length) return [];
+    const changed = git(top, made ? ['log', '--no-walk', '--ignore-missing', '--format=', '--name-only', '-z', '--no-renames', ...made] : ['diff', '--name-only', '-z', plan.head!, 'HEAD']);
+    const files = [...new Set((changed ?? '').split('\0').map(file => file.trim()).filter(Boolean))];
+    return made ? files : files.filter(file => plan.wrote?.includes(file));
+}
+
 /**
- * Ends a plan whose branch is merged: planned work was committed, nothing is left uncommitted, and the main branch has
- * it (as commits, or as the same contents after a squash). Asked when a session starts and at the finish, not on edits.
+ * Ends a plan whose branch is merged: planned work was committed on it, nothing is left uncommitted, and the main branch
+ * has it (as commits, or as the same contents after a squash). What a merge or a pull brought in is no work of the
+ * plan's. Asked when a session starts and at the finish, not on edits.
  */
 export function endIfMerged(here: PlanHere): boolean {
     const { top, plan } = here;
     const main = plan.onMain || !plan.head ? undefined : branchBase(top)?.mainRef;
     if (!main) return false;
-    const changed = (git(top, ['diff', '--name-only', '-z', plan.head!, 'HEAD']) ?? '').split('\0').filter(Boolean);
+    const changed = ownWork(here);
     if (!changed.some(file => plan.content.files.length === 0 || plan.content.files.some(p => covers(p, file)))) return false;
     if (git(top, ['status', '--porcelain', '--untracked-files=no']) !== '') return false;
     const merged = git(top, ['merge-base', '--is-ancestor', 'HEAD', main]) !== undefined || git(top, ['diff', '--quiet', 'HEAD', main, '--', ...changed]) !== undefined;

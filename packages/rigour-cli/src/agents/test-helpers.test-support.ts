@@ -47,10 +47,34 @@ export class Session {
     private common(): Record<string, unknown> {
         return this.tool === 'cursor'
             ? { conversation_id: this.id, generation_id: 'g', cursor_version: '3.24.9', workspace_roots: [this.dir], transcript_path: null }
-            : { session_id: this.id, cwd: this.dir, permission_mode: this.mode, transcript_path: '/t.jsonl', ...(this.tool === 'codex' ? { turn_id: 't', model: 'm' } : {}) };
+            : { session_id: this.id, cwd: this.dir, permission_mode: this.mode, transcript_path: this.tool === 'claude' ? this.transcript() : '/t.jsonl', ...(this.tool === 'codex' ? { turn_id: 't', model: 'm' } : {}) };
     }
 
+    /** Where Claude Code would keep this session's transcript, in a home of the tests' own. */
+    private transcript(): string {
+        const home = process.env.CLAUDE_CONFIG_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), 'claude-home-'));
+        return path.join(home, 'projects', path.basename(this.dir), `${this.id}.jsonl`);
+    }
+
+    /** Adds a call, or its result, to the transcript as Claude Code does. */
+    record(content: Record<string, unknown>): void {
+        fs.mkdirSync(path.dirname(this.transcript()), { recursive: true });
+        fs.appendFileSync(this.transcript(), `${JSON.stringify({ message: { content: [content] } })}\n`);
+    }
+
+    /** A hook of the tool's own: the call it is about is in the session. */
     async hook(fields: Record<string, unknown>): Promise<Reply> {
+        const { tool_use_id: call, tool_name: name, tool_input: input } = fields;
+        if (this.tool !== 'claude' || !call) return this.fire(fields);
+        const { answers: _answers, ...given } = (input ?? {}) as Record<string, unknown>;
+        this.record({ type: 'tool_use', id: call, name, input: given });
+        const reply = await this.fire(fields);
+        if (fields.hook_event_name === 'PostToolUse') this.record({ type: 'tool_result', tool_use_id: call, content: 'done' });
+        return reply;
+    }
+
+    /** The payload alone, as anything that can start a process may send it. */
+    async fire(fields: Record<string, unknown>): Promise<Reply> {
         const event = readAgentEvent(JSON.stringify({ ...this.common(), ...fields }), this.dir, this.tool)!;
         const out = replyTo(event, await atMoment(event, PLAN_PARTS));
         const reply = out ? JSON.parse(out) : {};

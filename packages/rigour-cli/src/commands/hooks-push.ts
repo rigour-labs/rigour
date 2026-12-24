@@ -60,7 +60,7 @@ export async function hooksPushCommand(stdin: string, fallbackCwd: string): Prom
     // A push to a repository of another profile is gated under that profile, never with this one's state.
     const conflict = hookProfileConflict(repo);
     if (conflict) return await gateInOwnProfile(repo, payload, conflict);
-    return pushGate(repo);
+    return pushGate(repo, HEAD_PUSH, { session: String(payload.session_id ?? payload.conversation_id ?? '') || undefined });
 }
 
 /**
@@ -80,12 +80,12 @@ export function pushHookOutput(result: { exitCode: number; message: string }, gi
  * less what any remote has, unless git's pre-push says more. The gates' own logging goes to a log file in the git
  * directory, overwritten on each push: the output is the verdict and the findings, and names the log only on a failure.
  */
-export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Promise<PushGateResult> {
+export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH, agent?: { session?: string }): Promise<PushGateResult> {
     const repo = repositoryOf(dir);
     if (!repo) return { exitCode: 0, message: '' };
     const config = await loadHookConfig(repo);
     const logged: string[] = [];
-    const run = () => gateRun(repo, pushed, config);
+    const run = () => gateRun(repo, pushed, config, agent);
     // RIGOUR_VERBOSE: the gates' logging on stderr as it happens, as before.
     const { failures, branch } = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
     const log = writePushLog(repo, [...(logged.length ? [`## log\n${logged.join('\n')}`] : []), ...failures.log]);
@@ -120,7 +120,7 @@ function uncounted(repo: string): string[] {
 }
 
 /** Every gate the push runs: the pushed commits' credentials, then (with a main branch to measure against) the branch's. */
-async function gateRun(repo: string, pushed: PushedRange, config: Config): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
+async function gateRun(repo: string, pushed: PushedRange, config: Config, agent?: { session?: string }): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
     const out: GateFailures = { lines: [], credentials: [], credentialFound: false, couldNotRun: [], log: [], help: [] };
     const historyFiles = pushedCommitCredentials(repo, pushed, config, out);
     const branch = branchBase(repo);
@@ -129,7 +129,7 @@ async function gateRun(repo: string, pushed: PushedRange, config: Config): Promi
     takeCorrections(repo); // a person's change to what an agent wrote, before it leaves the machine
     await gates(repo, base, branch.mainRef, config, out, historyFiles);
     // The plan a person approved, when there is one (agents/plan-finish.ts); git's own hook runs it for a person's push too.
-    out.lines.push(...await planAtPush(repo, pushed === HEAD_PUSH));
+    out.lines.push(...await planAtPush(repo, agent));
     return { failures: out, branch };
 }
 

@@ -8,7 +8,7 @@ Until you approve a plan, nothing here does anything.
 
 | Where | How |
 | --- | --- |
-| Claude Code's plan mode | Approving the plan there is the yes. |
+| Claude Code's plan mode | Approving the plan there is the yes. Rigour looks for it in the session's own transcript, since an agent's shell can write what a hook is told; where it does not find it, it asks you once more. |
 | Any agent | The agent writes the plan in Markdown and runs `rigour plan propose <file>`. It holds nothing until you say yes: in Studio, with `rigour answer` in your terminal, or in the chat with the code Rigour shows you. In Claude Code the agent can also ask you with its own question tool, in Rigour's exact words. |
 | Your terminal | `rigour plan set <file>` |
 
@@ -19,13 +19,13 @@ What Rigour reads in a plan, written as people write them:
 - **Steps**: a numbered list, a checklist, or headings. A plan without steps is one step.
 - **Files**: paths, folders and globs, in backticks or plain, from the top of the repository, absolute, or short (`job.ts`, `sync/job.ts`) when that fits at most five files. A file the plan only refers to ("follow the pattern in `src/queue.ts`") is not one it changes. A step about dependencies may write the manifests.
 - **Proof**: a `Proof:` or `Tests:` line under a step, or a section called Tests, Verification or Done when.
-- **Not included**: a section called Out of scope, Not included or Non-goals, and "do not touch `src/api/`" anywhere.
+- **Not included**: a section called Out of scope, Not included or Non-goals, and "do not touch `src/api/`" anywhere. When a sentence can be read both ways, the file counts as one the plan changes.
 
 A plan in which Rigour finds no file stops no edit. It says so when you approve it, still reminds the agent, and still checks new behaviour at the finish.
 
 ## How long it holds
 
-The plan belongs to the branch, in every session and every agent, through every round of fixes, until the branch is merged, you end it (`rigour plan end`), or you approve another. A branch or worktree made right after the approval takes the plan with it. On the main branch, which is never merged, a plan from plan mode holds the session it was approved in.
+The plan belongs to the branch, in every session and every agent, through every round of fixes, until the branch is merged, you end it (`rigour plan end`), or you approve another. A branch made from it takes the plan with it, a new name keeps it, and so does a commit on a detached HEAD. Bringing the main branch in does not end it. On the main branch, which is never merged, a plan from plan mode holds the session it was approved in, and goes with the branches that session makes; with another session's only when that is made within ten minutes.
 
 **A new plan replaces the one in force.** A small plan for a round of fixes holds that round to the small plan: a file only the earlier plan named is asked about again. A plan that says it "adds to the approved plan" keeps both, and one that names no file keeps the earlier plan's files.
 
@@ -44,7 +44,7 @@ It is kept with your other decisions under `~/.rigour`, never in the repository.
 
 Before the agent finishes and before it pushes, it has to settle:
 
-1. **Files outside the plan** that are still in the change.
+1. **Files outside the plan** that an agent wrote and that are still in the change. What no agent was seen to write, your own edits or a colleague's commits you pulled, holds nobody: you are told of it.
 2. **New behaviour it did not list.** The agent lists what it added with `rigour plan behaviours <file>`: each behaviour, its step, the line that does it, and its test (`rigour plan behaviours --help` shows the form). Rigour reads the change for conditions and early returns, limits, defaults, filters, flags and public functions, and names each line the list does not account for. A new file counts as one behaviour, and code that moved or was renamed counts as none.
 3. **Behaviour no step asks for**, listed as `extra`: you decide whether it stays.
 4. **A test that proves each one.** Rigour runs it twice in a separate copy of the repository, without the change and with it. It has to fail without and pass with. A rule, something that makes what already worked act differently, also needs a test of ordinary work that passes both times.
@@ -54,9 +54,9 @@ Before the agent finishes and before it pushes, it has to settle:
 | proven | Passes with the change, fails without it |
 | weak proof | Fails without the change only because what it imports is not there yet, as for any new function. Noted, not held |
 | not proven, held | No test, a test that fails, or one that passes either way |
-| not proven, not held | It could not run: no runner installed, over the time limit, a repository without tests, a test that needs files git ignores. The reason is said, and it is left to you |
+| not proven, not held | It could not run: no runner installed, over the time limit, a repository without tests, a test that needs files git ignores or does not load with or without the change, a package that tests with another runner. The reason is said, and it is left to you |
 
-vitest, jest, Node's own test runner and pytest are run, with what is installed; nothing is downloaded. They get none of your secrets, and on macOS, and on Linux with bubblewrap, no network and no folder but their own ([Security](SECURITY.md)): a test that needs those is said not to have run.
+vitest, jest, Node's own test runner and pytest are run, with what is installed; nothing is downloaded. pytest runs from the nearest folder with a `pyproject.toml`, `pytest.ini`, `tox.ini`, `setup.cfg` or `setup.py`. They get none of your secrets, and on macOS, and on Linux with bubblewrap, no network and no folder but their own ([Security](SECURITY.md)): a test that needs those is said not to have run.
 
 The stop hook holds an agent for this three times at most, counted with the review's own holds. Then it lets it finish and tells you what stayed open. An agent's push is held until it is settled or you end the plan; your own push is only told. You are also told (in Cursor by the agent, at your next message), once per result, what waits for your answer, which steps nothing was done for, and every new sentence people will read (labels, messages, translations, documentation), so a wrong label is in front of you. Rigour does not judge the sentences.
 
@@ -78,7 +78,7 @@ The settings are read when a plan is approved and stay with it. In report-only m
 - A test that checks the wrong thing. It has to fail without the change; whether what it asserts is right is for you to read.
 - Whether a sentence is true.
 - A file a shell command writes, before it is written. It is told right after.
-- An agent without hooks. Its files are seen at the push.
+- What an agent without hooks writes, or a command that goes on in the background. You are told at the finish or the push that no agent was seen to write it.
 - A behaviour the agent lists under a step it does not belong to. The list shows the step beside it.
 - New behaviour in languages other than JavaScript, TypeScript and Python, and in them what no condition, limit, default, filter, flag or public function shows, such as two calls in another order.
 - A test in a monorepo that reaches the changed package through its installed copy: both runs use your checkout's, so it says it could not tell.

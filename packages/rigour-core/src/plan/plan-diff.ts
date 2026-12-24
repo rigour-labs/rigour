@@ -14,7 +14,7 @@ import { followsCode } from './plan-guard.js';
 import type { ApprovedPlan, PlanHere } from './plan-store.js';
 
 function git(cwd: string, args: string[]): string | undefined {
-    const run = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024 * 1024 });
+    const run = spawnSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024 * 1024 });
     return run.status === 0 ? run.stdout.trim() : undefined;
 }
 

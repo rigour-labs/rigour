@@ -1,5 +1,6 @@
 /** Claude Code, Codex and Cursor, each through the hooks `rigour setup` installs for it: the built CLI, its launcher and its own payloads. */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -118,7 +119,10 @@ describe('an approved plan, through the installed hooks', () => {
 
     it('Claude Code: approved in plan mode, an edit outside it asks the person, and a shell command that wrote outside it is told', slow, () => {
         const session = 'claude-plan';
-        const approved = machine.fire('claude', session, { hook_event_name: 'PostToolUse', tool_name: 'ExitPlanMode', tool_use_id: 'plan_1', tool_input: { plan: PLAN }, tool_response: { plan: PLAN, filePath: '/plans/p.md' } });
+        const transcript = path.join(process.env.CLAUDE_CONFIG_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), 'claude-home-')), 'projects', 'app', `${session}.jsonl`);
+        fs.mkdirSync(path.dirname(transcript), { recursive: true });
+        fs.writeFileSync(transcript, `${JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'plan_1', name: 'ExitPlanMode', input: {} }] } })}\n`);
+        const approved = machine.fire('claude', session, { hook_event_name: 'PostToolUse', tool_name: 'ExitPlanMode', tool_use_id: 'plan_1', transcript_path: transcript, tool_input: { plan: PLAN }, tool_response: { plan: PLAN, filePath: '/plans/p.md' } });
         expect(JSON.stringify(approved.replies)).toContain('Rigour keeps the work');
         const { replies } = machine.fire('claude', session, { ...EVENTS.claude.before(path.join(machine.repo, other), 'export const charge = 2;'), permission_mode: 'default' });
         expect(replies.map(r => r.hookSpecificOutput?.permissionDecision)).toEqual(['ask']);
