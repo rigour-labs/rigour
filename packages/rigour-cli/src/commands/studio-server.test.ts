@@ -6,7 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStudioGuard, STUDIO_KEY_HEADER, type StudioGuard } from './studio-guard.js';
-import { studioServer } from './studio.js';
+import { studioServer } from './studio-server.js';
 
 let cwd: string;
 let server: http.Server;

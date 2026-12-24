@@ -5,7 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultIndexPath, readIndex, savePatternIndex } from '../pattern-index/index-store.js';
 import { catchUpIndex, ensureAutomaticIndex, indexEditedFiles, refreshAutomaticIndex } from './automatic-index.js';
-import { beginCatchUp, endCatchUp } from './catch-up.js';
+import { beginCatchUp, endCatchUp } from './catch-up-claim.js';
 
 let cwd: string;
 const at = (file: string) => path.join(cwd, file);
