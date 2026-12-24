@@ -7,6 +7,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { realPathTo } from '@rigour-labs/core';
 import type { AgentEvent } from './event.js';
 
 const WAIT_MS = 1500;
@@ -17,12 +18,11 @@ const TAIL_BYTES = 8 * 1024 * 1024;
 const ABOUT = ['file_path', 'notebook_path', 'plan'];
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
-const real = (file: string): string => { try { return fs.realpathSync.native(file); } catch { return path.resolve(file); } };
 
 /** Claude Code keeps every transcript in its own folder; a file elsewhere is not one. */
 function isTranscript(file: string): boolean {
-    const projects = real(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'));
-    return real(file).startsWith(projects + path.sep);
+    const projects = realPathTo(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'));
+    return realPathTo(file).startsWith(projects + path.sep);
 }
 
 function tail(file: string): string {

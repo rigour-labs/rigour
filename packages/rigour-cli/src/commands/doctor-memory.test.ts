@@ -18,7 +18,7 @@ const said = (cwd: string) => {
 };
 
 beforeEach(() => {
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-memory-')));
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-memory-')));
     repo = path.join(root, 'repo');
     fs.mkdirSync(repo);
     const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args]);
