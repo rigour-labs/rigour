@@ -113,6 +113,7 @@ When a person approved a plan for a branch, Rigour also runs the tests an agent 
 | `team-cache.key` | The local encryption key (below), mode `0600` |
 | `telemetry.json`, `telemetry-counters.json` | Your telemetry choice, a random install id, and the day's local counts |
 | `version-cache.json` | The last version the update check saw |
+| `compiled/<version>/` | What Node compiled of Rigour's own code, so the next command starts faster. Nothing of yours; delete it whenever you like |
 | `repositories.json` | The repositories a personal `rigour setup` switched on or gave a pre-push hook on this machine, so `rigour uninstall --machine` takes Rigour out of each |
 | `installed.json` | What a personal setup wrote into your agents' user-level configs, so uninstall takes out exactly that; and the text of a config you had, as it was, where writing its JSON again would not give the same bytes. That copy holds what the config holds. Readable by you alone |
 | `bin/rigour.mjs` | Rigour's launcher for the hooks only this machine reads: the path of the install `rigour setup` ran from, and the version to fetch with npx when that is gone |

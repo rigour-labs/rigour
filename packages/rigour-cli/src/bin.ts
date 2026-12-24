@@ -2,10 +2,12 @@
 // The `rigour` command: apply the profile for the repository it acts on (home, team) before the rest of Rigour loads,
 // since some of its paths are fixed when a module loads (utils/profile.ts). An agent hook acts on the repository its
 // payload names, wherever the hook process started (hook-target.ts).
-import { writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
+import { fileURLToPath } from 'url';
 import { applyProfile, profileAmbiguity } from '@rigour-labs/core/profile';
 import { enabledHere } from './enabled-marker.js';
 import { hookTarget, readsPayload, refusesWithoutProfile } from './hook-target.js';
+import { keepCompiled, onlyNotes, runInBackground } from './quick-start.js';
 
 // Git's pre-push hook through npx (hooks-git.ts) asks to be told that Rigour started: a failure after this is the
 // gate's, not npx's. Said once: nothing this process starts inherits the request.
@@ -32,5 +34,7 @@ if (ambiguity) {
     process.exit(1);
 }
 applyProfile(target.dir);
+if (onlyNotes(args, target.stdin) && await runInBackground(fileURLToPath(import.meta.url), args, target.stdin!)) process.exit(0);
+keepCompiled(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 if (target.stdin !== undefined) (await import('./commands/hook-input.js')).presetHookStdin(target.stdin);
 await import('./cli.js');
