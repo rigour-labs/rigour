@@ -160,8 +160,8 @@ that was deleted or renamed is never named, and one that moved is cited where it
 
 **What it misses.** Without the on-device model it knows words, not meaning. On the 15 intents of
 `scripts/eval/pattern-intent.json`, all worded differently from the code, the list holds the right function for 11, and
-on the 15 tasks of `reworded-tasks.json` for 8 (`node scripts/eval/reworded-tasks.mjs`). On large public repositories
-expect less: asked 15 new tasks in other words, it listed the right function for 4. A copy that was changed in more
+on the 15 tasks of `reworded-tasks.json` for 8, and on 15 harder ones in the same file for 1. With the model it holds 15,
+13 and 11 (`node scripts/eval/reworded-tasks.mjs`). On large public repositories, by words, expect less: asked 15 new tasks in other words, it listed the right function for 4. A copy that was changed in more
 than its names, a function without a name of its own (a callback), and an accessor or a constructor are not found.
 
 **A new worktree** starts from the index of the repository's worktree that was indexed last: only the files that differ
