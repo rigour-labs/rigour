@@ -27,6 +27,8 @@ export class SourceText {
     readonly masked: string;
     readonly lines: string[];
     readonly pairs: Map<number, number>;
+    /** What was found here, by the entry made of it: for a closer look at one (same-meaning.ts), gone with the text otherwise. */
+    readonly found = new Map<PatternEntry, Declaration>();
     private starts: number[];
 
     constructor(readonly file: string, readonly text: string, readonly lang: Lang) {
@@ -66,7 +68,7 @@ export class SourceText {
     entry(found: Declaration): PatternEntry {
         const line = this.lineAt(found.start);
         const { body } = found;
-        return createPatternEntry({
+        const entry = createPatternEntry({
             type: found.type,
             name: found.name,
             file: this.file,
@@ -80,6 +82,8 @@ export class SourceText {
             ...(found.container ? { container: found.container } : {}),
             ...(body ? fingerprint(this.between(body.from, body.to), { name: found.name, params: body.params, lang: this.lang, ...(body.locals ? { locals: body.locals } : {}) }) : {}),
         });
+        this.found.set(entry, found);
+        return entry;
     }
 }
 

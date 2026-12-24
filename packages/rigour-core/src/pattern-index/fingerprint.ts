@@ -59,8 +59,15 @@ export function fingerprint(tokens: Token[], of: BodyOf): { bodyHash?: string; s
     return { bodyHash: hash([of.params, words]), shapeHash: hash([head, shape]) };
 }
 
+/** The code a string holds (`${rate}`), each piece as it is written; none in a string that is only characters. */
+export function codeIn(t: Token, lang: Lang): string[] {
+    const interpolation = INTERPOLATION[lang];
+    if (t.kind !== 'string' || !interpolation || !HOLDS_CODE[lang]?.test(t.text)) return [];
+    return (t.text.match(interpolation) ?? []).map(held => held.replace(/^[$#]?\{|\}$/g, ''));
+}
+
 /** The tokens that say something: no semicolon, no trailing comma, no docstring. */
-function meaningful(tokens: Token[], lang: Lang): Token[] {
+export function meaningful(tokens: Token[], lang: Lang): Token[] {
     const code = tokens.filter((t, i) => {
         if (t.text === ';' && t.kind === 'punct') return false;
         const next = tokens[i + 1]?.text;
@@ -72,7 +79,7 @@ function meaningful(tokens: Token[], lang: Lang): Token[] {
 }
 
 /** A string without its quotes, so `'a'` and `"a"` are one; anything else as it is written. */
-function plain(t: Token): string {
+export function plain(t: Token): string {
     return t.kind === 'string' ? `"${t.text.replace(/\r/g, '').replace(/^(["'`]{1,3})([\s\S]*)\1$/, '$2')}` : t.text;
 }
 

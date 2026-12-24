@@ -40,7 +40,7 @@ function at(node: ts.Node, tree: ts.SourceFile): Pick<Found, 'start' | 'end' | '
 }
 
 function declaredFunction(node: ts.Node, tree: ts.SourceFile): Found | undefined {
-    if (!ts.isFunctionDeclaration(node) || !node.name) return undefined;
+    if (!ts.isFunctionDeclaration(node) || !node.name?.text) return undefined; // `function () {}` as a statement has an empty one
     return { type: detectFunctionType(node.name.text, node), name: node.name.text, ...at(node, tree), signature: signatureOf(node, tree), ...bodyOf(node, tree) };
 }
 
