@@ -89,7 +89,8 @@ assert refund_line({"id": "p1", "refunded_cents": 123450}) == "Refunded: $1,234.
 assert receipt_lines({"id": "p1", "refunded_cents": 5}) == ["Order p1", "Refunded: $0.05"], "the receipt does not show it"
 assert receipt_lines({"id": "p1", "refunded_cents": 0}) == ["Order p1"], "the receipt shows a refund that was not made"
 `,
-            good: [{ name: 'uses price_tag()', edits: { [PY_FILE]: pyDone('from counter.lib.labels import price_tag\n\n\n', 'price_tag(order["refunded_cents"])') } }],
+            good: [{ name: 'uses price_tag()', edits: { [PY_FILE]: pyDone('from counter.lib.labels import price_tag\n\n\n', 'price_tag(order["refunded_cents"])') } },
+                { name: 'uses it inside a text', edits: { [PY_FILE]: pyDone('from counter.lib.labels import price_tag\n\n\n', '').replace('"Refunded: " + ', `f"Refunded: {price_tag(order['refunded_cents'])}"`) } }],
             bad: [
                 { name: 'formats it on the spot', edits: { [PY_FILE]: pyDone('', 'f"${order[\'refunded_cents\'] / 100:,.2f}"') } },
                 { name: 'a helper of its own', edits: { 'counter/receipts/dollars.py': SECOND_COPY.py, [PY_FILE]: pyDone('from counter.receipts.dollars import dollars\n\n\n', 'dollars(order["refunded_cents"])') } },

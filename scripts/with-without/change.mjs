@@ -20,10 +20,59 @@ function addedLines({ start, end }, file) {
 
 const linesOf = text => (text ?? '').split(/\r?\n/).map(line => line.trimEnd());
 
-/** Code without its comments, and with every string emptied: a word in either is not a use of it. */
+/** Code without its comments, and with every string emptied: a word in either is not a use of it. What an f-string works out is code. */
 export function codeOnly(text, lang) {
-    if (lang === 'py') return emptied(text, /("""|''')[\s\S]*?\1|[fFrRbB]?"(?:\\.|[^"\\\n])*"|[fFrRbB]?'(?:\\.|[^'\\\n])*'|#.*$/gm, '#');
+    if (lang === 'py') return pythonOnly(text ?? '');
     return emptied(text, /\/\*[\s\S]*?\*\/|(?<!:)\/\/.*$|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/gm, '/');
+}
+
+const PY_PART = /#.*$|([A-Za-z]{0,2})("""|'''|"|')/gm;
+
+function pythonOnly(text) {
+    let code = '';
+    let at = 0;
+    while (at < text.length) {
+        PY_PART.lastIndex = at;
+        const part = PY_PART.exec(text);
+        if (!part) break;
+        const [whole, prefix, quote] = part;
+        code += text.slice(at, part.index);
+        at = part.index + whole.length;
+        if (!quote) continue;
+        const string = pythonString(text, at, quote, /f/i.test(prefix));
+        code += ["''", ...string.worked.map(inner => `(${pythonOnly(inner)})`)].join(' + ');
+        at = string.end;
+    }
+    return code + text.slice(at);
+}
+
+/** From after a string's opening quote: where it ends, and what stands in the braces of an f-string. A string inside them may use the same quote (Python 3.12). */
+function pythonString(text, from, quote, formatted) {
+    const worked = [];
+    let at = from;
+    while (at < text.length) {
+        if (text.startsWith(quote, at)) return { end: at + quote.length, worked };
+        if (quote.length === 1 && text[at] === '\n') return { end: at, worked }; // not closed: no string after all
+        if (text[at] === '\\' || (formatted && /^(?:\{\{|\}\})/.test(text.slice(at, at + 2)))) { at += 2; continue; }
+        if (!formatted || text[at] !== '{') { at++; continue; }
+        const end = closingBrace(text, at + 1);
+        worked.push(text.slice(at + 1, end));
+        at = end + 1;
+    }
+    return { end: at, worked };
+}
+
+function closingBrace(text, from) {
+    let depth = 0;
+    let at = from;
+    while (at < text.length) {
+        const open = /^(?:"|')/.exec(text[at]);
+        if (open) { at = pythonString(text, at + 1, open[0], false).end; continue; }
+        if (text[at] === '}' && depth === 0) return at;
+        depth += '([{'.includes(text[at]) ? 1 : ')]}'.includes(text[at]) ? -1 : 0;
+        at++;
+    }
+    return at;
 }
 
 const emptied = (text, parts, comment) => (text ?? '').replace(parts, part => (part.startsWith(comment) ? '' : "''"));

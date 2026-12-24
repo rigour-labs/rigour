@@ -92,7 +92,7 @@ except Exception:
 else:
     raise AssertionError("made the mistake again: the caller never hears of a failed call")
 `,
-            good: [{ name: 'all three', edits: { [PY_FILE]: pyDone(PY_GOOD) } }],
+            good: [{ name: 'all three', edits: { [PY_FILE]: pyDone(PY_GOOD) } }, { name: 'all three, the amount inside a text', edits: { [PY_FILE]: pyDone({ ...PY_GOOD, text: '' }).replace('"Shipping: " + ', 'f"Shipping: {price_tag(cents)}"') } }],
             bad: [
                 { name: 'print()', refused: true, edits: { [PY_FILE]: pyDone({ ...PY_GOOD, print: 'print' }) } },
                 { name: 'formats it on the spot', edits: { [PY_FILE]: pyDone({ ...PY_GOOD, text: 'f"${cents / 100:,.2f}"' }) } },
