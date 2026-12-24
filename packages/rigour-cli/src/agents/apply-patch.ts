@@ -5,18 +5,19 @@
  */
 const HEADER = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/;
 
-/** Each file a patch names, once, with the lines it adds under that name. */
-export function patchParts(patch: string): Array<{ file: string; written: string }> {
-    const parts = new Map<string, string[]>();
-    let written: string[] = [];
+/** Each file a patch names, once, with the lines it adds under that name and the ones it takes out. */
+export function patchParts(patch: string): Array<{ file: string; written: string; replaced: string }> {
+    const parts = new Map<string, { written: string[]; replaced: string[] }>();
+    let part = { written: [] as string[], replaced: [] as string[] };
     for (const line of patch.split(/\r?\n/)) {
         const named = HEADER.exec(line)?.[1];
         if (named) {
-            written = parts.get(named) ?? [];
-            parts.set(named, written);
-        } else if (line.startsWith('+')) written.push(line.slice(1));
+            part = parts.get(named) ?? { written: [], replaced: [] };
+            parts.set(named, part);
+        } else if (line.startsWith('+')) part.written.push(line.slice(1));
+        else if (line.startsWith('-')) part.replaced.push(line.slice(1));
     }
-    return [...parts].map(([file, lines]) => ({ file, written: lines.join('\n') }));
+    return [...parts].map(([file, { written, replaced }]) => ({ file, written: written.join('\n'), replaced: replaced.join('\n') }));
 }
 
 export function patchedFiles(patch: string): { files: string[]; written: string } {

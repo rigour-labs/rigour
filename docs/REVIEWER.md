@@ -145,6 +145,9 @@ same clean commits reuse a stored verdict, and let a new push be reviewed by its
 commit or a folder with changes in it mean the whole branch is reviewed again, since they can matter to any of it. A path that can't be read ends the review with
 no verdict, instead of a review that quietly knew less.
 
+You need `--related` for a repository the judge should explore. The names a change shares with your other repositories are given to
+every judge without it, both ends of each: [A change that reaches another repository](./OTHER_REPOSITORIES.md).
+
 Only the command names them, never `rigour.yml`, since the change under review can edit that file. Two things are yours to
 watch: what a judge reads goes to its model's vendor, and a finding may name code from a related repository, so don't pass
 a private one when the review is posted somewhere public. Rigour's secret scanner runs over the answer either way.

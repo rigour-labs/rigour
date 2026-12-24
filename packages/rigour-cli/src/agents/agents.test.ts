@@ -43,7 +43,7 @@ describe('one shape for every agent\'s hook', () => {
     });
 
     it('finds every file of a Codex patch, a rename by both names', () => {
-        expect(patchParts(PATCH).filter(part => part.written)).toEqual([{ file: 'src/a.ts', written: 'const a = 1;' }, { file: 'src/b.ts', written: 'export const b = 2;' }]);
+        expect(patchParts(PATCH).filter(part => part.written)).toEqual([{ file: 'src/a.ts', written: 'const a = 1;', replaced: 'old' }, { file: 'src/b.ts', written: 'export const b = 2;', replaced: '' }]);
         expect(patchedFiles(PATCH)).toEqual({ files: ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts'], written: 'const a = 1;\nexport const b = 2;' });
     });
 });

@@ -15,6 +15,7 @@
  */
 import { createHash } from 'crypto';
 import type { Config, Failure } from '../types/index.js';
+import { ACROSS_ASK, acrossFor, acrossLines, needsLook } from '../across/across.js';
 import { reviewChange, type ReviewResult } from '../review/review.js';
 import { typedChecksReason } from '../review/typed/redundancy.js';
 import { buildReviewTask, type ReviewTaskItem } from '../review/review-task.js';
@@ -46,6 +47,8 @@ export interface StopDecision {
     guidance: TeamGuidance[];
     /** A written rule is broken or was asked about and not answered: the same work is held again (up to the attempt cap), not let through as already seen. */
     rulesOpen: boolean;
+    /** Names of the change another repository still uses, or that found no other end (across/across.ts): advice, told once. */
+    across?: { keys: string[]; tell: (keys: string[]) => string };
 }
 
 export interface TeamGuidance { key: string; text: string }
@@ -96,6 +99,8 @@ export async function changeReview(cwd: string, config: Config, sessionBaseline?
 export async function stopReview(cwd: string, config: Config, attempt: number, sessionBaseline?: string): Promise<StopDecision> {
     const { result, blocking, against, diff, goalDescription } = await changeReview(cwd, config, sessionBaseline);
     recordGoal(cwd, 'stop', goalDescription, result);
+    // Local checkouts only: GitHub's search limit would hold up every finish.
+    const across = await acrossAtStop(cwd, config, diff, sessionBaseline);
     const task = buildReviewTask(cwd, diff, config.gates.deep?.router, config.gates.deep?.review_lessons, config.gates.deep?.repo_rules ?? false);
     const unreviewed = config.hooks?.require_review_ack ? task.items : [];
     const unanswered = config.gates.team_rules?.ask_agent === false ? [] : (result.rules ?? []).filter(r => r.state === 'not-checked');
@@ -105,6 +110,7 @@ export async function stopReview(cwd: string, config: Config, attempt: number, s
         // A rule checked or asked about below is not put to the agent a second time as guidance.
         // A habit was told before the code was written; it holds nobody up at the end.
         guidance: teamGuidance({ lessons: task.lessons.filter(l => !l.habit), rules: task.rules.filter(r => !settled.has(r.text)) }),
+        ...(across ? { across } : {}),
         rulesOpen: unanswered.length > 0 || (result.rules ?? []).some(r => r.stops && r.state === 'broken'),
     };
     if (blocking.length === 0 && unreviewed.length === 0 && unanswered.length === 0) return { block: false, message: '', blocking: 0, held: [], ...reviewed };
@@ -114,6 +120,18 @@ export async function stopReview(cwd: string, config: Config, attempt: number, s
         ...(unanswered.length ? [rulesMessage(unanswered, attempt)] : []),
     ].join('\n\n');
     return { block: true, message, blocking: blocking.length + unreviewed.length + Math.min(unanswered.length, MAX_RULES_ASKED), held: blocking.map(heldProblem), ...reviewed };
+}
+
+async function acrossAtStop(cwd: string, config: Config, diff: string, sessionBaseline?: string): Promise<StopDecision['across']> {
+    const { source } = stopSource(cwd, sessionBaseline);
+    const found = await acrossFor(config, { cwd, diff, hook: true, ...(source.mode === 'since' ? { base: source.commit } : {}) });
+    const names = found?.names.filter(needsLook) ?? [];
+    if (!found || !names.length) return undefined;
+    const key = (n: { kind: string; name: string }) => createHash('sha256').update(`across\u0000${n.kind}\u0000${n.name}`).digest('hex').slice(0, 12);
+    return {
+        keys: names.map(key),
+        tell: keys => ['Rigour: this change reaches other repositories.', ...acrossLines(found, names.filter(n => keys.includes(key(n)))), ACROSS_ASK].join('\n'),
+    };
 }
 
 /** A blocking problem as Studio names it: its check, title and file, and the line of its details that says what is wrong. */

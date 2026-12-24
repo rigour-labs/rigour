@@ -25,7 +25,7 @@ import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { gateInOwnProfile } from './push-elsewhere.js';
 import {
-    appendTaskEvent, branchBase, checkoutTop, branchFailures, isCredentialFinding, loadCountedConfig, uncountedNotes, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
+    acrossFor, acrossForJudge, acrossLines, needsLook, type Across, appendTaskEvent, branchBase, checkoutTop, branchFailures, isCredentialFinding, loadCountedConfig, uncountedNotes, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     Logger, type Config, type Failure, type ReviewerResult, type RuleStatus,
 } from '@rigour-labs/core';
 import { loadHookConfig, writeHookLog } from './hooks-stop.js';
@@ -86,7 +86,7 @@ export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH, age
     const { failures, branch } = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
     const log = writePushLog(repo, [...(logged.length ? [`## log\n${logged.join('\n')}`] : []), ...failures.log]);
     if (branch) appendTaskEvent(repo, { kind: 'push', passed: failures.lines.length === 0, failed: failures.lines.length });
-    const advice = [couldNotRunAdvice(failures.couldNotRun), ...uncounted(repo)].filter(Boolean).join('\n');
+    const advice = [couldNotRunAdvice(failures.couldNotRun), acrossAdvice(failures.across), ...uncounted(repo)].filter(Boolean).join('\n');
     if (failures.lines.length === 0) return { exitCode: 0, message: [advice, branch ? await backgroundReviewNote(repo, branch.mainRef, config) : ''].filter(Boolean).join('\n') };
     const against = `${path.basename(repo)}${branch ? ` against ${branch.mainRef.replace(/^refs\/(remotes\/|heads\/)/, '')}` : ''}${log ? ` (full output: ${log})` : ''}`;
     if (reportOnly(repo, config)) return reportOnlyResult(failures, against, advice);
@@ -206,7 +206,7 @@ function reportOnlyResult(failures: GateFailures, against: string, advice: strin
  * check that could not run. `couldNotRun`: checks that could not run, said, never a block (a line, and how many checks
  * it names). `help`: how to fix what blocks, said once after the lines.
  */
-interface GateFailures { lines: string[]; credentials: string[]; credentialFound: boolean; couldNotRun: NotRun[]; log: string[]; help: string[] }
+interface GateFailures { lines: string[]; credentials: string[]; credentialFound: boolean; couldNotRun: NotRun[]; log: string[]; help: string[]; /** Where the change reaches another repository: advice, never a block. */ across?: Across }
 
 /** A line on checks that could not run, and how many checks it names (the project's tools one install stopped share one). */
 interface NotRun { line: string; checks: number }
@@ -244,10 +244,16 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
     await toolchainFailures(repo, base, config, review, out);
     const settings = resolveReviewer(config);
     if (settings.enabled && settings.on_push === 'wait') {
-        const reviewer = await runReviewer(repo, mainRef.replace(/^refs\/(remotes\/|heads\/)/, ''), config, undefined, undefined, { trigger: 'push', ...reviewerInputs(review) });
+        const reviewer = await runReviewer(repo, mainRef.replace(/^refs\/(remotes\/|heads\/)/, ''), config, undefined, undefined, { trigger: 'push', across: acrossForJudge(out.across), ...reviewerInputs(review) });
         if (reviewer.outcome === 'unavailable') out.couldNotRun.push(...reviewerLines(reviewer).map(line => ({ line, checks: 1 })));
         else if (reviewerBlocks(reviewer)) out.lines.push(...reviewerLines(reviewer));
     }
+}
+
+/** Names the push takes away, or leaves with no other end, where another repository has a say in them (core across/across.ts). */
+function acrossAdvice(across: Across | undefined): string {
+    const names = across?.names.filter(needsLook) ?? [];
+    return names.length ? ['Rigour: this push reaches other repositories (not blocking):', ...acrossLines(across!, names)].join('\n') : '';
 }
 
 const short = (rule: string) => (rule.length > 160 ? `${rule.slice(0, 159)}…` : rule);
@@ -269,6 +275,7 @@ async function runReview(repo: string, base: string, config: Config, out: GateFa
     try {
         const diff = diffFromGit(repo, source);
         const goalDescription = await hookGoalDescription(repo, config);
+        out.across = await acrossFor(config, { cwd: repo, diff, base, github: true, hook: true });
         // A person waits on the push: the typed checks get a minute here, their full limit in a review or in CI.
         const review = await reviewChange({ cwd: repo, config, compareTests: false, diff, source, typed: true, typedTimeoutMs: PUSH_TYPED_TIMEOUT_MS, ...(goalDescription !== undefined ? { goalDescription } : {}) });
         recordGoal(repo, 'push', goalDescription, review);

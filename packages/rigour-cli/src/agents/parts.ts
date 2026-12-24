@@ -6,6 +6,7 @@ import { briefFiles } from './brief-files.js';
 import { briefAtPrompt, briefAtStart, briefHelper } from './brief-task.js';
 import { repositoryTopOf } from './brief-settings.js';
 import { correctionsBeforeEdit } from './corrections-part.js';
+import { otherRepositories } from './other-repositories.js';
 import type { Part, Parts } from './moments.js';
 import { askThroughCursor, takeAnswer } from './person-part.js';
 import { PLAN_PARTS } from './plan-parts.js';
@@ -25,7 +26,7 @@ export const PARTS: Parts = {
     start: [fetchTeam, briefAtStart, ...plan('start')],
     helper: [briefHelper, ...plan('helper')],
     prompt: [takeAnswer, briefAtPrompt, ...plan('prompt'), askThroughCursor],
-    edit: [correctionsBeforeEdit, ...plan('edit'), briefFiles],
+    edit: [correctionsBeforeEdit, ...plan('edit'), briefFiles, otherRepositories],
     command: [briefFiles],
     edited: plan('edited'),
     ran: plan('ran'),
@@ -33,7 +34,7 @@ export const PARTS: Parts = {
     other: plan('other'),
 };
 
-const BRIEFS = new Set<Part>([briefAtStart, briefHelper, briefAtPrompt, briefFiles]);
+const BRIEFS = new Set<Part>([briefAtStart, briefHelper, briefAtPrompt, briefFiles, otherRepositories]);
 
 /** The parts as an install without briefings runs them (`--no-brief`). */
 export const partsFor = (brief: boolean): Parts => (brief ? PARTS : Object.fromEntries(Object.entries(PARTS).map(([moment, parts]) => [moment, parts.filter(part => !BRIEFS.has(part))])));

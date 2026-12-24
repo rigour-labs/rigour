@@ -10,6 +10,9 @@
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import type { Config } from '../../types/index.js';
+import { acrossFor } from '../../across/across.js';
+import { acrossForJudge } from '../../across/judge.js';
+import { diffFromGit } from '../git-diff.js';
 import { reviewChange } from '../review.js';
 import { pushReviewSkip, runReviewer, type ModeRecord, type ReviewerResult } from '../reviewer.js';
 import { defaultExec, type Exec } from './exec.js';
@@ -58,8 +61,9 @@ export async function backgroundReview(cwd: string, job: BackgroundJob, config: 
         // The typed checks' hints (a nested scan, a value that only leaves through serialisation) are the reviewer's candidates to confirm.
         // A detached worktree of the pushed commit: the typed checks never load its node_modules (projectCode, review.ts).
         const review = await reviewChange({ cwd: worktree, config, compareTests: false, source: { mode: 'base', base: job.base }, typed: true, projectCode: false });
+        const across = await acrossFor(config, { cwd: worktree, diff: diffFromGit(worktree, { mode: 'base', base: job.base }), base: job.base, branch: job.branch, github: true, state: cwd });
         // The worktree has the commit, not the team's untracked state: dismissals and reviewed functions come from the checkout.
-        const result = await runReviewer(worktree, job.base, config, exec, log, { trigger: 'push', branch: job.branch, stateRoot: cwd, ...reviewerInputs(review) });
+        const result = await runReviewer(worktree, job.base, config, exec, log, { trigger: 'push', branch: job.branch, stateRoot: cwd, across: acrossForJudge(across), ...reviewerInputs(review) });
         log(`review of ${job.head.slice(0, 9)}: ${result.outcome}${result.reason ? ` (${result.reason})` : ''}${result.items.length ? `, ${result.items.length} open item(s)` : ''}`);
         for (const item of result.items) log(`  ${itemLine(item)}`);
         notify(`Rigour review of ${job.branch} @ ${job.head.slice(0, 9)}: ${result.outcome}${result.items.length ? `, ${result.items.length} open item(s)` : ''}`);

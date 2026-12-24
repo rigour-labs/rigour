@@ -33,6 +33,7 @@ Two settings change the picture:
 | Before the agent says done (stop hook) | The review below, without the typed checks, plus the branch checks when on a branch. At most three stops. It also asks the agent, once per session for each, to check the change against the team's verified review lessons that apply to it (and the repository rules that name it, when `gates.deep.repo_rules` is on). |
 | Before `git push` | The review with the typed checks, the branch checks, and the push-time toolchain. The reviewer too, when it is turned on ([REVIEWER.md](REVIEWER.md)). |
 | `rigour review` | The review with the typed checks. No branch checks, no toolchain. Model review only when you pass `--deep`, `--pro`, `--max` or `-k` ([MODEL_REVIEW.md](MODEL_REVIEW.md)). |
+| All four above | Where the change reaches another repository through a name both use: advice, never a block ([OTHER_REPOSITORIES.md](OTHER_REPOSITORIES.md)). |
 | `rigour check` | The repository-wide gates and the `commands:` in rigour.yml. None of the review-only checks. |
 
 ### `rigour review` and `rigour check` compared

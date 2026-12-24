@@ -162,6 +162,15 @@ describe('the reviewer', () => {
         expect(delta.answerInReply).toEqual([]);
     });
 
+    it('gives the judge the names shared with other repositories, and asks again only when the other end changed', async () => {
+        const seen = seenNow();
+        const run = (across?: string) => runReviewer(repo, 'main', config, fakes(() => JSON.stringify(EMPTY), seen), () => undefined, { hints: 'src/job.ts:2 a hint', ...(across ? { across } : {}) });
+        await run('## loyalty_tier, read as a number');
+        expect(seen.files['hints.txt']).toBe('src/job.ts:2 a hint\n\n## loyalty_tier, read as a number');
+        expect((await run('## loyalty_tier, read as a number')).cached).toBe(true);
+        expect((await run('## loyalty_tier, read as text')).cached).toBe(false);
+    });
+
     it('resolves a previous item only with evidence, and never blocks on an item that names code the checkout does not have', async () => {
         const seen = seenNow();
         const first = await runReviewer(repo, 'main', config, fakes(() => JSON.stringify({ ...EMPTY, findings: [{ class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', quote: 'export function job() {', consequence: 'a second run reads stale rows' }, { class: 'dead-code', file: 'src/ghost.ts', line: 1, issue: 'unused', consequence: 'a second run reads stale rows' }, { class: 'dead-code', file: '', issue: 'somewhere, no file named', consequence: 'a second run reads stale rows' }] }), seen), () => undefined);

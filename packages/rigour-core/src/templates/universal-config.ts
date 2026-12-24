@@ -310,6 +310,7 @@ export const UNIVERSAL_CONFIG: Config = {
     review: {
         include_heuristics: false,
         show_preexisting: false,
+        other_repositories: true,
         review_points: false,
         max_review_points: 5,
         goal: 'off',

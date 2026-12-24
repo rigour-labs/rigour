@@ -5,7 +5,7 @@
  * With no diff, the change is taken from git: uncommitted work (what the
  * agent just wrote, new files included), or the branch against `base`.
  */
-import { acknowledgeReview, buildQualityReceipt, buildReviewTask, receiptReport, diffFromGit, readiness, readinessJson, recordFixLessons, storedReviewerResult, recordLessonsServed, recordReviewOutcome, reviewChange, toReviewFinding, type Config, type DiffSource, type QualityReceipt, type ReviewResult } from "@rigour-labs/core";
+import { ACROSS_ASK, acrossFor, acrossJson, acknowledgeReview, buildQualityReceipt, buildReviewTask, receiptReport, diffFromGit, readiness, readinessJson, recordFixLessons, storedReviewerResult, recordLessonsServed, recordReviewOutcome, reviewChange, toReviewFinding, type Config, type DiffSource, type QualityReceipt, type ReviewResult } from "@rigour-labs/core";
 import { notifyProgress } from '../utils/notifications.js';
 
 type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
@@ -55,6 +55,7 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
         const capture = recordReviewOutcome(cwd, result.findings, Object.keys(result.changedLines), 'review');
         if (task) recordLessonsServed(cwd, 'review', task.lessons.map(l => l.text));
         await recordFixLessons(cwd, capture.fixes).catch(() => undefined); // learning never fails a review
+        const across = args.diff !== undefined || args.files?.length ? undefined : await acrossFor(config, { cwd, diff, github: true, ...(args.base ? { base: args.base } : {}) });
         const stats = result.report?.stats;
         const receipt = qualityReceipt(config, cwd, diff);
         return text({
@@ -70,6 +71,8 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
             context_findings: result.contextFindings.map(toReviewFinding),
             // What each must rule of the team rests on; "agent-says" is the agent's own word, and "not-checked" is just that.
             ...(result.rules?.length ? { rules: result.rules } : {}),
+            // Names this change shares with the owner's other repositories: advice, never part of the status.
+            ...(across ? { other_repositories: { ...acrossJson(across), ask: ACROSS_ASK } } : {}),
             advisory_count: result.advisory.length,
             muted_count: result.muted,
             excluded_outside_changed_lines: result.excludedOutsideChangedLines,

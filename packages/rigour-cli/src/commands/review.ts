@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns, leaveCheckoutOffPath } from '@rigour-labs/core';
+import { acrossFor, acrossForJudge, acrossJson, acrossLines, type Across, appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns, leaveCheckoutOffPath } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -118,7 +118,10 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         // The checkout's event log is its own agents' history: an independent review of it writes nothing there.
         if (options.base && !options.independent) recordPrCatches(cwd, result.findings);
         const receipt = receiptFor(cwd, await inScope(cwd, diff ?? changeDiff(cwd, source), options.files), config, !!options.independent);
-        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, options.single ? { mode: 'single' } : {}, result, { goal: options.goal, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options), contextFile: options.contextFile, related: options.related, mcp: options.mcp, findEverything: options.findEverything }) : undefined;
+        // Someone else's checkout, a patch or a list of files is not a branch of a feature: only this repository's own work is followed.
+        const across = options.independent || options.diff || options.files || diff !== undefined ? undefined
+            : await acrossFor(config, { cwd, diff: changeDiff(cwd, source) ?? '', github: true, ...(options.base ? { base: mergeBaseOf(cwd, options.base) } : {}) });
+        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, options.single ? { mode: 'single' } : {}, result, { goal: options.goal, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options), contextFile: options.contextFile, related: options.related, mcp: options.mcp, findEverything: options.findEverything, across: acrossForJudge(across) }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };
@@ -136,7 +139,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         const notTrusted = reviewer ? undefined : storedVerdictDistrust(options);
         const stored = reviewer || notTrusted ? undefined : await storedReviewerResult(cwd, options.diff || options.files ? undefined : options.base);
         const ready = readiness({ review: result, reviewer: reviewer ?? stored, receipt, description: readPullRequest(cwd, options, process.env)?.body, reviewerAsked: !!options.reviewer, storedNotTrusted: notTrusted });
-        await print({ result, ready, receipt, reviewer, checked, goal: goalReport(goal, goalDescription, result) }, options, { cwd, scope: scopeOf(options), commits: commitsOf(cwd, options.base), ms: Date.now() - started });
+        await print({ result, ready, receipt, reviewer, checked, across, goal: goalReport(goal, goalDescription, result) }, options, { cwd, scope: scopeOf(options), commits: commitsOf(cwd, options.base), ms: Date.now() - started });
         if (!isDeep && !receipt && !options.ci && !options.json && !options.githubSummary) {
             hintReviewTask(cwd, diff ?? diffFromGit(cwd, source), config.gates.deep?.router);
         }
@@ -244,6 +247,7 @@ interface Outcome {
     reviewer: ReviewerResult | undefined;
     checked: Checked | undefined;
     goal: GoalReport | undefined;
+    across: Across | undefined;
 }
 
 async function print(outcome: Outcome, options: ReviewOptions, context: Omit<HumanContext, 'receipt'>): Promise<void> {
@@ -264,9 +268,18 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
         return printReadiness(ready, false);
     }
     printHuman(result, { ...context, receipt, nothingHint: nothingToReviewHint(options), afterHeader: testLines, all: options.all, notes: options.notes, showReceipt: options.receipt, ...(reviewer?.outcome === 'unavailable' ? { reviewerUnavailable: reviewer.reason ?? 'no reviewer ran' } : {}) });
+    printAcross(outcome.across);
     if (reviewer) printReviewer(reviewer, { notes: options.notes });
     // The table only with --all: by default the line and what it means (docs/CI.md).
     if (result.report) printReadiness(ready, true, undefined, { table: !!options.all });
+}
+
+/** Where the change reaches another repository: advice, so it is said beside the verdict and never part of it. */
+function printAcross(across: Across | undefined): void {
+    if (!across) return;
+    console.log(chalk.yellow('This change reaches other repositories (advice, never blocks):'));
+    for (const line of acrossLines(across)) console.log(line.startsWith('- ') ? chalk.yellow(`    ${line.slice(2)}`) : chalk.dim(`    ${line}`));
+    console.log('');
 }
 
 /** What to run instead when there is nothing to review: the other source, by what this run read. */
@@ -309,7 +322,7 @@ async function inScope(cwd: string, diff: string | undefined, files: string | un
     return diff !== undefined && named.length ? diffInScope(diff, await normalizeScopePatterns(cwd, named)) : diff;
 }
 
-function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome, summary: ReturnType<typeof buildCiReviewSummary>): Promise<void> {
+function writeJson({ result, ready, receipt, reviewer, checked, goal, across }: Outcome, summary: ReturnType<typeof buildCiReviewSummary>): Promise<void> {
     const stats = result.report?.stats;
     const json = JSON.stringify({
         status: reviewStatus(result, reviewer),
@@ -343,6 +356,7 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         ...(result.typedNotRun ? { typed_not_run: result.typedNotRun } : {}),
         ...(result.typedNotJudged ? { typed_not_judged: result.typedNotJudged } : {}),
         ...(result.diffTestsRefused ? { diff_tests_refused: result.diffTestsRefused } : {}),
+        ...(across ? { other_repositories: acrossJson(across) } : {}),
         ...(receipt ? { receipt: receiptReport(receipt) } : {}),
         ...(reviewer ? { reviewer: reviewerJson(reviewer) } : {}),
     }, null, 2);

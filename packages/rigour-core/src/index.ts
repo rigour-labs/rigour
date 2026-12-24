@@ -26,6 +26,9 @@ export { checkoutTop, localStateDir, localStatePath, isLocalStateFile, inLocalSt
 export { homeFor, rigourUserDir, repoStateDir, legacyStateNote, planStateMerge, applyStateMerge, type StateMergeStep } from './utils/user-state.js';
 export { locateTransformers, pruneSemanticRuntime, RETIRED_TRANSFORMERS_PACKAGE, retiredSemanticRuntimeInstalled, SEMANTIC_INSTALL_ENV, semanticRuntimeDir, semanticRuntimeInstalled, TRANSFORMERS_SPEC } from './pattern-index/semantic-runtime.js';
 export { testChangeText, type TestComparison, type TestChange } from './review/verification-integrity.js';
+export { ACROSS_ASK, acrossFor, acrossJson, acrossLines, acrossRepositories, needsLook, type Across } from './across/across.js';
+export { acrossForJudge } from './across/judge.js';
+export { nameBesideEdit } from './across/edit.js';
 export { reviewChange, toReviewFinding, type ReviewInput, type ReviewResult, type ReviewFinding } from './review/review.js';
 export { typedChecksReason } from './review/typed/redundancy.js';
 export { splitByChangedLines, type ChangedLineSplit } from './review/changed-lines.js';

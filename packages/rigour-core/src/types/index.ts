@@ -453,6 +453,8 @@ export const ConfigSchema = z.object({
         include_heuristics: z.boolean().optional().default(false),
         /** Also report findings the base already had; by default only what the change introduced is (baseline.ts). */
         show_preexisting: z.boolean().optional().default(false),
+        /** Follow the names a change shares with the owner's other repositories to their other end there (across/across.ts). Advice, never a block. */
+        other_repositories: z.boolean().optional().default(true),
         /**
          * The model reviewer also raises review points: what a careful reviewer would ask to change though nothing goes
          * wrong today (one job done twice, a cheaper path, an unneeded lock, a forgotten branch). Never a block; at most

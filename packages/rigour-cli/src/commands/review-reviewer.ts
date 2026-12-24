@@ -19,14 +19,14 @@ export function reviewerBase(cwd: string, named: string | undefined): string | u
  * `run.blind` (or RIGOUR_REVIEWER_BLIND=1): the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed).
  * `run.trustedRef` (an independent review's base): the team's review instructions are read there; with `run.ci` or `run.independent` no judge runs code.
  */
-export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean; pr?: number; contextFile?: string; related?: string[]; mcp?: string; findEverything?: boolean }): Promise<ReviewerResult> {
+export async function reviewerFor(cwd: string, base: string | undefined, config: Config, full: boolean, choice: RunChoice, review: ReviewResult, run: { goal: boolean | undefined; blind: boolean; trustedRef: string | undefined; ci: boolean; independent: boolean; pr?: number; contextFile?: string; related?: string[]; mcp?: string; findEverything?: boolean; across?: string }): Promise<ReviewerResult> {
     const { goal, blind } = run;
     const trust = { ...(run.trustedRef ? { trustedRef: run.trustedRef } : {}), ...(run.ci ? { ci: true } : {}), ...(run.independent ? { independent: true } : {}), ...(run.pr !== undefined ? { pr: run.pr } : {}) };
     // As the shell gave them: from where the command ran, not from the repository's root.
     const context = { ...(run.contextFile ? { file: path.resolve(cwd, run.contextFile) } : {}), ...(run.related?.length ? { related: run.related.map(dir => path.resolve(cwd, dir)) } : {}), ...(run.mcp ? { mcp: path.resolve(cwd, run.mcp) } : {}) };
     if (!base) return { outcome: 'unavailable', items: [], unverified: [], resolved: [], answerInReply: [], notes: [], advisory: [], dismissed: [], reason: 'no base to review against: pass --base, or fetch the main branch', reviewers: [], cached: false };
     const withoutPr = blind || process.env.RIGOUR_REVIEWER_BLIND === '1';
-    return runReviewer(cwd, base, config, undefined, undefined, { trigger: 'review', full, choice, ...(withoutPr ? { blind: true } : {}), ...(goal !== undefined ? { goal } : {}), ...trust, ...(Object.keys(context).length ? { context } : {}), ...(run.findEverything ? { findEverything: true } : {}), ...reviewerInputs(review) });
+    return runReviewer(cwd, base, config, undefined, undefined, { trigger: 'review', full, choice, ...(withoutPr ? { blind: true } : {}), ...(goal !== undefined ? { goal } : {}), ...trust, ...(Object.keys(context).length ? { context } : {}), ...(run.findEverything ? { findEverything: true } : {}), ...(run.across ? { across: run.across } : {}), ...reviewerInputs(review) });
 }
 
 /** Verified should-fixes shown in full before the rest fold into a count. */

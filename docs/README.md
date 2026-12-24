@@ -32,6 +32,7 @@ To see it all in about 15 seconds, run `npx @rigour-labs/cli demo`.
 | Measuring Rigour against your team's own past reviews | [Backtest](./BACKTEST.md) |
 | Scoring Rigour on a public benchmark beside other review tools (for people working on Rigour) | [Public benchmark](./PUBLIC_BENCHMARK.md) |
 | What an agent is told about the team before it writes | [The briefing](./BRIEF.md) |
+| What Rigour says when a change reaches another repository | [Other repositories](./OTHER_REPOSITORIES.md) |
 | How a change is held to the rules your team wrote | [Rules your team wrote](./RULES.md) |
 | How an agent is held to the plan a person approved, and what it has to prove at the finish | [The approved plan](./PLAN.md) |
 | What an agent cannot decide for you, and how you decide it | [What only a person decides](./PERSON_DECISIONS.md) |
@@ -56,6 +57,7 @@ Newest first. Releases without a page here (7.0.3 to 7.3.1, 7.4.0, 7.4.3, 7.4.4,
 
 | Version | What changed |
 | --- | --- |
+| [7.7.0](./releases/7.7.0.md) | A change that reaches another repository is noticed |
 | [7.6.1](./releases/7.6.1.md) | The reviewer's panel, orchestrator and second look are gone (upgrade notes), team lessons reach reviews on GitHub |
 | [7.6.0](./releases/7.6.0.md) | Useful brief on a new repository, learned rules advise by default, report-only still refuses credentials (upgrade notes) |
 | [7.4.2](./releases/7.4.2.md) | The reviewer no longer loads a reviewed repository's Claude Code settings; cost caps that hold |

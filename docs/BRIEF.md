@@ -32,6 +32,8 @@ Rigour briefing for PROJ-123: how this team builds the code this task will likel
   [habits a person confirmed](./HABITS.md) for files like it, each once a session. And on this edit or a
   later one: the code that exists already, when the edit writes it again. This is when the task's files are known,
   and so when a briefing can be specific.
+- **An edit that takes out or brings in a name another repository uses**: where it is used there, each name once a
+  session ([A change that reaches another repository](./OTHER_REPOSITORIES.md)).
 - **The prompt that starts a task.** Up to ten items for the task as a whole: at a session's first prompt, and again at
   a later one that starts another task. At that moment often only the goal's words are known, so this briefing is the
   thinner of the two.

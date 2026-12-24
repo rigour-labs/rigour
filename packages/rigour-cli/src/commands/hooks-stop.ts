@@ -116,14 +116,18 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
         const fresh = untaught(cwd, session, decision.guidance.map(g => g.key));
         const guidance = decision.guidance.filter(g => fresh.includes(g.key));
         recordTaught(cwd, session, fresh);
+        const names = untaught(cwd, session, decision.across?.keys ?? []);
+        const across = names.length && !reportingOnly ? decision.across!.tell(names) : '';
+        recordTaught(cwd, session, names);
         const asides = [guidance.length ? teamMessage(guidance) : '', corrections].filter(Boolean);
         const uncounted = notCounted(cwd);
         if (!decision.block) {
             clearStopAttempts(cwd, session);
             // Nothing to hold the agent for: what does not count is said to the person beside it.
+            if (across && !asides.length) return advise(tool, across, uncounted);
             if (!asides.length || reportingOnly) return uncounted ? tellPerson(tool, uncounted) : '';
         }
-        return blockWith(tool, [decision.block ? decision.message : '', ...asides, uncounted].filter(Boolean).join('\n\n'));
+        return blockWith(tool, [decision.block ? decision.message : '', ...asides, across, uncounted].filter(Boolean).join('\n\n'));
     } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(`Rigour stop review failed: ${reason}\n`);
@@ -164,6 +168,15 @@ function notCounted(cwd: string): string {
 function tellPerson(tool: StopTool, message: string): string {
     process.stderr.write(`Rigour: ${message}\n`);
     return tool !== 'cursor' ? JSON.stringify({ systemMessage: `Rigour: ${message}` }) : '';
+}
+
+/**
+ * Advice for the agent with nothing to hold it for. Claude Code takes it as context at a stop (its hooks reference, "Stop
+ * decision control": non-error feedback); Codex and Cursor have only the one way to say anything to an agent there.
+ */
+function advise(tool: StopTool, message: string, person: string): string {
+    if (tool !== 'claude') return blockWith(tool, [message, person].filter(Boolean).join('\n\n'));
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: message }, ...(person ? { systemMessage: `Rigour: ${person}` } : {}) });
 }
 
 function blockWith(tool: StopTool, message: string): string {

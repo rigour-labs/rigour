@@ -91,6 +91,8 @@ export interface ReviewerOptions {
     force?: boolean;
     /** Deterministic hints (a nested scan, a property that only leaves through serialisation): candidates for the reviewer to confirm. */
     hints?: string;
+    /** The names the change shares with other repositories, both ends of each (across/judge.ts): one narrow question on each. */
+    across?: string;
     /** What Rigour's checks already found on this change: settled, so no judge spends a turn finding it again. */
     checks?: string[];
     /** Lessons the team's compiled checks covered on this change (review.ts): left out of the judge's lessons, and said so. */
@@ -422,7 +424,8 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
     const maxReviewPoints = everything ? Infinity : config.review?.max_review_points;
     // The six constants hold the places of settings that no longer exist, at the values nearly everyone had: without them
     // every kept verdict would have another key, and be paid for again.
-    const inputsKey = sha([PROMPT_VERSION, rules, body, goalText, reviews.key, JSON.stringify([false, reviewPointsOn, settings.mode, false, settings.judges, 'always', 20, {}, settings.models, candidates, '']), [...installed].map(([n, i]) => `${n} ${i.version}`).join(';'), ...switchKeys, ...hostKey]);
+    // What the other repositories hold now is part of what a verdict answers.
+    const inputsKey = sha([PROMPT_VERSION, rules, body, goalText, reviews.key, JSON.stringify([false, reviewPointsOn, settings.mode, false, settings.judges, 'always', 20, {}, settings.models, candidates, '']), [...installed].map(([n, i]) => `${n} ${i.version}`).join(';'), ...switchKeys, ...hostKey, ...(options.across ? [sha([options.across])] : [])]);
     // Asked for in full, required or independent: a judge reads the change, and a verdict no judge gave never answers for one.
     const mayAskNone = !options.full && !options.force && !options.independent && !options.trustedRef && !settings.required.mode;
     if (!options.force && previous?.head === head && previous.inputsKey === inputsKey && !(options.full && previous.mode === 'delta') && fs.existsSync(store.decidedPath(previous.verdict))) {
@@ -448,6 +451,7 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         ...(settings.instructions && instructions?.text ? { instructions: { file: settings.instructions, text: instructions.text } } : {}),
         docs: await relatedDocs(cwd, changedFiles, exec),
     });
+    const hints = [options.hints?.trim(), options.across].filter(Boolean).join('\n\n') || 'none\n';
     const reviewerVersions = reviewers.map(name => `${name} ${installed.get(name)!.version}`).join(';');
     // What changes the instructions themselves; the context pack changes with every commit, so it is in the fingerprint, not here.
     const rulesHash = sha([reviewerVersions, PROMPT_VERSION, rules, body, reviews.key, ...switchKeys, ...hostKey]);
@@ -664,13 +668,13 @@ async function review(cwd: string, base: string, config: Config, exec: Exec, pro
         const diffstatFile = file('diffstat.txt', await git(['diff', '--stat', `${baseSha}...HEAD`]));
         const diffFile = file('full.diff', fullDiff);
         const contextFile = file('team-knowledge.md', context.text);
-        const hintsFile = file('hints.txt', options.hints?.trim() || 'none\n');
+        const hintsFile = file('hints.txt', hints);
         const goalFile = goalText ? file('declared-goal.md', `${goalText}\n`) : undefined;
         const factsFile = added?.facts ? file('facts.md', added.facts.text) : undefined;
         const hostBlock = added && (factsFile || added.related.length || added.tools) ? hostContextBlock(added, factsFile) : undefined;
         // The host's context goes to every judge.
         const withHost = (text: string) => (hostBlock ? beforeAnswerFormat(text, hostBlock) : text);
-        inlineInputs = [[reviewsFile, reviews.markdown], [prBodyFile, body], [diffstatFile, await git(['diff', '--stat', `${baseSha}...HEAD`])], [diffFile, fullDiff], [contextFile, context.text], [hintsFile, options.hints?.trim() || 'none\n'], ...(goalFile ? [[goalFile, `${goalText}\n`]] : []), ...(factsFile ? [[factsFile, added!.facts!.text]] : [])].map(([p, text]) => ({ path: p, text }));
+        inlineInputs = [[reviewsFile, reviews.markdown], [prBodyFile, body], [diffstatFile, await git(['diff', '--stat', `${baseSha}...HEAD`])], [diffFile, fullDiff], [contextFile, context.text], [hintsFile, hints], ...(goalFile ? [[goalFile, `${goalText}\n`]] : []), ...(factsFile ? [[factsFile, added!.facts!.text]] : [])].map(([p, text]) => ({ path: p, text }));
         let delta = '';
         let deltaDiff: string | undefined;
         // A reviewer must report on the human reviews, unless every point was settled by the previous verdict and is carried.

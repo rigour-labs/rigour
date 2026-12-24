@@ -37,7 +37,7 @@ function targetsOf(event: AgentEvent): Target[] {
  * names make two spellings of one folder). A file being created is placed through the nearest folder that exists.
  * Undefined for a file outside this repository.
  */
-function inRepository(root: string, file: string): string | undefined {
+export function inRepository(root: string, file: string): string | undefined {
     let dir = path.dirname(file);
     const rest = [path.basename(file)];
     while (!fs.existsSync(dir) && path.dirname(dir) !== dir) {
