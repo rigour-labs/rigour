@@ -1,5 +1,5 @@
 /**
- * Runs named tests with the project's own runner and reads what each did: vitest, jest, Node's own and pytest. Only
+ * Runs named tests with the project's own runner and reads what each did: vitest, jest, Node's own, pytest and unittest. Only
  * what is installed runs, never a download, and with less than the person's own shell has (confined.ts). What could not run says why, and is never taken for a pass or a failure.
  */
 import { execa } from 'execa';
@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { ProjectFacts } from '../semantic/project-facts.js';
 import { installedBin } from '../utils/installed-bin.js';
+import { PYTHON_TESTS } from './python-tests.js';
 import { confined, UNCONFINED, withoutSecrets, type Command } from './confined.js';
 
 export interface TestResult { name: string; state: 'pass' | 'fail' | 'skip'; message: string }
@@ -15,10 +16,10 @@ export interface TestResult { name: string; state: 'pass' | 'fail' | 'skip'; mes
 export interface FileResult { tests: TestResult[]; message?: string }
 export type RunResults = { files: Map<string, FileResult> } | { notRun: string };
 
-type RunnerName = 'vitest' | 'jest' | 'node' | 'pytest';
+type RunnerName = 'vitest' | 'jest' | 'node' | 'python';
 export interface Runner { name: RunnerName; /** Where it runs, from the repository's top. */ dir: string }
 
-/** What says where a Python project starts: pytest is run from there, as a person does. */
+/** What says where a Python project starts: its tests are run from there, as a person does. */
 const PYTHON_PROJECT = ['pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg', 'setup.py'];
 /** Runners Rigour does not run. A package that declares one is not given another package's vitest or jest. */
 const OTHER_RUNNERS = ['mocha', 'ava', 'jasmine', 'karma', 'tap', 'uvu', 'cypress', '@playwright/test', 'playwright'];
@@ -31,7 +32,7 @@ function upFrom(dir: string): string[] {
 
 /** The runner a test file belongs to, or why there is none. */
 export function runnerFor(top: string, file: string): Runner | { notRun: string } {
-    if (file.endsWith('.py')) return { name: 'pytest', dir: upFrom(path.posix.dirname(file)).find(dir => PYTHON_PROJECT.some(name => fs.existsSync(path.join(top, dir, name)))) ?? '' };
+    if (file.endsWith('.py')) return { name: 'python', dir: upFrom(path.posix.dirname(file)).find(dir => PYTHON_PROJECT.some(name => fs.existsSync(path.join(top, dir, name)))) ?? '' };
     if (!/\.[cm]?[jt]sx?$/.test(file)) return { notRun: `Rigour does not know how to run ${path.posix.basename(file)}` };
     const facts = new ProjectFacts(top);
     const dir = path.relative(top, facts.packageDir(file) ?? top).split(path.sep).join('/');
@@ -58,10 +59,10 @@ function pythonOf(top: string, dir: string): string {
 function commandFor(runner: Runner, at: { top: string; root: string }, files: string[], report: string): Command | undefined {
     const cwd = path.join(at.root, runner.dir);
     const named = files.map(file => path.relative(cwd, path.join(at.root, file)));
-    if (runner.name === 'pytest') {
+    if (runner.name === 'python') {
         // The copy's code before an installed one: a project installed in place would answer with the checkout's.
         const paths = [...new Set([cwd, path.join(cwd, 'src'), at.root, path.join(at.root, 'src')]), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
-        return { bin: pythonOf(at.top, runner.dir), args: ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', `--junitxml=${report}`, ...named], env: { PYTHONPATH: paths, PYTHONDONTWRITEBYTECODE: '1' } };
+        return { bin: pythonOf(at.top, runner.dir), args: ['-c', PYTHON_TESTS, report, ...named], env: { PYTHONPATH: paths, PYTHONDONTWRITEBYTECODE: '1' } };
     }
     if (runner.name === 'node') {
         const tsx = named.some(file => /\.[cm]?tsx?$/.test(file)) && installedBin(cwd, at.root, 'tsx') ? ['--import', 'tsx'] : [];
@@ -86,7 +87,7 @@ export async function runTests(runner: Runner, at: { top: string; root: string }
         const run = await execa(command.bin, command.args, { cwd, extendEnv: false, env: { ...withoutSecrets(), TMPDIR: folder, TEMP: folder, TMP: folder, CI: '1', FORCE_COLOR: '0', NODE_TEST_CONTEXT: undefined, ...command.env }, timeout: timeoutMs, reject: false, stdin: 'ignore' });
         if (run.timedOut) return { notRun: `the tests took longer than ${Math.round(timeoutMs / 1000)} s` };
         const text = fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : '';
-        if (!text.trim()) return { notRun: `${runner.name} gave no result: ${`${run.stderr ?? ''}\n${run.stdout ?? ''}`.trim().split('\n')[0]?.slice(0, 200) || 'it did not start'}` };
+        if (!text.trim()) return { notRun: `${runner.name === 'python' ? 'Python' : runner.name} gave no result: ${`${run.stderr ?? ''}\n${run.stdout ?? ''}`.trim().split('\n')[0]?.slice(0, 200) || 'it did not start'}` };
         return { files: runner.name === 'vitest' || runner.name === 'jest' ? readJson(text, at.root) : readJunit(text, files) };
     } finally {
         fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
@@ -107,7 +108,7 @@ function readJson(text: string, root: string): Map<string, FileResult> {
 const asText = (text: string): string => text.replace(/&#(x?)([0-9a-f]+);/gi, (_, hex: string, code: string) => String.fromCodePoint(parseInt(code, hex ? 16 : 10)))
     .replace(/&(lt|gt|quot|apos);/g, (_, name: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'" })[name]!).replace(/&amp;/g, '&');
 
-/** A JUnit report (pytest, Node). Neither names the file of a test the same way, so each file gets every result. */
+/** A JUnit report (Python's, Node's). Neither names the file of a test the same way, so each file gets every result. */
 function readJunit(text: string, files: string[]): Map<string, FileResult> {
     const tests = [...text.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map(([, attributes, body = '']): TestResult => {
         const name = asText(/\bname="([^"]*)"/.exec(attributes)?.[1] ?? '');

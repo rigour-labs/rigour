@@ -157,6 +157,26 @@ describe('a proof run and what is around it', () => {
     }, LONG);
 });
 
+const python = process.platform === 'win32' ? 'python' : 'python3';
+describe('a Python project whose Python has no pytest', () => {
+    it('is run with unittest, and a file neither can run says so', async () => {
+        const job = 'def run(queue):\n    return list(queue["jobs"])\n';
+        const tests = (more: string) => `import unittest\n\nfrom shop.job import run\n\n\nclass Run(unittest.TestCase):\n    def test_ordinary(self):\n        self.assertEqual(run({"jobs": [1]}), [1])\n${more}`;
+        const repo = repoWith({ '.gitignore': '.venv/\n', 'shop/__init__.py': '', 'shop/job.py': job, 'tests/__init__.py': '', 'tests/test_job.py': tests('') });
+        const made = spawnSync(python, ['-m', 'venv', '--without-pip', path.join(repo.dir, '.venv')], { encoding: 'utf8' });
+        expect(made.status, made.stderr).toBe(0);
+        const here = approved(repo, '1. Skip when busy in `shop/job.py`');
+        repo.write('shop/job.py', job.replace('    return', '    if queue.get("busy"):\n        return []\n    return'));
+        repo.write('tests/test_job.py', tests('\n    def test_busy(self):\n        self.assertEqual(run({"busy": True, "jobs": [1]}), [], "not \'quiet\' & \\"calm\\"")\n'));
+        repo.write('tests/test_plain.py', 'def test_plain():\n    assert True\n');
+        const at = (name: string, file = 'tests/test_job.py') => ({ file, name });
+        here.plan.behaviours = [listed({ behaviour: 'skips', rule: true, test: at('test_busy'), unchanged: at('test_ordinary') }), listed({ behaviour: 'none', test: at('test_ordinary') }), listed({ behaviour: 'plain', test: at('test_plain', 'tests/test_plain.py') })];
+        const proofs = await prove(here, planDiff(here)!, { timeoutMs: LONG, byPerson: true });
+        expect([proofs.get('skips'), proofs.get('none')]).toMatchObject([{ state: 'proven', note: expect.stringContaining('not \'quiet\' & "calm"') }, { state: 'no-difference' }]);
+        expect(proofs.get('plain')).toMatchObject({ state: 'not-run', note: expect.stringContaining('pytest is not installed') });
+    }, LONG);
+});
+
 const pytest = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-m', 'pytest', '--version']).status === 0;
 describe.skipIf(!pytest)('a Python project', () => {
     it('in a folder of its own is run from there', async () => {

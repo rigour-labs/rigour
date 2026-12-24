@@ -116,12 +116,12 @@ describe('the runner of a test', () => {
         expect(runnerFor(top, 'packages/other/a.test.js')).toEqual({ notRun: 'its package tests with mocha, which Rigour does not run' });
     });
 
-    it('is pytest where the Python project starts', () => {
+    it('is Python\'s where the Python project starts', () => {
         const top = folder('services');
         write(top, 'backend/pyproject.toml', '');
         write(top, 'backend/tests/unit/test_a.py', '');
         write(top, 'tools/test_b.py', '');
-        expect(runnerFor(top, 'backend/tests/unit/test_a.py')).toEqual({ name: 'pytest', dir: 'backend' });
-        expect(runnerFor(top, 'tools/test_b.py')).toEqual({ name: 'pytest', dir: '' });
+        expect(runnerFor(top, 'backend/tests/unit/test_a.py')).toEqual({ name: 'python', dir: 'backend' });
+        expect(runnerFor(top, 'tools/test_b.py')).toEqual({ name: 'python', dir: '' });
     });
 });
