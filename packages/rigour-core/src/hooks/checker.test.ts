@@ -133,6 +133,16 @@ describe('runHookChecker', () => {
         expect(result.failures.some(f => f.gate === 'promise-safety')).toBe(true);
     });
 
+    it('holds nobody for an unguarded JSON.parse in a test, where the parse error is the test failing', async () => {
+        const stopped = async (file: string) => {
+            fs.mkdirSync(path.dirname(path.join(testDir, file)), { recursive: true });
+            fs.writeFileSync(path.join(testDir, file), 'export const read = (text: string) => JSON.parse(text);\n');
+            return (await runHookChecker({ cwd: testDir, files: [file] })).failures.map(f => f.gate);
+        };
+        for (const file of ['src/read.test.ts', 'src/read.spec.mjs', 'tests/helpers.ts', 'src/__tests__/read.ts']) expect(await stopped(file), file).toEqual([]);
+        for (const file of ['src/read.ts', 'src/latest.ts', 'src/testing-tools.js']) expect(await stopped(file), file).toEqual(['promise-safety']);
+    });
+
     it('should skip non-existent files gracefully', async () => {
         const result = await runHookChecker({
             cwd: testDir,

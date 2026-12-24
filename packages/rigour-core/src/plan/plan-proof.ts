@@ -1,27 +1,22 @@
 /**
- * Whether a behaviour's test proves it: it passes with the change and fails without it. Both are run in one separate
- * copy of the repository, first with the tests alone on the code as it was, then with the change; Rigour never writes to
- * the checkout. A new rule also needs a test of ordinary work, which has to pass both times.
+ * Whether a behaviour's test proves it: it passes with the change and fails without it. Each is run in a separate
+ * copy of the repository of its own, one with the tests alone on the code as it was, one with the change; Rigour never
+ * writes to the checkout. A new rule also needs a test of ordinary work, which has to pass both times.
  *
  * A test that fails without the change only because what it imports is not there yet is weak proof: it would fail for
  * any test of a new function. A test that could not run, or whose file does not load either way, is not proof of anything, and never held against the work.
  */
-import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
-import { linkDependencies } from '../deep/diff-tests/run.js';
 import { EXEMPT } from '../goal/goal.js';
-import { removeWorktreeOnTermination } from '../review/reviewer/throwaway-worktree.js';
 import { ProjectFacts } from '../semantic/project-facts.js';
-import { scratchDir } from '../utils/scratch-dir.js';
-import { withoutGit } from '../utils/without-git.js';
 import { insideRepository } from './inside-repository.js';
-import { KEPT_FROM } from './confined.js';
+import { KEPT_FROM, systemHere, UNCONFINED } from './confined.js';
 import type { PlanDiff } from './plan-diff.js';
 import { isAnyTest } from './plan-guard.js';
-import { runnerFor, runTests, testsCalled, type RunResults, type TestResult } from './plan-runners.js';
+import { proofCopy } from './proof-copy.js';
+import { NO_TIME, runnerFor, runTests, testsCalled, type NotRun, type Runner, type RunResults, type TestResult } from './plan-runners.js';
 import type { Behaviour, PlanHere, Proof, TestRef } from './plan-store.js';
 
 /** What a missing import or a missing name looks like, in each runner's words. */
@@ -30,7 +25,6 @@ const NOT_THERE = /the test file did not load|does not provide an export|Cannot 
 interface Run { until: number; byPerson: boolean }
 interface Runs { before: Map<string, RunResults>; after: Map<string, RunResults>; here: Map<string, RunResults> }
 
-const git = (cwd: string, args: string[]) => spawnSync('git', ['-c', `core.hooksPath=${os.devNull}`, ...args], { cwd, encoding: 'utf8', timeout: 60_000, env: withoutGit() });
 const firstLine = (message: string): string => (message.split('\n').map(l => l.trim()).find(Boolean) ?? '').slice(0, 200);
 
 /** What a proof was made from: the behaviour's tests and everything the plan's work changed. */
@@ -87,30 +81,37 @@ async function runAll(top: string, root: string, files: string[], run: Run): Pro
     return results;
 }
 
-/** Runs the tests without the change and with it, in a copy that is removed afterwards. */
-async function bothWays(top: string, diff: PlanDiff, tests: string[], run: Run): Promise<Runs | { notRun: string }> {
-    const scratch = scratchDir('rigour-plan-proof-');
-    const unlisten = removeWorktreeOnTermination(top, scratch.dir);
-    try {
-        const added = git(top, ['worktree', 'add', '-q', '--detach', scratch.dir, diff.base]);
-        if (added.status !== 0) return { notRun: `a copy of the repository could not be made: ${firstLine(added.stderr ?? '')}` };
-        linkDependencies(top, scratch.dir);
-        const follows = (file: string) => isAnyTest(file) || EXEMPT.some(pattern => pattern.test(file));
-        overlay(top, scratch.dir, [...new Set([...diff.files.filter(follows), ...tests])]);
-        const before = await runAll(top, scratch.dir, tests, run);
-        overlay(top, scratch.dir, diff.files);
-        const after = await runAll(top, scratch.dir, tests, run);
-        // A test that fails in a clean copy can need what git ignores: the checkout itself has the last word.
-        const failing = tests.filter(file => { const ran = after.get(file); return ran && 'files' in ran && (ran.files.get(file)?.message || ran.files.get(file)?.tests.some(t => t.state === 'fail')); });
-        return { before, after, here: failing.length ? await runAll(top, top, failing, run) : new Map() };
-    } finally {
-        unlisten();
-        git(top, ['worktree', 'remove', '--force', scratch.dir]);
-        scratch.remove();
-    }
+/** Why no test here can start, known before a copy is made for it; undefined when one can. */
+function noneStarts(top: string, tests: string[], run: Run): Map<string, RunResults> | undefined {
+    const why = run.until - Date.now() < 1000 ? NO_TIME : !run.byPerson && !systemHere() ? UNCONFINED : undefined;
+    const stopped = tests.map((file): [string, Runner | NotRun] => [file, runnerFor(top, file)]).map(([file, runner]): [string, NotRun | undefined] => [file, 'notRun' in runner ? runner : why]);
+    return stopped.every((at): at is [string, NotRun] => !!at[1]) ? new Map(stopped) : undefined;
 }
 
-type Seen = { state: 'pass' | 'fail' | 'skip' | 'missing'; message: string } | { notRun: string };
+/** Runs the tests without the change and with it, each in a fresh copy: what the first run left, a file or a branch, would answer for the second. */
+async function bothWays(top: string, diff: PlanDiff, tests: string[], run: Run): Promise<Runs | NotRun> {
+    const stopped = noneStarts(top, tests, run);
+    if (stopped) return { before: stopped, after: stopped, here: new Map() };
+    const inCopy = async (files: string[]): Promise<Map<string, RunResults> | NotRun> => {
+        const copy = proofCopy(top, diff.base);
+        if ('notRun' in copy) return copy;
+        try {
+            overlay(top, copy.dir, [...new Set([...files, ...tests])]);
+            return await runAll(top, copy.dir, tests, run);
+        } finally {
+            copy.remove();
+        }
+    };
+    const before = await inCopy(diff.files.filter(file => isAnyTest(file) || EXEMPT.some(pattern => pattern.test(file))));
+    if ('notRun' in before) return before;
+    const after = await inCopy(diff.files);
+    if ('notRun' in after) return after;
+    // A test that fails in a clean copy can need what git ignores: the checkout itself has the last word.
+    const failing = tests.filter(file => { const ran = after.get(file); return ran && 'files' in ran && (ran.files.get(file)?.message || ran.files.get(file)?.tests.some(t => t.state === 'fail')); });
+    return { before, after, here: failing.length ? await runAll(top, top, failing, run) : new Map() };
+}
+
+type Seen = { state: 'pass' | 'fail' | 'skip' | 'missing'; message: string } | NotRun;
 
 function seen(ran: RunResults | undefined, ref: TestRef): Seen {
     if (!ran) return { notRun: 'it was not run' };
@@ -124,12 +125,18 @@ function seen(ran: RunResults | undefined, ref: TestRef): Seen {
 
 const notLoaded = (ran: RunResults | undefined, ref: TestRef): boolean => !!ran && 'files' in ran && !!ran.files.get(ref.file)?.message && !testsCalled(ran.files.get(ref.file), ref.name).length;
 
-type Verdict = Pick<Proof, 'state' | 'note'>;
+type Verdict = Pick<Proof, 'state' | 'note'> & { again?: true };
+
+const notRun = (why: NotRun): Verdict => ({ state: 'not-run', note: why.notRun, ...(why.again ? { again: true } : {}) });
 
 /** How the test did with the change; undefined when it passed and the other run decides. */
 function withChange(ref: TestRef, runs: Runs): Verdict | undefined {
     const after = seen(runs.after.get(ref.file), ref);
-    if ('notRun' in after) return { state: 'not-run', note: after.notRun };
+    if ('notRun' in after) {
+        // Not started because the run before it used the time up: that one says why, and is no reason to try again.
+        const first = seen(runs.before.get(ref.file), ref);
+        return 'notRun' in first && after.again ? notRun(first) : { state: 'not-run', note: after.notRun };
+    }
     if (after.state === 'pass') return undefined;
     if (after.state === 'missing') return { state: 'fails', note: `no test called "${ref.name}" ran in ${ref.file}` };
     if (after.state === 'skip') return { state: 'fails', note: `"${ref.name}" is skipped` };
@@ -146,23 +153,36 @@ function actsVerdict(ref: TestRef, runs: Runs): Verdict {
     const stopped = withChange(ref, runs);
     if (stopped) return stopped;
     const before = seen(runs.before.get(ref.file), ref);
-    if ('notRun' in before) return { state: 'not-run', note: before.notRun };
+    if ('notRun' in before) return notRun(before);
     if (before.state === 'pass') return { state: 'no-difference', note: `"${ref.name}" passes without the change too, so it does not test it` };
     if (before.state === 'skip') return { state: 'not-run', note: `"${ref.name}" is skipped without the change` };
     if (before.state === 'missing' || NOT_THERE.test(before.message)) return { state: 'weak', note: `without the change "${ref.name}" fails because what it uses is not there yet: ${firstLine(before.message) || 'it did not load'}` };
     return { state: 'proven', note: `"${ref.name}" passes with the change and fails without it: ${firstLine(before.message)}` };
 }
 
-function ordinaryVerdict(ref: TestRef, runs: Runs): Verdict | undefined {
+/** Whether all of it is in files the change made: nothing worked there before. */
+function isNewCode(top: string, diff: PlanDiff, listed: Behaviour): boolean {
+    return listed.where.length > 0 && [...new Set(listed.where.map(at => at.file))].every(file => {
+        const added = new Set(diff.added.filter(at => at.file === file).map(at => at.line));
+        if (!added.size || diff.removed[file]) return false;
+        return fs.readFileSync(path.join(top, file), 'utf8').split('\n').every((text, i) => !text.trim() || added.has(i + 1));
+    });
+}
+
+/** `mustPass`: the behaviour changes what was there, so its ordinary work has to pass on the code as it was. */
+function ordinaryVerdict(ref: TestRef, runs: Runs, mustPass: boolean): Verdict | undefined {
     const stopped = withChange(ref, runs);
     if (stopped) return stopped;
     const before = seen(runs.before.get(ref.file), ref);
-    if ('notRun' in before) return { state: 'not-run', note: before.notRun };
+    if ('notRun' in before) return notRun(before);
+    if (before.state === 'fail' && NOT_THERE.test(before.message)) {
+        return mustPass ? { state: 'no-difference', note: `"${ref.name}" could not run on the code as it was (${firstLine(before.message)}), so it does not show ordinary work is unchanged: name one from a file that needs nothing the change adds` } : undefined;
+    }
     return before.state === 'pass' ? undefined : { state: 'no-difference', note: `"${ref.name}" does not pass without the change, so it is not a test of ordinary work` };
 }
 
-function verdictOf(listed: Behaviour, runs: Runs): Verdict {
-    const ordinary = listed.unchanged ? ordinaryVerdict(listed.unchanged, runs) : undefined;
+function verdictOf(listed: Behaviour, runs: Runs, isNew: boolean): Verdict {
+    const ordinary = listed.unchanged ? ordinaryVerdict(listed.unchanged, runs, listed.rule && !isNew) : undefined;
     const acts = actsVerdict(listed.test!, runs);
     if (!ordinary || acts.state === 'fails' || acts.state === 'no-difference') return acts;
     return ordinary;
@@ -183,9 +203,9 @@ export async function prove(here: PlanHere, diff: PlanDiff, options: { timeoutMs
     const tests = [...new Set(due.flatMap(refs).map(ref => ref.file))];
     const runs = await bothWays(here.top, diff, tests, { until: Date.now() + options.timeoutMs, byPerson: !!options.byPerson });
     for (const listed of due) {
-        let verdict: Verdict = 'notRun' in runs ? { state: 'not-run', note: runs.notRun } : verdictOf(listed, runs);
+        let { again, ...verdict }: Verdict = 'notRun' in runs ? notRun(runs) : verdictOf(listed, runs, isNewCode(here.top, diff, listed));
         if (verdict.state === 'no-difference' && reachesAcross(here.top, diff, listed)) verdict = { state: 'not-run', note: 'the change is in another package than its test, which uses the one installed from your checkout both times' };
-        proofs.set(listed.behaviour, { ...verdict, of: proofKey(here.top, diff, listed) });
+        proofs.set(listed.behaviour, { ...verdict, of: again ? '' : proofKey(here.top, diff, listed) });
     }
     return proofs;
 }

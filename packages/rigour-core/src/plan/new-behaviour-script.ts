@@ -1,11 +1,10 @@
 /** New behaviour in JavaScript and TypeScript (new-behaviour.ts), found on the syntax tree. */
 import ts from 'typescript';
 import type { FileChange, Found, SignalKind } from './new-behaviour.js';
+import { constructAt, lineOf, type Tree } from './new-construct-script.js';
 
 const LIMIT_NAME = /(?:max|min|limit|timeout|ttl|retr(?:y|ies)|attempts?|delay|interval|threshold|batch|cap|expir\w*|debounce|throttle)/i;
 const CONSTANT = /^[A-Z][A-Z0-9_]+$/;
-
-interface Tree { source: ts.SourceFile; change: FileChange; found: Found[] }
 
 export function scriptSignals(change: FileChange, file: string): Found[] {
     const kind = /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
@@ -13,8 +12,6 @@ export function scriptSignals(change: FileChange, file: string): Found[] {
     visit(tree, tree.source, undefined);
     return tree.found;
 }
-
-const lineOf = (tree: Tree, at: number): number => tree.source.getLineAndCharacterOfPosition(at).line + 1;
 
 function add(tree: Tree, node: ts.Node, kind: SignalKind, text: string, within?: string): void {
     const line = lineOf(tree, node.getStart(tree.source));
@@ -66,6 +63,7 @@ function newFunction(tree: Tree, node: Named, at: { name: string; holder: ts.Nod
 }
 
 function signalAt(tree: Tree, node: ts.Node, within: string | undefined): void {
+    constructAt(tree, node, within);
     if (ts.isIfStatement(node)) return ifAt(tree, node, within);
     if (ts.isConditionalExpression(node)) return choiceAt(tree, node, within);
     if (ts.isCaseClause(node)) return add(tree, node, 'condition', `case ${node.expression.getText()}`, within);

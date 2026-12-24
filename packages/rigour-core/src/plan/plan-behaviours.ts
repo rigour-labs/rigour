@@ -7,6 +7,7 @@ import path from 'path';
 import { insideRepository } from './inside-repository.js';
 import type { PlanDiff } from './plan-diff.js';
 import { newBehaviour, unlisted, type Signal } from './new-behaviour.js';
+import { plannedConstruct } from './new-construct.js';
 import { changePlan, type Behaviour, type PlanHere, type TestRef } from './plan-store.js';
 
 const LINE = /^(.+?):(\d+)(?:-\d+)?$/;
@@ -86,7 +87,7 @@ export interface Accounted { behaviours: Behaviour[]; missing: Signal[] }
 
 /** The list against the code: entries whose lines are gone are dropped, and what no entry accounts for is named. */
 export function account(here: PlanHere, diff: PlanDiff): Accounted {
-    const signals = newBehaviour(here.top, diff);
+    const signals = newBehaviour(here.top, diff).filter(signal => !plannedConstruct(here.plan.content, signal));
     const files = new Map<string, string>();
     const has = (at: { file: string; code: string }) => {
         if (!files.has(at.file)) files.set(at.file, linesOf(here.top, at.file)?.map(line => line.trim()).join('\n') ?? '');

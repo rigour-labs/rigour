@@ -1,19 +1,7 @@
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { newBehaviour, unlisted } from './new-behaviour.js';
-import type { PlanDiff } from './plan-diff.js';
+import { unlisted } from './new-behaviour.js';
+import { changed } from './test-helpers.test-support.js';
 
-/** The change from `before` to `after` of one file, as a plain line diff would have it. */
-function changed(file: string, before: string, after: string) {
-    const top = fs.mkdtempSync(path.join(os.tmpdir(), 'new-behaviour-'));
-    fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true });
-    fs.writeFileSync(path.join(top, file), after);
-    const [was, now] = [before.split('\n'), after.split('\n')];
-    const diff: PlanDiff = { base: '', files: [file], removed: { [file]: was.filter(l => !now.includes(l)) }, added: now.map((text, i) => ({ file, line: i + 1, text })).filter(at => !was.includes(at.text)) };
-    return newBehaviour(top, diff);
-}
 const kinds = (signals: ReturnType<typeof changed>) => signals.map(s => `${s.line} ${s.kind}`);
 
 const JOB = `export async function run(queue: Queue) {

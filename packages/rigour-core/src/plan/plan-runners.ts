@@ -9,12 +9,14 @@ import path from 'path';
 import { ProjectFacts } from '../semantic/project-facts.js';
 import { installedBin } from '../utils/installed-bin.js';
 import { PYTHON_TESTS } from './python-tests.js';
-import { confined, UNCONFINED, withoutSecrets, type Command } from './confined.js';
+import { confined, NOT_CONFINED, UNCONFINED, withoutSecrets, type Command } from './confined.js';
 
 export interface TestResult { name: string; state: 'pass' | 'fail' | 'skip'; message: string }
 /** A test file's results; `message` when the file itself did not load. */
 export interface FileResult { tests: TestResult[]; message?: string }
-export type RunResults = { files: Map<string, FileResult> } | { notRun: string };
+/** Why there is no result. `again`: nothing was started, so the next finish tries again, which may be outside the agent's sandbox or after an install. */
+export interface NotRun { notRun: string; again?: true }
+export type RunResults = { files: Map<string, FileResult> } | NotRun;
 
 type RunnerName = 'vitest' | 'jest' | 'node' | 'python';
 export interface Runner { name: RunnerName; /** Where it runs, from the repository's top. */ dir: string }
@@ -31,7 +33,7 @@ function upFrom(dir: string): string[] {
 }
 
 /** The runner a test file belongs to, or why there is none. */
-export function runnerFor(top: string, file: string): Runner | { notRun: string } {
+export function runnerFor(top: string, file: string): Runner | NotRun {
     if (file.endsWith('.py')) return { name: 'python', dir: upFrom(path.posix.dirname(file)).find(dir => PYTHON_PROJECT.some(name => fs.existsSync(path.join(top, dir, name)))) ?? '' };
     if (!/\.[cm]?[jt]sx?$/.test(file)) return { notRun: `Rigour does not know how to run ${path.posix.basename(file)}` };
     const facts = new ProjectFacts(top);
@@ -45,7 +47,7 @@ export function runnerFor(top: string, file: string): Runner | { notRun: string 
     const other = declared.length ? undefined : OTHER_RUNNERS.find(name => facts.declares(file, name));
     if (other) return { notRun: `its package tests with ${other}, which Rigour does not run` };
     for (const name of [...declared, ...known]) if (installedBin(path.join(top, dir), path.resolve(top), name)) return { name, dir };
-    return { notRun: 'neither vitest nor jest is installed here' };
+    return { notRun: 'neither vitest nor jest is installed here', again: true };
 }
 
 /** The Python that has the project's packages: its own environment first, the one nearest to where it runs. */
@@ -73,21 +75,27 @@ function commandFor(runner: Runner, at: { top: string; root: string }, files: st
     return { bin, args: runner.name === 'vitest' ? ['run', '--reporter=json', `--outputFile=${report}`, ...named] : ['--json', `--outputFile=${report}`, '--runTestsByPath', ...named] };
 }
 
+export const NO_TIME: NotRun = { notRun: 'there was no time left', again: true };
+
 /** `byPerson`: a person asked for this run, so it also goes ahead where nothing can confine it. */
 export async function runTests(runner: Runner, at: { top: string; root: string }, files: string[], timeoutMs: number, byPerson = false): Promise<RunResults> {
-    if (timeoutMs < 1000) return { notRun: 'there was no time left' };
+    if (timeoutMs < 1000) return NO_TIME;
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-tests-'));
     const report = path.join(folder, 'report');
     try {
         const plain = commandFor(runner, at, files, report);
-        if (!plain) return { notRun: `${runner.name} is not installed here` };
+        if (!plain) return { notRun: `${runner.name} is not installed here`, again: true };
         const cwd = path.join(at.root, runner.dir);
         const command = confined(plain, { ...at, cwd, tmp: folder }) ?? (byPerson ? plain : undefined);
-        if (!command) return { notRun: UNCONFINED };
+        if (!command) return UNCONFINED;
         const run = await execa(command.bin, command.args, { cwd, extendEnv: false, env: { ...withoutSecrets(), TMPDIR: folder, TEMP: folder, TMP: folder, CI: '1', FORCE_COLOR: '0', NODE_TEST_CONTEXT: undefined, ...command.env }, timeout: timeoutMs, reject: false, stdin: 'ignore' });
         if (run.timedOut) return { notRun: `the tests took longer than ${Math.round(timeoutMs / 1000)} s` };
         const text = fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : '';
-        if (!text.trim()) return { notRun: `${runner.name === 'python' ? 'Python' : runner.name} gave no result: ${`${run.stderr ?? ''}\n${run.stdout ?? ''}`.trim().split('\n')[0]?.slice(0, 200) || 'it did not start'}` };
+        if (!text.trim()) {
+            const said = `${run.stderr ?? ''}\n${run.stdout ?? ''}`.trim().split('\n')[0]?.slice(0, 200);
+            const started = (run.exitCode !== undefined || !!run.signal) && !NOT_CONFINED.test(said);
+            return { notRun: `${runner.name === 'python' ? 'Python' : runner.name} gave no result: ${said || 'it did not start'}`, ...(started ? {} : { again: true as const }) };
+        }
         return { files: runner.name === 'vitest' || runner.name === 'jest' ? readJson(text, at.root) : readJunit(text, files) };
     } finally {
         fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });

@@ -3,16 +3,19 @@
  * an early return added to a function that exists, a limit, a default, a timeout, a flag, a public function. The
  * agent lists what it added; these are the lines its list has to account for. Conservative on purpose: code that moved
  * or was renamed is not new, a new function is one behaviour whatever is inside it, and a constant counts with the
- * condition that uses it. JavaScript, TypeScript and Python are read; other languages are not.
+ * condition that uses it. What acts without any of these, a lock or a retry, is in new-construct.ts. JavaScript,
+ * TypeScript and Python are read; other languages are not.
  */
 import fs from 'fs';
 import path from 'path';
 import { pythonSignals } from './new-behaviour-python.js';
 import { scriptSignals } from './new-behaviour-script.js';
+import type { ConstructKind } from './new-construct.js';
+import { isNewPackage, packagesIn } from './new-package.js';
 import type { PlanDiff } from './plan-diff.js';
 import { followsCode } from './plan-guard.js';
 
-export type SignalKind = 'condition' | 'early return' | 'limit' | 'default' | 'flag' | 'filter' | 'public function';
+export type SignalKind = 'condition' | 'early return' | 'limit' | 'default' | 'flag' | 'filter' | 'public function' | ConstructKind;
 
 export interface Signal {
     file: string;
@@ -24,16 +27,20 @@ export interface Signal {
     within?: string;
     /** Other added lines that are part of it: a constant it uses, what is inside its block. */
     also: string[];
+    /** What it is called in the code: the variable that holds a lock, the package an import brings in. */
+    names?: string[];
 }
 
 /** One found place before it is folded, with the last line of the block it opens. */
-export interface Found { line: number; last: number; kind: SignalKind; within?: string }
+export interface Found { line: number; last: number; kind: SignalKind; within?: string; names?: string[] }
 
 export interface FileChange {
     lines: string[];
     added: Set<number>;
     /** Whether exactly this was taken out by the same change: it moved. */
     took: (text: string) => boolean;
+    /** Whether a line the change took out, in any file, has this. */
+    had: (pattern: RegExp) => boolean;
     /** Whether a condition it took out had this part. */
     tested: (part: string) => boolean;
     /** Whether a line is one the change took out under other names, which the file no longer has. */
@@ -52,7 +59,8 @@ const WORD = /[A-Za-z_$][\w$]*/g;
 const shapeOf = (text: string): string => text.trim().replace(WORD, word => (KEYWORDS.has(word) ? word : '_')).replace(/\s+/g, ' ');
 
 export function newBehaviour(top: string, diff: PlanDiff): Signal[] {
-    const everywhere = flat(Object.values(diff.removed).flat().join('\n'));
+    const removed = Object.values(diff.removed).flat();
+    const everywhere = flat(removed.join('\n'));
     const byFile = Map.groupBy(diff.added, at => at.file);
     return [...byFile].flatMap(([file, added]) => {
         const read = SCRIPT.test(file) ? scriptSignals : file.endsWith('.py') ? pythonSignals : undefined;
@@ -65,8 +73,9 @@ export function newBehaviour(top: string, diff: PlanDiff): Signal[] {
         }
         const lines = text.split(/\r?\n/);
         const tests = even((diff.removed[file] ?? []).filter(before => /\bif\b|&&|\|\|/.test(before)).join('\n'));
-        const change: FileChange = { lines, added: new Set(added.map(at => at.line)), took: code => everywhere.includes(flat(code)) || (code.startsWith('if (') && tests.includes(even(code))), tested: part => tests.includes(even(part)), renamed: renames(lines, text, diff.removed[file] ?? []) };
-        return oneForNewFile(change, fold(file, change, read(change, file)));
+        const change: FileChange = { lines, added: new Set(added.map(at => at.line)), took: code => everywhere.includes(flat(code)) || (code.startsWith('if (') && tests.includes(even(code))), had: pattern => removed.some(before => pattern.test(before)), tested: part => tests.includes(even(part)), renamed: renames(lines, text, diff.removed[file] ?? []) };
+        const packages = packagesIn(change, file).filter(at => isNewPackage(top, diff.base, file, at.names![0]));
+        return oneForNewFile(change, fold(file, change, [...read(change, file), ...packages]));
     });
 }
 
@@ -90,7 +99,8 @@ function renames(lines: string[], text: string, removed: string[]): (line: numbe
 /** A file the change made is one behaviour, named by its first: the plan's reader approved the file, not each function. */
 function oneForNewFile(change: FileChange, signals: Signal[]): Signal[] {
     const isNew = change.lines.every((text, i) => !text.trim() || change.added.has(i + 1));
-    return isNew && signals.length > 1 ? [{ ...signals[0], also: [...signals[0].also, ...signals.slice(1).flatMap(s => [s.code, ...s.also])] }] : signals;
+    const first = signals.find(s => s.kind === 'public function') ?? signals[0];
+    return isNew && signals.length > 1 ? [{ ...first, also: signals.flatMap(s => (s === first ? s.also : [s.code, ...s.also])) }] : signals;
 }
 
 /** One entry per behaviour: what is inside a found block, and a constant a condition uses, belong to it. */
@@ -101,16 +111,27 @@ function fold(file: string, change: FileChange, found: Found[]): Signal[] {
     for (const at of ordered) {
         const outer = signals.find(s => at.line >= s.line && at.line <= s.last);
         if (outer) outer.also.push(code(at.line));
-        else signals.push({ file, line: at.line, last: at.last, code: code(at.line), kind: at.kind, also: [], ...(at.within ? { within: at.within } : {}) });
+        else signals.push({ file, line: at.line, last: at.last, code: code(at.line), kind: at.kind, also: [], ...(at.within ? { within: at.within } : {}), ...(at.names ? { names: at.names } : {}) });
     }
     const kept = signals.filter(signal => {
-        const name = signal.kind === 'limit' ? /\b([A-Za-z_$][\w$]*)\s*[:=]/.exec(signal.code)?.[1] : undefined;
-        const user = name ? signals.find(s => s !== signal && s.kind !== 'limit' && new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`).test([s.code, ...s.also, ...change.lines.slice(s.line - 1, s.last)].join('\n'))) : undefined;
+        const name = signal.kind === 'limit' ? /\b([A-Za-z_$][\w$]*)\s*[:=]/.exec(signal.code)?.[1] : HELD.has(signal.kind) ? signal.names?.[0] : undefined;
+        const uses = (other: Signal) => (signal.kind === 'limit' ? other.kind !== 'limit' : DECIDES.has(other.kind));
+        const user = name ? signals.find(s => s !== signal && uses(s) && wordIn(name).test([s.code, ...s.also, ...change.lines.slice(s.line - 1, s.last)].join('\n'))) : undefined;
         user?.also.push(signal.code);
         return !user;
     });
-    return kept.map(({ last: _last, ...signal }) => signal);
+    // A lock is listed by the line that takes it as well as by the one that makes it.
+    const used = (signal: Signal) => (signal.kind === 'new dependency' ? [] : (signal.names ?? []).flatMap(name => [...change.added].filter(line => line !== signal.line && wordIn(name).test(change.lines[line - 1])).map(code)));
+    return kept.map(({ last: _last, ...signal }) => ({ ...signal, also: [...signal.also, ...used(signal)] }));
 }
+
+const wordIn = (name: string): RegExp => new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`);
+/** State is part of the condition that looks at it, as a constant is. */
+const HELD = new Set<SignalKind>(['shared state', 'cache']);
+const DECIDES = new Set<SignalKind>(['condition', 'early return', 'filter', 'retry']);
+
+/** Where it is and what, as a person and an agent read it: `src/job.py:3 lock in run`. */
+export const signalPlace = (s: Signal): string => `${s.file}:${s.line} ${s.kind}${s.kind === 'new dependency' ? ` on ${s.names?.[0]}` : ''}${s.within ? ` in ${s.within}` : ''}`;
 
 const sameCode = (a: string, b: string): boolean => {
     const [x, y] = [flat(a), flat(b)];

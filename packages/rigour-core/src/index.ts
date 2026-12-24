@@ -99,6 +99,7 @@ export { askPerson, openQuestions, questionForSession, typedAnswer, withdrawQues
 export { answerQuestion } from './person/answer.js';
 export { allowFiles, approvePlan, askForFiles, endIfMerged, endPlan, inEarlierPlan, planLines, previewPlan, proposePlan, someOf } from './plan/approve-plan.js';
 export { finishPlan, type PlanFinish } from './plan/finish-plan.js';
+export { signalPlace } from './plan/new-behaviour.js';
 export { account, listBehaviours } from './plan/plan-behaviours.js';
 export { nearsMark, planDiff, roundSize, sizeNotice } from './plan/plan-diff.js';
 export { outsidePlan, stepOf, type Outside } from './plan/plan-guard.js';

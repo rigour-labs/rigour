@@ -7,7 +7,7 @@ import { Command } from 'commander';
 import fs from 'fs';
 import path from 'path';
 import {
-    account, allowFiles, approvePlan, askForFiles, behaviourLine, endPlan, finishPlan, listBehaviours, planDiff, planInForce, planLines, planMarkdown, planPlace, planRecord, planText, previewPlan, proposePlan, realPathTo, someOf,
+    account, allowFiles, approvePlan, askForFiles, behaviourLine, endPlan, finishPlan, listBehaviours, planDiff, planInForce, planLines, planMarkdown, planPlace, planRecord, planText, previewPlan, proposePlan, realPathTo, signalPlace, someOf,
     type PlanHere, type Question,
 } from '@rigour-labs/core';
 import { decider } from './git-identity.js';
@@ -108,7 +108,7 @@ function behaviours(cwd: string, file: string | undefined): void {
     const diff = planDiff(now);
     for (const b of now.plan.behaviours) console.log(`- ${behaviourLine(b)}`);
     const missing = diff ? account(now, diff).missing : [];
-    if (missing.length) console.log(['', 'New in the change and not on the list. Give each a line, or take it out:', ...missing.map(s => `- ${s.file}:${s.line} ${s.kind}${s.within ? ` in ${s.within}` : ''}: ${s.code.slice(0, 140)}`)].join('\n'));
+    if (missing.length) console.log(['', 'New in the change and not on the list. Give each a line, or take it out:', ...missing.map(s => `- ${signalPlace(s)}: ${s.code.slice(0, 140)}`)].join('\n'));
     else console.log(now.plan.behaviours.length ? '\nThe list accounts for everything new Rigour sees in the change.' : 'No new behaviour in the change so far.');
 }
 
