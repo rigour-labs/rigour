@@ -107,7 +107,7 @@ function passing(trait: Trait, sightings: Sighting[], folder: string, confirmed:
     ways.sort((a, b) => Number(a.way === trait.broad) - Number(b.way === trait.broad) || b.follows.length - a.follows.length || compare(a.way, b.way));
     for (const { way, shown, follows } of ways) {
         const words = trait.say(way, spread(follows, EXAMPLES));
-        if (words) return { way, folder, shown, follows, words };
+        if (words) return { way, folder, shown: shown.filter(s => !s.otherOwn || s.ways.includes(way)), follows, words };
     }
     return undefined;
 }

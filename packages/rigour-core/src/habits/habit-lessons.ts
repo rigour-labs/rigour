@@ -9,7 +9,7 @@ import { lessonState, readLessons, updateLessons, type LessonEvidence, type Revi
 import type { Decision } from '../person/decisions.js';
 import type { Question } from '../person/questions.js';
 import { habitsFor } from './habits-for.js';
-import { knownHabits } from './known.js';
+import { homeOf, knownHabits } from './known.js';
 import type { CodeEvidence } from './types.js';
 
 /** The lesson a habit becomes, on every machine of the team. */
@@ -58,7 +58,7 @@ export function habitsForFiles(cwd: string, files: string[], limit: number, told
     const seen = new Map(found.map((habit, i) => [habitLessonId(habit.key), { habit, i }]));
     const rank = (id: string) => seen.get(id)?.i ?? found.length;
     // One of a teammate's whose folder is not here is for no file (storage/team-review-decisions.ts).
-    const here = confirmed.filter(l => l.habit.files && !gone.includes(l.id)).map(lesson => ({ key: lesson.id, about: lesson.habit.about, scope: lesson.habit.files, lesson }));
+    const here = confirmed.filter(l => l.habit.files && !gone.includes(l.id)).map(lesson => ({ key: lesson.id, about: lesson.habit.about, scope: lesson.habit.files, home: homeOf(seen.get(lesson.id)?.habit ?? { key: '', about: '', scope: '' }), lesson }));
     return habitsFor(here, files, Infinity).filter(h => !told(h.key)).sort((a, b) => rank(a.key) - rank(b.key)).slice(0, limit).map(({ lesson }) => {
         const habit = seen.get(lesson.id)?.habit;
         return { lesson, ...(habit?.source === 'code' ? { seen: habit.evidence } : {}) };

@@ -21,6 +21,18 @@ describe("the project's own way to something", () => {
         expect(house({ ...files, ...many(6, word => [`src/features/direct${word}.ts`, "import axios from 'axios';\nexport const x = () => axios.get('/');\n"]) })).toEqual([]);
     });
 
+    it('a file that uses another of its own modules for it is no exception, in the count or by name; many of them are another way of working', () => {
+        const direct = { 'src/legacy/old.ts': "import axios from 'axios';\nexport const old = () => axios.get('/');\n" };
+        const files = (others: number) => ({
+            'src/lib/http.ts': HTTP, 'src/queue/client.ts': HTTP.replace('http', 'queueClient'), ...direct,
+            ...users("import { http } from '../lib/http';\nexport const load = () => http.get('/');", 'src/features', 40),
+            ...users("import { queueClient } from '../queue/client';\nexport const send = () => queueClient.get('/');", 'src/jobs', others),
+        });
+        expect(house(files(18)).map(h => h.scope)).toEqual(['src/features/**/*.{ts,tsx,js,jsx}']); // two ways in the repository, one in this folder
+        const [habit] = house({ ...files(18), ...users("import { http } from '../lib/http';\nexport const load = () => http.get('/');", 'src/features', 90), ...users("import { http } from '../lib/http';\nexport const more = () => http.get('/');", 'src/pages', 100) });
+        expect(habit).toMatchObject({ scope: '**/*.{ts,tsx,js,jsx}', evidence: { follows: 190, of: 191, exceptions: ['src/legacy/old.ts'] } });
+    });
+
     it('is found through a workspace package, an index file and a path alias, and named as most files import it', () => {
         const hook = "import { useTranslation } from 'react-i18next';\nexport function useLocale() {\n    return useTranslation();\n}\n";
         expect(house({
