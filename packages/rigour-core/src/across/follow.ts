@@ -44,6 +44,8 @@ export interface SharedName {
     to?: string;
     /** The best place of each other repository that has it; for a name with none, one its neighbours have theirs in. */
     ends: OtherEnd[];
+    /** For a name with none: how many of the names around it that place has. */
+    around?: number;
 }
 
 export interface Followed {
@@ -107,12 +109,12 @@ export async function followNames(entries: FeatureRepo[], timeoutMs = 60_000): P
             if (ends.length) followed.names.push({ kind, ...at, ends });
             else if (n.sure && (kind === 'removed' ? reached.length === 0 : reached.every(end => end.as === 'column'))) {
                 const near = together && kind === 'new' && asks(n) && here.every(e => e.file === n.file || e.as === 'column') ? nearestEnd(n, list, others, inCode) : undefined;
-                if (near) followed.names.push({ kind: 'unmatched', ...at, ends: [near] });
+                if (near) followed.names.push({ kind: 'unmatched', ...at, ends: [near.end], around: near.names });
                 else followed.open.push({ name: n.name, entry: change.entry, changed: n, gone: kind === 'removed' });
             }
         }
     }
-    followed.names = once(followed.names).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+    followed.names = once(followed.names).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (b.around ?? 0) - (a.around ?? 0));
     return followed;
 }
 
@@ -140,8 +142,11 @@ function kindOf(n: ChangedName, here: End[]): NameKind {
     return n.added && !n.removed && here.every(e => n.places.has(`${e.file}:${e.line}`)) ? 'new' : 'changed';
 }
 
+/** Files that only list and describe names. */
+const LISTS = /\.ya?ml$/;
+
 /** Whether a name with no other end is worth a question: one that is sent or read, not a table where it is made or listed. */
-const asks = (n: ChangedName): boolean => (n.as === undefined && !/\.ya?ml$/.test(n.file)) || (n.as === 'table' && n.file.endsWith('.lkml'));
+const asks = (n: ChangedName): boolean => (n.as === undefined && !LISTS.test(n.file)) || (n.as === 'table' && n.file.endsWith('.lkml'));
 
 /** Whether the feature's branch of the other repository is what brings a name in there. */
 function broughtIn(others: Read[], end: OtherEnd, name: string, inCode: (r: Read, name: string) => End[]): boolean {
@@ -151,26 +156,29 @@ function broughtIn(others: Read[], end: OtherEnd, name: string, inCode: (r: Read
 }
 
 /** The file of another repository where the names around this one have their other end, which then leaves this one out. */
-function nearestEnd(n: ChangedName, all: Array<{ n: ChangedName }>, others: Read[], inCode: (r: Read, name: string) => End[]): OtherEnd | undefined {
+function nearestEnd(n: ChangedName, all: Array<{ n: ChangedName }>, others: Read[], inCode: (r: Read, name: string) => End[]): { names: number; end: OtherEnd } | undefined {
     const near = all.filter(o => o.n !== n && o.n.sure && o.n.as !== 'column' && o.n.file === n.file && Math.abs(o.n.line - n.line) <= NEAR_LINES);
     let best: { names: number; end: OtherEnd } | undefined;
     for (const r of others) {
         const files = new Map<string, End[]>();
-        for (const o of near) for (const file of new Set(inCode(r, o.n.name).filter(e => e.sure && e.as !== 'column').map(e => e.file))) files.set(file, [...files.get(file) ?? [], inCode(r, o.n.name).find(e => e.file === file && e.sure)!]);
+        for (const o of near) for (const file of new Set(inCode(r, o.n.name).filter(e => e.sure && e.as !== 'column' && !LISTS.test(e.file)).map(e => e.file))) files.set(file, [...files.get(file) ?? [], inCode(r, o.n.name).find(e => e.file === file && e.sure)!]);
         for (const [file, ends] of files) {
             if (ends.length < NEIGHBOURS || ends.length <= (best?.names ?? 0)) continue;
             best = { names: ends.length, end: { repo: r.entry.repo, ...(r.entry.branch ? { branch: r.entry.branch } : {}), file, line: ends[0].line, text: ends[0].text.slice(0, 160), place: r.entry.place } };
         }
     }
-    return best?.end;
+    return best;
 }
 
-/** A name two branches of the feature both change, said once: the first of the strongest kind. */
+/**
+ * A name two branches of the feature both change, said once: the first of the strongest kind. So is a table written with its
+ * schema and without.
+ */
 function once(names: SharedName[]): SharedName[] {
     const kept = new Map<string, SharedName>();
     for (const n of names) {
         const known = kept.get(n.name);
         if (!known || ORDER.indexOf(n.kind) < ORDER.indexOf(known.kind)) kept.set(n.name, n);
     }
-    return [...kept.values()];
+    return [...kept.values()].filter(n => kept.get(n.name.slice(n.name.lastIndexOf('.') + 1))?.kind !== n.kind || !n.name.includes('.'));
 }

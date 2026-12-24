@@ -6,6 +6,7 @@
  * was last fetched.
  */
 import { spawn } from 'child_process';
+import fs from 'fs';
 import path from 'path';
 import { diffFromGit, diffOfCommits, git } from '../review/git-diff.js';
 import { gitCommandLine, gitEnvironment } from '../review/reviewer/api-judge-git.js';
@@ -128,7 +129,9 @@ async function branchesSharing(dir: string, main: string, authors: Set<string>, 
 /** A branch as the feature reads it: the files on disk where it is checked out (work not committed is part of it), else its commit. */
 function branchRepo(checkout: Checkout, ref: string, main: string | undefined): FeatureRepo[] {
     try {
-        const open = checkedOutAt(checkout.dir, shortName(ref));
+        const folder = checkedOutAt(checkout.dir, shortName(ref));
+        // A clone made without its files has a branch and nothing on disk: that is not a change that deletes them all.
+        const open = folder && fs.readdirSync(folder).some(name => name !== '.git') ? folder : undefined;
         // Where what was fetched is newer than the checkout, the files on disk are the newest only when they hold work not committed.
         const at = open && (ref.startsWith('refs/heads/') || tryGit(open, ['--no-optional-locks', 'status', '--porcelain'])) ? open : undefined;
         const base = main ? git(checkout.dir, ['merge-base', main, ref]).trim() : undefined;

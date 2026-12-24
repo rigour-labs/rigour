@@ -194,7 +194,7 @@ describe('a feature whose branches are named differently', () => {
     // A form service lets keys through, a warehouse reads them, a dashboard reads the warehouse, and an extract lands beside another.
     const allow = (keys: string[]) => `package events\n\nvar allowed = map[string]bool{\n${keys.map(k => `\t"${k}": true,\n`).join('')}}\n`;
     const model = (keys: string[]) => `SELECT\n    form_id\n${keys.map(k => `    , ELEMENT_AT(form_content, '${k}') AS ${k}_said\n`).join('')}FROM {{ ref('brz_form_sent') }}\n`;
-    const landing = (table: string) => `CREATE TABLE IF NOT EXISTS parcels.${table} (\n    landed_row_id text PRIMARY KEY,\n    raw_row_text text,\n    landed_file_key text\n);\nSELECT to_regclass('parcels.${table}'), pg_policies FROM pg_catalog;\n`;
+    const landing = (table: string) => `GRANT SELECT ON TABLE 'parcels.${table}' TO reader;\nCREATE TABLE IF NOT EXISTS parcels.${table} (\n    landed_row_id text PRIMARY KEY,\n    raw_row_text text,\n    landed_file_key text\n);\nSELECT to_regclass('parcels.${table}'), pg_policies FROM pg_catalog;\n`;
     const review = { github: {}, exec: (async () => ({ exitCode: 1, stdout: '', stderr: '' })) as Exec };
 
     beforeEach(() => {
@@ -225,6 +225,13 @@ describe('a feature whose branches are named differently', () => {
         expect(acrossLines((await across('dashboards', review))!)[0]).toBe('- `gld_wrap_daily` (views/wrap.view.lkml:2) is new here, and only on a branch in models@gift-history/models/_wrap.yml:2: one side has to ship first');
         const landed = acrossLines((await across('extracts', review))!);
         expect(landed.slice(0, -1).map(line => /`([^`]+)`/.exec(line)![1])).toEqual(['parcel_windows_raw']);
+        expect(landed[0]).not.toContain(' and `');
+    });
+
+    it('reads the commit of a branch whose clone has no files on disk, and takes none of them for deleted', async () => {
+        for (const file of fs.readdirSync(dirOf('forms')).filter(name => name !== '.git')) fs.rmSync(path.join(dirOf('forms'), file), { recursive: true });
+        expect((await across('models', review))!.names.map(n => `${n.kind} ${n.name}`)).toEqual(expect.arrayContaining(['unmatched mail_opt_out_said', 'new wrap_history']));
+        expect((await across('models', review))!.names.filter(n => n.kind === 'removed')).toEqual([]);
     });
 
     it('leaves another person\'s branch, and an agent about to finish, out of the search for names', async () => {
