@@ -78,8 +78,9 @@ export async function backtestLast(cwd: string, config: Config, options: LastOpt
     sharedStateDir(cwd);
     fs.writeFileSync(path.join(cwd, LAST_LEDGER_PATH), JSON.stringify(ledger, null, 2));
     progress(`backtest: ${rounds.length} round(s) from ${prs.length} merged pull request(s), ledger written to ${LAST_LEDGER_PATH}`);
-    const results = await runBacktest(cwd, config, ledger, { reviewer: options.reviewer, exec, progress, collect: options.collect, shareDeps: options.shareDeps, configNow: options.configNow, configFile: options.configFile, depsEnv: options.depsEnv });
-    return { ...scoreLast(ledger, results), skipped };
+    const results = await runBacktest(cwd, config, ledger, { reviewer: options.reviewer, exec, progress, collect: options.collect, shareDeps: options.shareDeps, configNow: options.configNow, configFile: options.configFile, depsEnv: options.depsEnv, leaveOut: (round, why) => skipped.push(`${round.id}: ${why}`) });
+    const ran = new Set(results.map(r => r.round));
+    return { ...scoreLast({ rounds: rounds.filter(r => ran.has(r.id)) }, results), skipped };
 }
 
 /** The report's numbers from a ledger and its results: pure, so a change to the scoring is measured by tests. */

@@ -8,6 +8,7 @@ import type { Exec } from './reviewer/exec.js';
 import type { Ledger, RoundResult } from './backtest.js';
 import { backtestLast, formatLast, scoreLast, LAST_LEDGER_PATH } from './backtest-last.js';
 import { roundsForPr } from './backtest-init.js';
+import { DiffTooLargeError } from './git-diff.js';
 
 const config = ConfigSchema.parse({ version: 1 });
 const item = (file: string, line: number, blocking = true, gate = 'reviewer:claude') => ({ gate, file, line, text: `${file} scan has no upper bound`, blocking });
@@ -104,6 +105,31 @@ describe('rigour backtest --last', () => {
         const written: Ledger = JSON.parse(fs.readFileSync(path.join(repo, LAST_LEDGER_PATH), 'utf8'));
         expect(written.rounds.map(r => [r.id, r.points.length])).toEqual([['pr7-r1', 1], ['pr7-r2', 1], ['pr7-approved', 0]]);
         expect(formatLast(report).split('\n')[0]).toContain('1 blocking item(s) on 1 approved head(s)');
+    });
+
+    it('compares a pull request with the branch it merged into, not with a main left behind', async () => {
+        const stale = git('rev-parse', 'main');
+        git('checkout', '-q', '-b', 'develop', 'main');
+        fs.writeFileSync(path.join(repo, 'generated.ts'), 'export const months = "of other work";\n');
+        const develop = commit('what the team merged since', '2026-04-12T09:10:00Z');
+        git('checkout', '-q', '-b', 'change');
+        fs.writeFileSync(path.join(repo, 'c.ts'), 'export const c = 1;\n');
+        reviewed = commit('the change', '2026-04-12T09:40:00Z');
+        const into = (branch: string): Exec => async (command, args, options) => (command === 'gh' && args[1] === 'view' ? { exitCode: 0, stdout: `author\t${branch}\n`, stderr: '' } : fake([])(command, args, options));
+        git('update-ref', 'refs/remotes/origin/develop', develop);
+        expect((await roundsForPr(repo, 7, config, into('develop'))).rounds.map(r => r.base)).toEqual([develop, develop]);
+        expect((await roundsForPr(repo, 7, config, into('main'))).rounds[0].base).toBe(stale);
+        expect((await roundsForPr(repo, 7, config, into('gone'))).rounds[0].base).toBe(stale); // its base was deleted: main, as before
+        git('update-ref', '-d', 'refs/remotes/origin/develop');
+        const cloned: Exec = async (command, args, options) => (command === 'git' && args[0] === 'fetch' ? (git('update-ref', 'FETCH_HEAD', develop), { exitCode: 0, stdout: '', stderr: '' }) : into('develop')(command, args, options));
+        expect((await roundsForPr(repo, 7, config, cloned)).rounds[0].base).toBe(develop); // a clone of one branch fetches it
+    });
+
+    it('leaves out a pull request too large to read, says why, and runs the others', async () => {
+        const report = await backtestLast(repo, config, { last: 2, exec: fake([]), collect: async (_, round) => { if (round.id === 'pr7-r1') throw new DiffTooLargeError('The change is too large to review'); return { items: [] }; } });
+        expect(report).toMatchObject({ rounds: 2, approvedHeads: 1 });
+        expect(report.skipped).toContain('pr7-r1: The change is too large to review');
+        await expect(backtestLast(repo, config, { last: 2, exec: fake([]), collect: async () => { throw new Error('anything else'); } })).rejects.toThrow('anything else');
     });
 
     it('gives the scaffolder the approved head only when asked, with no points', async () => {

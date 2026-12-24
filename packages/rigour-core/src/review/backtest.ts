@@ -15,6 +15,7 @@ import path from 'path';
 import { z } from 'zod';
 import type { Config, Failure } from '../types/index.js';
 import { branchBase } from '../gates/logic-drift-git-base.js';
+import { DiffTooLargeError } from './git-diff.js';
 import { reviewChange } from './review.js';
 import { defaultExec, runReviewer, type Exec, type OpenItem, type Progress } from './reviewer.js';
 import { reviewerInputs } from './reviewer/context.js';
@@ -109,6 +110,8 @@ export interface BacktestOptions {
     configNow?: boolean;
     /** The file -c named: every round reviews with it as it is today. */
     configFile?: string;
+    /** Told of a round whose change is too large to read, which is then left out; without it the run stops there. */
+    leaveOut?: (round: LedgerRound, why: string) => void;
     /** Install the commit's dependencies with your whole environment, registry credentials included (`--deps-env`). */
     depsEnv?: boolean;
 }
@@ -154,7 +157,14 @@ export async function runBacktest(cwd: string, config: Config, ledger: Ledger, o
     const progress = options.progress ?? (() => undefined);
     const results: RoundResult[] = [];
     for (const round of rounds) {
-        const result = await runRound(cwd, config, round, options, { exec, progress });
+        let result: RoundResult;
+        try {
+            result = await runRound(cwd, config, round, options, { exec, progress });
+        } catch (error) {
+            if (!(error instanceof DiffTooLargeError) || !options.leaveOut) throw error;
+            options.leaveOut(round, error.message);
+            continue;
+        }
         record(cwd, result, options.prompt);
         results.push(result);
     }
