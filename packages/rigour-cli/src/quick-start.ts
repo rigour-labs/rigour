@@ -46,10 +46,16 @@ export function onlyNotes(args: string[], stdin: string | undefined, env: NodeJS
     }
 }
 
+/** Where to start it: outside the repository when the payload says which one it is, since on Windows a folder a process runs in cannot be moved or deleted. */
+export function startIn(stdin: string): string {
+    const { cwd } = JSON.parse(stdin);
+    return typeof cwd === 'string' && path.isAbsolute(cwd) ? os.homedir() : process.cwd();
+}
+
 /** Runs the same hook in a process of its own and does not wait for it. False when it could not be started. */
 export async function runInBackground(bin: string, args: string[], stdin: string): Promise<boolean> {
     return new Promise(resolve => {
-        const child = spawn(process.execPath, [bin, ...args], { detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, [DEFERRED]: '1' } });
+        const child = spawn(process.execPath, [bin, ...args], { cwd: startIn(stdin), detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, [DEFERRED]: '1' } });
         child.once('error', () => resolve(false));
         child.stdin.once('error', () => resolve(false));
         child.stdin.end(stdin, () => {

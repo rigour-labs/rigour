@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
-import { keepCompiled, onlyNotes } from './quick-start.js';
+import { keepCompiled, onlyNotes, startIn } from './quick-start.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist/bin.js');
 const temp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), name)));
@@ -22,7 +22,7 @@ describe('how fast a hook starts', () => {
         expect(onlyNotes(DLP, call('Read'), { RIGOUR_HOOK_DEFERRED: '1' })).toBe(false); // the one in the background does the work
     });
 
-    it('still notes the read, after it answered', async () => {
+    it('still notes the read, after it answered, and holds no folder of the repository meanwhile', async () => {
         const home = temp('quick-read-');
         const cwd = temp('quick-repo-');
         const payload = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Read', session_id: 's', cwd, tool_input: { file_path: path.join(cwd, 'a.ts') } });
@@ -31,6 +31,8 @@ describe('how fast a hook starts', () => {
         const noted = () => fs.existsSync(home) && fs.readdirSync(home, { recursive: true, encoding: 'utf8' }).concat(fs.readdirSync(cwd, { recursive: true, encoding: 'utf8' }).map(f => path.join(cwd, f)))
             .map(f => path.resolve(home, f)).filter(f => f.endsWith('.jsonl') && fs.readFileSync(f, 'utf8').includes('a.ts'));
         await expect.poll(noted, { timeout: 30_000, interval: 200 }).toHaveLength(1);
+        expect(startIn(payload)).toBe(os.homedir()); // Windows deletes no folder a process runs in
+        expect(startIn('{"tool_name":"Read"}')).toBe(process.cwd());
     }, 40_000);
 
     it('keeps what Node compiled in Rigour\'s home, for this version only, and only where that home is', () => {
