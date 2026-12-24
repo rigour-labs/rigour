@@ -12,7 +12,7 @@ import { isCursorHookPayload, parseStdinFiles } from './hooks-payload.js';
 import { secretCheck } from './hooks-secrets.js';
 import type { HooksCheckOptions } from './hooks-types.js';
 
-interface Given { cwd: string; files: string[]; session?: string; cursor: boolean; event?: string; raw: string; /** A shell call's: the files are what it wrote. */ command?: string; payload?: { cwd?: unknown; tool_use_id?: unknown; session_id?: unknown } }
+interface Given { cwd: string; files: string[]; session?: string; cursor: boolean; event?: string; raw: string; /** A shell call's: the files are what it wrote. */ input?: Record<string, unknown>; payload?: { cwd?: unknown; tool_use_id?: unknown; session_id?: unknown } }
 
 /** What a hook's payload names: the files written, by an edit or by a shell call, and the session they were written in. */
 function givenOnStdin(raw: string, cwd: string): Given {
@@ -31,7 +31,7 @@ function givenOnStdin(raw: string, cwd: string): Given {
     if (known.session && !hookProfileConflict(cwd)) recordSessionBaseline(cwd, known.session);
     const shell = payload?.tool_name === 'Bash';
     return {
-        cwd, raw, ...known, event: payload?.hook_event_name, files: shell ? [] : parseStdinFiles(raw), ...(shell ? { payload, command: String(payload.tool_input?.command ?? '') } : {}),
+        cwd, raw, ...known, event: payload?.hook_event_name, files: shell ? [] : parseStdinFiles(raw), ...(shell ? { payload, input: payload.tool_input } : {}),
         cursor: isCursorHookPayload(payload) || typeof payload?.new_content === 'string',
     };
 }
@@ -40,7 +40,7 @@ interface Said { event: AgentEvent; say: Say }
 
 /** What else Rigour says at this moment; before the check, which takes the record of what a shell call wrote. */
 async function saidAt(given: Given): Promise<Said | undefined> {
-    const event = given.event === 'PostToolUse' ? readAgentEvent(given.raw, given.cwd) : undefined;
+    const event = /^PostToolUse(Failure)?$/.test(given.event ?? '') ? readAgentEvent(given.raw, given.cwd) : undefined;
     return event && { event, say: await atMoment(event, PARTS) };
 }
 
@@ -69,7 +69,7 @@ export async function hooksCheckCommand(cwd: string, options: HooksCheckOptions 
         : { cwd, raw: '', cursor: false, files: (options.files ?? '').split(',').map(f => f.trim()).filter(Boolean) } as Given;
     const said = await saidAt(given);
     if (given.payload) {
-        given.files = shellWritesOf(given.payload, given.cwd, given.command ?? '');
+        given.files = shellWritesOf(given.payload, given.cwd, given.input);
         if (!given.files.length) return void process.stdout.write(said ? replyTo(said.event, said.say) : ''); // nothing to check
     }
     if (given.files.length === 0) return nothingChecked(options, given.cursor);

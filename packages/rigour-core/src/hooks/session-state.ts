@@ -10,6 +10,8 @@ import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
+import { checkoutTop } from '../utils/local-state.js';
 import { repoStateDir } from '../utils/user-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
 
@@ -28,8 +30,9 @@ type SessionStore = Record<string, SessionEntry>;
 /** Sessions untouched this long are forgotten, so the store stays small. */
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** One for the checkout, whichever of its folders the agent's shell is in. */
 function storePath(cwd: string): string {
-    return path.join(repoStateDir(cwd), 'sessions.json');
+    return path.join(repoStateDir(checkoutTop(cwd) ?? cwd), 'sessions.json');
 }
 
 function readStore(cwd: string): SessionStore {
@@ -40,15 +43,23 @@ function readStore(cwd: string): SessionStore {
     }
 }
 
+/** Under a lock: hooks of several sessions and subagents run at once, and each keeps what the others wrote. */
 function update(cwd: string, session: string, change: (entry: SessionEntry) => SessionEntry): SessionEntry {
-    const store = readStore(cwd);
-    const now = Date.now();
-    for (const [id, entry] of Object.entries(store)) if (now - entry.at > SESSION_TTL_MS) delete store[id];
-    store[session] = { ...change(store[session] ?? { at: now }), at: now };
-    if (!assertOwnRepository(cwd)) return store[session];
+    const changed = (write: boolean): SessionEntry => {
+        const store = readStore(cwd);
+        const now = Date.now();
+        for (const [id, entry] of Object.entries(store)) if (now - entry.at > SESSION_TTL_MS) delete store[id];
+        store[session] = { ...change(store[session] ?? { at: now }), at: now };
+        if (write) writeJsonAtomic(storePath(cwd), store, 0o600);
+        return store[session];
+    };
+    if (!assertOwnRepository(cwd)) return changed(false);
     fs.mkdirSync(path.dirname(storePath(cwd)), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(storePath(cwd), JSON.stringify(store), { mode: 0o600 });
-    return store[session];
+    try {
+        return withFileLock(storePath(cwd), "Rigour's session record", () => changed(true));
+    } catch {
+        return changed(true); // a lock a killed hook left: never in the agent's way
+    }
 }
 
 /** Record where the session started, once; later calls keep the first commit. */

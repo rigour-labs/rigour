@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { sshHostName } from '../utils/ssh-host.js';
+import { realPath } from '../utils/local-state.js';
 import { repositoryOf } from '../utils/worktrees.js';
 
 function normalizeRemote(remote: string): string {
@@ -70,11 +71,11 @@ export function repositoryIdSync(cwd: string): string {
     return createHash('sha256').update(originOfSync(cwd) ?? pathOf(cwd)).digest('hex');
 }
 
-/** The path a repository with no remote is known by: its main checkout's, from any worktree of it. */
+/** The path a repository with no remote is known by: its main checkout's, from any worktree of it, as git writes it (no link, no short Windows name). */
 function pathOf(cwd: string): string {
     const top = path.resolve(cwd);
     const repository = repositoryOf(top);
-    return repository?.linked && repository.main ? path.join(repository.main, repository.inside) : top;
+    return realPath(repository?.linked && repository.main ? path.join(repository.main, repository.inside) : top);
 }
 
 export async function getRepositoryId(cwd: string): Promise<string> {
@@ -95,7 +96,7 @@ export function sameRepositories(cwd: string): Array<{ id: string; canonicalUri:
     const remote = originRemote(cwd);
     const ownUri = remote ? normalizeRemote(remote) : pathOf(cwd);
     const own = { id: createHash('sha256').update(ownUri).digest('hex'), canonicalUri: ownUri };
-    // With no remote, the other id is the one an earlier version gave this worktree by itself.
+    // With no remote, the other id is the one an earlier version gave this worktree, or this spelling of its path, by itself.
     const canonical = remote ? canonicalRemote(remote) : path.resolve(cwd);
     if (!canonical) return [own];
     const other = { id: createHash('sha256').update(canonical).digest('hex'), canonicalUri: canonical };

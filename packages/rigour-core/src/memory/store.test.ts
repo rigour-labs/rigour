@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadDLPFeedbackStoreSync, recordDLPFeedback } from '../hooks/dlp-feedback.js';
 import { runHookChecker } from '../hooks/checker.js';
@@ -29,7 +30,7 @@ const oldNotes = (file: string, notes: Record<string, [string, string]>) => {
 const kept = (cwd: string) => Object.fromEntries(savedNotes(cwd).map(n => [n.key, n.value]));
 
 beforeEach(() => {
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'notes-')));
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'notes-')));
     repo = path.join(root, 'repo');
     fs.mkdirSync(path.join(repo, 'packages', 'web'), { recursive: true });
     git(repo, 'init', '-q', '-b', 'main');
@@ -84,6 +85,9 @@ describe('notes in a repository with several worktrees', () => {
         const linked = worktree(repo, 'linked');
         expect(repositoryIdSync(linked)).toBe(repositoryIdSync(repo));
         expect(sameRepositoryIds(linked)).toHaveLength(2); // and what an earlier version filed under the worktree is still found
+        const byLink = path.join(root, 'by-link');
+        fs.symlinkSync(repo, byLink, 'junction');
+        expect(repositoryIdSync(byLink)).toBe(repositoryIdSync(repo)); // however its path is written
     });
 });
 
@@ -134,12 +138,13 @@ describe('notes an earlier version kept per worktree', () => {
         const dirs = ['one', 'two', 'three', 'four'].map(name => worktree(repo, name));
         oldNotes(path.join(repo, '.git', 'worktrees', 'one', 'rigour', 'memory.json'), { units: ['new', '2026-12-01T00:00:00.000Z'], old: ['kept', '2026-11-01T00:00:00.000Z'] });
         oldNotes(path.join(repo, '.git', 'rigour', 'memory.json'), { units: ['was', '2026-11-01T00:00:00.000Z'] });
-        const module = new URL('./store.ts', import.meta.url).pathname;
-        const script = `import { changeNotes } from ${JSON.stringify(module)}; for (let i = 0; i < 10; i++) changeNotes(process.argv[1], 'repo', n => { n[process.argv[2] + i] = { value: String(i), timestamp: 't' }; });`;
+        const module = fileURLToPath(new URL('./store.ts', import.meta.url));
+        const script = `import { changeNotes } from ${JSON.stringify(pathToFileURL(module).href)}; for (let i = 0; i < 10; i++) changeNotes(process.argv[1], 'repo', n => { n[process.argv[2] + i] = { value: String(i), timestamp: 't' }; });`;
         await Promise.all(dirs.map((dir, n) => new Promise<void>((done, fail) => {
             const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, dir, `p${n}-`], { cwd: path.dirname(module), stdio: ['ignore', 'ignore', 'pipe'] });
             let err = '';
             child.stderr.on('data', chunk => { err += chunk; });
+            child.on('error', fail);
             child.on('close', code => (code === 0 ? done() : fail(new Error(err))));
         })));
         const all = kept(repo);
@@ -157,6 +162,7 @@ describe('the paths git writes for its worktrees', () => {
         const linked = worktree(repo, 'linked');
         const gitDir = path.join(repo, '.git', 'worktrees', 'linked');
         fs.writeFileSync(path.join(gitDir, 'gitdir'), '../../../../linked/.git\r\n');
+        fs.rmSync(path.join(linked, '.git')); // hidden on Windows, where a hidden file cannot be written over
         fs.writeFileSync(path.join(linked, '.git'), 'gitdir: ../repo/.git/worktrees/linked\r\n');
         expect(linkedWorktrees(path.join(repo, '.git'))).toEqual([{ gitDir, top: linked }]);
         remember(linked, 'k', 'v');

@@ -133,7 +133,7 @@ export function isInside(dir: string, target: string): boolean {
 }
 
 /** The path with symlinks and short names resolved, or as given when it does not exist. */
-function realPath(p: string): string {
+export function realPath(p: string): string {
     try {
         return fs.realpathSync.native(p);
     } catch {

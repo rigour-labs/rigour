@@ -54,6 +54,16 @@ describe('rigour hooks stop', () => {
         expect(await hooksStopCommand('claude', payload, '/')).toBe('');
     }, process.platform === 'win32' ? 90_000 : 30_000); // four whole stop reviews: Windows runners took past 30 s
 
+    it('reviews the whole checkout from a folder the shell was left in, by its own rigour.yml and paths, and counts the stops once', async () => {
+        write('packages/api/notify.ts', LEAKY);
+        write('packages/web/index.ts', 'export const web = 1;\nconsole.log(web);\n');
+        const at = (folder: string) => hooksStopCommand('claude', JSON.stringify({ cwd: path.join(repo, folder), session_id: 'inside' }), '/');
+        const first = JSON.parse(await at('packages/web'));
+        expect(first.reason).toContain('packages/api/notify.ts:2');
+        write('packages/api/notify.ts', `${LEAKY}// again\n`);
+        expect(JSON.parse(await at('')).reason).toContain('attempt 2 of 3');
+    }, process.platform === 'win32' ? 60_000 : 30_000);
+
     const lines = (n: number) => Array.from({ length: n }, (_, i) => `// line ${i}`).join('\n');
     /** The team opts in: a change that takes a file over max_file_lines blocks. */
     const blockOnSize = () => {

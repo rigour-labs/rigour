@@ -15,10 +15,10 @@ import { atMoment, joinSays, type Part, type Parts } from '../agents/moments.js'
 import { partsFor } from '../agents/parts.js';
 import { replyTo } from '../agents/say.js';
 import { checkWritten, findingLine, reportOnlyEditNote, shellWritesOf } from './hooks-check-run.js';
-import { isCommit, repositoryOf, takeCorrections } from './hooks-push.js';
+import { shellCallStarts } from './hooks-push.js';
 import { secrets } from './hooks-secrets.js';
 import { hooksStopCommand } from './hooks-stop.js';
-import { recordToolStart, toolCallId } from './shell-writes.js';
+import { toolCallId } from './shell-writes.js';
 
 export interface HooksRunOptions {
     tool?: string;
@@ -34,10 +34,7 @@ const callOf = (event: AgentEvent) => ({ cwd: event.cwd, tool_use_id: event.call
 
 /** When a shell call started, so the check after it finds the files it wrote; before a commit, what a person changed so far. */
 const shellStarts: Part = event => {
-    const repo = repositoryOf(event.cwd);
-    const call = toolCallId(callOf(event));
-    if (repo && call) recordToolStart(repo, call);
-    if (repo && isCommit(event.command ?? '')) takeCorrections(repo);
+    shellCallStarts(event.cwd, event.command ?? '', toolCallId(callOf(event)));
     return undefined;
 };
 
@@ -45,7 +42,7 @@ const activity: Part = event => recordHookPayload({ tool_name: event.toolName, t
 
 const editCheck = (block: boolean): Part => async event => {
     if (event.session && !hookProfileConflict(event.cwd)) recordSessionBaseline(event.cwd, event.session);
-    const files = event.moment === 'ran' ? shellWritesOf(callOf(event), event.cwd, event.command ?? '') : event.files.filter(file => fs.existsSync(file)); // a deleted file has nothing to check
+    const files = event.moment === 'ran' ? shellWritesOf(callOf(event), event.cwd, event.input) : event.files.filter(file => fs.existsSync(file)); // a deleted file has nothing to check
     if (!files.length) return undefined;
     const agentId = process.env.RIGOUR_AGENT_ID;
     const { result, blocking, beside: context } = await checkWritten(event.cwd, files, { block, session: event.session, agent: event.tool, ...(agentId ? { agentId } : {}) });

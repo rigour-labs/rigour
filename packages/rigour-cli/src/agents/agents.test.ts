@@ -72,6 +72,7 @@ describe('the answer, in each agent\'s own words', () => {
     });
 
     it('after a call ran, a refusal is what the agent must put right', () => {
+        expect(['Bash', 'Edit'].map(tool_name => read({ ...claude, hook_event_name: 'PostToolUseFailure', tool_name, tool_input: { command: 'x' } }).moment)).toEqual(['ran', 'other']);
         const after = (told: AgentTool) => read({ ...claude, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'x' } }, told);
         for (const told of ['claude', 'codex'] as const) expect(said(after(told), { deny: 'undo it', context: ['more'] })).toEqual({ decision: 'block', reason: 'undo it', hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'more' } });
         expect(said(read({ ...cursor, hook_event_name: 'postToolUse', tool_name: 'Write', tool_input: {} }), { deny: 'undo it' })).toEqual({ additional_context: 'undo it' });

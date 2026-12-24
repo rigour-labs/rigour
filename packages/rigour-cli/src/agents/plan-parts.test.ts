@@ -118,7 +118,7 @@ describe('an edit outside the plan', () => {
 
     it('written by a shell command is told right after; what git moves is not', async () => {
         const s = await planned();
-        expect((await s.shell('sed -i s/a/b/ src/admin.ts', () => s.write('src/admin.ts', 'b'))).agent).toContain('wrote src/admin.ts, outside the plan');
+        expect((await s.shell('sed -i s/a/b/ src/admin.ts', () => s.write('src/admin.ts', 'b'))).agent).toContain('changed src/admin.ts, outside the plan');
         expect(await s.shell('git stash pop', () => s.write('src/api/routes.ts', 'b'))).toEqual(quiet);
     }, LONG);
 

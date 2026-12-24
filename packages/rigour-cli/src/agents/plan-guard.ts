@@ -130,11 +130,11 @@ export const afterCommand: Part = event => {
     if (/\bplan\b/.test(command) && /rigour|bin\.js/.test(command)) return showQuestions(event);
     const here = GIT_MOVES.test(command) ? undefined : planAt(event);
     const call = event.call ?? event.session;
-    const written = here && call ? filesWrittenSince(here.top, call, true) : undefined;
+    const written = here && call ? filesWrittenSince(here.top, call, true, true) : undefined;
     if (!here || !written?.length) return undefined;
     const files = written.map(file => path.relative(here.top, file).split(path.sep).join('/'));
-    const outside = outsidePlan(here, files, file => fs.readFileSync(path.join(here.top, file), 'utf8'));
+    const outside = outsidePlan(here, files, file => (fs.existsSync(path.join(here.top, file)) ? fs.readFileSync(path.join(here.top, file), 'utf8') : ''));
     if (!outside.length) return sizeSay(event, here, files, '');
     const names = outside.map(o => o.file);
-    return { context: [`That command wrote ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${names.slice(0, 5).join(' ')} --why "<reason>".`] };
+    return { context: [`That command changed ${someOf(names)}, outside the plan a person approved for ${here.branch}. Undo it now, or ask them: rigour plan add ${names.slice(0, 5).join(' ')} --why "<reason>".`] };
 };

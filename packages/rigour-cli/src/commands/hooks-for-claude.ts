@@ -25,6 +25,9 @@ export function generateClaudeHooks(checker: CheckerCommandSpec, block: boolean,
         }],
     };
 
+    // A command that fails may have written files too: Claude Code tells of it by another event.
+    hooks.PostToolUseFailure = [{ matcher: 'Bash', hooks: [{ type: "command" as const, command: `${checkerCommand} --stdin${blockFlag}` }] }];
+
     // Before the agent finishes: review the branch against main (rigour hooks stop).
     hooks.Stop = [{
         hooks: [{ type: "command" as const, command: stopHookCommand(checker, 'claude'), timeout: STOP_HOOK_TIMEOUT_S }],

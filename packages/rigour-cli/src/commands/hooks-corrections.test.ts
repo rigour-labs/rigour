@@ -10,6 +10,7 @@ import { hooksCheckCommand } from './hooks.js';
 import { hooksPushCommand, isCommit } from './hooks-push.js';
 import { hooksStopCommand } from './hooks-stop.js';
 import { learnReviewsCommand } from './learn-reviews.js';
+import { leftRunning } from './shell-writes.js';
 
 const AGENT = 'export const page = (rows: number[]) => rows.slice(0, 10000);\n';
 const FIXED = 'export const page = (rows: number[], after: number) => rows.filter(r => r > after).slice(0, 500);\n';
@@ -73,6 +74,56 @@ describe('a person\'s correction', () => {
         git('add', '-A');
         git('commit', '-qm', 'x');
         expect(await stop()).toContain('10000');
+    });
+
+    /** What an agent's shell command wrote, by the hooks around it; `event` is the one Claude Code sends after it. */
+    async function shell(command: string, work: () => void, more: object = {}, event = 'PostToolUse', cwd = repo): Promise<void> {
+        const call = { cwd, tool_name: 'Bash', tool_use_id: `t${Math.random()}`, tool_input: { command, ...more } };
+        await hooksPushCommand(hook({ hook_event_name: 'PreToolUse', ...call }), repo);
+        work();
+        vi.spyOn(input, 'hookStdin').mockResolvedValueOnce(hook({ hook_event_name: event, ...call }));
+        await hooksCheckCommand(repo, { stdin: true });
+    }
+    const quiet = async () => { expect(await stop()).toBe(''); expect(openQuestions(repo)).toEqual([]); };
+
+    it('is not what a command that failed wrote, nor the fix a commit hook made before it refused', async () => {
+        await agentWrites();
+        await shell("sed -i 's/10000/500/' page.ts && false", () => fs.writeFileSync(file, AGENT.replace('10000', '500')), {}, 'PostToolUseFailure');
+        await quiet();
+        await shell('git commit -am x', () => fs.writeFileSync(file, AGENT.replace('10000', '400')), {}, 'PostToolUseFailure');
+        await quiet();
+    });
+
+    it('is not what a command wrote in another worktree', async () => {
+        const other = `${repo}-other`;
+        git('worktree', 'add', '-q', '-b', 'other', other);
+        const [first, theirs] = [file, path.join(other, 'page.ts')];
+        file = theirs;
+        await agentWrites();
+        file = first;
+        for (const command of [`cd ${other} && sed -i 's/10000/500/' page.ts`, `git -C "${other}" apply x.patch`]) {
+            await shell(command, () => fs.writeFileSync(theirs, AGENT.replace('10000', command.length.toString())));
+            expect(await hooksStopCommand('claude', JSON.stringify({ session_id: 's1', cwd: other }), other)).toBe('');
+        }
+    });
+
+    it.each([['asked to run in the background', 'node gen.js', { run_in_background: true }], ['ended with &', 'node gen.js > out.log 2>&1 &', {}]])('is not what a command left running wrote (%s)', async (_, command, more) => {
+        await agentWrites();
+        await shell(command, () => undefined, more);
+        fs.writeFileSync(file, FIXED);
+        await quiet();
+    });
+
+    it('is found from a folder inside, where the agent\'s shell ended up', async () => {
+        await agentWrites();
+        fs.writeFileSync(file, FIXED);
+        fs.mkdirSync(path.join(repo, 'packages'));
+        expect(await hooksStopCommand('claude', JSON.stringify({ session_id: 's1', cwd: path.join(repo, 'packages') }), repo)).toContain('10000');
+    });
+
+    it('knows a command that goes on after its call', () => {
+        for (const yes of ['npm run dev &', '(a & b)', 'node x & wait']) expect(leftRunning({ command: yes }), yes).toBe(true);
+        for (const no of ['a && b', 'a 2>&1', 'a &> out', 'a >&2', 'cat <&3', 'a |& b']) expect(leftRunning({ command: no }), no).toBe(false);
     });
 
     it('knows a command that commits', () => {

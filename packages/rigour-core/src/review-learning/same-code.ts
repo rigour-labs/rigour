@@ -13,13 +13,17 @@ interface Family {
     quotes: string;
     /** One quote opens a string and the other a name: neither is rewritten as the other. */
     quotesDiffer?: boolean;
+    /** Of `quotes`, the one whose string has no escapes and may go over lines. */
+    raw?: string;
+    /** A semicolon ends a statement, so the last one in a block counts. */
+    ends?: boolean;
     /** Indentation says which block a line is in. */
     indent?: boolean;
     js?: boolean;
 }
 
 const JS: Family = { line: ['//'], block: true, quotes: '\'"`', js: true };
-const C: Family = { line: ['//'], block: true, quotes: '"' };
+const C: Family = { line: ['//'], block: true, quotes: '"', ends: true };
 const PYTHON: Family = { line: ['#'], block: false, quotes: '\'"', indent: true };
 const HASH: Family = { line: ['#'], block: false, quotes: '\'"' };
 const YAML: Family = { ...HASH, indent: true };
@@ -27,7 +31,8 @@ const CSS: Family = { line: [], block: true, quotes: '\'"' };
 const SQL: Family = { line: ['--'], block: true, quotes: '\'"', quotesDiffer: true };
 const FAMILIES: Record<string, Family> = {
     ...Object.fromEntries(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'].map(ext => [ext, JS])),
-    ...Object.fromEntries(['.java', '.kt', '.go', '.rs', '.c', '.h', '.cc', '.cpp', '.hpp', '.cs', '.swift', '.scala', '.dart'].map(ext => [ext, C])),
+    ...Object.fromEntries(['.java', '.kt', '.rs', '.c', '.h', '.cc', '.cpp', '.hpp', '.cs', '.swift', '.scala', '.dart'].map(ext => [ext, C])),
+    '.go': { ...C, quotes: '"`', raw: '`' },
     '.php': { line: ['//', '#'], block: true, quotes: '\'"' },
     '.py': PYTHON, '.pyi': PYTHON, '.rb': HASH, '.sh': HASH, '.toml': HASH, '.yml': YAML, '.yaml': YAML,
     '.css': CSS, '.scss': { ...CSS, line: ['//'] }, '.less': { ...CSS, line: ['//'] }, '.sql': SQL,
@@ -48,7 +53,7 @@ export function sameCode(file: string, before: string, after: string): boolean {
 }
 
 function normal(text: string, family: Family): string {
-    const read = tokens(text.replace(/\r\n/g, '\n'), family).filter((token, i, all) => !(CLOSERS.has(all[i + 1]) && (token === ',' || (token === ';' && all[i + 1] === '}' && family.quotes !== C.quotes))));
+    const read = tokens(text.replace(/\r\n/g, '\n'), family).filter((token, i, all) => !(CLOSERS.has(all[i + 1]) && (token === ',' || (token === ';' && all[i + 1] === '}' && !family.ends))));
     const plain = family.js ? jsOrder(jsPlain(read)) : family === PYTHON ? pythonOrder(read) : read;
     return plain.join('\u0001');
 }
@@ -63,9 +68,9 @@ function plainString(raw: string, quote: string): string {
 }
 
 /** The end of the string that opens at `at`: past its closing quote, or the end of its line when it never closes. */
-function stringEnd(text: string, at: number, quote: string): number {
+function stringEnd(text: string, at: number, quote: string, raw = false): number {
     for (let i = at + quote.length; i < text.length; i++) {
-        if (text[i] === '\\') i++;
+        if (text[i] === '\\' && !raw) i++;
         else if (text.startsWith(quote, i)) return i + quote.length;
         else if (text[i] === '\n' && quote.length === 1 && quote !== '`') return i;
     }
@@ -83,13 +88,16 @@ function regexEnd(text: string, at: number): number {
     return at + 1;
 }
 
-/** The end of the comment at `at`, or undefined when none starts there. A `#` counts only after a space or at a line's start. */
+/**
+ * The end of the comment at `at`, or undefined when none starts there. A `#` counts only after a space or at a line's
+ * start, and a `//` not in an address (`https://`, CSS's `url(//…)`).
+ */
 function commentEnd(text: string, at: number, family: Family): number | undefined {
     if (family.block && text.startsWith('/*', at)) {
         const close = text.indexOf('*/', at + 2);
         return close === -1 ? text.length : close + 2;
     }
-    const opens = family.line.some(mark => text.startsWith(mark, at) && (mark !== '#' || at === 0 || /\s/.test(text[at - 1])));
+    const opens = family.line.some(mark => text.startsWith(mark, at) && (mark === '#' ? at === 0 || /\s/.test(text[at - 1]) : mark !== '//' || !/(?::|\burl\()$/.test(text.slice(Math.max(0, at - 4), at))));
     if (!opens) return undefined;
     const end = text.indexOf('\n', at);
     return end === -1 ? text.length : end;
@@ -99,8 +107,9 @@ function commentEnd(text: string, at: number, family: Family): number | undefine
 function tokenAt(text: string, at: number, family: Family, before: string): { token: string; end: number } {
     const ch = text[at];
     if (family.quotes.includes(ch)) {
-        const quote = family === PYTHON && text.startsWith(ch.repeat(3), at) ? ch.repeat(3) : ch;
-        const end = stringEnd(text, at, quote);
+        // Python's, and the text blocks of Java, Kotlin, Swift, Scala and C#.
+        const quote = (family === PYTHON || (family.ends && ch === '"')) && text.startsWith(ch.repeat(3), at) ? ch.repeat(3) : ch;
+        const end = stringEnd(text, at, quote, quote === family.raw);
         return { token: family.quotesDiffer ? text.slice(at, end) : plainString(text.slice(at, end), quote), end };
     }
     let end = at + 1;

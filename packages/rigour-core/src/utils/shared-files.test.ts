@@ -36,7 +36,7 @@ const KEY = '0123456789abcdef';
 
 beforeEach(() => {
     vi.stubEnv('CI', 'true'); // the files as they are: whose decisions count is person/counted.test.ts's
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shared-files-')));
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'shared-files-')));
     repo = path.join(root, 'repo');
     fs.mkdirSync(repo);
     git(repo, 'init', '-q', '-b', 'main');

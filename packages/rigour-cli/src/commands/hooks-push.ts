@@ -25,7 +25,7 @@ import path from 'path';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { gateInOwnProfile } from './push-elsewhere.js';
 import {
-    appendTaskEvent, branchBase, branchFailures, isCredentialFinding, loadCountedConfig, uncountedNotes, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
+    appendTaskEvent, branchBase, checkoutTop, branchFailures, isCredentialFinding, loadCountedConfig, uncountedNotes, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
     Logger, type Config, type Failure, type ReviewerResult, type RuleStatus,
 } from '@rigour-labs/core';
 import { loadHookConfig, writeHookLog } from './hooks-stop.js';
@@ -46,14 +46,10 @@ export interface PushGateResult {
 
 export async function hooksPushCommand(stdin: string, fallbackCwd: string): Promise<PushGateResult> {
     const payload = parse(stdin);
-    // Every shell call: when it started, so the edit check after it finds the files it wrote (shell-writes.ts).
-    const started = repositoryOf(payload.cwd ?? fallbackCwd);
-    const call = toolCallId(payload);
-    if (started && call) recordToolStart(started, call); // for another profile's repository, kept by the call's id alone
     const command = String(payload.tool_input?.command ?? '');
-    if (started && isCommit(command)) takeCorrections(started); // what a person changed so far, before the agent's commit takes it in
-    if (!isPush(command)) return { exitCode: 0, message: '' };
     const from = payload.cwd ?? fallbackCwd;
+    shellCallStarts(from, command, toolCallId(payload));
+    if (!isPush(command)) return { exitCode: 0, message: '' };
     const target = pushTarget(command); // `cd ../x` and `git -C ../x` are where the agent's shell was
     const repo = repositoryOf(target ? path.resolve(from, target) : from);
     if (!repo) return { exitCode: 0, message: '' };
@@ -98,6 +94,23 @@ export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH): Pr
         exitCode: 2,
         message: [`Push blocked: ${failures.lines.length} check(s) failed for ${against}. Fix each, then push again:`, ...failures.lines, ...failures.help, ...(advice ? [advice] : [])].join('\n'),
     };
+}
+
+/** The repositories a command works in: where the agent's shell is, and where the command first goes (`cd ../x`, `git -C ../x`). */
+export function repositoriesOf(from: string, command: string): string[] {
+    const here = repositoryOf(from);
+    const target = pushTarget(command);
+    const there = target === undefined ? undefined : path.resolve(from, target);
+    const other = there && checkoutTop(there) !== checkoutTop(from) ? repositoryOf(there) : undefined;
+    return [here, other].filter((repo): repo is string => !!repo);
+}
+
+/** Every shell call: when it started, so the check after it finds what it wrote (shell-writes.ts), and before a commit takes it in, what a person changed so far. */
+export function shellCallStarts(from: string, command: string, call: string | undefined): void {
+    for (const repo of repositoriesOf(from, command)) {
+        if (call) recordToolStart(repo, call); // for another profile's repository, kept by the call's id alone
+        if (isCommit(command)) takeCorrections(repo);
+    }
 }
 
 /** A person's edits to an agent's work, kept to ask about: never in the way of the command or the push. */

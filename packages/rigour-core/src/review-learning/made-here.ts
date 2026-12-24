@@ -21,6 +21,7 @@ export interface WrittenAt {
 /** `person`: theirs to learn from. `git`: someone else's, or nothing a rule could come from. `elsewhere`: the agent's work is on another branch or in a stash, so not to be judged now. */
 export type BroughtBy = 'person' | 'git' | 'elsewhere';
 
+const REBASED = /^(?:rebase|pull\b.*rebase)/;
 const AGENT_TRAILER = /^(?:co-authored-by|generated-by|assisted-by):.*\b(?:claude|codex|cursor|copilot|gemini|cline|windsurf|devin|aider)\b/im;
 
 export function gitText(cwd: string, args: string[]): string | undefined {
@@ -38,6 +39,22 @@ export function branchNow(cwd: string): string | undefined {
     } catch {
         return undefined;
     }
+}
+
+/** The commit checked out, read without a git process where git keeps it in a file (every edit asks); undefined before the first. */
+export function headNow(cwd: string): string | undefined {
+    const text = (dir: string | undefined, name: string) => fs.readFileSync(path.join(dir ?? '', name), 'utf8');
+    try {
+        const head = text(checkoutGitDir(cwd), 'HEAD').trim();
+        const ref = /^ref: (\S+)$/.exec(head)?.[1];
+        const common = commonGitDir(cwd);
+        const loose = ref && fs.existsSync(path.join(common ?? '', ref)) ? text(common, ref).trim() : undefined;
+        const sha = ref ? loose ?? text(common, 'packed-refs').split('\n').find(line => line.endsWith(` ${ref}`))?.split(' ')[0] : head;
+        if (sha && /^[0-9a-f]{40,64}$/.test(sha)) return sha;
+    } catch {
+        // kept another way: git says
+    }
+    return gitText(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])?.trim() || undefined;
 }
 
 interface Move { from: string; to: string; what: string }
@@ -73,10 +90,17 @@ function madeHere(cwd: string, commit: Commit, moves: Move[], me: string): boole
     if (commit.author !== me || commit.committer !== me || commit.parents > 1) return false;
     const how = moves.filter(move => move.to === commit.sha).map(move => move.what);
     if (how.some(what => /^commit(?: \((?:amend|initial)\))?:/.test(what))) return true;
-    if (!how.some(what => /^(?:rebase|pull\b.*rebase)/.test(what))) return false;
+    if (!how.some(what => REBASED.test(what))) return false;
     // A rebase writes the commit anew and keeps who authored it and when: the same as one committed here since the agent's write.
     const own = moves.filter(move => /^commit/.test(move.what)).map(move => move.to);
     return own.length > 0 && !!commits(cwd, ['--no-walk', '--ignore-missing', ...own])?.some(c => c.author === commit.author && c.authored === commit.authored);
+}
+
+/** Commits a rebase only carried on from before the agent's write: written anew, with the same author, time and words. */
+function notCarried(cwd: string, since: Commit[], write: WrittenAt, moves: Move[]): Commit[] {
+    if (!write.head || !moves.some(move => REBASED.test(move.what))) return since;
+    const before = commits(cwd, ['--max-count=50', write.head, '--', write.file]) ?? [];
+    return since.filter(commit => !moves.some(move => move.to === commit.sha && REBASED.test(move.what)) || !before.some(c => c.author === commit.author && c.authored === commit.authored && c.message === commit.message));
 }
 
 /** Whether something was put in a stash since `at`. */
@@ -103,7 +127,10 @@ export function broughtBy(cwd: string, write: WrittenAt, now: string, head: stri
     }
     const since = commits(cwd, [write.head ? `${write.head}..HEAD` : 'HEAD', '--', write.file]);
     const me = gitText(cwd, ['config', 'user.email'])?.trim();
-    if (!since || !since.every(commit => !!me && madeHere(cwd, commit, moves, me))) return 'git';
+    const own = since && notCarried(cwd, since, write, moves);
+    if (!own || !own.every(commit => !!me && madeHere(cwd, commit, moves, me))) return 'git';
     if (!committed) return 'person';
-    return since.length > 0 && !AGENT_TRAILER.test(since[0].message) ? 'person' : 'git';
+    // Amended here since the agent's own commit was recorded: the trailer is that commit's, the change is not.
+    const amended = moves.some(move => move.to === own[0]?.sha && move.what.startsWith('commit (amend)'));
+    return own.length > 0 && (amended || !AGENT_TRAILER.test(own[0].message)) ? 'person' : 'git';
 }

@@ -10,10 +10,10 @@ import type { HookCheckerResult } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { checkRepositories, foreignShellWrites, recordEditCatches, type RepoCheck } from './hooks-check-repos.js';
 import { logStudioEvent } from './hooks-log.js';
-import { isCommit, repositoryOf } from './hooks-push.js';
+import { isCommit, repositoriesOf } from './hooks-push.js';
 import { loadHookConfig } from './hooks-stop.js';
 import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
-import { filesWrittenSince, toolCallId } from './shell-writes.js';
+import { filesWrittenSince, leftRunning, toolCallId } from './shell-writes.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -29,13 +29,15 @@ export interface CheckOptions {
 }
 
 /** The files a shell call wrote, found from the working tree, not the command (shell-writes.ts). A commit among them is recorded as the agent's. */
-export function shellWritesOf(payload: { cwd?: unknown; tool_use_id?: unknown; session_id?: unknown }, cwd: string, command: string): string[] {
-    const repo = repositoryOf(typeof payload.cwd === 'string' ? payload.cwd : cwd);
+export function shellWritesOf(payload: { cwd?: unknown; tool_use_id?: unknown; session_id?: unknown }, cwd: string, input: Record<string, unknown> | undefined): string[] {
+    const command = String(input?.command ?? '');
     const call = toolCallId(payload);
-    if (!repo) return [];
-    if (hookProfileConflict(repo)) return foreignShellWrites(repo, call); // what the call wrote is recorded in that profile's home
-    if (isCommit(command)) recordAfterAgentCommit(repo);
-    return call ? filesWrittenSince(repo, call) ?? [] : [];
+    return repositoriesOf(typeof payload.cwd === 'string' ? payload.cwd : cwd, command).flatMap(repo => {
+        if (hookProfileConflict(repo)) return foreignShellWrites(repo, call); // what the call wrote is recorded in that profile's home
+        if (isCommit(command)) recordAfterAgentCommit(repo);
+        // Left running, it may write on: its start stays, so what it writes is not taken for a person's (core open-calls.ts).
+        return call ? filesWrittenSince(repo, call, leftRunning(input)) ?? [] : [];
+    });
 }
 
 /**
