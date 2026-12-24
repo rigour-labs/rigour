@@ -207,6 +207,13 @@ describe('how far a lesson reaches, on the learning page', () => {
         expect(widened).toContain('This file only');
         expect(widened).not.toContain('Make team standard');
     });
+
+    it('shows the files a person named, and offers to name others or say it in their own words', () => {
+        const out = html(<LessonCard lesson={{ ...base, reach: { scope: 'folder', hasFile: false, files: 'src/orders/**' } } as any} onDecide={() => undefined} onScope={() => undefined} />);
+        expect(out).toContain('reaches: src/orders/**');
+        for (const label of ['Make team standard', 'Changes it is about', 'Name the files…', 'Reword…']) expect(out).toContain(label);
+        expect(out).not.toContain('Folder only');
+    });
 });
 
 describe('lessons compiled into checks, on the learning page', () => {

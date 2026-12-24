@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { learnFromReviews, type TrustedBot } from './learn-from-reviews.js';
-import { readLessons } from './lessons.js';
+import { decideLesson, readLessons, rewordLesson } from './lessons.js';
 
 let repo: string;
 let head: string;
@@ -102,5 +102,16 @@ describe('the same point raised again', () => {
         const [lesson] = readLessons(repo);
         expect(lesson.state).toBe('candidate');
         expect(lesson.evidence.map(e => e.author).sort()).toEqual(['reviewer-a', 'reviewer-b']);
+    });
+
+    it('is never written anew by a model once a person said it in their own words', async () => {
+        await learn(members());
+        const [{ id }] = readLessons(repo);
+        rewordLesson(repo, id, 'Key every insert on the order id.', 'dev-a@example.com');
+        decideLesson(repo, id, 'accepted', 'dev-a@example.com');
+        const asked: string[] = [];
+        await learnFromReviews(repo, { token: 't', repo: 'acme/app', fetch: members(), writeRules: async prompt => { asked.push(prompt); return undefined; } });
+        expect(asked).toEqual([]);
+        expect(readLessons(repo)[0]).toMatchObject({ text: 'Key every insert on the order id.', state: 'verified' });
     });
 });

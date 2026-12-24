@@ -6,6 +6,7 @@
 import path from 'path';
 import { parseDiff } from '../utils/diff.js';
 import { dayOf } from './corrections.js';
+import { filesNamed } from './lesson-reach.js';
 import { matchLessons, raisedOnlyByBots, readLessons, type ReviewLesson } from './lessons.js';
 
 export type LessonMode = 'verified' | 'all' | 'off';
@@ -44,7 +45,7 @@ function changeShape(diff: string): { files: string[]; symbols: Set<string> } {
 }
 
 /** A lesson as a judge or agent sees it, in one place. */
-export interface LessonView { file: string; text: string; prs: number[]; /** Whose correction of an agent's work it is, and when: `Pat's correction, Dec 23`. */ correction?: string; said?: string; scope?: ReviewLesson['scope']; /** A habit of the team's: worth a mention, never a reason to hold a change. */ habit?: true }
+export interface LessonView { file: string; text: string; prs: number[]; /** Whose correction of an agent's work it is, and when: `Pat's correction, Dec 23`. */ correction?: string; said?: string; scope?: ReviewLesson['scope']; /** The files a person named for it (lesson-reach.ts). */ files?: string; /** A habit of the team's: worth a mention, never a reason to hold a change. */ habit?: true }
 
 /** The pull requests a lesson comes from. A correction made in a checkout has none (its evidence says 0). */
 export const lessonPrs = (l: ReviewLesson): number[] => [...new Set(l.evidence.map(e => e.pr))].filter(pr => pr > 0);
@@ -57,7 +58,7 @@ export function correctionOf(l: ReviewLesson): string | undefined {
 
 export function lessonView(l: ReviewLesson): LessonView {
     const said = l.evidence.find(e => e.said && e.said !== l.text)?.said;
-    return { file: l.file, text: l.text, prs: lessonPrs(l), ...(correctionOf(l) ? { correction: correctionOf(l) } : {}), ...(said ? { said } : {}), ...(l.scope ? { scope: l.scope } : {}), ...(l.habit ? { habit: true as const } : {}) };
+    return { file: l.file, text: l.text, prs: lessonPrs(l), ...(correctionOf(l) ? { correction: correctionOf(l) } : {}), ...(said ? { said } : {}), ...(l.scope ? { scope: l.scope } : {}), ...(filesNamed(l) ? { files: filesNamed(l) } : {}), ...(l.habit ? { habit: true as const } : {}) };
 }
 
 /**
@@ -67,6 +68,7 @@ export function lessonView(l: ReviewLesson): LessonView {
  */
 export function describeLesson(l: LessonView): string {
     const where = l.habit ? 'how your team does it: ' : l.scope === 'repo' ? `team standard${l.file ? ` (learned on ${l.file})` : ''}: `
+        : l.files ? `${l.files}: `
         : l.scope === 'folder' ? `${path.posix.dirname(l.file)}/ (every file): `
         : l.file ? `${l.file}: ` : '(no file): ';
     const said = l.said ? ` (in their words: "${l.said}")` : '';

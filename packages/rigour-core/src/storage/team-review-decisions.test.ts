@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { habitsForFiles } from '../habits/habit-lessons.js';
 import type { ReviewLesson } from '../review-learning/lessons.js';
+import { reachesFile } from '../review-learning/lesson-reach.js';
 import { decideLesson, readLessons } from '../review-learning/lessons.js';
 import { readTeamDecisionCache } from '../review-learning/team-decisions.js';
 import { lessonsForDiff } from '../review-learning/team-lessons.js';
@@ -71,6 +72,13 @@ describe('which decisions are shared, and what they carry', () => {
         expect(row.payload).toMatchObject({ text: habit.text, habit: { about: 'own-axios', files: '**/*.{ts,tsx}', code: true }, folder: expect.stringMatching(/^[0-9a-f]{64}$/) });
         expect(JSON.stringify(row)).not.toContain('packages/platform');
         expect(decisionRows([lesson({ ...habit, habit: { about: 'errors', files: '**/*.ts' } })], context)[0].payload).not.toHaveProperty('folder');
+    });
+
+    it('a reach they named carries which file names it is for, its folder as a hash alone', () => {
+        const scoped = (files: string) => decisionRows([lesson({ file: '', evidence: [{ kind: 'scoped', pr: 7, comment: 'scoped-1', author: ME, detail: 'folder', files, at: '2026-01-05T00:00:00Z' }] })], context)[0];
+        expect(scoped('src/orders/**/*.ts').payload).toMatchObject({ scope: 'folder', files: '**/*.ts', folder: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        expect(JSON.stringify(scoped('src/orders/**/*.ts'))).not.toContain('orders');
+        expect(scoped('**/*.sql').payload).not.toHaveProperty('folder');
     });
 
     it('gives the same keys for the same store, and a reviewer a different hash in another organization', () => {
@@ -142,6 +150,19 @@ describe('the review decisions sync', () => {
         return { pool, cache, remote, sent, teammate };
     }
     const input = (extra = {}) => ({ cwd: repo, origin: 'https://github.com/acme/api', repositoryId: repositoryIdSync(repo), person: ME, scope, ...extra });
+
+    it('a reach a teammate named holds here, and one for a folder this checkout does not have is for no file', async () => {
+        const f = fakes();
+        const { payload } = decisionRows([lesson({ file: '', evidence: [{ kind: 'scoped', pr: 7, comment: 's', author: ME, detail: 'folder', files: 'src/orders/**', at: '2026-01-05T00:00:00Z' }] })], { ...context, repositoryId: repositoryIdSync(repo) })[0];
+        fs.writeFileSync(path.join(repo, '.rigour', 'review-lessons.json'), JSON.stringify({ version: 1, lessons: [lesson({ file: '' })] }));
+        f.teammate({ kind: 'scoped', detail: 'folder: writers only', payload });
+        await syncReviewDecisions(f.pool, f.cache, input());
+        const reaches = (file: string) => reachesFile(readLessons(repo)[0], file);
+        expect([reaches('src/orders/write.ts'), reaches('src/users/a.ts')]).toEqual([true, false]);
+        f.teammate({ kind: 'scoped', detail: 'folder', payload: { ...payload, folder: 'a folder of another checkout' } });
+        await syncReviewDecisions(f.pool, f.cache, input());
+        expect([reaches('src/orders/write.ts'), reaches('src/users/a.ts')]).toEqual([false, false]);
+    });
 
     it('sends each decision once: an unchanged store is not read again, and a sent key is never resent', async () => {
         const f = fakes();

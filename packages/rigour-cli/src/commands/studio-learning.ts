@@ -7,7 +7,7 @@
  * lesson's subject prefix). Counts that Rigour cannot know here are null, never 0: PR catches
  * recorded on another machine (CI) never reach this one.
  */
-import { acceptSuggestedText, correctionOf, scopeLesson, habitHolds, decideCompiledCheck, decideLesson, fixLessonPrefix, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, localOutcomeMetrics, pendingDecision, quietBotCandidate, type OutcomeMetrics, listKnowledgeLessons, readLessons, lastDecision, takeBackable, readTeamDecisionCache, loadTeamConfiguration, readTeamAccess, decidesTeammatesCandidates, type TeamDecisionCache, type TeamRole, type AgentEvent, type LessonRecord, type ReviewLesson, type Story } from '@rigour-labs/core';
+import { acceptSuggestedText, correctionOf, rewordLesson, scopeLesson, filesNamed, reachNamed, raisedAgain, habitHolds, decideCompiledCheck, decideLesson, fixLessonPrefix, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, localOutcomeMetrics, pendingDecision, quietBotCandidate, type OutcomeMetrics, listKnowledgeLessons, readLessons, lastDecision, takeBackable, readTeamDecisionCache, loadTeamConfiguration, readTeamAccess, decidesTeammatesCandidates, type TeamDecisionCache, type TeamRole, type AgentEvent, type LessonRecord, type ReviewLesson, type Story } from '@rigour-labs/core';
 import { decider } from './git-identity.js';
 import { mustBeAPersons } from './studio-rules.js';
 import { checkoutRoots, eventsAcross, storiesAcross } from './studio-checkouts.js';
@@ -50,8 +50,10 @@ export interface LessonJourney {
     overruled?: { by: string; detail: string; pr: number; approved: boolean; isLesson: boolean };
     /** A corrected wording for a review lesson a person decided, waiting for them (core acceptSuggestedText). */
     suggestedText?: { text: string; why: string };
-    /** How far a review lesson reaches (core scopeLesson): its file, its folder, or every change; `hasFile` false for a team standard. */
-    reach?: { scope: 'file' | 'folder' | 'repo'; hasFile: boolean };
+    /** How far a review lesson reaches (core scopeLesson): its file, its folder, every change, or the `files` a person named; `hasFile` false for a team standard. */
+    reach?: { scope: 'file' | 'folder' | 'repo'; hasFile: boolean; files?: string };
+    /** Who raised a candidate on several pull requests, and which (core raisedAgain): evidence for a person to promote it. */
+    raisedAgain?: string;
     /** A candidate only review bots raised, nothing waiting on a person (core quietBotCandidate): hidden until a person asks to see bot points. */
     fromBots?: true;
     /** A person's last decision on a review lesson (promoted, rejected, not a rule) can be taken back to a candidate (core takeBackable). */
@@ -131,13 +133,14 @@ export function buildLearning(input: { now: Date; lessons: LessonRecord[]; revie
             reachedPr: null,
             ...decisionFor(l),
             ...(l.suggestedText ? { suggestedText: { text: l.suggestedText, why: l.suggestedWhy ?? 'reworded' } } : {}),
-            ...(l.habit ? {} : { reach: { scope: l.scope ?? ('file' as const), hasFile: !!l.file } }),
+            ...(l.habit ? {} : { reach: { scope: l.scope ?? ('file' as const), hasFile: !!l.file, ...(filesNamed(l) === undefined ? {} : { files: filesNamed(l) }) } }),
+            ...(raisedAgain(l) ? { raisedAgain: raisedAgain(l) } : {}),
             evidence: evidenceTrail(l),
             ...(quietBotCandidate(l) ? { fromBots: true as const } : {}),
             ...(takeBackable(l) ? { canTakeBack: true as const } : {}),
         })),
-    // Lessons back to a candidate when outcomes stopped promoting come first: a person decides each once.
-    ].sort((a: LessonJourney, b: LessonJourney) => Number(!!b.reclassified) - Number(!!a.reclassified) || b.learnedAt.localeCompare(a.learnedAt))
+    // Lessons back to a candidate because nothing promotes on its own any more come first, then what people raised again: a person decides each once.
+    ].sort((a: LessonJourney, b: LessonJourney) => Number(!!b.reclassified) - Number(!!a.reclassified) || Number(!!b.raisedAgain) - Number(!!a.raisedAgain) || b.learnedAt.localeCompare(a.learnedAt))
         // The same lesson learned in several places (this repo and personal lessons from others) shows once; a team
         // memory candidate shows each proposal, so a person sees two people proposed the same value.
         .filter((lesson: LessonJourney, i: number, all: LessonJourney[]) => lesson.memory || all.findIndex(other => !other.memory && other.text === lesson.text) === i);
@@ -254,7 +257,7 @@ export function decideReviewLesson(cwd: string, body: unknown): { id: string; st
     mustBeAPersons();
     const { id, decision, why } = (body ?? {}) as { id?: unknown; decision?: unknown; why?: unknown };
     if (typeof id !== 'string' || !/^[0-9a-f]{12}$/.test(id)) throw new Error('a review lesson id (12 hex characters) is required');
-    if (decision === 'reworded') return rewordFromStudio(cwd, id);
+    if (decision === 'reworded') return rewordFromStudio(cwd, id, (body as { text?: unknown }).text);
     if (decision === 'scope') return scopeFromStudio(cwd, id, (body as { to?: unknown }).to, why);
     if (!REVIEW_DECISIONS.has(decision as ReviewDecision)) throw new Error('decision is accepted, rejected, dismissed, not-a-rule, took-back, reworded or scope');
     const lesson = decideLesson(cwd, id, decision as ReviewDecision, here(cwd), studioWhy(why));
@@ -267,16 +270,15 @@ export function decideReviewLesson(cwd: string, body: unknown): { id: string; st
  * git email, so with no git email set it is refused, like a compiled check's decision.
  */
 function scopeFromStudio(cwd: string, id: string, to: unknown, why: unknown): { id: string; state: string } {
-    if (to !== 'file' && to !== 'folder' && to !== 'repo') throw new Error('to is file, folder or repo');
-    const lesson = scopeLesson(cwd, id, to, here(cwd), studioWhy(why));
+    const lesson = scopeLesson(cwd, id, reachNamed(cwd, to), here(cwd), studioWhy(why));
     if (!lesson) throw new Error(`no review lesson ${id}`);
     return { id: lesson.id, state: lesson.state };
 }
 
-/** A person takes a decided lesson's suggested wording from Studio, recorded as `--use-wording` records it. */
-function rewordFromStudio(cwd: string, id: string): { id: string; state: string } {
-    const lesson = acceptSuggestedText(cwd, id, here(cwd));
-    if (!lesson) throw new Error(`no review lesson ${id} with a suggested wording`);
+/** A person takes a decided lesson's suggested wording from Studio, or says it in their own words, recorded as `--use-wording` records it. */
+function rewordFromStudio(cwd: string, id: string, words: unknown): { id: string; state: string } {
+    const lesson = typeof words === 'string' ? rewordLesson(cwd, id, words, here(cwd)) : acceptSuggestedText(cwd, id, here(cwd));
+    if (!lesson) throw new Error(typeof words === 'string' ? `no review lesson ${id}` : `no review lesson ${id} with a suggested wording`);
     return { id: lesson.id, state: lesson.state };
 }
 

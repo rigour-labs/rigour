@@ -21,7 +21,7 @@ import fs from 'fs';
 import path from 'path';
 import type { NotRequestReason } from './requests.js';
 import { carryDecisions } from './counted-lessons.js';
-import { lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, raisedAgain, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
+import { inTheirWords, lessonFromComment, lessonsFromReview, lessonsPath, lessonState, mergeLessons, raisedAgain, readStoredLessons, writeLessons, type ReviewLesson } from './lessons.js';
 import { mayWrite, readReplies, recordReplies, type PrReplies, type RepliesLearned } from './review-replies.js';
 import { readTeamDecisionCache } from './team-decisions.js';
 import { rulesFromReviews, type RuleWriter } from './rules-from-reviews.js';
@@ -141,7 +141,7 @@ export async function learnFromReviews(cwd: string, options: LearnFromReviewsOpt
     }
     // Rules are written for what evidence promoted, once: the model is paid only for lessons that will be served.
     let written: Awaited<ReturnType<typeof rulesFromReviews>> | undefined;
-    const unwritten = merged.lessons.filter(l => l.state === 'verified' && !l.evidence.some(e => e.said));
+    const unwritten = merged.lessons.filter(l => l.state === 'verified' && !l.evidence.some(e => e.said) && !inTheirWords(l));
     if (options.writeRules && unwritten.length) {
         written = await rulesFromReviews(unwritten, options.writeRules);
         auditRules(cwd, unwritten, written.lessons);

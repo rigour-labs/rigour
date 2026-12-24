@@ -12,7 +12,7 @@ import chalk from 'chalk';
 import path from 'path';
 import { decider } from './git-identity.js';
 import { decidedByAPerson } from './rules-person.js';
-import { acceptSuggestedText, correctionOf, lessonPrs, wordCorrection, scopeLesson, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, raisedAgain, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
+import { acceptSuggestedText, correctionOf, lessonPrs, wordCorrection, rewordLesson, scopeLesson, filesNamed, reachNamed, branchBase, decideCompiledCheck, decideLesson, defaultExec, exportLessons, proposeCompiledChecks, readCompiledChecks, suspension, type CompiledCheck, githubReader, learnFromReviews, type LearnFromReviewsResult, lessonsPath, pendingDecision, raisedAgain, quietBotCandidate, readLessons, type LessonEvidence, type ReviewLesson, ruleWriterFor, sharedBotWarning, sharedTrustedBots, ConfigSchema, type Config } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
 import { DEFAULT_BOT_LOGIN } from './review-post.js';
 
@@ -40,12 +40,12 @@ export interface LearnReviewsOptions {
     /** A person's decision on a compiled check: it runs (approve) or stops (withdraw). */
     approveCheck?: string;
     withdrawCheck?: string;
-    /** A person takes the corrected wording a newer version suggested for a lesson they decided. */
+    /** A person takes the corrected wording a newer version suggested for a lesson they decided, or, with `as`, says it in their own words. */
     useWording?: string;
-    /** An agent's wording (`as`) of a person's correction to its work, put to the person as a question. */
+    /** Without `useWording`: an agent's wording (`as`) of a person's correction to its work, put to the person as a question. */
     word?: string;
     as?: string;
-    /** A person sets how far a lesson reaches (`to`: file, folder or repo). */
+    /** A person sets how far a lesson reaches (`to`: file, folder or repo, or a folder or glob they name). */
     scope?: string;
     to?: string;
 }
@@ -64,7 +64,7 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
     if (options.word) return word(cwd, options.word, options.as);
     if (options.list) return list(cwd, options.json, options.includeBots);
     if (options.export) return exportTo(cwd, options.export, options.own);
-    if (options.useWording) return useWording(cwd, options.useWording);
+    if (options.useWording) return useWording(cwd, options.useWording, options.as);
     if (options.scope) return scope(cwd, options.scope, options.to, options.why);
     if (options.compile) return compile(cwd, options.json);
     if (options.approveCheck) return decideCheck(cwd, options.approveCheck, 'active');
@@ -97,7 +97,7 @@ export async function learnReviewsCommand(cwd: string, options: LearnReviewsOpti
 /** The options that settle something for the team, and what each does, for the person who types it. */
 const DECISIONS: Array<[keyof LearnReviewsOptions, string]> = [
     ['promote', 'Make this a lesson every agent is told'], ['reject', 'Settle that this team decided against it'], ['notARule', 'Drop it as a one-off, not a rule'],
-    ['takeBack', 'Take back the last decision on it'], ['useWording', 'Take its corrected wording'], ['scope', 'Change how far it reaches'],
+    ['takeBack', 'Take back the last decision on it'], ['useWording', 'Change its wording'], ['scope', 'Change how far it reaches'],
     ['approveCheck', 'Run this check on every review'], ['withdrawCheck', 'Stop running this check'],
 ];
 
@@ -106,8 +106,9 @@ async function undecided(cwd: string, options: LearnReviewsOptions): Promise<str
     const [option, what] = DECISIONS.find(([name]) => options[name]) ?? [];
     if (!option || !what) return undefined;
     const id = String(options[option]);
+    const words = option === 'useWording' && options.as ? `\n  to: ${options.as}` : '';
     const about = readLessons(cwd).find(l => l.id === id)?.text ?? readCompiledChecks(cwd).find(c => c.id === id)?.message ?? id;
-    return decidedByAPerson('Deciding on a lesson', `${what}?\n  ${about}`, 'yes');
+    return decidedByAPerson('Deciding on a lesson', `${what}?\n  ${about}${words}`, 'yes');
 }
 
 /** What people replied to Rigour's own comments, new this run; undefined when nobody did. */
@@ -164,10 +165,17 @@ function list(cwd: string, json?: boolean, includeBots?: boolean): void {
     else if (all.length === 0) console.log('No review lessons yet. Run `rigour learn-reviews`.');
 }
 
+/** How far a lesson a person scoped reaches, in a few words. */
+function reachOf(l: ReviewLesson): string {
+    const files = filesNamed(l);
+    if (files !== undefined) return files || 'a folder this checkout does not have';
+    return l.scope === 'repo' ? 'every change' : 'its folder';
+}
+
 function printLesson(l: ReviewLesson): void {
     const label = { verified: chalk.green('lesson   '), candidate: chalk.yellow('candidate'), rejected: chalk.red('rejected '), dropped: chalk.dim('not a rule') };
     const from = lessonPrs(l).map(pr => `#${pr}`).join(', ') || correctionOf(l) || (l.habit ? 'a habit of the team' : 'no pull request');
-    const by = chalk.dim(`${l.promotedBy ? ` [${l.promotedBy}]` : ''}${l.scope ? ` [${l.scope === 'repo' ? 'every change' : 'its folder'}]` : ''}`);
+    const by = chalk.dim(`${l.promotedBy ? ` [${l.promotedBy}]` : ''}${l.scope ? ` [${reachOf(l)}]` : ''}`);
     console.log(`${label[l.state]} ${chalk.dim(l.id)} ${l.file || l.habit?.files || '(no file)'}: ${l.text}${by} ${chalk.dim(`(${from})`)}`);
     const pending = pendingDecision(l);
     if (pending) console.log(chalk.yellow(`          ${pendingReason(pending, l)}`));
@@ -246,18 +254,13 @@ function decideCheckOrThrow(cwd: string, id: string, state: 'active' | 'withdraw
     console.log(state === 'active' ? chalk.green(`✔ Runs from now on (a note unless gates.compiled_lessons.block): ${check.message}`) : chalk.yellow(`✔ Taken back: ${check.message}`));
 }
 
-/** A person sets how far a lesson reaches: its file, its folder, or every change (a repository standard). */
+/** A person sets how far a lesson reaches: its file, its folder, the files they name, or every change (a repository standard). */
 function scope(cwd: string, id: string, to: string | undefined, why?: string): void {
-    if (to !== 'file' && to !== 'folder' && to !== 'repo') {
-        console.error(chalk.red('--to is file, folder or repo.'));
-        process.exitCode = 1;
-        return;
-    }
     const by = deciderOrExit(cwd);
     if (!by) return;
     let lesson;
     try {
-        lesson = scopeLesson(cwd, id, to, by, why);
+        lesson = scopeLesson(cwd, id, reachNamed(cwd, to), by, why);
     } catch (e: any) {
         console.error(chalk.red(e.message));
         process.exitCode = 1;
@@ -268,21 +271,28 @@ function scope(cwd: string, id: string, to: string | undefined, why?: string): v
         process.exitCode = 1;
         return;
     }
-    const reach = to === 'repo' ? 'every change, as a team standard' : to === 'folder' ? `every change in ${path.posix.dirname(lesson.file)}/` : `changes to ${lesson.file}`;
+    const reach = filesNamed(lesson) ? `changes to ${filesNamed(lesson)}` : to === 'repo' ? 'every change, as a team standard' : to === 'folder' ? `every change in ${path.posix.dirname(lesson.file)}/` : lesson.file ? `changes to ${lesson.file}` : 'changes its words are about';
     console.log(chalk.green(`✔ Reaches ${reach}${lesson.state === 'verified' ? '' : ' once it is a lesson (it is a candidate now)'}: ${lesson.text}`));
 }
 
-/** A person takes the suggested wording of a lesson they decided; the old wording is kept as evidence. */
-function useWording(cwd: string, id: string): void {
+/** A person takes the suggested wording of a lesson they decided, or says any lesson in their own words; the old wording is kept as evidence. */
+function useWording(cwd: string, id: string, words?: string): void {
     const by = deciderOrExit(cwd);
     if (!by) return;
-    const lesson = acceptSuggestedText(cwd, id, by);
-    if (!lesson) {
-        console.error(chalk.red(`No lesson ${id} with a suggested wording.`));
+    let lesson;
+    try {
+        lesson = words === undefined ? acceptSuggestedText(cwd, id, by) : rewordLesson(cwd, id, words, by);
+    } catch (e: any) {
+        console.error(chalk.red(e.message));
         process.exitCode = 1;
         return;
     }
-    console.log(chalk.green(`✔ Now reads: ${lesson.text}`));
+    if (!lesson) {
+        console.error(chalk.red(words === undefined ? `No lesson ${id} with a suggested wording. To say it in your own words: --use-wording ${id} --as "…"` : `No lesson ${id}.`));
+        process.exitCode = 1;
+        return;
+    }
+    console.log(chalk.green(`✔ Now reads: ${lesson.text}`) + (lesson.state === 'candidate' ? chalk.dim(`  It is a candidate still: --promote ${lesson.id} makes it a lesson.`) : ''));
 }
 
 /** A person's decision, kept as evidence with who made it (their git email) and why. */

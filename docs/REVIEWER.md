@@ -685,7 +685,9 @@ identifiers as written. Read again by a later version, a point never adds a seco
 one takes the text that version reads; one a person decided (promoted, rejected, dismissed, or with a
 compiled check) keeps the wording they decided on, and the new one waits beside it in Studio and in
 `rigour learn-reviews --list` until they take it with **Use this wording** or `--use-wording <id>` (the old
-wording is kept as evidence). Who wrote it, and whether the pull request changed
+wording is kept as evidence). A comment is seldom worded as a practice: `--use-wording <id> --as "Give every retry a
+limit."`, or **Reword** in Studio, says any candidate or lesson in your own words, and nothing read later, and no rule
+writer, replaces them. Who wrote it, and whether the pull request changed
 those lines before merging, are recorded on the candidate and decide nothing: people paste AI text,
 and agents apply review comments on their own. A candidate becomes a **lesson** only when a person says so:
 
@@ -872,8 +874,10 @@ standard, until a person scopes it to the repository (below).
 standard for the whole repository: it reaches every change, whatever its files or words, in the
 briefing, the briefing on a file's first edit and the judge's context. Up to ten such standards are
 served, the most-raised first. `--to folder` reaches every change in the lesson's folder; `--to file`
-takes it back to its own file. Studio's lesson card does the same (**Make team standard**, **Folder only**,
-**This file only**) and shows how far each lesson reaches. Each is recorded with your git email and `--why`
+takes it back to its own file. `--to src/orders`, or a glob in one folder (`--to "src/orders/**/*.ts"`), reaches every
+change to those files and no other, also for a lesson learned on no file, which else reaches the changes its words are
+about. Studio's lesson card does the same (**Make team standard**, **Folder only**, **This file only**, **Name the
+files…**) and shows how far each lesson reaches. Each is recorded with your git email and `--why`
 (refused without one); a scope says how far a
 lesson reaches, never whether it is right, so only a lesson (not a candidate) is served. `--list` shows
 each scope.

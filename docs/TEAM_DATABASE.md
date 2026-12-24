@@ -162,6 +162,7 @@ most 500 characters; a rewording's previous wording is left out), and:
 | `payload.text` | The lesson's wording, only for a decision that approves it (accepted, reworded, a compiled check approved), at most 400 characters |
 | `payload.scope` | For a scope decision: `file`, `folder` or `repo` |
 | `payload.file`, `payload.folder` | SHA-256 hashes of the repository id and the lesson's file or folder, never the path |
+| `payload.files` | Only for a reach a person named (`--to "src/orders/**/*.ts"`): which file names it is for (`**/*.ts`). Its folder is `payload.folder`, as a hash |
 | `payload.habit` | Only for a [habit](./HABITS.md) a person confirmed: what it is about (`own-axios`), which file names it is for (`**/*.{ts,tsx}`, `**/outputs/*`) and whether it was counted in the code. The folder it holds in is `payload.folder`, as a hash. Its wording is in `payload.text` as the person approved it, and can name a module of yours |
 | `payload.points` | For each review point the lesson was learned from: pull request number, comment id, `person` or `bot`, when it was posted, and the reviewer as a hash of the login salted per organization (see [Data and security notes](#data-and-security-notes)). Never the comment's text |
 
@@ -175,7 +176,7 @@ commits that file. A fresh clone has none until its first sync.
 
 Every reader (the brief, review, Studio, `rigour learn-reviews --list`) sees the lessons with the team's decisions folded
 in: each received decision is on its lesson's trail with the teammate's display name, and a lesson this clone never
-learned is added from the wording they approved, its file (a habit's folder) found by hashing this checkout's tracked files. For each
+learned is added from the wording they approved, its file (the folder of a habit, or of a reach someone named) found by hashing this checkout's tracked files. For each
 question (accepted or rejected, how far it reaches, its wording) the latest person decision wins:
 
 - a teammate's decision, and a decision of yours already sent, count from when the team database received it;

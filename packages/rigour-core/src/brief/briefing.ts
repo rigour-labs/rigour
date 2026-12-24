@@ -11,8 +11,8 @@
  * (no model call), local, and it never blocks.
  */
 import { spawnSync } from 'child_process';
-import path from 'path';
 import { rulesForDiff, type RepoRule } from '../review-learning/repo-rules.js';
+import { reachesFile } from '../review-learning/lesson-reach.js';
 import { lastDecision, type ReviewLesson } from '../review-learning/lessons.js';
 import { describeLesson, lessonsForDiff, lessonView, rejectedForDiff, type LessonMode } from '../review-learning/team-lessons.js';
 import { appendTaskEvent, taskOf } from '../task/thread.js';
@@ -220,8 +220,7 @@ export function buildFileBriefing(cwd: string, file: string, input: { lessons?: 
     const shape = shapeOf([file], '');
     const mode = input.lessons ?? 'verified';
     const rules = rulesForDiff(cwd, shape, true, BRIEFING_MAX_ITEMS, true);
-    const reaches = (l: ReviewLesson) => l.file === file || l.scope === 'repo' || (l.scope === 'folder' && file.startsWith(`${path.posix.dirname(l.file)}/`));
-    const lessons = lessonsForDiff(cwd, shape, mode, 0, BRIEFING_MAX_ITEMS, BRIEFING_MAX_ITEMS).filter(l => reaches(l) && (l.state === 'verified' || mode === 'all'));
+    const lessons = lessonsForDiff(cwd, shape, mode, 0, BRIEFING_MAX_ITEMS, BRIEFING_MAX_ITEMS).filter(l => reachesFile(l, file) && (l.state === 'verified' || mode === 'all'));
     const settled = rejectedForDiff(cwd, shape).filter(l => l.file === file);
     const kept = keptNotes(cwd, lessons.map(l => lessonView(l).text));
     const about = { files: [file], ...(input.written ? { written: input.written } : {}) };

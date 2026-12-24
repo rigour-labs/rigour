@@ -6,7 +6,7 @@
  * What a row carries, and nothing more: the lesson's id, the kind of decision, when, the reason, and per kind the
  * approved wording (accepted, reworded, a compiled check approved), the scope, the file and folder as hashes, and the
  * review points it was learned from as pull request, comment id, person or bot, and the reviewer as a salted hash. For a
- * habit: what it is about, which file names it is for, and its folder as a hash.
+ * habit, and for a reach a person named: which file names it is for, and its folder as a hash.
  * Never a path, a login, code, or a review comment's text.
  */
 import { execFileSync } from 'child_process';
@@ -15,6 +15,7 @@ import fs from 'fs';
 import path from 'path';
 import { folderOfScope } from '../habits/known.js';
 import { lessonsPath, ownLessons, type LessonEvidence, type ReviewLesson } from '../review-learning/lessons.js';
+import { placeOfFiles } from '../review-learning/lesson-reach.js';
 import { holdReplyApprovals } from '../review-learning/review-replies.js';
 import { mineKey, teamDecisionCachePath, type ReceivedDecision, type TeamDecisionCache } from '../review-learning/team-decisions.js';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
@@ -46,6 +47,8 @@ export interface DecisionRow {
         scope?: 'file' | 'folder' | 'repo';
         file?: string;
         folder?: string;
+        /** The files a scoping named, below the hashed `folder`: `**\/*.ts`. */
+        files?: string;
         /** A habit the team confirmed: `files` below the hashed `folder`, or anywhere without one. */
         habit?: { about: string; files: string; code?: true };
         points: Array<{ pr: number; comment: string; source: 'person' | 'bot'; reviewer: string; postedAt?: string }>;
@@ -75,6 +78,12 @@ function habitOf({ habit }: ReviewLesson, repositoryId: string): Pick<DecisionRo
     if (!habit) return {};
     const folder = folderOfScope(habit.files);
     return { habit: { ...habit, files: folder ? habit.files.slice(folder.length + 1) : habit.files }, ...(folder ? { folder: sha256(repositoryId, folder) } : {}) };
+}
+
+/** The files a scoping named, as its row carries them: their folder as a hash, and which files in it as it is. */
+function namedOf(e: LessonEvidence, repositoryId: string): Pick<DecisionRow['payload'], 'files' | 'folder'> {
+    const place = e.kind === 'scoped' && e.files ? placeOfFiles(e.files) : undefined;
+    return place ? { files: place.rest, ...(place.folder ? { folder: sha256(repositoryId, place.folder) } : {}) } : {};
 }
 
 /** When the decision was made: its own time, else the lesson's last change. Undefined when neither is a time. */
@@ -111,7 +120,8 @@ export function decisionRows(lessons: ReviewLesson[], context: { repositoryId: s
                     ...(carriesText(e) ? { text: lesson.text.slice(0, MAX_TEXT), ...habitOf(lesson, context.repositoryId) } : {}),
                     ...(scope ? { scope } : {}),
                     ...(lesson.file ? { file: sha256(context.repositoryId, lesson.file) } : {}),
-                    ...(scope === 'folder' && lesson.file ? { folder: sha256(context.repositoryId, path.posix.dirname(lesson.file)) } : {}),
+                    ...(scope === 'folder' && !e.files && lesson.file ? { folder: sha256(context.repositoryId, path.posix.dirname(lesson.file)) } : {}),
+                    ...namedOf(e, context.repositoryId),
                     points,
                 },
             });
@@ -307,6 +317,13 @@ function receivedHabit(payload: DecisionRow['payload'] | undefined, files: Map<s
     return { habit: { about: habit.about, files: folder === undefined ? '' : folder ? `${folder}/${habit.files}` : habit.files, ...(habit.code ? { code: true } : {}) } };
 }
 
+/** The files a teammate named for a lesson, their folder found here; '' (no file) where there is no such folder. */
+function receivedFiles(payload: DecisionRow['payload'] | undefined, files: Map<string, string>): Pick<ReceivedDecision, 'files'> {
+    if (typeof payload?.files !== 'string') return {};
+    const folder = payload.folder ? files.get(payload.folder) : '';
+    return { files: folder === undefined ? '' : folder ? `${folder}/${payload.files}` : payload.files };
+}
+
 /** Receives the team's decisions on this repository since the last sync into the repository's cache. Returns how many. */
 async function receive(pool: DecisionPool, cache: DecisionCache, input: SyncInput, salt: string, held: string | undefined): Promise<number> {
     const { cwd, repositoryId, person, scope } = input;
@@ -326,7 +343,7 @@ async function receive(pool: DecisionPool, cache: DecisionCache, input: SyncInpu
     const ownRows = result.rows.filter(r => sentKeys.has(r.client_key));
     const own = ownRows.length ? new Map(decisionRows(ownLessons(cwd).lessons, { repositoryId, person, salt }).map(r => [r.clientKey, mineKey(r.lessonId, r.kind, r.comment)])) : new Map<string, string>();
     const theirs = result.rows.filter(r => !sentKeys.has(r.client_key));
-    const files = theirs.some(r => r.payload?.file || r.payload?.habit) ? trackedByHash(cwd, repositoryId) : new Map<string, string>();
+    const files = theirs.some(r => r.payload?.file || r.payload?.habit || r.payload?.files) ? trackedByHash(cwd, repositoryId) : new Map<string, string>();
     const decisions: ReceivedDecision[] = theirs.map(r => ({
         id: r.id, lessonId: r.lesson_id, kind: r.kind, ...(r.actor_name ? { name: r.actor_name } : {}),
         decidedAt: iso(r.decided_at), receivedAt: iso(r.received_at), detail: r.detail ?? '',
@@ -334,6 +351,7 @@ async function receive(pool: DecisionPool, cache: DecisionCache, input: SyncInpu
         ...(r.payload?.scope ? { scope: r.payload.scope } : {}),
         ...(r.payload?.file && files.has(r.payload.file) ? { file: files.get(r.payload.file) } : {}),
         ...receivedHabit(r.payload, files),
+        ...receivedFiles(r.payload, files),
         points: (r.payload?.points ?? []).map((p: { pr: number; comment: string; source: 'person' | 'bot' }) => ({ pr: p.pr, comment: p.comment, source: p.source })),
     }));
     const file = teamDecisionCachePath(repositoryId);

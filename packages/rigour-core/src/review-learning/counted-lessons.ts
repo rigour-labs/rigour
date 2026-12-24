@@ -27,7 +27,7 @@ const reachOf = (e: LessonEvidence): string => /^(?:file|folder|repo)\b/.exec(e.
 
 /** A person's decision on a lesson, as their record names it. A correction's is the question they answered (corrections.ts). */
 function keyOf(lesson: ReviewLesson, e: LessonEvidence): string {
-    return e.kind === 'correction' ? e.comment : `${lesson.id}/${e.kind}${e.kind === 'scoped' ? `:${reachOf(e)}` : ''}/${e.comment}`;
+    return e.kind === 'correction' ? e.comment : `${lesson.id}/${e.kind}${e.kind === 'scoped' ? `:${e.files ?? reachOf(e)}` : ''}/${e.comment}`;
 }
 
 const byAPerson = (lesson: ReviewLesson) => lesson.evidence.filter(e => e.kind && PERSONS.has(e.kind) && !e.team);

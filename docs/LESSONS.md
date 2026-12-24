@@ -46,6 +46,8 @@ candidate a lesson, recorded as your decision: it asks at your terminal, and ref
 | `--reject <id>` | You decided against it; the reviewer is told so |
 | `--not-a-rule <id>` | It was about that one pull request, not a practice |
 | `--scope <id> --to folder` (or `repo`) | The lesson holds beyond the file it was written on |
+| `--scope <id> --to src/orders` (or `"src/orders/**/*.ts"`) | The lesson is for those files, wherever it was learned |
+| `--use-wording <id> --as "…"` | The comment does not say the practice well: say it in your own words |
 | `--take-back <id>` | You change your mind; it becomes a candidate again |
 
 `rigour studio` shows the same list, with a button for each decision.

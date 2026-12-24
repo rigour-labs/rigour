@@ -98,7 +98,7 @@ rigour learn-reviews --promote <id> --why "unbounded windows re-ran a week of jo
 ```
 
 or with one click under **Memory** in `rigour studio`. Jane could instead mark it `--not-a-rule` (it was
-about that one change), narrow it to a folder (`--scope <id> --to folder`), or take a decision back later
+about that one change), narrow it to a folder (`--scope <id> --to src/jobs`), say it in better words (`--use-wording <id> --as "…"`), or take a decision back later
 (`--take-back <id>`). Each decision is recorded, with Jane's display name and the date.
 
 The next sync sends Jane's decision to the team database. Syncs are automatic: the MCP server syncs after its tool

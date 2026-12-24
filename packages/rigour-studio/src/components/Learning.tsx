@@ -31,7 +31,8 @@ function useLessonActions(reload: () => void) {
         decide: (id: string, state: 'validated' | 'promoted' | 'rejected') => send('/api/lessons', { id, state }),
         takeBack: (id: string) => send('/api/lessons', { id, takeBack: true }, true),
         decideReview: (id: string, decision: ReviewDecision) => send('/api/review-lessons', { id, decision }),
-        scope: (id: string, to: 'file' | 'folder' | 'repo') => send('/api/review-lessons', { id, decision: 'scope', to }, true),
+        reword: (id: string, text: string) => send('/api/review-lessons', { id, decision: 'reworded', text }, true),
+        scope: (id: string, to: string) => send('/api/review-lessons', { id, decision: 'scope', to }, true),
         decideCheck: (id: string, state: 'active' | 'withdrawn') => send('/api/compiled-checks', { id, state }, true),
         propose: () => send('/api/compiled-checks', { propose: true }),
     };
@@ -55,7 +56,7 @@ const LearningTab: React.FC<TabProps> = ({ tab, data, lessons, memories, rules, 
         <>
             {data.lessons.length === 0
                 ? <Empty>No lessons yet. They form when an agent fixes something Rigour reported, when a PR comment leads to a fix, or when you tell your agent to remember something.</Empty>
-                : <LessonsTriage lessons={lessons} onDecide={actions.decide} onDecideReview={actions.decideReview} onScope={actions.scope} onTakeBack={actions.takeBack} />}
+                : <LessonsTriage lessons={lessons} onDecide={actions.decide} onDecideReview={actions.decideReview} onScope={actions.scope} onReword={actions.reword} onTakeBack={actions.takeBack} />}
             {botToggle}
             <RepeatsCard weeks={data.weeks} prRecorded={data.prRecorded} />
             {data.outcomes && <OutcomeCard numbers={data.outcomes} />}

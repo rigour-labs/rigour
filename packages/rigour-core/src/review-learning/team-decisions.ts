@@ -35,6 +35,8 @@ export interface ReceivedDecision {
     /** The wording the decision approved. */
     text?: string;
     scope?: 'file' | 'folder' | 'repo';
+    /** The files a scoping named, its folder found from its hash; '' when this checkout has no such folder. */
+    files?: string;
     /** The lesson's file in this checkout, found from its hash; absent when no tracked file matches. */
     file?: string;
     /** What a confirmed habit is about and the files it is for (its folder found from its hash). */
@@ -120,22 +122,23 @@ function addReceived(lessons: Map<string, ReviewLesson>, d: ReceivedDecision): b
     lesson.evidence.splice(later === -1 ? lesson.evidence.length : later, 0, {
         kind: d.kind, pr: d.points[0]?.pr ?? lesson.evidence[0]?.pr ?? 0, comment, author: '', detail: d.detail, at: d.decidedAt,
         ...(d.text !== undefined ? { text: d.text } : {}),
+        ...(d.files !== undefined ? { files: d.files } : {}),
         team: { name: d.name ?? 'a teammate', receivedAt: d.receivedAt },
     });
     return true;
 }
 
-/** A teammate's scope: a file lesson back to its file, or every change (repo) or its folder (a lesson with a file). */
-function applyReach(lesson: ReviewLesson, scope: string | undefined): void {
+/** A teammate's scope: a file lesson back to its file, or every change (repo), its folder (a lesson with a file) or the files they named. */
+function applyReach(lesson: ReviewLesson, scope: string | undefined, files: string | undefined): void {
     if (scope === 'file') delete lesson.scope;
-    else if (scope === 'repo' || (scope === 'folder' && lesson.file)) lesson.scope = scope;
+    else if (scope === 'repo' || (scope === 'folder' && (lesson.file || files !== undefined))) lesson.scope = scope;
 }
 
 /** Orders a lesson's person decisions, then gives each question (reach, wording, state) to its latest. */
 function settle(lesson: ReviewLesson, cache: TeamDecisionCache, state: (lesson: ReviewLesson) => Pick<ReviewLesson, 'state' | 'promotedBy'>): void {
     for (const e of lesson.evidence) if (e.kind && PERSON_DECISIONS.has(e.kind)) e.order = orderOf(e, lesson.id, cache);
     const reach = latest(lesson, ['scoped']);
-    if (reach?.team) applyReach(lesson, /^(file|folder|repo)\b/.exec(reach.detail ?? '')?.[1]);
+    if (reach?.team) applyReach(lesson, /^(file|folder|repo)\b/.exec(reach.detail ?? '')?.[1], reach.files);
     const wording = latest(lesson, ['reworded']);
     if (wording?.team && wording.text) lesson.text = wording.text;
     Object.assign(lesson, state(lesson));

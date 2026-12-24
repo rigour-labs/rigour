@@ -20,12 +20,16 @@ import { readBody, withoutEmphasis } from './review-points.js';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { countedLessons, LESSONS_FILE, nameOf, recordLessonDecision, type Decider } from './counted-lessons.js';
+import { filesNamed, reachesFile, type LessonReach } from './lesson-reach.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
 import { notARequest, raisesSomething, skippedByPlace, type NotRequestReason } from './requests.js';
 import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 import { readStateFile } from '../review/trusted-state.js';
 
+const MIN_TEXT = 12;
 const MAX_TEXT = 220;
+/** Why a lesson was reworded, when a person said it themselves: nothing read or written later replaces those words. */
+const OWN_WORDS = 'their own words';
 const MAX_SYMBOLS = 8;
 /**
  * Recurrence is evidence only when independent: the same point on this many pull requests,
@@ -114,6 +118,8 @@ export interface LessonEvidence {
     team?: { name: string; receivedAt: string };
     /** Where a person decision falls among the others, set when team decisions are folded in; without it, the trail's order. Never in the store. */
     order?: number;
+    /** `scoped`: the files a person named for its reach, a folder or a glob in one (lesson-reach.ts). */
+    files?: string;
     /** `reply-approved`: the overruling reply it confirms. */
     replyTo?: string;
     /** `reply-approved`: evidence for a person to decide on, not a decision (a team database's sme or owner decides, or it is about a lesson of its own). */
@@ -134,8 +140,8 @@ export interface ReviewLesson {
     /** Which evidence made it a lesson. */
     promotedBy?: 'outcome' | 'correction' | 'person' | 'recurrence' | 'legacy';
     /**
-     * How far a person widened it (scopeLesson): `folder`, every change in the lesson's folder; `repo`, every change,
-     * a standard for the whole repository. Absent: its file (or, with no file, a standard served by its words).
+     * How far a person set it to reach (scopeLesson): `folder`, every change in the lesson's folder, or to the files they
+     * named (lesson-reach.ts); `repo`, every change, a standard for the whole repository. Absent: its file (or, with no file, a standard served by its words).
      */
     scope?: 'folder' | 'repo';
     evidence: LessonEvidence[];
@@ -403,6 +409,9 @@ function hasPoint(lesson: ReviewLesson, point: LessonEvidence): boolean {
     return lesson.evidence.some(x => x.kind === 'point' && x.pr === point.pr && x.comment === point.comment);
 }
 
+/** Whether a person said it in their own words (rewordLesson). */
+export const inTheirWords = (lesson: ReviewLesson): boolean => lesson.evidence.some(e => e.kind === 'reworded' && !!e.detail?.startsWith(OWN_WORDS));
+
 /** A person accepted, rejected or dismissed it, or approved or took back a check compiled from it. */
 function decidedByPerson(lesson: ReviewLesson): boolean {
     return lesson.evidence.some(e => e.kind === 'accepted' || e.kind === 'rejected' || e.kind === 'dismissed' || e.kind === 'compiled');
@@ -411,11 +420,11 @@ function decidedByPerson(lesson: ReviewLesson): boolean {
 /**
  * Re-read from the comment it was learned from, an undecided lesson takes the text this version derives; its id
  * and evidence stay. One a person decided keeps the wording they decided on, and the new one waits as a
- * suggestion for them. A later comment merged into a lesson never rewrites it.
+ * suggestion for them. One they put in their own words keeps those. A later comment merged into a lesson never rewrites it.
  */
 function refreshText(stored: ReviewLesson, lesson: ReviewLesson): void {
     const origin = stored.evidence.find(e => e.kind === 'point');
-    if (stored.id === lesson.id || !origin || !hasPoint(lesson, origin)) return;
+    if (stored.id === lesson.id || !origin || !hasPoint(lesson, origin) || inTheirWords(stored)) return;
     if (lesson.text === stored.text) {
         delete stored.suggestedText;
         delete stored.suggestedWhy;
@@ -450,8 +459,9 @@ export interface ChangeShape {
  * Lessons that apply to a change, best first. A lesson applies when the change
  * touches its file, or shares at least two specific identifiers with it; a
  * shared directory only breaks ties. Lessons about docs, tests or config never
- * apply to other files. A team standard (a lesson with no file) applies to every
- * change; the best-evidenced few follow the file lessons.
+ * apply to other files. One a person named files for applies to those and no others.
+ * A team standard (a lesson with no file) applies by its words; the best few follow
+ * the file lessons.
  */
 export function matchLessons(lessons: ReviewLesson[], change: ChangeShape, options: { includeCandidates?: boolean; limit?: number; standards?: number; perFile?: number; excludePr?: number } = {}): ReviewLesson[] {
     // A lesson whose only evidence is the pull request under review is already in front of the judge as the reviewer's own points.
@@ -464,12 +474,13 @@ export function matchLessons(lessons: ReviewLesson[], change: ChangeShape, optio
         .slice(0, REPO_STANDARDS);
     lessons = lessons.filter(l => l.scope !== 'repo');
     const dirs = new Set(change.files.map(f => path.posix.dirname(f)));
-    const inFolder = (l: ReviewLesson) => l.scope === 'folder' && change.files.some(f => f.startsWith(`${path.posix.dirname(l.file)}/`));
+    const placed = (l: ReviewLesson) => change.files.some(f => reachesFile(l, f));
+    const named = (l: ReviewLesson) => filesNamed(l) !== undefined;
     const scored = lessons
-        .filter(l => !!l.file && inPlay(l) && !NOT_CODE.test(l.file))
+        .filter(l => inPlay(l) && (named(l) ? placed(l) : !!l.file && !NOT_CODE.test(l.file)))
         .map(l => ({
             lesson: l,
-            score: (change.files.includes(l.file) || inFolder(l) ? 3 : 0) + (dirs.has(path.posix.dirname(l.file)) ? 0.5 : 0)
+            score: (placed(l) ? 3 : 0) + (dirs.has(path.posix.dirname(l.file)) ? 0.5 : 0)
                 + 2 * l.symbols.filter(s => isSpecific(s) && change.symbols.has(s)).length,
         }))
         .filter(s => s.score >= 3)
@@ -478,7 +489,7 @@ export function matchLessons(lessons: ReviewLesson[], change: ChangeShape, optio
     // split into words. A rule about keyboard shortcuts says nothing to a change to a database job.
     const changeWords = new Set([...change.files.flatMap(f => f.split(/[/._-]+/)), ...change.symbols].flatMap(meaningfulWords));
     const standards = lessons
-        .filter(l => !l.file && (l.state === 'verified' || (options.includeCandidates && l.state === 'candidate')))
+        .filter(l => !l.file && !named(l) && inPlay(l))
         .map(l => ({ lesson: l, shared: new Set(meaningfulWords(l.text)).size === 0 ? 0 : [...new Set(meaningfulWords(l.text))].filter(w => changeWords.has(w)).length }))
         .filter(s => s.shared >= STANDARD_WORDS)
         .sort((a, b) => b.shared - a.shared || b.lesson.evidence.length - a.lesson.evidence.length)
@@ -490,9 +501,10 @@ export function matchLessons(lessons: ReviewLesson[], change: ChangeShape, optio
     const perFileCount = new Map<string, number>();
     for (const { lesson } of scored) {
         if (taken.length >= (options.limit ?? 5)) break;
-        const n = perFileCount.get(lesson.file) ?? 0;
+        const of = lesson.file || lesson.id;
+        const n = perFileCount.get(of) ?? 0;
         if (n >= perFile) continue;
-        perFileCount.set(lesson.file, n + 1);
+        perFileCount.set(of, n + 1);
         taken.push(lesson);
     }
     return [...taken, ...repo, ...standards];
@@ -504,18 +516,20 @@ function prCount(lesson: ReviewLesson): number {
 }
 
 /**
- * A person sets how far a lesson reaches: `repo` (every change), `folder` (every change in its folder) or `file` (its
- * own file, as learned). Recorded as evidence with who and why; it says nothing about whether the lesson is right.
+ * A person sets how far a lesson reaches: `repo` (every change), `folder` (every change in its folder), `file` (its own
+ * file, as learned) or the files they name (lesson-reach.ts reachNamed). Recorded as evidence with who and why; it says nothing about whether the lesson is right.
  */
-export function scopeLesson(cwd: string, id: string, scope: 'file' | 'folder' | 'repo', by: Decider, why = ''): ReviewLesson | undefined {
+export function scopeLesson(cwd: string, id: string, reach: LessonReach, by: Decider, why = ''): ReviewLesson | undefined {
     return updateLessons(cwd, lessons => {
         const lesson = storedOrAdopted(cwd, lessons, id);
         if (!lesson) return undefined;
-        if (scope === 'folder' && !lesson.file) throw new Error('a team standard has no folder: scope it to the repo or leave it');
+        const files = typeof reach === 'object' ? reach.files : undefined;
+        const scope = typeof reach === 'object' ? 'folder' : reach;
+        if (scope === 'folder' && !files && !lesson.file) throw new Error('this lesson was learned on no file, so it has no folder: name one (src/orders), or a glob');
         const at = new Date().toISOString();
         if (scope === 'file') delete lesson.scope;
         else lesson.scope = scope;
-        decided(cwd, lesson, { kind: 'scoped', pr: lesson.evidence[0]?.pr ?? 0, comment: `scoped-${at}`, author: nameOf(by), detail: why ? `${scope}: ${why}` : scope, at }, by);
+        decided(cwd, lesson, { kind: 'scoped', pr: lesson.evidence[0]?.pr ?? 0, comment: `scoped-${at}`, author: nameOf(by), detail: why ? `${scope}: ${why}` : scope, ...(files ? { files } : {}), at }, by);
         lesson.updatedAt = at;
         return lesson;
     });
@@ -702,7 +716,7 @@ function mergeConcurrent(base: ReviewLesson[], ours: ReviewLesson[], theirs: Rev
         const result: ReviewLesson = { ...current };
         const fields = new Set([...Object.keys(mine), ...Object.keys(was ?? {})]) as Set<keyof ReviewLesson>;
         for (const key of fields) {
-            if (key === 'evidence' || JSON.stringify(mine[key]) === JSON.stringify(was?.[key])) continue;
+            if (key === 'evidence' || (key === 'text' && inTheirWords(current)) || JSON.stringify(mine[key]) === JSON.stringify(was?.[key])) continue;
             if (mine[key] === undefined) delete result[key];
             else (result as unknown as Record<string, unknown>)[key] = mine[key];
         }
@@ -751,12 +765,27 @@ export function takeBackable(lesson: ReviewLesson): boolean {
 
 /** A person takes a decided lesson's suggested wording; who and the wording it replaced are kept as evidence. */
 export function acceptSuggestedText(cwd: string, id: string, by: Decider): ReviewLesson | undefined {
+    return reword(cwd, id, by, lesson => lesson.suggestedText && { text: lesson.suggestedText, why: lesson.suggestedWhy ?? 'reworded' });
+}
+
+/**
+ * A person states a lesson in their own words, decided on or not; the comment's stay as its evidence. Whether it is a
+ * lesson is still theirs to say (decideLesson). Throws when the words are no single short rule.
+ */
+export function rewordLesson(cwd: string, id: string, words: string, by: Decider): ReviewLesson | undefined {
+    const text = words.replace(/\s+/g, ' ').trim();
+    if (text.length < MIN_TEXT || text.length > MAX_TEXT) throw new Error(`say it in one sentence of ${MIN_TEXT} to ${MAX_TEXT} characters`);
+    return reword(cwd, id, by, () => ({ text, why: OWN_WORDS }));
+}
+
+function reword(cwd: string, id: string, by: Decider, wording: (lesson: ReviewLesson) => { text: string; why: string } | '' | undefined): ReviewLesson | undefined {
     return updateLessons(cwd, lessons => {
         const lesson = storedOrAdopted(cwd, lessons, id);
-        if (!lesson?.suggestedText) return undefined;
+        const to = lesson && wording(lesson);
+        if (!lesson || !to) return undefined;
         const at = new Date().toISOString();
-        decided(cwd, lesson, { kind: 'reworded', pr: lesson.evidence[0]?.pr ?? 0, comment: `reworded-${at}`, author: nameOf(by), detail: `${lesson.suggestedWhy ?? 'reworded'}; was: ${lesson.text}`, at }, by);
-        lesson.text = lesson.suggestedText;
+        decided(cwd, lesson, { kind: 'reworded', pr: lesson.evidence[0]?.pr ?? 0, comment: `reworded-${at}`, author: nameOf(by), detail: `${to.why}; was: ${lesson.text}`, at }, by);
+        lesson.text = to.text;
         delete lesson.suggestedText;
         delete lesson.suggestedWhy;
         lesson.updatedAt = at;
