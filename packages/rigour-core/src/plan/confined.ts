@@ -43,7 +43,7 @@ function cachesFrom(dir: string, root: string): string[] {
 const quoted = (file: string): string => JSON.stringify(file);
 
 /** macOS: everything but writes outside, the network beyond this machine, and the logins. */
-export function macProfile(writable: string[], logins: string[]): string {
+function macProfile(writable: string[], logins: string[]): string {
     const each = (places: string[]) => places.map(place => `(subpath ${quoted(place)})`).join(' ');
     return [
         '(version 1)', '(allow default)',
@@ -54,7 +54,7 @@ export function macProfile(writable: string[], logins: string[]): string {
 }
 
 /** Linux: the whole disk read-only but for these folders, a network of its own with only loopback, and empty places where logins are. */
-export function bubblewrapArgs(writable: string[], logins: string[]): string[] {
+function bubblewrapArgs(writable: string[], logins: string[]): string[] {
     return [
         '--die-with-parent', '--new-session', '--unshare-net', '--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
         ...writable.flatMap(folder => ['--bind', folder, folder]),
@@ -68,15 +68,20 @@ function hasBubblewrap(): boolean {
     return bubblewrapWorks ??= spawnSync('bwrap', [...bubblewrapArgs([], []), 'true'], { stdio: 'ignore', timeout: 20_000 }).status === 0;
 }
 
-/** Whether this machine can confine a program. */
-export const canConfine = (): boolean => (process.platform === 'darwin' ? fs.existsSync('/usr/bin/sandbox-exec') : process.platform === 'linux' && hasBubblewrap());
+type System = 'darwin' | 'linux';
+
+/** What this machine can confine a program with; undefined when nothing here can. */
+function systemHere(): System | undefined {
+    if (process.platform === 'darwin') return fs.existsSync('/usr/bin/sandbox-exec') ? 'darwin' : undefined;
+    return process.platform === 'linux' && hasBubblewrap() ? 'linux' : undefined;
+}
 
 /** The command as it is to be started; as it was where the system has nothing to confine it with. `cwd` is in `root`, which it may write to with `tmp`. */
-export function confined(command: Command, at: { root: string; cwd: string; tmp: string }): Command {
-    if (!canConfine()) return command;
+export function confined(command: Command, at: { root: string; cwd: string; tmp: string }, system = systemHere()): Command {
+    if (!system) return command;
     const writable = [...new Set([real(at.root), real(at.tmp), ...cachesFrom(at.cwd, at.root)])];
     const logins = loginPlaces(os.homedir()).filter(place => !writable.some(folder => folder === place || folder.startsWith(`${place}${path.sep}`)));
-    return process.platform === 'darwin'
+    return system === 'darwin'
         ? { ...command, bin: '/usr/bin/sandbox-exec', args: ['-p', macProfile(writable, logins), command.bin, ...command.args] }
         : { ...command, bin: 'bwrap', args: [...bubblewrapArgs(writable, logins), command.bin, ...command.args] };
 }

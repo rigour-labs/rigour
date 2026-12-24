@@ -5,7 +5,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bubblewrapArgs, canConfine, confined, KEPT_FROM, macProfile } from './confined.js';
+import { confined, KEPT_FROM } from './confined.js';
 import { runnerFor, runTests } from './plan-runners.js';
 
 const folder = (name: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `rigour-${name}-`)));
@@ -13,6 +13,8 @@ const write = (root: string, file: string, text: string) => {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);
 };
+
+const CONFINES = confined({ bin: 'node', args: [] }, { root: os.tmpdir(), cwd: os.tmpdir(), tmp: os.tmpdir() }).bin !== 'node';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -30,16 +32,23 @@ describe('a proof run', () => {
     }, 60_000);
 
     it('names what it may write, and hides logins', () => {
-        const [work, login] = [folder('work'), folder('login')];
-        expect(macProfile([work], [login])).toContain(`(deny file-read* (subpath ${JSON.stringify(login)}))`);
-        const args = bubblewrapArgs([work], [login]).join(' ');
+        const [work, home] = [folder('work'), folder('home')];
+        const login = path.join(home, '.ssh');
+        fs.mkdirSync(login);
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        const at = { root: work, cwd: work, tmp: work };
+        const mac = confined({ bin: 'node', args: ['--test'] }, at, 'darwin');
+        expect(mac.args[1]).toContain(`(deny file-read* (subpath ${JSON.stringify(login)}))`);
+        expect(mac.args.slice(-2)).toEqual(['node', '--test']);
+        const args = confined({ bin: 'node', args: ['--test'] }, at, 'linux').args.join(' ');
         expect(args).toContain('--unshare-net');
         expect(args).toContain('--ro-bind / /');
         expect(args).toContain(`--bind ${work} ${work}`);
         expect(args).toContain(`--tmpfs ${login}`);
     });
 
-    it.runIf(canConfine())('writes only in its folders and reaches only this machine', async () => {
+    it.runIf(CONFINES)('writes only in its folders and reaches only this machine', async () => {
         const [root, tmp, elsewhere] = [folder('root'), folder('tmp'), folder('elsewhere')];
         const server = net.createServer(socket => socket.end()).listen(0, '127.0.0.1');
         await new Promise(resolve => server.once('listening', resolve));
