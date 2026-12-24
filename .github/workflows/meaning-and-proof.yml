@@ -56,4 +56,4 @@ jobs:
           mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try" && git init -q
           node "$GITHUB_WORKSPACE/packages/rigour-cli/dist/bin.js" setup --semantic
       - name: Existing code found for a task in other words
-        run: node scripts/eval/reworded-tasks.mjs --misses
+        run: node scripts/eval/reworded-tasks.mjs --misses --scores
