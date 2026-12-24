@@ -7,6 +7,8 @@ on:
   push:
     paths:
       - packages/rigour-core/src/brief/existing-code*.ts
+      - packages/rigour-core/src/brief/likely-code*.ts
+      - packages/rigour-core/src/brief/synonyms.ts
       - packages/rigour-core/src/pattern-index/embeddings.ts
       - packages/rigour-core/src/pattern-index/semantic-runtime.ts
       - packages/rigour-core/src/plan/confined*.ts
