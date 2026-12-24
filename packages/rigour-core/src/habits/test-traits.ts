@@ -75,10 +75,9 @@ const OTHERS: Record<string, (file: string, code: string) => TestFacts['shows']>
     },
 };
 
-type Say = (way: string) => Wording | undefined;
-interface Kind { about: string; files: string; within?: 'packages'; say: Say; written: RegExp; linted?: string[] }
+type Kind = Omit<Trait, 'sightings'>;
 
-const wordings = (table: Record<string, [text: string, does: string]>): Say => way => (table[way] ? { text: table[way][0], does: table[way][1], counted: 'test files' } : undefined);
+const wordings = (table: Record<string, [text: string, does: string]>): Kind['say'] => way => (table[way] ? { text: table[way][0], does: table[way][1], counted: 'test files' } : undefined);
 const TEST_WRITTEN = /\b(?:vitest|jest|mocha|pytest|unittest|minitest|rspec|phpunit|pest|testify|assertj|junit)\b/i;
 
 const KINDS: Kind[] = [

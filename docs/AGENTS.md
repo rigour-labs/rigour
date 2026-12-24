@@ -118,9 +118,14 @@ With the briefing on (`rigour setup` turns it on):
 | --- | --- | --- | --- |
 | `UserPromptSubmit` | none | `<cli> hooks brief` | The briefing, at the prompt that starts a task, and your answer to [a question of Rigour's](#questions-for-you). |
 | `SessionStart` | `clear\|compact\|fork` | `<cli> hooks run --tool claude` | The task's briefing again once the context was shortened. |
-| `SubagentStart` | none | the same | The rules that stop the work, in at most about 1,000 characters. |
+| `SubagentStart` | none | the same | The rules that stop the work, in at most about 1,000 characters. After `/code-review`, the team's word on the change instead. |
 | `PreToolUse`, `PostToolUse` | `AskUserQuestion`; that or `ExitPlanMode` | the same | What you are asked, and answer, in Claude Code's own prompts. |
 | `PreToolUse` | as the credential check | the credential check's command, plus `--brief` | The team's word on a file before its first edit, in the same process. |
+
+**Its own review.** `/code-review` (or `/review`) runs in a helper that does not see the main conversation. At that prompt, and for each
+helper started until your next one, Rigour gives the rules, lessons, settled points and notes for the files under review: the
+branch, uncommitted work included, a range (`main...feature`), or a path. For a pull request by number or a branch by name it says
+nothing, and `ultra` runs in the cloud, where no hook of yours does.
 
 ### Codex
 
@@ -140,6 +145,10 @@ says whether they have ever run in this repository: Codex does not tell a tool w
 the hooks recorded when they ran. Codex ties the trust to the hook's text, so this file holds no version and one
 command for everything: an upgrade does not ask for your trust again. A project's own `.codex/hooks.json` is read only
 in a project you trust in Codex, and each person trusts its hooks once.
+
+**Its own review.** `/review` and `codex review` send Codex's reviewer a prompt that names the commits. Rigour knows it by its wording
+and gives the reviewer the rules, lessons, settled points and notes for the files they change. A review with instructions of your
+own is a prompt like any other.
 
 Codex has no push hook from Rigour; git's `pre-push` hook covers it.
 

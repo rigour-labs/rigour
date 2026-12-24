@@ -283,6 +283,13 @@ repository, and vectors in the index, add nothing (median of 9 runs). A prompt t
 more, and about a second more again when 150 files changed since the last one; any other prompt only reads what the
 session was told. Building the index takes 3 s here, 2.5 s on Rails and 6.5 s on Cal.com (4,466 files), once.
 
+## Before an agent's own review
+
+When you start `codex review`, or `/review` in Codex, or `/code-review` in Claude Code, the briefing is about the change under review and not about a
+task: the rules for its files, the lessons and settled points on them, and the notes the team approved, up to 20 items in
+at most 5,000 characters, each to check the change against. It does not count as the session's briefing. What it covers and
+what it cannot reach is under [Claude Code](./AGENTS.md#claude-code) and [Codex](./AGENTS.md#codex).
+
 ## Off, and the kill switch
 
 `rigour setup` installs the briefing hooks (the prompt hook, and `--brief` on the credential-scan hook) unless it is

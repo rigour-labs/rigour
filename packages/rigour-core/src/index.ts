@@ -108,6 +108,7 @@ export { fileReminder, planReminder } from './plan/plan-remind.js';
 export { changeSession, planSession } from './plan/plan-sessions.js';
 export { changePlan, planInForce, planPlace, plansOf, wroteUnder, type PlanHere } from './plan/plan-store.js';
 export { isOpenRule } from './rules/reviewer-rule.js';
+export { briefReview, type ReviewedChange } from './brief/review-briefing.js';
 export { diffFromGit, GitDiffError, type DiffSource } from './review/git-diff.js';
 export { defaultBaseRef, gitSourceProblem, isGitRepository, type GitSourceOptions } from './review/git-base.js';
 export { checkPrecisions, checkId, precisionOf, isMuted, readOutcomes, reportedCheck, MUTE_MIN_OUTCOMES, MUTE_BELOW, type CheckPrecision, type CheckOutcome } from './review/check-outcomes.js';

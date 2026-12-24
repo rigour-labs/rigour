@@ -112,7 +112,8 @@ agent's login or a provider you choose. [Security and network access](docs/SECUR
 ## What's new in 7.6
 
 7.6.1 briefs Claude Code, Codex and Cursor for every task, holds them to the plan you approved and to your team's must
-rules, and leaves every decision to a person. [Release notes](docs/releases/7.6.1.md) ·
+rules, and leaves every decision to a person. We have not shown that it makes an agent's work better, and what it still misses
+is listed under [known gaps](docs/releases/7.6.1.md#known-gaps). [Release notes](docs/releases/7.6.1.md) ·
 [7.6.0](docs/releases/7.6.0.md)
 
 ## Learn more

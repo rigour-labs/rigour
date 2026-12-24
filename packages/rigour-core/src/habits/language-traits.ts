@@ -58,7 +58,7 @@ export function languageFacts({ file, text }: SourceFile): LanguageFacts {
     return { file, shows: [['licence-header', licence ? [licence] : []], ...(READ[extension]?.(withoutComments(text, extension), text) ?? [])] };
 }
 
-interface Kind { about: string; files: string; written: RegExp; linted?: string[]; say: (way: string, examples: string[]) => Wording | undefined }
+type Kind = Omit<Trait, 'sightings'>;
 
 const wordings = (table: Record<string, Wording>) => (way: string): Wording | undefined => table[way];
 

@@ -151,7 +151,7 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
  * Where a lesson came from: the pull requests it was learned in, and the teammate who approved or rejected it when a
  * team decision settled it (the display name the team database holds, never a login or an email).
  */
-function lessonCite(l: ReviewLesson): string {
+export function lessonCite(l: ReviewLesson): string {
     const { prs, correction } = lessonView(l);
     const decision = lastDecision(l);
     const verb = decision?.kind === 'accepted' ? 'approved' : decision?.kind === 'rejected' ? 'rejected' : undefined;
@@ -160,7 +160,7 @@ function lessonCite(l: ReviewLesson): string {
 }
 
 /** A point the team decided against, or a finding of Rigour's it judged no problem here (nothing to fix). */
-function settledText(l: ReviewLesson): string {
+export function settledText(l: ReviewLesson): string {
     return `${l.finding ? 'judged not a problem here, do not raise or "fix" it' : 'settled against, do not do or raise it'}: ${lessonView(l).text}`;
 }
 
@@ -168,14 +168,14 @@ function settledText(l: ReviewLesson): string {
  * A repository rule as a briefing item, whole when it fits; an over-long one by its first sentence and where the whole
  * rule is (`full rule: AGENTS.md:12`), never cut mid-sentence.
  */
-function ruleItem(r: RepoRule): BriefingItem {
+export function ruleItem(r: RepoRule): BriefingItem {
     const where = `${r.source}${r.line ? `:${r.line}` : ''}`;
     const text = r.text.length <= ITEM_MAX_CHARS ? r.text : `${r.text.split(/(?<=[.!?])\s/)[0]} (full rule: ${where})`;
     return { kind: 'rule', text, cite: ruleCite(r.source, r.scope), ...(r.requirement ? { requirement: true } : {}), id: `rule:${r.id}` };
 }
 
 /** Items in order while their text and citations fit `max` characters together; the first always. */
-function withinBudget(items: BriefingItem[], max = BRIEFING_MAX_CHARS): BriefingItem[] {
+export function withinBudget(items: BriefingItem[], max = BRIEFING_MAX_CHARS): BriefingItem[] {
     let used = 0;
     return items.filter((item, i) => {
         used += item.text.length + item.cite.length;
@@ -195,7 +195,7 @@ export function shortBriefingText(briefing: Briefing): string {
 }
 
 /** Each item on its line, numbered, marked when it is a requirement, a settled point, a note the team approved or an agent's own, and cited. */
-function itemLines(briefing: Briefing): string[] {
+export function itemLines(briefing: Pick<Briefing, 'items'>): string[] {
     const mark = (item: BriefingItem) => (item.requirement ? '[must] ' : item.kind === 'settled' ? '[settled] ' : item.kind === 'approved' ? '[approved] ' : item.kind === 'note' ? '[note] ' : '');
     return briefing.items.map((item, i) => `${i + 1}. ${mark(item)}${item.text} (${item.cite})`);
 }
@@ -289,7 +289,7 @@ export function briefTask(cwd: string, input: BriefingInput & { session?: string
  * command or a past fix a rule. `rules` stays the count of items that are not lessons, for readers of older records:
  * Studio counts as lessons only the rest, so the repository's own word is never counted as a lesson the team learned.
  */
-function servedInStudio(cwd: string, briefing: Briefing): void {
+export function servedInStudio(cwd: string, briefing: Briefing): void {
     const kinds = briefKinds(briefing.items);
     recordLessonsServed(cwd, 'brief', briefing.items.map(i => i.text), { ids: briefing.items.map(i => i.id), files: briefing.files, rules: briefing.items.length - kinds.lessons, kinds });
 }

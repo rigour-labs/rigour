@@ -7,7 +7,7 @@
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { redactDeep, threadsDir } from '@rigour-labs/core';
+import { redactDeep, threadsDir, type ReviewedChange } from '@rigour-labs/core';
 import type { Work } from './new-task.js';
 
 const FOLDER = 'briefed';
@@ -29,6 +29,8 @@ type Told =
     | { forgot: 'context' | 'all' }
     /** The task's briefing is due again at the next moment that can carry it (Cursor says when it shortens, and hears nothing then). */
     | { due: true }
+    /** The agent's own review of this change was started by the last prompt; null: another prompt came since. */
+    | { reviewing: ReviewedChange | null }
     /** Copied from another session with everything it was told, which is not known here. */
     | { copied: true };
 
@@ -39,6 +41,7 @@ export interface SessionMemory {
     given: Set<string>;
     due: boolean;
     copied: boolean;
+    reviewing?: ReviewedChange;
     knows(file: string, helper?: string): boolean;
 }
 
@@ -63,7 +66,7 @@ function linesOf(file: string): Told[] {
     }
 }
 
-const empty = () => ({ briefed: false, said: [] as string[], edited: new Set<string>(), branch: undefined as string | undefined, given: new Set<string>(), files: new Set<string>(), due: false, copied: false });
+const empty = () => ({ briefed: false, said: [] as string[], edited: new Set<string>(), branch: undefined as string | undefined, given: new Set<string>(), files: new Set<string>(), due: false, copied: false, reviewing: undefined as ReviewedChange | undefined });
 
 function take(state: ReturnType<typeof empty>, told: Told): ReturnType<typeof empty> {
     if ('goal' in told) return { ...state, briefed: true, said: [told.goal], edited: new Set(), branch: told.branch, due: false };
@@ -73,6 +76,7 @@ function take(state: ReturnType<typeof empty>, told: Told): ReturnType<typeof em
     else if ('branch' in told) state.branch = told.branch;
     else if ('due' in told) state.due = true;
     else if ('copied' in told) state.copied = true;
+    else if ('reviewing' in told) state.reviewing = told.reviewing ?? undefined;
     else {
         state.files.add(fileMark(told.file, told.helper));
         state.edited.add(told.file);
@@ -90,7 +94,7 @@ export class Session {
         const state = (this.file ? linesOf(this.file) : []).reduce(take, empty());
         const inside = (file: string) => { const rel = path.relative(root, file); return rel.startsWith('..') || path.isAbsolute(rel) ? path.basename(file) : rel; };
         this.memory = {
-            briefed: state.briefed, branch: state.branch, given: state.given, due: state.due, copied: state.copied,
+            briefed: state.briefed, branch: state.branch, given: state.given, due: state.due, copied: state.copied, ...(state.reviewing ? { reviewing: state.reviewing } : {}),
             work: { said: state.said.join('\n'), files: [...state.edited].map(inside) },
             knows: (file, helper) => state.files.has(fileMark(file, helper)),
         };
