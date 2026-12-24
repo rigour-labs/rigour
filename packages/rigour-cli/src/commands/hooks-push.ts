@@ -114,7 +114,7 @@ export function shellCallStarts(from: string, command: string, call: string | un
 }
 
 /** A person's edits to an agent's work, kept to ask about: never in the way of the command or the push. */
-export function takeCorrections(repo: string): void {
+function takeCorrections(repo: string): void {
     try {
         if (!hookProfileConflict(repo)) captureHumanEdits(repo);
     } catch {

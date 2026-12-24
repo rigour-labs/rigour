@@ -27,7 +27,7 @@ import type { Behaviour, PlanHere, Proof, TestRef } from './plan-store.js';
 /** What a missing import or a missing name looks like, in each runner's words. */
 const NOT_THERE = /the test file did not load|does not provide an export|Cannot find (?:module|package)|Failed to (?:resolve|load)|ERR_MODULE_NOT_FOUND|No such file|ImportError|ModuleNotFoundError|cannot import name|SyntaxError|is not a (?:function|constructor)|is not defined|has no attribute/;
 
-interface Run { until: number; byPerson?: boolean }
+interface Run { until: number; byPerson: boolean }
 interface Runs { before: Map<string, RunResults>; after: Map<string, RunResults>; here: Map<string, RunResults> }
 
 const git = (cwd: string, args: string[]) => spawnSync('git', ['-c', `core.hooksPath=${os.devNull}`, ...args], { cwd, encoding: 'utf8', timeout: 60_000, env: withoutGit() });
@@ -181,7 +181,7 @@ export async function prove(here: PlanHere, diff: PlanDiff, options: { timeoutMs
     const due = here.plan.behaviours.filter(listed => listed.test && !listed.no).filter(listed => options.again || listed.proof?.of !== proofKey(here.top, diff, listed));
     if (!due.length) return proofs;
     const tests = [...new Set(due.flatMap(refs).map(ref => ref.file))];
-    const runs = await bothWays(here.top, diff, tests, { until: Date.now() + options.timeoutMs, byPerson: options.byPerson });
+    const runs = await bothWays(here.top, diff, tests, { until: Date.now() + options.timeoutMs, byPerson: !!options.byPerson });
     for (const listed of due) {
         let verdict: Verdict = 'notRun' in runs ? { state: 'not-run', note: runs.notRun } : verdictOf(listed, runs);
         if (verdict.state === 'no-difference' && reachesAcross(here.top, diff, listed)) verdict = { state: 'not-run', note: 'the change is in another package than its test, which uses the one installed from your checkout both times' };
