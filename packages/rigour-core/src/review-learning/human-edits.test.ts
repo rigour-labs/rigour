@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { briefTask } from '../brief/briefing.js';
 import { answerQuestion } from '../person/answer.js';
 import { openQuestions } from '../person/questions.js';
+import { localStatePath } from '../utils/local-state.js';
 import { wordCorrection, wordingRequest } from './corrections.js';
-import { captureHumanEdits, recordAfterAgentCommit, recordAgentWrites } from './human-edits.js';
+import { captureEditOf, captureHumanEdits, recordAfterAgentCommit, recordAgentWrites } from './human-edits.js';
 import { readLessons } from './lessons.js';
+import { toolCallFile } from './open-calls.js';
 import { describeLesson, lessonView } from './team-lessons.js';
 
 const FILE = 'src/job.ts';
@@ -51,7 +53,7 @@ function teammatePushes(body: string, file = FILE): void {
         git('fetch', '-q');
         git('branch', '-q', '-u', 'origin/main');
     }
-    run(root, ['clone', '-q', bare, theirs]);
+    run(root, ['clone', '-q', '-c', 'core.autocrlf=false', bare, theirs]); // else every file is theirs on a Windows that converts line ends
     identity(theirs, 'Sam');
     write(body, file, theirs);
     run(theirs, ['commit', '-qam', 'theirs']);
@@ -84,13 +86,23 @@ describe('a person\'s change to what the agent wrote', () => {
         expect(captureHumanEdits(repo)).toBe(1);
     });
 
-    it('is found after a rebase carried their commit onto a teammate\'s work', () => {
+    it('is found when the commit they amend names the agent', () => {
         agentWrites();
-        git('commit', '-qam', 'agent');
+        git('commit', '-qam', 'agent\n\nCo-Authored-By: Claude <noreply@anthropic.com>');
+        recordAfterAgentCommit(repo);
+        write(FIXED);
+        git('commit', '-qa', '--amend', '--no-edit');
+        expect(captureHumanEdits(repo)).toBe(1);
+    });
+
+    it('is found after a rebase carried their commit onto a teammate\'s work', () => {
+        teammatePushes('changed\n', 'other.txt');
+        agentWrites();
+        const earlier = new Date(Date.now() - 60_000).toISOString(); // the agent's commit is recorded a while after git made it
+        run(repo, ['commit', '-qam', 'agent'], { GIT_AUTHOR_DATE: earlier, GIT_COMMITTER_DATE: earlier });
         recordAfterAgentCommit(repo);
         write(FIXED);
         git('commit', '-qam', 'page by id');
-        teammatePushes('changed\n', 'other.txt');
         git('pull', '-q', '--rebase');
         expect(captureHumanEdits(repo)).toBe(1);
     });
@@ -206,6 +218,42 @@ describe('what is not a person\'s correction', () => {
         none();
         write(FIXED);
         expect(captureHumanEdits(repo)).toBe(1);
+    });
+
+    it('an edit of the agent\'s that its hook has yet to record, and a person\'s is still found after a refused one', () => {
+        agentWrites();
+        captureEditOf(path.join(repo, FILE)); // the hook before the edit
+        write(FIXED);
+        none();
+        const longAgo = new Date(Date.now() - 5 * 60_000);
+        fs.utimesSync(path.join(repo, FILE), longAgo, longAgo);
+        expect(captureHumanEdits(repo)).toBe(1);
+    });
+
+    it('what a command nobody saw the end of may have written, and what they change from there on is', () => {
+        agentWrites();
+        fs.mkdirSync(path.dirname(toolCallFile(repo, 'c1')), { recursive: true });
+        fs.writeFileSync(toolCallFile(repo, 'c1'), String(Date.now() - 1000));
+        write(FIXED);
+        none();
+        fs.rmSync(toolCallFile(repo, 'c1'));
+        write(AGENT);
+        expect(captureHumanEdits(repo)).toBe(1);
+    });
+
+    it('a secret they filled in: its file is never kept, and a changed credential never learned from', () => {
+        write('.env.local\nconfig/keys.ts\n', '.gitignore');
+        fs.mkdirSync(path.join(repo, 'config'));
+        const key = ['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('_');
+        const files = ['.env', '.env.local', 'config/keys.ts', FILE];
+        for (const file of files) write('export const STRIPE_KEY = "";\n', file);
+        recordAgentWrites(repo, files);
+        const kept = localStatePath(repo, 'agent-writes');
+        expect(fs.readdirSync(kept)).toHaveLength(1);
+        if (process.platform !== 'win32') expect(fs.statSync(path.join(kept, fs.readdirSync(kept)[0])).mode & 0o777).toBe(0o600);
+        for (const file of files) write(`export const STRIPE_KEY = "${key}";\n`, file);
+        none();
+        expect(fs.readdirSync(kept)).toEqual([]);
     });
 
     it('the agent\'s work thrown away', () => {
