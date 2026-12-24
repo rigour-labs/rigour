@@ -6,7 +6,7 @@
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { repoStateDir, rigourUserDir } from '@rigour-labs/core';
+import { rigourUserDir, toolCallFile } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 
 /** A file's mtime and the call's start come from two clocks a few milliseconds apart: this much earlier still counts. */
@@ -23,7 +23,7 @@ export function toolCallId(payload: { tool_use_id?: unknown; session_id?: unknow
  * this run's home by the call's id alone, so nothing of that repository is kept here (hooks-check-repos.ts).
  */
 function startFile(repo: string, id: string): string {
-    return hookProfileConflict(repo) ? path.join(rigourUserDir(), 'tool-calls', id) : path.join(repoStateDir(repo), 'tool-calls', id);
+    return hookProfileConflict(repo) ? path.join(rigourUserDir(), 'tool-calls', id) : toolCallFile(repo, id);
 }
 
 /** Before the call: when it started. */
@@ -33,12 +33,22 @@ export function recordToolStart(repo: string, id: string, now = Date.now()): voi
     fs.writeFileSync(file, String(now));
 }
 
+/** Whether a command goes on after its call ends: asked for as a background one, or ended with a lone `&`. */
+export const leftRunning = (input: Record<string, unknown> | undefined): boolean => input?.run_in_background === true || /(?<![&>|<])&(?![&>\d])/.test(String(input?.command ?? ''));
+
+/** Whether a file git says is deleted may have gone since `start`: the folder that held it (or what is left above it) changed. */
+function goneSince(full: string, start: number): boolean {
+    let dir = path.dirname(full);
+    while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    return fs.statSync(dir).mtimeMs >= start - CLOCK_SLACK_MS;
+}
+
 /**
  * After the call: the files it wrote (absolute paths), changed or new in the working tree and written since it started.
  * Undefined when no start was recorded for it (the hook before the call did not run). The record is used once, unless
- * `keep` leaves it for the next reader of the same call.
+ * `keep` leaves it for the next reader of the same call. With `deleted`, the files that went are among them.
  */
-export function filesWrittenSince(repo: string, id: string, keep = false): string[] | undefined {
+export function filesWrittenSince(repo: string, id: string, keep = false, deleted = false): string[] | undefined {
     const file = startFile(repo, id);
     let start: number;
     try {
@@ -56,9 +66,12 @@ export function filesWrittenSince(repo: string, id: string, keep = false): strin
         if (entry.length < 4) continue;
         const code = entry.slice(0, 2);
         if (code[0] === 'R' || code[0] === 'C') i++; // a rename's old path follows; the entry holds the new one
-        if (code.includes('D')) continue;
         const full = path.join(repo, entry.slice(3));
         try {
+            if (code.includes('D')) {
+                if (deleted && !fs.existsSync(full) && goneSince(full, start)) written.push(full);
+                continue;
+            }
             const stat = fs.statSync(full);
             if (stat.isFile() && stat.mtimeMs >= start - CLOCK_SLACK_MS) written.push(full);
         } catch {

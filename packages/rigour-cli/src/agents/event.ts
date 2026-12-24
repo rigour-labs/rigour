@@ -55,6 +55,8 @@ const record = (value: unknown): Record<string, unknown> => (value && typeof val
 
 function momentOf(name: string, toolName: string): Moment {
     if (MOMENTS[name]) return MOMENTS[name];
+    // A command that failed may have written all the same; an edit that failed wrote nothing.
+    if (/^posttoolusefailure$/i.test(name)) return COMMANDS.has(toolName) ? 'ran' : 'other';
     const before = /^pretooluse$/i.test(name);
     if (!before && !/^posttooluse$/i.test(name)) return 'other';
     if (EDITS.has(toolName)) return before ? 'edit' : 'edited';

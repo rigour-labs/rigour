@@ -128,6 +128,17 @@ describe('an approved plan, through the installed hooks', () => {
         const file = machine.write('src/generated.ts', 'export const g = 1;\n');
         expect(added(machine.fire('claude', session, { hook_event_name: 'PostToolUse', ...shell, tool_response: { stdout: '' } }).replies)).toContain('src/generated.ts, outside the plan');
         fs.rmSync(file);
+        // A command that failed, and one that deletes, are told of as well.
+        const gone = path.join(machine.repo, other);
+        const text = fs.readFileSync(gone, 'utf8');
+        const rm = { tool_name: 'Bash', tool_use_id: 'shell_2', tool_input: { command: `rm ${other} && false` } };
+        machine.fire('claude', session, { hook_event_name: 'PreToolUse', ...rm });
+        fs.rmSync(gone);
+        try {
+            expect(added(machine.fire('claude', session, { hook_event_name: 'PostToolUseFailure', ...rm, error: 'Exit code 1' }).replies)).toContain(`${other}, outside the plan`);
+        } finally {
+            fs.writeFileSync(gone, text);
+        }
     });
 
     it.each(['codex', 'cursor'] as const)('%s: an edit outside it is refused, with the way to ask', slow, tool => {
@@ -138,6 +149,8 @@ describe('an approved plan, through the installed hooks', () => {
             const outside = JSON.stringify(machine.fire(tool, `${tool}-plan`, EVENTS[tool].before(path.join(machine.repo, other), 'export const charge = 2;')).replies);
             expect(outside).toContain('deny');
             expect(outside).toContain(`${other} is not in the plan`);
+            const deletion = { hook_event_name: 'preToolUse', tool_name: 'Delete', tool_use_id: 'd1', tool_input: { path: path.join(machine.repo, other) }, cwd: machine.repo };
+            if (tool === 'cursor') expect(JSON.stringify(machine.fire(tool, `${tool}-plan`, deletion).replies)).toContain(`${other} is not in the plan`);
         } finally {
             endPlan(here, 'the test is over');
         }

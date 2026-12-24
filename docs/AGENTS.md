@@ -107,6 +107,7 @@ File: `.claude/settings.json` (team) or `~/.claude/settings.json` (personal).
 | Event | Matcher | Command | What it does |
 | --- | --- | --- | --- |
 | `PostToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash` | `<cli> hooks check --stdin`, plus `--block` when asked | Fast checks on every file just written, whichever tool wrote it. For a shell command, the files are found from the working tree, not the command: those git shows as changed or new and written since the call started (the `PreToolUse` Bash hook records when). A shell command that writes nothing costs one `git status` and says nothing. |
+| `PostToolUseFailure` | `Bash` | the same | A command that failed may have written files too: Claude Code tells of it by this event. |
 | `Stop` | none | `<cli> hooks stop --tool claude` (timeout 120 s) | Reviews the branch against main before the agent finishes. At most three stops, then the agent may finish and the finding still blocks the push. |
 | `PreToolUse` | `Bash` | `<cli> hooks push --stdin` (timeout 1800 s); the CLI passes a command that is not a push straight through, after noting when the call started (for the edit check after it) | The push gate. A failure exits 2 and the agent is told each problem. `git push --dry-run` and every other command pass untouched. |
 | `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash\|Read` | `<cli> hooks check --mode dlp --stdin` | Credentials in what the agent writes or runs: a real secret's format denies the call, anything else is a warning the agent sees. A read is recorded, for the context savings Studio measures. Other tool calls (a search, a web fetch, an MCP tool) start no process and are not scanned. |
@@ -150,8 +151,8 @@ File: `.cursor/hooks.json` (team) or `~/.cursor/hooks.json` (personal).
 | --- | --- | --- |
 | `stop` (`loop_limit: 3`) | `<cli> hooks stop --tool cursor` | The branch review before the agent finishes. |
 | `beforeSubmitPrompt` | `<cli> hooks run --tool cursor` | Credential warnings on the prompt you are about to send, and the briefing at a prompt that starts a task. |
-| `preToolUse`, on `Write\|Shell` | the same | A real secret's format is refused, and so is an edit outside an approved plan; the team's word on a file before its first edit. |
-| `postToolUse`, on `Write\|Shell` | the same, plus `--block` when asked | Fast checks on every file the edit or the command wrote, told to the agent. |
+| `preToolUse`, on `Write\|Delete\|Shell` | the same | A real secret's format is refused, and so is an edit or a deletion outside an approved plan; the team's word on a file before its first edit. |
+| `postToolUse`, on `Write\|Delete\|Shell`; `postToolUseFailure`, on `Shell` | the same, plus `--block` when asked | Fast checks on every file the edit or the command wrote, told to the agent. |
 | `sessionStart` | the same | On a task's branch, the rules that stop the work, in short: some Cursor versions pass on only what this event adds. |
 | `preCompact` | the same | Notes that the context is about to be shortened: the next prompt or edit carries the task's briefing again. |
 

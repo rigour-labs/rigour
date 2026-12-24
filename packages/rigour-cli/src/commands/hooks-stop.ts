@@ -46,7 +46,9 @@ export interface StopPayload {
 export async function hooksStopCommand(told: StopTool, stdin: string, fallbackCwd: string): Promise<string> {
     const payload = parsePayload(stdin);
     const tool = payload.cursor_version ? 'cursor' : told; // Cursor also runs the hooks written for Claude Code
-    const cwd = payload.cwd || fallbackCwd;
+    // The whole checkout, wherever in it the agent's shell ended up.
+    const from = payload.cwd || fallbackCwd;
+    const cwd = repositoryTop(from) ?? from;
     const named = payload.session_id || payload.conversation_id;
     const held = await judgedAtStop(tool, payload, cwd, named || 'default');
     if (held || !named) return held;
@@ -137,12 +139,11 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
  */
 async function wordingAtFinish(tool: StopTool, payload: StopPayload, cwd: string, session: string): Promise<string> {
     try {
-        const top = repositoryTop(cwd) ?? cwd;
-        if (!shouldReview(tool, payload) || hookProfileConflict(top) || heldLast(cwd, session) || !mayAskWording(top, session)) return '';
+        if (!shouldReview(tool, payload) || hookProfileConflict(cwd) || heldLast(cwd, session) || !mayAskWording(cwd, session)) return '';
         const config = await loadHookConfig(cwd);
         const rules = config.gates.team_rules;
         if (rules?.enabled === false || rules?.ask_agent === false || reportOnly(cwd, config)) return '';
-        const request = ruleWordingRequest(top, session, changeSoFar(top, sessionBaseline(cwd, session)));
+        const request = ruleWordingRequest(cwd, session, changeSoFar(cwd, sessionBaseline(cwd, session)));
         return request ? blockWith(tool, request) : '';
     } catch {
         return ''; // a rule's wording never holds an agent that is done
