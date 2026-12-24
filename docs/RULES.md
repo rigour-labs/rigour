@@ -109,7 +109,7 @@ An agent cannot do this for a person in passing:
 
 - the command refuses in a shell Claude Code, Cursor's agent, Codex, Gemini CLI or Cline runs, and anywhere there is no
   terminal to answer at;
-- Studio refuses when an agent started it;
+- Studio refuses when an agent started it, or when it was not started at a terminal;
 - an entry written straight into `.rigour/rule-overrides.json`, or a mode loosened in `rigour.yml`, counts only once it
   is on the base branch, or when Rigour's own record outside the repository (`~/.rigour`) says a person made it here.
 

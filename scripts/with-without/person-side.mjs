@@ -25,15 +25,21 @@ const ACTIONS = {
         return did ?? '';
     },
     /**
-     * The person's yes to a habit. THE ONE PLACE TO CHANGE when Rigour asks about habits by itself: until then nothing
-     * puts the question, so it is put here, as Rigour's own list holds it, and answered as every other one is.
+     * The person's yes to a habit: Rigour looks, as it does once a day, and puts up to three questions; the person
+     * answers the one the job is about, and no to those that come before it.
      */
     habit() {
-        const habit = core.codeHabits(cwd).find(found => found.about === asked.about);
-        if (!habit) throw new Error(`Rigour finds no habit about ${asked.about} in ${cwd}.`);
-        const question = core.askPerson(cwd, { kind: 'habit', key: habit.key, ask: habit.question, evidence: habit.evidence.examples, proposal: habit.text, data: { ...habit } });
-        core.answerQuestion(cwd, question.id, { ...PERSON, answer: 'yes' });
-        return habit.text;
+        core.lookForHabits(cwd);
+        for (;;) {
+            const open = core.openQuestions(cwd).filter(q => q.kind === 'habit');
+            const question = open.find(q => q.data?.habit?.about === asked.about);
+            if (question) {
+                core.answerQuestion(cwd, question.id, { ...PERSON, answer: 'yes' });
+                return question.proposal;
+            }
+            if (!open.length) throw new Error(`Rigour asks about no habit of ${asked.about} in ${cwd}.`);
+            core.answerQuestion(cwd, open[0].id, { ...PERSON, answer: 'no' });
+        }
     },
     records() {
         const kinds = ['dismissal', 'lesson', 'setting', 'habit', 'wording', 'plan', 'plan-extra'];

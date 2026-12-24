@@ -62,7 +62,9 @@ has no files to count, and holds until someone takes it back.
 ## What counts as a habit in the code
 
 At least 20 committed files show it one way or the other, and at least nine in ten of those do it the same way. The
-question gives the count, and with it come three files that do and up to two that do not.
+question gives the count, and with it come three files that do and up to two that do not. A file that uses another of the
+project's own modules instead of the package is neither: it is not counted in the question, and many of them mean there
+is no one way to ask about.
 
 | Kind | Examples |
 | --- | --- |

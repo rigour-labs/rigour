@@ -59,8 +59,11 @@ export function addChanges(indexPath: string, changes: FileChange[]): void {
 /** How much of the log an index holds already: what a build read itself, by time, and what was folded into it, by place. */
 export type Held = Pick<PatternIndex, 'changesUntil' | 'folded'>;
 
-/** Which log this is: the start of its first line, which stays as more is added. */
-const nameOf = (log: string) => log.slice(0, 160).trimStart().split('\n')[0];
+/** Which log this is: the file and the time its first line is about, which stay as more is added. */
+function nameOf(log: string): string {
+    const first = START.exec(log.trimStart());
+    return first ? `${first[2]} ${first[1]}` : log.slice(0, 160);
+}
 
 /** How far the log was read, for an index that takes in what it says: not past a last line that is still being written. */
 export function readUpTo(log: string): PatternIndex['folded'] {

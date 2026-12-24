@@ -21,6 +21,15 @@ describe('the habits for the files at hand', () => {
         expect(habitsFor([root, ui], ['apps/web/a.ts', 'packages/ui/a.ts'])).toEqual([ui, root]);
     });
 
+    it('tells no module to import itself, nor a family of them', () => {
+        const own = { ...root, home: 'packages/lib/logger.ts' };
+        const family = { ...ui, home: 'packages/ui/components' };
+        expect(habitsFor([own], ['packages/lib/logger.ts'])).toEqual([]);
+        expect(habitsFor([own], ['packages/lib/logger.ts', 'packages/lib/load.ts'])).toEqual([own]);
+        expect(habitsFor([family], ['packages/ui/components/dialog.tsx'])).toEqual([]);
+        expect(habitsFor([family], ['packages/ui/pages/home.tsx'])).toEqual([family]);
+    });
+
     it('is capped, and the same whatever order the habits come in', () => {
         const all = Array.from({ length: 9 }, (_, i) => habit(`h${i}`, '**/*.ts'));
         expect(habitsFor(all, ['a.ts'])).toHaveLength(5);

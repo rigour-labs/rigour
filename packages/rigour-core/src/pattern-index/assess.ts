@@ -4,7 +4,7 @@
  * tool and the CLI `rigour check-pattern`.
  *
  * BLOCK means an exact or near-certain match (reuse it): the same name, or the
- * same code under any name. WARN means a similar function exists (look before
+ * same code under any name, with the same constants and types. WARN means a similar function exists (look before
  * writing). With neither, the code that may do it already by its words is
  * listed for the agent to judge. Deprecations come from the matched function's
  * own source, never from its name.
@@ -12,7 +12,7 @@
 import fs from 'fs-extra';
 import path from 'path';
 import { likelyCode } from '../brief/likely-code.js';
-import { declaredIn, originalOf, readText } from './copies.js';
+import { declaredIn, differsSaid, originalOf, readText } from './copies.js';
 import { PatternMatcher } from './matcher.js';
 import { StalenessDetector } from './staleness.js';
 import type { PatternEntry, PatternIndex, PatternMatch, StalenessIssue } from './types.js';
@@ -64,9 +64,18 @@ function copyOf(cwd: string, index: PatternIndex, { name, code, file = 'new.ts' 
     if (!written) return undefined;
     const declared = declaredIn(path.join(cwd, file), written, cwd).filter(p => p.shapeHash && (code || p.name === name));
     const plan = declared.find(p => p.name === name) ?? declared[0];
-    const original = plan && originalOf(cwd, plan, index.patterns, p => p.file !== file || p.name !== plan.name);
+    const original = plan && originalOf(cwd, plan, { text: written, ...(code ? { rest: readText(path.join(cwd, file)) ?? '' } : {}) }, index.patterns, p => p.file !== file || p.name !== plan.name);
     if (!original) return undefined;
-    const { entry, renamed } = original;
+    const { entry, renamed, differs } = original;
+    if (differs.length) {
+        const nearly = `nearly the same code: ${differsSaid(differs)}`;
+        return {
+            action: 'WARN',
+            match: { pattern: entry, matchType: 'code', confidence: 80, reason: `"${entry.name}" in ${entry.file} is ${nearly}` },
+            suggestion: `"${entry.name}" in "${entry.file}" is ${nearly}. Look at it first: one function that takes what differs may do for both.`,
+            deprecations: [],
+        };
+    }
     return {
         action: 'BLOCK',
         match: { pattern: entry, matchType: 'code', confidence: 100, reason: `The same code${renamed ? ' with other variable names' : ''}: "${entry.name}" in ${entry.file}` },

@@ -5,7 +5,7 @@
  */
 import path from 'path';
 import { indexInMemory } from '../context/automatic-index.js';
-import { calledAs, originalOf, readText, type Original } from '../pattern-index/copies.js';
+import { calledAs, differsSaid, originalOf, readText, type Original } from '../pattern-index/copies.js';
 import { CODE_EXTENSIONS, patternsOf } from '../pattern-index/declarations.js';
 import { isCalledCode } from '../pattern-index/reusable.js';
 import type { PatternEntry } from '../pattern-index/types.js';
@@ -31,7 +31,7 @@ export async function repositoryCopyFailures(cwd: string, change: ReviewedChange
     const isAdded = new Set(added.map(place));
     return added.flatMap(copy => {
         // Of two copies the change adds, one is the other's original: the one that comes first.
-        const original = originalOf(cwd, copy, patterns, p => place(p) !== place(copy) && (!isAdded.has(place(p)) || place(p) < place(copy)));
+        const original = originalOf(cwd, copy, { text: readText(path.join(cwd, copy.file)) ?? '' }, patterns, p => place(p) !== place(copy) && (!isAdded.has(place(p)) || place(p) < place(copy)));
         return original ? [failure(copy, original)] : [];
     });
 }
@@ -55,16 +55,16 @@ function addedFunctions(cwd: string, { changedLines, diff }: ReviewedChange): Pa
     });
 }
 
-function failure(copy: PatternEntry, { entry, renamed }: Original): Failure {
+function failure(copy: PatternEntry, { entry, renamed, differs }: Original): Failure {
     const where = `${entry.file}:${entry.line}`;
     return {
         id: 'duplicate-function',
         title: 'Duplicate function',
-        details: `\`${copy.name}\` has the same body as ${calledAs(entry)} in \`${where}\`${renamed ? ', with its variables renamed' : ''}: two copies drift, and the next fix lands in one.`,
+        details: `\`${copy.name}\` has the same body as ${calledAs(entry)} in \`${where}\`${renamed ? ', with its variables renamed' : ''}${differs.length ? `, but ${differsSaid(differs)}` : ''}: two copies drift, and the next fix lands in one.`,
         severity: 'medium',
         provenance: 'traditional',
         files: [copy.file],
         line: copy.line,
-        hint: `Keep one: call \`${entry.name}\`${entry.exported ? '' : ' (export it, or move it somewhere both can import)'}, or extract the shared body.`,
+        hint: differs.length ? 'Keep one that takes what differs, or leave both where they only look alike.' : `Keep one: call \`${entry.name}\`${entry.exported ? '' : ' (export it, or move it somewhere both can import)'}, or extract the shared body.`,
     };
 }

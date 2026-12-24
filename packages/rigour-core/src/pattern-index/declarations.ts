@@ -24,12 +24,21 @@ export const MIN_NAME_LENGTH = 2;
 
 /** The functions, classes, types and constants `content` declares, read as the file `filePath`. */
 export function patternsOf(filePath: string, content: string, rootDir: string, minNameLength = MIN_NAME_LENGTH): PatternEntry[] {
+    return readDeclared(filePath, content, rootDir, minNameLength).entries;
+}
+
+/** The same, with the text they were read from. */
+export function readDeclared(filePath: string, content: string, rootDir: string, minNameLength = MIN_NAME_LENGTH): { entries: PatternEntry[]; source?: SourceText } {
     const ext = path.extname(filePath).toLowerCase();
     const lang = LANG[ext];
-    if (!lang) return [];
+    if (!lang) return { entries: [] };
     const scripts = ext === '.vue' || ext === '.svelte' ? scriptsOnly(content) : content;
     const source = new SourceText(slashed(path.relative(rootDir, filePath)), scripts, lang);
-    if (lang === 'js') return extractTsPatterns(source, scriptKind(ext, content), minNameLength);
+    return { entries: lang === 'js' ? extractTsPatterns(source, scriptKind(ext, content), minNameLength) : extracted(source, minNameLength), source };
+}
+
+function extracted(source: SourceText, minNameLength: number): PatternEntry[] {
+    const { lang } = source;
     if (lang === 'python') return extractPythonPatterns(source, minNameLength);
     if (lang === 'ruby') return extractRubyPatterns(source, minNameLength);
     if (lang === 'go') return extractGoPatterns(source);

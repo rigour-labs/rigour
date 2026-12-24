@@ -36,6 +36,12 @@ export function placeOf(habit: Pick<Habit, 'key' | 'scope'>): { stem: string; fo
     return { stem: habit.key.slice(0, -1 - (folder || '.').length), folder };
 }
 
+/** The project's own module an `own-` habit is to use, or the folder of a family of them: no file there can import itself. */
+export function homeOf(habit: Pick<Habit, 'key' | 'about' | 'scope'>): string | undefined {
+    const stem = habit.about.startsWith('own-') ? placeOf(habit)?.stem : undefined;
+    return stem?.slice(`code:${habit.about}=`.length);
+}
+
 /** The folder a habit's glob is for: `apps/web` of `apps/web/**\/*.ts`, '' for the whole repository. */
 export const folderOfScope = (scope: string): string => (scope.startsWith('**/') ? '' : scope.slice(0, Math.max(0, scope.indexOf('/**/'))));
 

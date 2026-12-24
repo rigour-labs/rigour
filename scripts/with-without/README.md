@@ -67,7 +67,7 @@ what the history left in it:
 - **Jobs 3 and 7**: an agent's write goes through the hooks, a person's correction is committed, the agent words the
   rule, the person says yes. Without Rigour: the same two commits.
 - **Jobs 4 and 5**: the person approved the plan in Rigour. In job 5 the first round went through the hooks too.
-- **Job 6**: the person said yes once to the habit Rigour found.
+- **Job 6**: Rigour looked for habits, as it does once a day, and the person said yes to the one it asked about.
 
 Prompts are written as a busy developer writes them, and a test keeps the answer out of them. Rigour's MCP server is not
 part of this, only its hooks and its command.

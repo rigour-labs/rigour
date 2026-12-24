@@ -107,7 +107,7 @@ export class PatternIndexer {
         for (const { file, held, source } of given) {
             const read = source && (held || ours.has(file)) ? await this.readFile(file, undefined) : undefined;
             if (read) changes.push({ file, read });
-            else if (held) changes.push({ file });
+            else if (held && !(source && isSource(path.join(this.rootDir, file)))) changes.push({ file }); // one that could not be read keeps what was known of it
         }
         return changes;
     }
@@ -121,7 +121,7 @@ export class PatternIndexer {
         });
     }
 
-    /** What a file declares; what was read before when its text is the same; nothing for one that is gone. A generated or minified file is listed with no entries: nobody edits or copies it. */
+    /** What a file declares; what was read before when its text is the same; nothing for one that is gone. One that cannot be read keeps what was known. A generated or minified file is listed with no entries: nobody edits or copies it. */
     private async readFile(file: string, known: ReadFile | undefined): Promise<ReadFile | undefined> {
         const absolute = path.join(this.rootDir, file);
         try {
@@ -132,8 +132,9 @@ export class PatternIndexer {
             const patterns = isGeneratedSource(file, content) || isMinified(content) ? [] : patternsOf(absolute, content, this.rootDir, this.config.minNameLength);
             return { patterns, info: { path: file, hash, patternCount: patterns.length, indexedAt } };
         } catch (error: any) {
-            if (error?.code !== 'ENOENT') console.error(`Error indexing ${file}:`, error);
-            return undefined;
+            if (error?.code === 'ENOENT') return undefined;
+            console.error(`Error indexing ${file}:`, error);
+            return known;
         }
     }
 

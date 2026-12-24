@@ -133,6 +133,14 @@ describe('a habit a person confirmed', () => {
         expect(buildBriefing(cwd, { goal: 'add a refund card', files: ['src/ui/NewCard.tsx'] }).items.map(i => i.id)).toContain(item.id);
     });
 
+    it('of a module to import instead of a package is told to every file but that module', () => {
+        const cwd = teamRepo({ 'src/lib/http.ts': "import axios from 'axios';\nexport const http = axios.create({});\n", ...many(24, word => [`src/features/${word}.ts`, "import { http } from '../lib/http';\nexport const load = () => http.get('/');\n"]) });
+        lookForHabits(cwd);
+        answer(cwd, 'code:own-axios=src/lib/http.ts@.', 'yes');
+        expect(told(cwd, 'src/features/new.ts').map(i => i.text)).toContain("Import `http` from `src/lib/http.ts`, the project's own, instead of the `axios` package.");
+        expect(told(cwd, 'src/lib/http.ts')).toEqual([]);
+    });
+
     it('is mentioned in a review, and nothing that judges, holds or checks a change is given it', () => {
         const cwd = confirmed();
         const diff = 'diff --git a/src/ui/new-card.tsx b/src/ui/new-card.tsx\n--- /dev/null\n+++ b/src/ui/new-card.tsx\n@@ -0,0 +1,1 @@\n+export function NewComponentFilesPascalCase() { return <b/>; }\n';
