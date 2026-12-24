@@ -25,6 +25,7 @@ import { changedLines } from './changed-lines.js';
 import { inLocalState } from '../utils/local-state.js';
 import { inRepositoryState } from '../utils/repository-state.js';
 import { editBreaks } from '../rules/rule-check.js';
+import { isTestFile } from '../review/test-files.js';
 
 /**
  * What the checks read a file with: the write contract's databases and sources (`judged` collects its judgement of
@@ -332,10 +333,11 @@ function checkPromiseSafety(
     }
 }
 
+/** Not in a test: there an uncaught parse error is the test failing, which is what it should do (as in gates/promise-safety.ts). */
 function checkUnsafeJsonParse(
     line: string, lines: string[], i: number, relPath: string, failures: FailureEntry[]
 ): void {
-    if (!/JSON\.parse\s*\(/.test(line)) {
+    if (!/JSON\.parse\s*\(/.test(line) || isTestFile(relPath)) {
         return;
     }
     const contextStart = Math.max(0, i - 5);
