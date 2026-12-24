@@ -37,6 +37,11 @@ describe('Python imports of packages', () => {
         write('src/shop_core/shop_core/plugins/one.py', '');
         write('src/shop_core/shop_core/fast.pyi', '');
         write('tests/test_cart.py', 'import shop_core\nfrom shop_core.cart import total\nfrom shop_core.plugins import one\nfrom shop_core.fast import add\nfrom shop_core.basket import total\n');
+        // A folder named like a package someone else wrote says nothing about that package.
+        write('src/shop_core/shop_core/adapters/redis/__init__.py', '');
+        write('requirements.txt', 'redis\n');
+        write('tests/test_redis.py', 'from redis.asyncio import Redis\n');
+        expect(await check('tests/test_redis.py')).toEqual([]);
         expect((await check('tests/test_cart.py')).map(f => f.importPath)).toEqual(['shop_core.basket']);
     });
 

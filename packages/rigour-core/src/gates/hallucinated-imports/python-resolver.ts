@@ -76,15 +76,15 @@ export async function checkPyImports(
             }
 
             let foundLocal = false;
-            // A package can be built from any folder (`src/shop/shop/`), so any that holds the whole module will do.
-            const homes = [...pythonFolders].filter(dir => dir.endsWith(`/${topLevel}`)).map(dir => path.posix.dirname(dir));
-            for (const root of ['', ...pySourceRoots, ...homes]) {
+            for (const root of ['', ...pySourceRoots]) {
                 const prefix = root ? root + '/' : '';
                 if (!inProject(prefix + topLevel)) continue;
                 foundLocal = true;
                 if (holdsModule(prefix + modulePath.replace(/\./g, '/'))) return;
             }
-            if (foundLocal) {
+            // A package can be built from any folder (`src/shop/shop/`): one that holds the whole module clears it, and one that does not says nothing (`adapters/redis/` is not redis).
+            const elsewhere = () => [...pythonFolders].some(dir => dir.endsWith(`/${topLevel}`) && holdsModule(`${path.posix.dirname(dir)}/${modulePath.replace(/\./g, '/')}`));
+            if (foundLocal && !elsewhere()) {
                 hallucinated.push({
                     file, line: i + 1, importPath: modulePath, type: 'python',
                     reason: `Module '${modulePath}' partially resolves but target not found`,
