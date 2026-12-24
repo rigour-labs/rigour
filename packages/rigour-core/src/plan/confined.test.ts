@@ -75,6 +75,10 @@ describe('a proof run', () => {
         expect(args).toContain(`--bind ${tmp} ${tmp}`);
     });
 
+    it.runIf(process.env.RIGOUR_TEST_CONFINES)('is confined on a machine that is said to have what it takes', () => {
+        expect(CONFINES).toBe(true);
+    });
+
     it.runIf(CONFINES)('writes only in its folders and reaches only this machine', async () => {
         const [root, tmp, elsewhere] = [folder('root'), folder('tmp'), folder('elsewhere')];
         const server = net.createServer(socket => socket.end()).listen(0, '127.0.0.1');
