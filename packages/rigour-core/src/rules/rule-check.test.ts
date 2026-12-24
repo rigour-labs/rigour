@@ -245,6 +245,7 @@ describe('agentRunning', () => {
         expect(agentRunning({ CLAUDECODE: '1', CLAUDE_CODE_CHILD_SESSION: '1' }, true)).toBe('Claude Code');
         expect(agentRunning({ CURSOR_AGENT: '1' })).toBe('Cursor');
         expect(agentRunning({ CODEX_SANDBOX: 'seatbelt' })).toBe('Codex');
+        expect(agentRunning({ CODEX_THREAD_ID: 't', CODEX_CI: '1' }, true)).toBe('Codex'); // outside its sandbox
         expect(agentRunning({ CURSOR_TRACE_ID: 'x', TERM_PROGRAM: 'vscode' })).toBeUndefined();
     });
 });

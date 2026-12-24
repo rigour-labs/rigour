@@ -37,12 +37,13 @@ export const baseRef = (cwd: string): string => teamBase(cwd) ?? 'HEAD';
  * The agent this process runs under, by the variable each sets for the commands it starts; undefined for a person's own
  * shell. An editor's terminal is a person's: Cursor's sets CURSOR_TRACE_ID for both, so that one decides nothing here,
  * and Claude Code's editor extensions set CLAUDECODE there too, so with a terminal to answer at (`tty`) only
- * CLAUDE_CODE_CHILD_SESSION, which a tool call's shell alone carries, says it is the agent's.
+ * CLAUDE_CODE_CHILD_SESSION, which a tool call's shell alone carries, says it is the agent's. A hook of git's has a pipe
+ * on stdin whoever pushes, so it says `tty` too. Codex names its sandbox only inside it, and its thread everywhere.
  */
 export function agentRunning(env: NodeJS.ProcessEnv = process.env, tty = !!process.stdin.isTTY): string | undefined {
     if (env.CLAUDE_CODE_CHILD_SESSION === '1' || (env.CLAUDECODE === '1' && !tty)) return 'Claude Code';
     if (env.CURSOR_AGENT) return 'Cursor';
-    if (env.CODEX_SANDBOX || env.CODEX_SANDBOX_NETWORK_DISABLED) return 'Codex';
+    if (env.CODEX_SANDBOX || env.CODEX_SANDBOX_NETWORK_DISABLED || env.CODEX_THREAD_ID || env.CODEX_CI) return 'Codex';
     if (env.GEMINI_CLI) return 'Gemini CLI';
     return env.CLINE_ACTIVE ? 'Cline' : undefined;
 }

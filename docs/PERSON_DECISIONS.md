@@ -16,7 +16,8 @@ person made them:
 | Report-only, once Rigour blocks here | `rigour setup --report-only` |
 
 The commands ask you to type a word at your terminal. They refuse in a shell that Claude Code, Cursor's agent, Codex,
-Gemini CLI or Cline runs, and where there is no terminal to answer at. Studio refuses when an agent started it.
+Gemini CLI or Cline runs, and where there is no terminal to answer at. Studio refuses when an agent started it. A yes given in Claude Code's own prompt
+counts when the session's transcript holds the call that asked.
 
 ## What waits for you
 

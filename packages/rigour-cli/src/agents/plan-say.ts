@@ -16,6 +16,15 @@ export const holdsCounter = (session: string, here: PlanHere): string => `${sess
 /** A question as the person reads it in the chat, with the code that answers it. Never put into what the agent reads. */
 const askLine = (q: Question): string => `Rigour asks: ${q.ask}\n${q.evidence.map(line => `  ${line}`).join('\n')}\nAnswer yes ${q.code} or no ${q.code} here, or in Studio (rigour studio).`;
 
+/** A yes that could not be told from one an agent wrote: the person gives it again, by the code. */
+export function askAgain(event: AgentEvent, top: string, questions: Question[]): Say {
+    changeSession(top, event.session, session => { session.shown.push(...questions.map(q => q.id)); });
+    return {
+        context: ['Rigour could not find that yes in this session\'s own record, so nothing has changed yet. The person has been asked to answer once more.'],
+        toPerson: [...questions.map(askLine), 'Rigour could not find your answer in this session\'s own record, so it asks once more.'].join('\n\n'),
+    };
+}
+
 /** The questions about a plan that this chat has not shown the person yet, marked as shown. Cursor has no way to show one to the person alone. */
 export function showQuestions(event: AgentEvent): Say | undefined {
     const place = event.tool === 'cursor' || !event.session ? undefined : planPlace(event.cwd);
