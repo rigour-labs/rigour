@@ -8,7 +8,9 @@
  * may be one too, so it is kept as not sure, and counts only when the other end is.
  */
 import path from 'path';
+import { isSecretKeyName } from '../gates/secret-values.js';
 import { isTestFile } from '../review/test-files.js';
+import { isSecretFile } from '../utils/secret-files.js';
 import { saysSomething } from './common-words.js';
 
 export interface NameOnLine { name: string; sure: boolean }
@@ -39,10 +41,25 @@ function extensionOf(file: string): string {
     return path.extname(file).slice(1).toLowerCase();
 }
 
+/** Data files that keep secrets, by a name isSecretFile() does not know: their values are nobody's names. */
+const SECRET_DATA = /(^|\/)[^/]*(?:secret|credential|password)[^/]*\.(?:json|ya?ml|toml)$/i;
+
 /** Whether a file's names are read at all. */
 export function readsNames(file: string): boolean {
-    return NAME_FILES.includes(extensionOf(file)) && !NOT_CONTRACTS.test(file);
+    return NAME_FILES.includes(extensionOf(file)) && !NOT_CONTRACTS.test(file) && !SECRET_DATA.test(file) && !isSecretFile(file);
 }
+
+/** What a secret is kept under besides the keys isSecretKeyName() knows. */
+const SECRET_WORD = /(?:^|[^A-Za-z])(?:tokens?|passphrase|passcode|credentials?|identified\s+by)(?![A-Za-z])|[a-z](?:Token|Passphrase|Passcode|Credentials?)(?![a-z])/i;
+
+/**
+ * Whether what follows `before` on a line may be a secret's value. A passphrase has the shape of a name, and a name is
+ * looked for on GitHub, so text in quotes after such a key is never read as one.
+ */
+const keepsSecret = (before: string): boolean => isSecretKeyName(before) || SECRET_WORD.test(before);
+
+/** Whether a line ends at a secret's key, its value on the next one. */
+export const opensSecret = (line: string): boolean => /[:=(,|?[{]\s*$/.test(line) && keepsSecret(line);
 
 /** A name two sides could agree on by nothing but its letters: made of more than one word, and no longer than one is. */
 const COMPOUND = /^[$@]?[A-Za-z][A-Za-z0-9]*(?:[_\-.:/][$A-Za-z{][A-Za-z0-9{}]*)+$/;
@@ -110,7 +127,7 @@ function split(line: string, ext: string): { code: string; literals: string[] } 
             LITERAL.lastIndex = i;
             const m = LITERAL.exec(line);
             if (m) {
-                literals.push(m[1] ?? m[2] ?? m[3] ?? '');
+                if (!keepsSecret(line.slice(0, i))) literals.push(m[1] ?? m[2] ?? m[3] ?? '');
                 code += '""';
                 i += m[0].length - 1;
                 continue;

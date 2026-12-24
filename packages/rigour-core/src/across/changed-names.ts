@@ -2,7 +2,7 @@
 import { isGeneratedSource } from '../review/generated-files.js';
 import { diffPath } from '../review/verification-diff.js';
 import { wordsOf } from './common-words.js';
-import { isMigration, isTrial, namesDropped, namesOnLine, readsNames } from './names.js';
+import { isMigration, isTrial, namesDropped, namesOnLine, opensSecret, readsNames } from './names.js';
 
 export interface ChangedName {
     name: string;
@@ -82,17 +82,23 @@ function renamedTo(name: string, fresh: string[]): string | undefined {
 function hunksOf(diff: string): Hunk[] {
     const hunks: Hunk[] = [];
     let old = '', file = '', hunk: Hunk | undefined, oldLeft = 0, newLeft = 0, newLine = 0;
+    // The line above on either side: under a secret's key a line is its value, and is read as empty.
+    let [aboveOld, aboveNew] = ['', ''];
+    const under = (above: string, text: string) => (opensSecret(above) ? '' : text);
     for (const line of diff.split('\n')) {
         if (oldLeft > 0 || newLeft > 0) {
             if (line.startsWith('\\')) continue;
             if (line.startsWith('-')) {
-                hunk?.removed.push({ line: newLine, text: line.slice(1) });
+                hunk?.removed.push({ line: newLine, text: under(aboveOld, line.slice(1)) });
+                aboveOld = line;
                 oldLeft--;
             } else if (line.startsWith('+')) {
-                hunk?.added.push({ line: newLine++, text: line.slice(1) });
+                hunk?.added.push({ line: newLine++, text: under(aboveNew, line.slice(1)) });
+                aboveNew = line;
                 newLeft--;
             } else {
-                hunk?.beside.push({ line: newLine++, text: line.slice(1) });
+                hunk?.beside.push({ line: newLine++, text: under(aboveNew, line.slice(1)) });
+                aboveOld = aboveNew = line;
                 oldLeft--;
                 newLeft--;
             }
@@ -103,6 +109,7 @@ function hunksOf(diff: string): Hunk[] {
         } else {
             const at = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
             if (!at) continue;
+            aboveOld = aboveNew = '';
             [oldLeft, newLine, newLeft] = [Number(at[1] ?? 1), Number(at[2]), Number(at[3] ?? 1)];
             hunk = readsNames(file) && !isTrial(file) && !isGeneratedSource(file, '') ? { file, removed: [], added: [], beside: [] } : undefined;
             if (hunk) hunks.push(hunk);

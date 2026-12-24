@@ -7,7 +7,6 @@ import fs from 'fs';
 import path from 'path';
 import { redactDeep } from '../review/reviewer/redact.js';
 import { git } from '../review/git-diff.js';
-import { isSecretFile } from '../utils/secret-files.js';
 import type { Across } from './across.js';
 import type { OtherEnd, SharedName } from './follow.js';
 
@@ -40,7 +39,7 @@ function describe(n: SharedName): string {
 /** An other end with the lines around it, as they are on the branch that was read. */
 function shown(end: OtherEnd): string {
     const where = `${end.repo}${end.branch ? `@${end.branch}` : ''}/${end.file}${end.line ? `:${end.line}` : ''}`;
-    const text = end.line && !isSecretFile(end.file) ? textOf(end) : undefined;
+    const text = end.line ? textOf(end) : undefined;
     if (text === undefined || !end.line) return `other end ${where}: ${end.text}`;
     const lines = text.split('\n');
     const from = Math.max(1, end.line - LINES_AROUND);

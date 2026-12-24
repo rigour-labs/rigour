@@ -53,6 +53,10 @@ It says nothing in CI, which has one repository checked out, and nothing when no
 The checks here run on your machine. The reviewer's judge is given the lines around each other end, so with a hosted model those lines of
 the other repository go to the same vendor that reads this change. The names searched on GitHub go to GitHub.
 
+The value of a secret is not read as a name: nothing from a file that keeps them (`credentials.json`, `.env`, a `secrets.yaml`), no text in
+quotes after a key like `password` or `token`, on its line or under it, and nothing from a line Rigour's secret scanner stops at. A
+passphrase in code under a key that does not say what it is cannot be told from a name.
+
 A repository beside this one may be private when this one is not. What Rigour says here is for you and your agent, and the agent is told to
 keep it out of anything public; a judge's finding may name a line of the other repository, so read it before you post it.
 

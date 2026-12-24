@@ -2,7 +2,6 @@
 import { spawn } from 'child_process';
 import { gitCommandLine, gitEnvironment } from '../review/reviewer/api-judge-git.js';
 import { isGeneratedSource } from '../review/generated-files.js';
-import { isSecretFile } from '../utils/secret-files.js';
 import { isTrial, NAME_FILES, namesOnLine, readsNames } from './names.js';
 
 /** One place a name stands in a repository's code. */
@@ -27,7 +26,7 @@ export async function endsOf(place: Place, names: string[], timeoutMs: number): 
         if (!rest.length) continue;
         const file = place.ref ? where.slice(place.ref.length + 1) : where;
         const text = rest.join('\0');
-        if (!readsNames(file) || isGeneratedSource(file, '') || isSecretFile(file)) continue;
+        if (!readsNames(file) || isGeneratedSource(file, '')) continue;
         for (const { name, sure } of namesOnLine(file, text)) {
             if (!wanted.has(name)) continue;
             const ends = found.get(name) ?? [];

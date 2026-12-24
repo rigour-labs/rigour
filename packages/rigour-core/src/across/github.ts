@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { githubEnv, type Exec } from '../review/reviewer/exec.js';
 import { ghFor } from '../review/reviewer/inputs.js';
+import { redactDeep } from '../review/reviewer/redact.js';
 import { localStatePath } from '../utils/local-state.js';
 import { isTrial, namesOnLine, readsNames } from './names.js';
 import type { Followed, OtherEnd } from './follow.js';
@@ -25,7 +26,8 @@ type Cache = Record<string, { at: number; ends: OtherEnd[] }>;
 export async function searchGithub(cwd: string, state: string, origin: { owner: string; repo: string }, open: Followed['open'], here: Set<string>, account: string | undefined, exec: Exec): Promise<GithubSearch | undefined> {
     const [host, owner] = origin.owner.split('/');
     if (host !== 'github.com' && host !== process.env.GH_HOST?.toLowerCase()) return undefined;
-    const names = open.filter(o => o.gone || /[.:/]/.test(o.name) || wordsOf(o.name).length > 2)
+    // A line Rigour's own scanner finds a secret in gives GitHub nothing.
+    const names = open.filter(o => redactDeep(o.changed.text).count === 0).filter(o => o.gone || /[.:/]/.test(o.name) || wordsOf(o.name).length > 2)
         .sort((a, b) => Number(b.gone) - Number(a.gone)).map(o => o.name).slice(0, MAX_SEARCHES);
     const search: GithubSearch = { found: new Map(), asked: [] };
     if (names.length === 0) return search;
@@ -62,7 +64,7 @@ function endsIn(json: string, name: string): OtherEnd[] | undefined {
             if (ends.has(repo) || !readsNames(item.path) || isTrial(item.path)) continue;
             const lines = (item.text_matches ?? []).flatMap((m: any) => String(m.fragment ?? '').split('\n'));
             const line = lines.find((text: string) => namesOnLine(item.path, text).some(n => n.name === name && n.sure));
-            if (line !== undefined) ends.set(repo, { repo, file: String(item.path), text: line.trim().slice(0, 160) });
+            if (line !== undefined) ends.set(repo, { repo, file: String(item.path), text: redactDeep(line.trim()).value.slice(0, 160) });
         }
         return [...ends.values()];
     } catch {

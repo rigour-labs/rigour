@@ -82,7 +82,9 @@ async function branchesOf(dir: string, main: string | undefined, named: string |
 /** A branch as the feature reads it: the files on disk where it is checked out (work not committed is part of it), else its commit. */
 function branchRepo(checkout: Checkout, ref: string, main: string | undefined): FeatureRepo[] {
     try {
-        const at = ref.startsWith('refs/heads/') ? checkedOutAt(checkout.dir, shortName(ref)) : undefined;
+        const open = checkedOutAt(checkout.dir, shortName(ref));
+        // Where what was fetched is newer than the checkout, the files on disk are the newest only when they hold work not committed.
+        const at = open && (ref.startsWith('refs/heads/') || tryGit(open, ['--no-optional-locks', 'status', '--porcelain'])) ? open : undefined;
         const base = main ? git(checkout.dir, ['merge-base', main, ref]).trim() : undefined;
         if (!base) return [];
         const diff = at ? diffFromGit(at, { mode: 'since', commit: base }) : diffOfCommits(checkout.dir, `${base}..${ref}`);

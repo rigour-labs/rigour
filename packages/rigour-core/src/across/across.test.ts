@@ -170,6 +170,11 @@ describe('a feature on several branches', () => {
         git('warehouse', 'checkout', '-q', '-b', 'feat/wrap');
         write('warehouse', { 'jobs/pack.py': 'tier = row["loyalty_tier"]\nnote = row["gift_wrap_message"]\n' });
         expect((await across('shop'))?.names.filter(needsLook) ?? []).toEqual([]);
+        // Also where someone pushed to that branch since: a commit fetched, newer than this checkout's.
+        const env = { ...process.env, GIT_COMMITTER_DATE: new Date(Date.now() + 60_000).toISOString() };
+        const newer = execFileSync('git', ['commit-tree', '-p', 'HEAD', '-m', 'more', 'HEAD^{tree}'], { cwd: dirOf('warehouse'), encoding: 'utf8', env }).trim();
+        git('warehouse', 'update-ref', 'refs/remotes/origin/feat/wrap', newer);
+        expect((await across('shop'))?.names.filter(needsLook) ?? []).toEqual([]);
     });
 });
 
@@ -211,6 +216,17 @@ describe('GitHub, for names with no other end here', () => {
         const asked = calls.length;
         await across('shop', { github: {}, exec: exec(calls, answer([hit])) });
         expect(calls).toHaveLength(asked);
+    });
+
+    it('is never sent the value of a secret', async () => {
+        const secret = { 'credentials.json': '{ "warehouse_login": "maple-harbour-lantern" }\n', 'src/login.ts': 'export const password = "maple-harbour-kettle";\n' };
+        commit('shop', secret);
+        git('shop', 'checkout', '-q', '-b', 'rotate');
+        write('shop', { 'credentials.json': '{}\n', 'src/login.ts': '\n', 'src/orders.ts': '\n' });
+        const calls: string[][] = [];
+        await across('shop', { github: {}, exec: exec(calls, answer([])) });
+        expect(calls.length).toBeGreaterThan(0);
+        expect(JSON.stringify(calls)).not.toContain('maple');
     });
 
     it('leaves out an answer that only looks like the name, and stops at GitHub\'s limit', async () => {

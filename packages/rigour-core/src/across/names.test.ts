@@ -25,6 +25,17 @@ describe('the names on a line', () => {
     });
 });
 
+describe('a secret', () => {
+    it('is never a name: not in a file that keeps them, not after its key, not on the line under it', () => {
+        for (const file of ['credentials.json', 'config/secrets.yaml', 'k8s/db-credentials.yml', '.env.json']) expect(readsNames(file), file).toBe(false);
+        for (const [file, line] of [
+            ['a.json', '"db_password": "maple-harbour-lantern",'], ['a.py', 'x = os.environ.get("DB_PASSWORD", "maple-harbour-lantern")'],
+            ['a.ts', "const botToken = env.X ?? 'maple-harbour-lantern';"], ['q.sql', "CREATE USER w IDENTIFIED BY 'maple-harbour-lantern';"],
+        ]) expect(names(file, line).join(), line).not.toContain('maple');
+        expect(changed(diff('a.py', ' PASSWORD = (', '-    "maple-harbour-lantern"', '+    "maple-harbour-kettle"', ' )'))).toEqual([]);
+    });
+});
+
 const diff = (file: string, ...lines: string[]) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1,${lines.filter(l => l[0] !== '+').length} +1,${lines.filter(l => l[0] !== '-').length} @@\n${lines.join('\n')}\n`;
 const changed = (d: string) => changedNames(d).map(n => `${n.removed ? '-' : ''}${n.added ? '+' : ''}${n.name}${n.to ? `>${n.to}` : ''}`);
 
