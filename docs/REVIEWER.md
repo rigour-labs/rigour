@@ -692,7 +692,8 @@ and agents apply review comments on their own. A candidate becomes a **lesson** 
 - **a person's correction**: they changed what an agent wrote, committed or not. The after-edit hook keeps each file as
   the agent left it, and Rigour compares before the agent writes the file again or commits, when it stops, and at the
   push. A formatter's work (layout, quotes, semicolons, trailing commas, the order of imports), a changed comment, and
-  what git brought from someone else (a pull, a merge, a rebase, a checkout, a cherry-pick) are not corrections. The
+  what git brought from someone else (a pull, a merge, a rebase, a checkout, a cherry-pick) are not corrections. Neither
+  is a change to a file outside the repository: a temporary file, or one in your home folder. The
   agent that is there words the change as one rule (`rigour learn-reviews --word <key> --as "…"`), and you are asked
   whether that is the rule you meant, with the lines you changed. Left unworded, you are asked about the change itself in
   the next session. A yes makes it a lesson, credited to you and the day ("Pat's correction, Dec 23"); a no is not asked

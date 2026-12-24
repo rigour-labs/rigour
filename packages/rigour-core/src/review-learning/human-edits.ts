@@ -6,6 +6,7 @@
  *
  * Looked for before the agent edits the file again or commits, when it stops, and at the push. Each edit is taken once.
  * What nobody can be credited with (an agent's edit not told yet, a command left running) is not a person's.
+ * A file outside the repository (a temporary file, one in the home folder) says nothing about how its code is written.
  * The agent's writes stay in this machine's local state (utils/local-state.ts), for this user alone; a file that holds
  * credentials, or that git ignores, is never kept, and a change with a credential in it is never learned from.
  */
@@ -43,9 +44,12 @@ const keep = (record: string, write: AgentWrite): void => {
     writeJsonAtomic(record, write, 0o600);
 };
 
-/** Of these files, those to keep: none that holds credentials by its name or that git ignores, and none when git cannot say. */
+/** Whether a path, relative to the top of the checkout, is one of the repository's own files. */
+const inRepository = (file: string): boolean => !path.isAbsolute(file) && !path.win32.isAbsolute(file) && !['..', '.git'].includes(path.posix.normalize(file).split('/')[0]);
+
+/** Of these files, those to keep: none outside the repository (one makes git refuse them all), none that holds credentials by its name or that git ignores, and none when git cannot say. */
 function keepable(cwd: string, files: string[]): string[] {
-    const named = files.filter(file => !isSecretFile(file));
+    const named = files.filter(file => inRepository(file) && !isSecretFile(file));
     if (!named.length) return [];
     const asked = spawnSync('git', ['check-ignore', '-z', '--stdin'], { cwd, encoding: 'utf8', input: named.join('\0'), timeout: 10_000 });
     if (asked.status !== 0 && asked.status !== 1) return [];
@@ -108,7 +112,7 @@ function changesCredential(before: string, after: string): boolean {
 function correctionIn(cwd: string, record: string, head: () => string | undefined): FoundCorrection | undefined {
     const write = readWrite(record);
     const drop = () => fs.rmSync(record, { force: true }); // taken once, whatever it was
-    if (write && isSecretFile(write.file)) { // kept by an earlier version
+    if (write && (!inRepository(write.file) || isSecretFile(write.file))) { // kept by an earlier version
         drop();
         return undefined;
     }

@@ -256,6 +256,26 @@ describe('what is not a person\'s correction', () => {
         expect(fs.readdirSync(kept)).toEqual([]);
     });
 
+    it('a file outside the repository, and one an earlier version kept: never recorded, never a question, and the files beside it still are', () => {
+        const outside = '../notes.ts';
+        const other = path.join(root, 'other-repo');
+        fs.mkdirSync(other);
+        run(other, ['init', '-q']);
+        const files = [outside, path.join(root, 'scratch.ts'), '../other-repo/job.ts', '.git/COMMIT_NOTES'];
+        const at = (file: string) => path.resolve(repo, file);
+        for (const file of [...files, FILE]) fs.writeFileSync(at(file), AGENT);
+        recordAgentWrites(repo, [...files, FILE]);
+        const kept = localStatePath(repo, 'agent-writes');
+        const [record] = fs.readdirSync(kept);
+        expect(fs.readdirSync(kept)).toHaveLength(1); // the repository's own, although git refuses to look at the others
+        for (const [i, file] of files.entries()) fs.writeFileSync(path.join(kept, `earlier-${i}.json`), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(kept, record), 'utf8')), file }));
+        for (const file of files) fs.writeFileSync(at(file), FIXED);
+        none();
+        expect(fs.readdirSync(kept)).toEqual([record]);
+        write(FIXED);
+        expect(captureHumanEdits(repo)).toBe(1);
+    });
+
     it('the agent\'s work thrown away', () => {
         agentWrites();
         git('checkout', '-q', '--', FILE);
