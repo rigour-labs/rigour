@@ -32,16 +32,12 @@ afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
 
 describe('Python imports of packages', () => {
     it('finds a package kept in a folder of its own name, a module without __init__.py and a compiled one', async () => {
-        write('src/shop_core/pyproject.toml', '[project]\nname = "shop-core"\n');
         write('src/shop_core/shop_core/__init__.py', '');
         write('src/shop_core/shop_core/cart.py', '');
         write('src/shop_core/shop_core/plugins/one.py', '');
         write('src/shop_core/shop_core/fast.pyi', '');
         write('tests/test_cart.py', 'import shop_core\nfrom shop_core.cart import total\nfrom shop_core.plugins import one\nfrom shop_core.fast import add\nfrom shop_core.basket import total\n');
-        const files = new Set([...projectFiles(), 'src/shop_core/pyproject.toml']);
-        const found: HallucinatedImport[] = [];
-        await checkPyImports(fs.readFileSync(path.join(repo, 'tests/test_cart.py'), 'utf8'), 'tests/test_cart.py', repo, files, found);
-        expect(found.map(f => f.importPath)).toEqual(['shop_core.basket']);
+        expect((await check('tests/test_cart.py')).map(f => f.importPath)).toEqual(['shop_core.basket']);
     });
 
     it('reports a made-up top-level package that no manifest declares, and nothing a manifest, the repository or the standard library supplies', async () => {

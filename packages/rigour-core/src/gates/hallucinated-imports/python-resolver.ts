@@ -75,9 +75,10 @@ export async function checkPyImports(
                 return;
             }
 
-            // A folder of the same name can stand in an earlier root (`src/pkg/pkg/`): only when no root has the whole module is it missing.
             let foundLocal = false;
-            for (const root of ['', ...pySourceRoots]) {
+            // A package can be built from any folder (`src/shop/shop/`), so any that holds the whole module will do.
+            const homes = [...pythonFolders].filter(dir => dir.endsWith(`/${topLevel}`)).map(dir => path.posix.dirname(dir));
+            for (const root of ['', ...pySourceRoots, ...homes]) {
                 const prefix = root ? root + '/' : '';
                 if (!inProject(prefix + topLevel)) continue;
                 foundLocal = true;
@@ -219,9 +220,6 @@ export async function findPythonSourceRoots(cwd: string, projectFiles: Set<strin
             }
         } catch { /* skip */ }
     }
-
-    // The folder a package is built from is on the path too, unless its layout says otherwise (then this one holds no module).
-    for (const manifest of [...pyprojectFiles, ...setupPyFiles, ...setupCfgFiles]) if (path.posix.dirname(manifest) !== '.') roots.add(path.posix.dirname(manifest));
 
     const pyFiles = [...projectFiles].filter(f => f.endsWith('.py'));
     const dirsWithPy = new Set<string>();
