@@ -8,7 +8,7 @@ import os from 'os';
 import path from 'path';
 import { ProjectFacts } from '../semantic/project-facts.js';
 import { installedBin } from '../utils/installed-bin.js';
-import { confined, withoutSecrets, type Command } from './confined.js';
+import { confined, UNCONFINED, withoutSecrets, type Command } from './confined.js';
 
 export interface TestResult { name: string; state: 'pass' | 'fail' | 'skip'; message: string }
 /** A test file's results; `message` when the file itself did not load. */
@@ -72,7 +72,8 @@ function commandFor(runner: Runner, at: { top: string; root: string }, files: st
     return { bin, args: runner.name === 'vitest' ? ['run', '--reporter=json', `--outputFile=${report}`, ...named] : ['--json', `--outputFile=${report}`, '--runTestsByPath', ...named] };
 }
 
-export async function runTests(runner: Runner, at: { top: string; root: string }, files: string[], timeoutMs: number): Promise<RunResults> {
+/** `byPerson`: a person asked for this run, so it also goes ahead where nothing can confine it. */
+export async function runTests(runner: Runner, at: { top: string; root: string }, files: string[], timeoutMs: number, byPerson = false): Promise<RunResults> {
     if (timeoutMs < 1000) return { notRun: 'there was no time left' };
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-tests-'));
     const report = path.join(folder, 'report');
@@ -80,7 +81,8 @@ export async function runTests(runner: Runner, at: { top: string; root: string }
         const plain = commandFor(runner, at, files, report);
         if (!plain) return { notRun: `${runner.name} is not installed here` };
         const cwd = path.join(at.root, runner.dir);
-        const command = confined(plain, { ...at, cwd, tmp: folder });
+        const command = confined(plain, { ...at, cwd, tmp: folder }) ?? (byPerson ? plain : undefined);
+        if (!command) return { notRun: UNCONFINED };
         const run = await execa(command.bin, command.args, { cwd, extendEnv: false, env: { ...withoutSecrets(), TMPDIR: folder, TEMP: folder, TMP: folder, CI: '1', FORCE_COLOR: '0', NODE_TEST_CONTEXT: undefined, ...command.env }, timeout: timeoutMs, reject: false, stdin: 'ignore' });
         if (run.timedOut) return { notRun: `the tests took longer than ${Math.round(timeoutMs / 1000)} s` };
         const text = fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : '';

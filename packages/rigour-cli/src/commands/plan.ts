@@ -114,7 +114,7 @@ function behaviours(cwd: string, file: string | undefined): void {
 async function check(cwd: string): Promise<void> {
     const here = inForce(cwd);
     if (!here) return;
-    const done = await finishPlan(cwd, { proofMs: CHECK_MS, again: true });
+    const done = await finishPlan(cwd, { proofMs: CHECK_MS, again: true, byPerson: !notAPerson('Running tests unconfined') });
     if (!done) return console.log('Nothing has changed since the plan was approved.');
     console.log(planText(planRecord(cwd)!));
     if (done.hold.length) process.exitCode = 1;

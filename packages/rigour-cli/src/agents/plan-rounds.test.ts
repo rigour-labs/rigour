@@ -6,7 +6,7 @@ import { spawnSync } from 'child_process';
 import { describe, expect, it } from 'vitest';
 import { listBehaviours, openQuestions, planInForce, planRecord } from '@rigour-labs/core';
 import { planAtStop } from './plan-finish.js';
-import { Session } from './test-helpers.test-support.js';
+import { PROVES, Session } from './test-helpers.test-support.js';
 
 const LONG = 120_000;
 const pytest = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-m', 'pytest', '--version']).status === 0;
@@ -98,6 +98,6 @@ describe('an ordinary round under an approved plan', () => {
         const stop = JSON.parse(await planAtStop({ tool: 'claude', cwd: s.dir, session: s.id }, async () => '') || '{}');
         expect(stop.reason).toBeUndefined();
         expect(openQuestions(s.dir)).toEqual([]);
-        expect(planRecord(s.dir)!.behaviours.filter(b => b.proof && !['proven', 'weak'].includes(b.proof.state))).toEqual([]);
+        expect(planRecord(s.dir)!.behaviours.filter(b => b.proof && !['proven', 'weak', ...(PROVES ? [] : ['not-run'])].includes(b.proof.state))).toEqual([]);
     }, LONG);
 });

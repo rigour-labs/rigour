@@ -27,6 +27,7 @@ import type { Behaviour, PlanHere, Proof, TestRef } from './plan-store.js';
 /** What a missing import or a missing name looks like, in each runner's words. */
 const NOT_THERE = /the test file did not load|does not provide an export|Cannot find (?:module|package)|Failed to (?:resolve|load)|ERR_MODULE_NOT_FOUND|No such file|ImportError|ModuleNotFoundError|cannot import name|SyntaxError|is not a (?:function|constructor)|is not defined|has no attribute/;
 
+interface Run { until: number; byPerson?: boolean }
 interface Runs { before: Map<string, RunResults>; after: Map<string, RunResults>; here: Map<string, RunResults> }
 
 const git = (cwd: string, args: string[]) => spawnSync('git', ['-c', `core.hooksPath=${os.devNull}`, ...args], { cwd, encoding: 'utf8', timeout: 60_000, env: withoutGit() });
@@ -70,7 +71,7 @@ function overlay(top: string, copy: string, files: string[]): void {
 }
 
 /** Runs each file with its runner: one process per package where the report says which file a test is in, else per file. */
-async function runAll(top: string, root: string, files: string[], until: number): Promise<Map<string, RunResults>> {
+async function runAll(top: string, root: string, files: string[], run: Run): Promise<Map<string, RunResults>> {
     const results = new Map<string, RunResults>();
     const groups = new Map<string, { runner: Parameters<typeof runTests>[0]; files: string[] }>();
     for (const file of files) {
@@ -80,14 +81,14 @@ async function runAll(top: string, root: string, files: string[], until: number)
         groups.set(key, { runner, files: [...(groups.get(key)?.files ?? []), file] });
     }
     for (const group of groups.values()) {
-        const ran = await runTests(group.runner, { top, root }, group.files, until - Date.now());
+        const ran = await runTests(group.runner, { top, root }, group.files, run.until - Date.now(), run.byPerson);
         for (const file of group.files) results.set(file, ran);
     }
     return results;
 }
 
 /** Runs the tests without the change and with it, in a copy that is removed afterwards. */
-async function bothWays(top: string, diff: PlanDiff, tests: string[], until: number): Promise<Runs | { notRun: string }> {
+async function bothWays(top: string, diff: PlanDiff, tests: string[], run: Run): Promise<Runs | { notRun: string }> {
     const scratch = scratchDir('rigour-plan-proof-');
     const unlisten = removeWorktreeOnTermination(top, scratch.dir);
     try {
@@ -96,12 +97,12 @@ async function bothWays(top: string, diff: PlanDiff, tests: string[], until: num
         linkDependencies(top, scratch.dir);
         const follows = (file: string) => isAnyTest(file) || EXEMPT.some(pattern => pattern.test(file));
         overlay(top, scratch.dir, [...new Set([...diff.files.filter(follows), ...tests])]);
-        const before = await runAll(top, scratch.dir, tests, until);
+        const before = await runAll(top, scratch.dir, tests, run);
         overlay(top, scratch.dir, diff.files);
-        const after = await runAll(top, scratch.dir, tests, until);
+        const after = await runAll(top, scratch.dir, tests, run);
         // A test that fails in a clean copy can need what git ignores: the checkout itself has the last word.
         const failing = tests.filter(file => { const ran = after.get(file); return ran && 'files' in ran && (ran.files.get(file)?.message || ran.files.get(file)?.tests.some(t => t.state === 'fail')); });
-        return { before, after, here: failing.length ? await runAll(top, top, failing, until) : new Map() };
+        return { before, after, here: failing.length ? await runAll(top, top, failing, run) : new Map() };
     } finally {
         unlisten();
         git(top, ['worktree', 'remove', '--force', scratch.dir]);
@@ -175,12 +176,12 @@ function reachesAcross(top: string, diff: PlanDiff, listed: Behaviour): boolean 
 }
 
 /** The behaviours whose proof is missing or out of date, run together and given their proof. */
-export async function prove(here: PlanHere, diff: PlanDiff, options: { timeoutMs: number; again?: boolean }): Promise<Map<string, Proof>> {
+export async function prove(here: PlanHere, diff: PlanDiff, options: { timeoutMs: number; again?: boolean; byPerson?: boolean }): Promise<Map<string, Proof>> {
     const proofs = new Map<string, Proof>();
     const due = here.plan.behaviours.filter(listed => listed.test && !listed.no).filter(listed => options.again || listed.proof?.of !== proofKey(here.top, diff, listed));
     if (!due.length) return proofs;
     const tests = [...new Set(due.flatMap(refs).map(ref => ref.file))];
-    const runs = await bothWays(here.top, diff, tests, Date.now() + options.timeoutMs);
+    const runs = await bothWays(here.top, diff, tests, { until: Date.now() + options.timeoutMs, byPerson: options.byPerson });
     for (const listed of due) {
         let verdict: Verdict = 'notRun' in runs ? { state: 'not-run', note: runs.notRun } : verdictOf(listed, runs);
         if (verdict.state === 'no-difference' && reachesAcross(here.top, diff, listed)) verdict = { state: 'not-run', note: 'the change is in another package than its test, which uses the one installed from your checkout both times' };

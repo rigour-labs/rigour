@@ -12,6 +12,16 @@ import { replyTo } from './say.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../dist/bin.js');
 
+/** Whether a plan's proof tests are run at the finish here: nothing on Windows can confine them. */
+export const PROVES = process.platform !== 'win32';
+
+// Linux without bubblewrap runs none either: a stand-in that only starts the command serves these tests.
+if (process.platform === 'linux') {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-bwrap-'));
+    fs.writeFileSync(path.join(bin, 'bwrap'), '#!/bin/sh\nwhile :; do case "$1" in --bind|--ro-bind) shift 3;; --dev|--proc|--tmpfs) shift 2;; --*) shift;; *) exec "$@";; esac; done\n', { mode: 0o755 });
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH ?? ''}`;
+}
+
 /** What a hook answered, whichever tool's words it used. */
 export interface Reply { ask?: string; deny?: string; agent: string; person: string }
 

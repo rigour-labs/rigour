@@ -25,7 +25,7 @@ async function proofOf(repo: Repo, behaviour: Behaviour, change: () => void) {
     const here = approved(repo, '1. Skip when busy in `src/job.mjs`');
     change();
     here.plan.behaviours = [behaviour];
-    return (await prove(here, planDiff(here)!, { timeoutMs: LONG })).get(behaviour.behaviour);
+    return (await prove(here, planDiff(here)!, { timeoutMs: LONG, byPerson: true })).get(behaviour.behaviour);
 }
 
 const skip = listed({ behaviour: 'skips when busy', test: { file: FILE, name: 'skips when busy' } });
@@ -94,10 +94,10 @@ describe('a behaviour and its test, run without the change and with it', () => {
         repo.write('src/job.mjs', BUSY);
         repo.write(FILE, node(SKIPS));
         const diff = planDiff(here)!;
-        const proof = (await prove({ ...here, plan: { ...here.plan, behaviours: [skip] } }, diff, { timeoutMs: LONG })).get(skip.behaviour)!;
-        expect((await prove({ ...here, plan: { ...here.plan, behaviours: [{ ...skip, proof }] } }, diff, { timeoutMs: LONG })).size).toBe(0);
+        const proof = (await prove({ ...here, plan: { ...here.plan, behaviours: [skip] } }, diff, { timeoutMs: LONG, byPerson: true })).get(skip.behaviour)!;
+        expect((await prove({ ...here, plan: { ...here.plan, behaviours: [{ ...skip, proof }] } }, diff, { timeoutMs: LONG, byPerson: true })).size).toBe(0);
         repo.write(FILE, node(`${ORDINARY}\n${SKIPS}`));
-        expect((await prove({ ...here, plan: { ...here.plan, behaviours: [{ ...skip, proof }] } }, planDiff(here)!, { timeoutMs: LONG })).size).toBe(1);
+        expect((await prove({ ...here, plan: { ...here.plan, behaviours: [{ ...skip, proof }] } }, planDiff(here)!, { timeoutMs: LONG, byPerson: true })).size).toBe(1);
     }, LONG);
 });
 
@@ -135,7 +135,7 @@ describe('a proof run and what is around it', () => {
         fs.writeFileSync(path.join(beside, 'gone.txt'), 'x');
         here.plan.behaviours = [listed({ behaviour: 'a', test: { file: '../gone.txt', name: 'x' } })];
         for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, beside);
-        const proofs = await prove(here, planDiff(here)!, { timeoutMs: LONG }).finally(() => vi.unstubAllEnvs());
+        const proofs = await prove(here, planDiff(here)!, { timeoutMs: LONG, byPerson: true }).finally(() => vi.unstubAllEnvs());
         expect([proofs.get('a')?.state, fs.existsSync(path.join(beside, 'gone.txt'))]).toEqual(['not-run', true]);
     }, LONG);
 
@@ -166,7 +166,7 @@ describe.skipIf(!pytest)('a Python project', () => {
         repo.write('backend/app/job.py', job.replace('    return', '    if queue.get("busy"):\n        return []\n    return'));
         repo.write('backend/tests/test_job.py', 'from app.job import run\n\n\ndef test_busy():\n    assert run({"busy": True, "jobs": [1]}) == []\n');
         here.plan.behaviours = [listed({ behaviour: 'skips', test: { file: 'backend/tests/test_job.py', name: 'test_busy' } })];
-        expect((await prove(here, planDiff(here)!, { timeoutMs: LONG })).get('skips')).toMatchObject({ state: 'proven' });
+        expect((await prove(here, planDiff(here)!, { timeoutMs: LONG, byPerson: true })).get('skips')).toMatchObject({ state: 'proven' });
     }, LONG);
 
     it('is proven the same way', async () => {
@@ -177,7 +177,7 @@ describe.skipIf(!pytest)('a Python project', () => {
         repo.write('tests/test_job.py', 'from job import run\n\n\ndef test_ordinary():\n    assert run({"jobs": [1]}) == [1]\n\n\ndef test_busy():\n    assert run({"busy": True, "jobs": [1]}) == []\n');
         const at = (name: string) => ({ file: 'tests/test_job.py', name });
         here.plan.behaviours = [listed({ behaviour: 'skips', rule: true, test: at('test_busy'), unchanged: at('test_ordinary') }), listed({ behaviour: 'none', test: at('test_ordinary') })];
-        const proofs = await prove(here, planDiff(here)!, { timeoutMs: LONG });
+        const proofs = await prove(here, planDiff(here)!, { timeoutMs: LONG, byPerson: true });
         expect([proofs.get('skips')?.state, proofs.get('none')?.state]).toEqual(['proven', 'no-difference']);
     }, LONG);
 });

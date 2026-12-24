@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { answerQuestion, listBehaviours, openQuestions, planInForce, planRecord, proposePlan } from '@rigour-labs/core';
 import { hooksStopCommand } from '../commands/hooks-stop.js';
 import { planAtStop } from './plan-finish.js';
-import { Session } from './test-helpers.test-support.js';
+import { PROVES, Session } from './test-helpers.test-support.js';
 import type { AgentTool } from './event.js';
 
 const LONG = 120_000;
@@ -78,7 +78,7 @@ describe.each(['claude', 'codex', 'cursor'] as const)('a round of fixes in %s', 
         expect((await stop(s)).held).toContain('Name a test of ordinary work it must not change');
     }, LONG);
 
-    it('2. never tried on ordinary work: a test that passes either way, or no test, proves nothing; the real pair does', async () => {
+    it.runIf(PROVES)('2. never tried on ordinary work: a test that passes either way, or no test, proves nothing; the real pair does', async () => {
         const s = await start(tool);
         await s.edit('src/sync/job.mjs', RULE);
         const entry = { behaviour: 'a busy queue is skipped', step: 2, where: 'src/sync/job.mjs: if (queue.busy)', test: 'src/sync/job.test.mjs::sends every item', unchanged: 'src/sync/job.test.mjs::sends every item' };

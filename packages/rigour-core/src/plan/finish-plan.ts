@@ -88,14 +88,14 @@ function merged(stored: Behaviour[], judged: Behaviour[], known: Set<string>): B
 }
 
 /** Judges the round and keeps the result with the plan. Undefined when the plan's work changed nothing yet. */
-export async function finishPlan(at: string, options: { session?: string; proofMs: number; again?: boolean }): Promise<PlanFinish | undefined> {
+export async function finishPlan(at: string, options: { session?: string; proofMs: number; again?: boolean; byPerson?: boolean }): Promise<PlanFinish | undefined> {
     let here = planInForce(at, options.session);
     const diff = here && planDiff(here);
     if (!here || !diff || diff.files.length === 0) return undefined;
     const known = new Set(here.plan.behaviours.map(b => b.behaviour));
     const { behaviours, missing } = account(here, diff);
     here = { ...here, plan: { ...here.plan, behaviours } };
-    const proofs = await prove(here, diff, { timeoutMs: options.proofMs, ...(options.again ? { again: true } : {}) });
+    const proofs = await prove(here, diff, { timeoutMs: options.proofMs, again: options.again, byPerson: options.byPerson });
     for (const b of behaviours) b.proof = proofs.get(b.behaviour) ?? b.proof;
     for (const b of behaviours) if (b.step === 'extra' && !b.yes && !b.no) askForBehaviour(here, b);
     const waiting = planQuestions(here);

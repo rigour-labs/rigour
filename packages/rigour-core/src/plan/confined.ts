@@ -3,7 +3,7 @@
  * agent's own shell would. No variable that holds a secret is passed on, nor one of git's own. Where the system can
  * confine a program (`sandbox-exec` on macOS, bubblewrap on Linux when it is installed), they also write only to the
  * copy they run in and a temporary folder, reach no network but this machine's own, and cannot read the usual places of
- * logins and keys.
+ * logins and keys. Where it cannot, Rigour starts none by itself: a person does, with `rigour plan check`.
  */
 import { spawnSync } from 'child_process';
 import fs from 'fs';
@@ -80,6 +80,9 @@ function hasBubblewrap(): boolean {
 
 type System = 'darwin' | 'linux';
 
+/** Said where nothing can confine a test: who can run it instead. */
+export const UNCONFINED = `nothing on this machine can keep a test an agent names away from your files and the network${process.platform === 'linux' ? ' (bubblewrap can, once installed)' : ''}. A person can run it in their own terminal: rigour plan check`;
+
 /** What this machine can confine a program with; undefined when nothing here can. */
 function systemHere(): System | undefined {
     if (process.platform === 'darwin') return fs.existsSync('/usr/bin/sandbox-exec') ? 'darwin' : undefined;
@@ -87,11 +90,11 @@ function systemHere(): System | undefined {
 }
 
 /**
- * The command as it is to be started; as it was where the system has nothing to confine it with. `cwd` is in `root`,
+ * The command as it is to be started; undefined where the system has nothing to confine it with. `cwd` is in `root`,
  * which it may write to with `tmp`, unless that is `top`: the person's checkout is only read.
  */
-export function confined(command: Command, at: { root: string; top: string; cwd: string; tmp: string }, system = systemHere()): Command {
-    if (!system) return command;
+export function confined(command: Command, at: { root: string; top: string; cwd: string; tmp: string }, system = systemHere()): Command | undefined {
+    if (!system) return undefined;
     const writable = [...new Set([...(real(at.root) === real(at.top) ? [] : [real(at.root)]), real(at.tmp), ...cachesFrom(at.cwd, at.root)])];
     const logins = loginPlaces(os.homedir()).flatMap(place => hidden(place, [...writable, real(at.root), real(at.top)]));
     return system === 'darwin'

@@ -5,7 +5,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { confined, KEPT_FROM } from './confined.js';
+import { confined, KEPT_FROM, UNCONFINED } from './confined.js';
 import { runnerFor, runTests } from './plan-runners.js';
 
 const folder = (name: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `rigour-${name}-`)));
@@ -14,7 +14,7 @@ const write = (root: string, file: string, text: string) => {
     fs.writeFileSync(path.join(root, file), text);
 };
 
-const CONFINES = confined({ bin: 'node', args: [] }, { root: os.tmpdir(), top: '/', cwd: os.tmpdir(), tmp: os.tmpdir() }).bin !== 'node';
+const CONFINES = confined({ bin: 'node', args: [] }, { root: os.tmpdir(), top: '/', cwd: os.tmpdir(), tmp: os.tmpdir() }) !== undefined;
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -24,11 +24,21 @@ describe('a proof run', () => {
         vi.stubEnv('PLAIN_SETTING', 'kept');
         const root = folder('env');
         write(root, 'a.test.mjs', "import test from 'node:test';\ntest('sees', () => { throw new Error(JSON.stringify([process.env.DEPLOY_TOKEN ?? null, process.env.PLAIN_SETTING, process.env.TMPDIR])); });\n");
-        const ran = await runTests({ name: 'node', dir: '' }, { top: root, root }, ['a.test.mjs'], 30_000);
+        const ran = await runTests({ name: 'node', dir: '' }, { top: root, root }, ['a.test.mjs'], 30_000, true);
         const said = 'files' in ran ? ran.files.get('a.test.mjs')!.tests[0].message : '';
         expect(said).toContain('null');
         expect(said).toContain('kept');
         expect(said).toMatch(/rigour-tests-/);
+    }, 60_000);
+
+    it.runIf(!CONFINES)('is not started by Rigour itself where nothing can confine it, only by a person', async () => {
+        const root = folder('open');
+        write(root, 'a.test.mjs', "import test from 'node:test';\nimport fs from 'node:fs';\ntest('ran', () => fs.writeFileSync('ran', ''));\n");
+        const run = (byPerson: boolean) => runTests({ name: 'node', dir: '' }, { top: root, root }, ['a.test.mjs'], 30_000, byPerson);
+        expect(await run(false)).toEqual({ notRun: UNCONFINED });
+        expect(fs.existsSync(path.join(root, 'ran'))).toBe(false);
+        await run(true);
+        expect(fs.existsSync(path.join(root, 'ran'))).toBe(true);
     }, 60_000);
 
     it('names what it may write, and hides logins', () => {
@@ -38,10 +48,10 @@ describe('a proof run', () => {
         vi.stubEnv('HOME', home);
         vi.stubEnv('USERPROFILE', home);
         const at = { root: work, top: folder('top'), cwd: work, tmp: work };
-        const mac = confined({ bin: 'node', args: ['--test'] }, at, 'darwin');
+        const mac = confined({ bin: 'node', args: ['--test'] }, at, 'darwin')!;
         expect(mac.args[1]).toContain(`(deny file-read* (subpath ${JSON.stringify(login)}))`);
         expect(mac.args.slice(-2)).toEqual(['node', '--test']);
-        const args = confined({ bin: 'node', args: ['--test'] }, at, 'linux').args.join(' ');
+        const args = confined({ bin: 'node', args: ['--test'] }, at, 'linux')!.args.join(' ');
         expect(args).toContain('--unshare-net');
         expect(args).toContain('--ro-bind / /');
         expect(args).toContain(`--bind ${fs.realpathSync.native(work)} ${fs.realpathSync.native(work)}`);
@@ -57,7 +67,7 @@ describe('a proof run', () => {
         write(top, '.venv/bin/python', '');
         write(home, '.codex/worktrees/other/a.ts', '');
         const tmp = fs.realpathSync.native(folder('tmp'));
-        const args = confined({ bin: 'node', args: [] }, { root: top, top, cwd: top, tmp }, 'linux').args.join(' ');
+        const args = confined({ bin: 'node', args: [] }, { root: top, top, cwd: top, tmp }, 'linux')!.args.join(' ');
         expect(args).toContain(`--ro-bind ${os.devNull} ${path.join(home, '.codex', 'auth.json')}`);
         expect(args).toContain(`--tmpfs ${path.join(home, '.codex', 'worktrees', 'other')}`);
         expect(args).not.toContain(`--tmpfs ${path.join(home, '.codex')} `);
@@ -75,7 +85,7 @@ describe('a proof run', () => {
             const s = net.connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
             const end = said => { console.log(JSON.stringify([...out, said])); process.exit(0); };
             s.on('connect', () => end('connected')).on('error', e => end(e.code)).on('timeout', () => end('timeout'));`;
-        const command = confined({ bin: process.execPath, args: ['-e', script] }, { root, top: elsewhere, cwd: root, tmp });
+        const command = confined({ bin: process.execPath, args: ['-e', script] }, { root, top: elsewhere, cwd: root, tmp })!;
         const run = spawnSync(command.bin, command.args, { cwd: root, encoding: 'utf8', timeout: 30_000 });
         server.close();
         const [inRoot, inTmp, outside, network] = JSON.parse(run.stdout || `["${run.stderr.replace(/\W/g, ' ')}"]`);
