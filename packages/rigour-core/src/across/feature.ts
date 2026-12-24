@@ -1,13 +1,17 @@
 /**
  * The branches that make one feature: this one, and in every repository beside it the branch of the same name or with the
  * same ticket in its name or its commits. A gap between repositories sits between those branches, so they are read
- * together. A repository with no such branch is read as its default branch was last fetched.
+ * together. People also name each repository's branch as they please: a review looks through the same author's other recent
+ * branches too, and takes one that brings in the same names. A repository with no such branch is read as its default branch
+ * was last fetched.
  */
 import { spawn } from 'child_process';
 import path from 'path';
 import { diffFromGit, diffOfCommits, git } from '../review/git-diff.js';
 import { gitCommandLine, gitEnvironment } from '../review/reviewer/api-judge-git.js';
+import { changedNames } from './changed-names.js';
 import type { FeatureRepo } from './follow.js';
+import { endsOf } from './search.js';
 import { checkedOutAt, originOf, siblingsOf, type Checkout } from './siblings.js';
 
 /** What this repository changes: its diff, and the commit it is measured from. */
@@ -24,6 +28,10 @@ const SHARED_BRANCHES = new Set(['main', 'master', 'trunk', 'develop', 'developm
 const RECENT = '120.days';
 /** The most branches of one repository, and of a feature: past it the ticket is an epic, not a change. */
 const MAX_BRANCHES = 6;
+/** An author's branches looked through for the same names: how recent, how many of a repository, and of how many lines. */
+const AUTHOR_DAYS = 45;
+const AUTHOR_BRANCHES = 8;
+const LOOK_MS = 10_000;
 const DEFAULTS = ['refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master'];
 const GIT_MS = 5000;
 
@@ -32,7 +40,7 @@ function ticketsIn(text: string): string[] {
 }
 
 /** Everything the feature is made of, as it reads now; this checkout alone when no other repository of its owner is beside it. */
-export async function featureOf(own: OwnChange): Promise<Feature> {
+export async function featureOf(own: OwnChange, wide = false): Promise<Feature> {
     const origin = originOf(own.cwd);
     const branch = own.branch ?? tryGit(own.cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
     const named = branch && !SHARED_BRANCHES.has(branch) ? branch : undefined;
@@ -42,9 +50,12 @@ export async function featureOf(own: OwnChange): Promise<Feature> {
     const tickets = [...new Set([...ticketsIn(named ?? ''), ...ticketsIn((said.match(/\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/g) ?? []).join(' '))])].slice(0, 5);
     const repo = origin?.repo ?? path.basename(own.cwd);
     const mine: FeatureRepo = { repo, place: { dir: own.cwd }, diff: own.diff };
+    const authors = wide && named && own.base ? authorsOf(own.cwd, own.base) : new Set<string>();
+    const brought = authors.size ? namesBroughtIn(own.diff) : [];
     const others = await Promise.all([{ repo, dir: own.cwd }, ...siblings].map(async (checkout, i) => {
         const main = defaultRef(checkout.dir);
-        const paired = named || tickets.length ? await branchesOf(checkout.dir, main, named, tickets) : [];
+        const same = named || tickets.length ? await branchesOf(checkout.dir, main, named, tickets) : [];
+        const paired = same.length || i === 0 || !main || !brought.length ? same : await branchesSharing(checkout.dir, main, authors, brought, own);
         const read = paired.filter(ref => i > 0 || shortName(ref) !== branch).flatMap(ref => branchRepo(checkout, ref, main));
         return i > 0 && read.length === 0 ? [{ repo: checkout.repo, place: { dir: checkout.dir, ref: main ?? 'HEAD' } }] : read;
     }));
@@ -77,6 +88,41 @@ async function branchesOf(dir: string, main: string | undefined, named: string |
     const once = new Map<string, string>();
     for (const ref of refs) if (picked.includes(ref) && !once.has(shortName(ref))) once.set(shortName(ref), ref);
     return [...once.values()].slice(0, MAX_BRANCHES);
+}
+
+/** Who wrote this branch's own commits, by address and by name: an address can differ between repositories. */
+function authorsOf(dir: string, base: string): Set<string> {
+    return new Set((tryGit(dir, ['log', '--no-merges', '--format=%ae%n%an', '-n', '200', `${base}..HEAD`]) ?? '').toLowerCase().split('\n').filter(Boolean));
+}
+
+/** The names a diff adds and does not only move, sure of what they are: what another branch of the same work would share. */
+const namesBroughtIn = (diff: string): string[] => changedNames(diff).filter(n => n.added && !n.removed && n.sure && n.as !== 'column').map(n => n.name);
+
+/**
+ * The author's other branches in a repository that bring in the same names as this change. Two such names pair them when the
+ * name is new to one of the two repositories, one is enough when it is new to both: what either already had says nothing.
+ */
+async function branchesSharing(dir: string, main: string, authors: Set<string>, brought: string[], own: OwnChange): Promise<string[]> {
+    const listed = await quietGit(dir, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(authoremail:trim)%09%(authorname)%09%(committerdate:unix)', '--no-merged', main, 'refs/heads', 'refs/remotes/origin']);
+    const since = Date.now() / 1000 - AUTHOR_DAYS * 86400;
+    const once = new Map<string, string>();
+    for (const row of listed.split('\n')) {
+        const [ref, email, name, at] = row.split('\t');
+        if (!ref || Number(at) < since || SHARED_BRANCHES.has(shortName(ref)) || shortName(ref) === 'HEAD' || once.has(shortName(ref))) continue;
+        if (authors.has(email.toLowerCase()) || authors.has(name.toLowerCase())) once.set(shortName(ref), ref);
+    }
+    const mine = new Set(brought);
+    const found: string[] = [];
+    for (const ref of [...once.values()].slice(0, AUTHOR_BRANCHES)) {
+        const diff = await quietGit(dir, ['diff', '--no-ext-diff', '--no-color', `${main}...${ref}`]);
+        const shared = namesBroughtIn(diff).filter(name => mine.has(name));
+        if (!shared.length) continue;
+        const [here, there] = await Promise.all([endsOf({ dir: own.cwd, ref: own.base }, shared, LOOK_MS), endsOf({ dir, ref: main }, shared, LOOK_MS)]);
+        if (!here || !there) continue;
+        const score = shared.reduce((sum, name) => sum + Number(!here.has(name)) + Number(!there.has(name)), 0);
+        if (score >= 2) found.push(ref);
+    }
+    return found.slice(0, MAX_BRANCHES);
 }
 
 /** A branch as the feature reads it: the files on disk where it is checked out (work not committed is part of it), else its commit. */

@@ -5,7 +5,7 @@
  * With no diff, the change is taken from git: uncommitted work (what the
  * agent just wrote, new files included), or the branch against `base`.
  */
-import { ACROSS_ASK, acrossFor, acrossJson, acknowledgeReview, buildQualityReceipt, buildReviewTask, receiptReport, diffFromGit, readiness, readinessJson, recordFixLessons, storedReviewerResult, recordLessonsServed, recordReviewOutcome, reviewChange, toReviewFinding, type Config, type DiffSource, type QualityReceipt, type ReviewResult } from "@rigour-labs/core";
+import { ACROSS_ASK, acrossFor, acrossJson, acrossSays, acknowledgeReview, buildQualityReceipt, buildReviewTask, receiptReport, diffFromGit, readiness, readinessJson, recordFixLessons, storedReviewerResult, recordLessonsServed, recordReviewOutcome, reviewChange, toReviewFinding, type Config, type DiffSource, type QualityReceipt, type ReviewResult } from "@rigour-labs/core";
 import { notifyProgress } from '../utils/notifications.js';
 
 type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
@@ -72,7 +72,7 @@ export async function handleReview(config: Config, cwd: string, args: ReviewArgs
             // What each must rule of the team rests on; "agent-says" is the agent's own word, and "not-checked" is just that.
             ...(result.rules?.length ? { rules: result.rules } : {}),
             // Names this change shares with the owner's other repositories: advice, never part of the status.
-            ...(across ? { other_repositories: { ...acrossJson(across), ask: ACROSS_ASK } } : {}),
+            ...(acrossSays(across) ? { other_repositories: { ...acrossJson(across), ask: ACROSS_ASK } } : {}),
             advisory_count: result.advisory.length,
             muted_count: result.muted,
             excluded_outside_changed_lines: result.excludedOutsideChangedLines,

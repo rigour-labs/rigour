@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { acrossFor, acrossForJudge, acrossJson, acrossLines, type Across, appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns, leaveCheckoutOffPath } from '@rigour-labs/core';
+import { acrossFor, acrossForJudge, acrossHeading, acrossJson, acrossLines, acrossSays, type Across, appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns, leaveCheckoutOffPath } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -276,8 +276,8 @@ async function print(outcome: Outcome, options: ReviewOptions, context: Omit<Hum
 
 /** Where the change reaches another repository: advice, so it is said beside the verdict and never part of it. */
 function printAcross(across: Across | undefined): void {
-    if (!across) return;
-    console.log(chalk.yellow('This change reaches other repositories (advice, never blocks):'));
+    if (!acrossSays(across)) return;
+    console.log(chalk.yellow(acrossHeading(across)));
     for (const line of acrossLines(across)) console.log(line.startsWith('- ') ? chalk.yellow(`    ${line.slice(2)}`) : chalk.dim(`    ${line}`));
     console.log('');
 }
@@ -356,7 +356,7 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal, across }: 
         ...(result.typedNotRun ? { typed_not_run: result.typedNotRun } : {}),
         ...(result.typedNotJudged ? { typed_not_judged: result.typedNotJudged } : {}),
         ...(result.diffTestsRefused ? { diff_tests_refused: result.diffTestsRefused } : {}),
-        ...(across ? { other_repositories: acrossJson(across) } : {}),
+        ...(acrossSays(across) ? { other_repositories: acrossJson(across) } : {}),
         ...(receipt ? { receipt: receiptReport(receipt) } : {}),
         ...(reviewer ? { reviewer: reviewerJson(reviewer) } : {}),
     }, null, 2);

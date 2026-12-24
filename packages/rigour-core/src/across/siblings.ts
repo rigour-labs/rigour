@@ -21,6 +21,9 @@ export interface Checkout {
 /** The most folders looked at beside a repository: a folder with more is not where someone keeps one team's code. */
 const MAX_FOLDERS = 300;
 
+/** Hosts that are what they say. Any other may be an alias of the ssh config, also one with a dot: `github.com-work`. */
+const REAL_HOSTS = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'ssh.dev.azure.com', 'codeberg.org']);
+
 /** `github.com/acme` and `api` for `git@github.com:acme/api.git`; undefined with no origin, or one with no owner. */
 export function originOf(dir: string): { owner: string; repo: string } | undefined {
     const common = commonGitDir(dir);
@@ -34,7 +37,7 @@ export function originOf(dir: string): { owner: string; repo: string } | undefin
     const [host, ...rest] = url ? hostPath(url).split('/') : [];
     // Two segments at least, an owner and a name; a path on this disk has no host to belong to.
     if (!host || rest.length < 2 || !/^[a-z0-9][a-z0-9.-]*$/.test(host)) return undefined;
-    const real = host.includes('.') ? host : sshHostName(host) ?? host;
+    const real = REAL_HOSTS.has(host) || /^https?:/i.test(url!) ? host : (sshHostName(host) ?? host).replace(/^ssh\.github\.com$/, 'github.com');
     return { owner: `${real}/${rest[0]}`, repo: rest.slice(1).join('/') };
 }
 

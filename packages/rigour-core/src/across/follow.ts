@@ -26,6 +26,10 @@ export interface OtherEnd {
     line?: number;
     text: string;
     place?: Place;
+    /** Only the feature's branch there has it: one of the two has to ship first. */
+    unmerged?: boolean;
+    /** How SQL names it there. */
+    as?: End['as'];
 }
 
 export interface SharedName {
@@ -54,18 +58,21 @@ export interface Followed {
 const COMMON_SHARE = 1 / 3;
 const COMMON_REPOS = 4;
 /** A name's neighbours: what the same few lines name. */
-const NEAR_LINES = 12;
+const NEAR_LINES = 20;
 /** How many neighbours must have their other end in one file before a name with none is worth a question. */
 const NEIGHBOURS = 2;
-/** The most names of one change that are searched for: past it the change is a bulk move, not a contract. */
-const MAX_NAMES = 600;
+/** A name new here that more repositories than this already have is their vocabulary: nothing of it hangs on this change. */
+const NEW_REPOS = 2;
+/** The most names of one change that are searched for, those it takes away first and those only beside it last. */
+const MAX_NAMES = 1500;
 
 const ORDER: NameKind[] = ['removed', 'unmatched', 'changed', 'new'];
 
 interface Read { entry: FeatureRepo; names: ChangedName[]; ends: Map<string, End[]> }
 
-export async function followNames(entries: FeatureRepo[], timeoutMs = 20_000): Promise<Followed> {
-    const names = entries.map(e => (e.diff ? changedNames(e.diff).slice(0, MAX_NAMES) : []));
+export async function followNames(entries: FeatureRepo[], timeoutMs = 60_000): Promise<Followed> {
+    const weight = (n: ChangedName) => (n.removed && !n.added ? 0 : n.added || n.removed ? 1 : 2);
+    const names = entries.map(e => (e.diff ? changedNames(e.diff).sort((a, b) => weight(a) - weight(b)).slice(0, MAX_NAMES) : []));
     const all = [...new Set(names.flatMap(list => list.map(n => n.name)))];
     const ends = await Promise.all(entries.map(e => endsOf(e.place, all, timeoutMs)));
     const read: Read[] = entries.flatMap((entry, i) => (ends[i] ? [{ entry, names: names[i], ends: ends[i]! }] : []));
@@ -80,16 +87,26 @@ export async function followNames(entries: FeatureRepo[], timeoutMs = 20_000): P
     const together = new Set(read.filter(r => r.names.length > 0).map(r => r.entry.repo)).size > 1;
     for (const change of read) {
         const others = read.filter(r => r.entry.repo !== change.entry.repo);
-        const list = change.names.filter(n => !common(n.name)).map(n => ({ n, reached: reach(n, others, inCode), here: inCode(change, n.name) }));
-        for (const { n, reached, here } of list) {
+        const list = change.names.filter(n => !common(n.name)).map(n => {
+            const here = inCode(change, n.name);
+            return { n, here, kind: kindOf(n, here), reached: reach(n, others, inCode) };
+        });
+        for (const { n, reached, here, kind } of list) {
             if (!n.added && !n.removed) continue; // beside the change: only a neighbour
             const at = { name: n.name, repo: change.entry.repo, ...(change.entry.branch ? { branch: change.entry.branch } : {}), file: n.file, line: n.line, text: n.text.slice(0, 160), ...(n.to ? { to: n.to } : {}) };
-            const kind = kindOf(n, here);
+            // A column is its table's: said only when it is gone, and only where that table is known too, when its name says which it is.
+            if (n.as === 'column' && kind !== 'removed') continue;
+            const tables = n.as === 'column' ? list.filter(t => t.n.as === 'table' && t.n.file === n.file) : [];
+            const table = tables.length ? new Set(tables.flatMap(t => t.reached.map(end => end.repo))) : undefined;
             // The other repository's own branch of the feature may have taken it out already, whatever its others still say.
-            const still = kind === 'removed' ? reached.filter(end => !others.some(o => o.entry.repo === end.repo && o.entry.branch && inCode(o, n.name).length === 0)) : reached;
-            if (still.length) followed.names.push({ kind, ...at, ends: still });
-            else if (reached.length === 0 && n.sure) {
-                const near = together && n.added && here.every(e => e.file === n.file) ? nearestEnd(n, list) : undefined;
+            const still = kind === 'removed' ? reached.filter(end => (table?.has(end.repo) ?? true) && !others.some(o => o.entry.repo === end.repo && o.entry.branch && inCode(o, n.name).length === 0))
+                : reached.filter(end => end.as !== 'column'); // another table's column of the same name says nothing
+            // Not on the other's default branch yet: its own branch brings it in.
+            const ends = still.map(end => ({ ...end, ...(kind !== 'removed' && broughtIn(others, end, n.name, inCode) ? { unmerged: true } : {}) }));
+            if (kind === 'new' && ends.length > NEW_REPOS) continue;
+            if (ends.length) followed.names.push({ kind, ...at, ends });
+            else if (n.sure && (kind === 'removed' ? reached.length === 0 : reached.every(end => end.as === 'column'))) {
+                const near = together && kind === 'new' && asks(n) && here.every(e => e.file === n.file || e.as === 'column') ? nearestEnd(n, list, others, inCode) : undefined;
                 if (near) followed.names.push({ kind: 'unmatched', ...at, ends: [near] });
                 else followed.open.push({ name: n.name, entry: change.entry, changed: n, gone: kind === 'removed' });
             }
@@ -106,10 +123,12 @@ function reach(n: ChangedName, others: Read[], inCode: (r: Read, name: string) =
         for (const e of inCode(r, n.name)) {
             if (!n.sure && !e.sure) continue;
             const known = best.get(r.entry.repo);
+            // What names it in its own right before a column that happens to be called the same.
+            if (known && known.as !== 'column' && e.as === 'column') continue;
             // On the feature's own branch before the default one, sure before unsure, then the line that says the least else.
-            if (known && Number(!!known.branch) * 2 + Number(known.sure) > Number(!!r.entry.branch) * 2 + Number(e.sure)) continue;
-            if (known && !!known.branch === !!r.entry.branch && known.sure === e.sure && known.text.length <= e.text.length) continue;
-            best.set(r.entry.repo, { repo: r.entry.repo, ...(r.entry.branch ? { branch: r.entry.branch } : {}), file: e.file, line: e.line, text: e.text.slice(0, 160), place: r.entry.place, sure: e.sure });
+            if (known && (known.as === 'column') === (e.as === 'column') && Number(!!known.branch) * 2 + Number(known.sure) > Number(!!r.entry.branch) * 2 + Number(e.sure)) continue;
+            if (known && (known.as === 'column') === (e.as === 'column') && !!known.branch === !!r.entry.branch && known.sure === e.sure && known.text.length <= e.text.length) continue;
+            best.set(r.entry.repo, { repo: r.entry.repo, ...(r.entry.branch ? { branch: r.entry.branch } : {}), file: e.file, line: e.line, text: e.text.slice(0, 160), place: r.entry.place, sure: e.sure, ...(e.as ? { as: e.as } : {}) });
         }
     }
     return [...best.values()].map(({ sure: _, ...end }) => end);
@@ -121,17 +140,29 @@ function kindOf(n: ChangedName, here: End[]): NameKind {
     return n.added && !n.removed && here.every(e => n.places.has(`${e.file}:${e.line}`)) ? 'new' : 'changed';
 }
 
+/** Whether a name with no other end is worth a question: one that is sent or read, not a table where it is made or listed. */
+const asks = (n: ChangedName): boolean => (n.as === undefined && !/\.ya?ml$/.test(n.file)) || (n.as === 'table' && n.file.endsWith('.lkml'));
+
+/** Whether the feature's branch of the other repository is what brings a name in there. */
+function broughtIn(others: Read[], end: OtherEnd, name: string, inCode: (r: Read, name: string) => End[]): boolean {
+    const read = end.branch ? others.find(r => r.entry.repo === end.repo && r.entry.branch === end.branch) : undefined;
+    const known = read?.names.find(n => n.name === name);
+    return !!read && !!known && kindOf(known, inCode(read, name)) === 'new';
+}
+
 /** The file of another repository where the names around this one have their other end, which then leaves this one out. */
-function nearestEnd(n: ChangedName, all: Array<{ n: ChangedName; reached: OtherEnd[] }>): OtherEnd | undefined {
-    const reached = new Map<string, OtherEnd[]>();
-    for (const near of all) {
-        if (near.n === n || !near.n.sure || near.n.file !== n.file || Math.abs(near.n.line - n.line) > NEAR_LINES) continue;
-        for (const end of near.reached) {
-            const key = `${end.repo}\0${end.file}`;
-            reached.set(key, [...reached.get(key) ?? [], end]);
+function nearestEnd(n: ChangedName, all: Array<{ n: ChangedName }>, others: Read[], inCode: (r: Read, name: string) => End[]): OtherEnd | undefined {
+    const near = all.filter(o => o.n !== n && o.n.sure && o.n.as !== 'column' && o.n.file === n.file && Math.abs(o.n.line - n.line) <= NEAR_LINES);
+    let best: { names: number; end: OtherEnd } | undefined;
+    for (const r of others) {
+        const files = new Map<string, End[]>();
+        for (const o of near) for (const file of new Set(inCode(r, o.n.name).filter(e => e.sure && e.as !== 'column').map(e => e.file))) files.set(file, [...files.get(file) ?? [], inCode(r, o.n.name).find(e => e.file === file && e.sure)!]);
+        for (const [file, ends] of files) {
+            if (ends.length < NEIGHBOURS || ends.length <= (best?.names ?? 0)) continue;
+            best = { names: ends.length, end: { repo: r.entry.repo, ...(r.entry.branch ? { branch: r.entry.branch } : {}), file, line: ends[0].line, text: ends[0].text.slice(0, 160), place: r.entry.place } };
         }
     }
-    return [...reached.values()].filter(ends => ends.length >= NEIGHBOURS).sort((a, b) => b.length - a.length)[0]?.[0];
+    return best?.end;
 }
 
 /** A name two branches of the feature both change, said once: the first of the strongest kind. */

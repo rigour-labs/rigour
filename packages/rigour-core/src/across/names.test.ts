@@ -14,12 +14,18 @@ describe('the names on a line', () => {
         expect(names('q.sql', 'SELECT loyalty_tier FROM parcel_daily -- wrap_colour')).toEqual(['loyalty_tier', 'parcel_daily']);
         expect(names('t.yaml', 'loyalty_tier: gold')).toEqual(['loyalty_tier']);
         expect(names('r.go', 'r.Get("/v1/parcels/{id}/wrap")')).toEqual(['/v1/parcels/{id}/wrap']);
+        expect(names('v.lkml', '  sql_table_name: gold.gifts.parcel_daily ;;')).toEqual(['parcel_daily']);
+        expect(names('v.lkml', '  dimension: loyalty_tier {')).toEqual([]);
+        expect(names('m.yml', '  - name: parcel_daily')).toEqual(['parcel_daily']);
+        expect(namesOnLine('q.sql', 'INSERT INTO gifts.parcel_daily (wrap_colour) SELECT wrap_colour FROM x')).toEqual([{ name: 'parcel_daily', sure: true, as: 'table' }, { name: 'wrap_colour', sure: true, as: 'column' }]);
     });
 
     it('are never an import, a file, a type of content, a page\'s own class, encoded data, or words everyone uses', () => {
         for (const [file, line] of [
             ['a.ts', "import { x } from 'loyalty-tier-client';"], ['a.ts', "open('loyalty_tier.json')"], ['a.ts', "type = 'application/parcel-wrap'"],
             ['a.tsx', "<Box align='loyalty-tier' />"], ['a.py', 'k = "KLUv/QBYrQAAcAAA8D8AQAAAAA"'], ['a.py', 'x = row["created_at"] or row["content_type"]'], ['a.ts', "// 'loyalty_tier'"],
+            ['a.go', '\t"wrap/kettle"'], ['a.go', '\tk "wrap/kettle"'], ['a.ts', 'if (client.get_wrap_id) client.get_wrap_id()'.slice(24)], ['a.ts', 'get_wrap_id?: () => string;'],
+            ['q.sql', 'SELECT to_wrapclass(x), pg_policies'], ['q.sql', "SELECT 1 FROM {{ ref('int_wrap_touches') }}"],
         ]) expect(names(file, line), line).toEqual([]);
         for (const file of ['docs/a.md', 'package.json', '.github/workflows/a.yml', 'pnpm-lock.yaml', 'locales/en.json', 'vite.config.ts']) expect(readsNames(file), file).toBe(false);
     });
@@ -49,6 +55,8 @@ describe('the names a change touches', () => {
         expect(changed(diff('db/migrations/1.sql', '-CREATE TABLE parcel_daily (wrap_note text);'))).toEqual([]);
         expect(changed(diff('a.py', '-x = row["parcel.wrap"]', '+x = row[PARCEL__WRAP]'))).toEqual([]);
         expect(changed(diff('a.ts', '-wrap_note: a,', '+wrapNote: a,'))).toEqual(['-wrap_note']);
+        // A library's method, however else it is written in the change.
+        expect(changed(diff('a.ts', '+if (typeof kit.get_wrap_id === fn)', '+  kit.get_wrap_id();'))).toEqual([]);
     });
 
     it('reads a deleted file under the name it had, and a migration that drops or renames', () => {

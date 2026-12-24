@@ -2,11 +2,13 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { diffFromGit } from '../review/git-diff.js';
 import type { Exec } from '../review/reviewer/exec.js';
 import { acrossForJudge } from './judge.js';
-import { acrossLines, acrossRepositories, needsLook } from './across.js';
+import { acrossHeading, acrossLines, acrossRepositories, acrossSays, needsLook } from './across.js';
+import { endsOf } from './search.js';
+import { siblingsOf } from './siblings.js';
 
 let work: string;
 const dirOf = (repo: string) => path.join(work, repo);
@@ -103,6 +105,16 @@ describe('what is read', () => {
         expect(await across('shop')).toBeUndefined();
     });
 
+    it('reads a repository cloned through an ssh alias with the rest, also an alias that looks like a host', () => {
+        fs.writeFileSync(path.join(work, 'ssh'), 'Host github.com-work\n    HostName github.com\n');
+        vi.stubEnv('RIGOUR_SSH_CONFIG', path.join(work, 'ssh'));
+        git('warehouse', 'remote', 'set-url', 'origin', 'git@github.com-work:acme/warehouse.git');
+        expect(siblingsOf(dirOf('shop')).map(s => s.repo)).toEqual(['warehouse']);
+        git('warehouse', 'remote', 'set-url', 'origin', 'https://github.com-work/acme/warehouse.git');
+        expect(siblingsOf(dirOf('shop'))).toEqual([]);
+        vi.unstubAllEnvs();
+    });
+
     it('never a repository of another Rigour profile', async () => {
         const file = path.join(work, 'profiles.json');
         fs.writeFileSync(file, JSON.stringify({ profiles: [{ name: 'client', match: [dirOf('warehouse')] }] }));
@@ -175,6 +187,70 @@ describe('a feature on several branches', () => {
         const newer = execFileSync('git', ['commit-tree', '-p', 'HEAD', '-m', 'more', 'HEAD^{tree}'], { cwd: dirOf('warehouse'), encoding: 'utf8', env }).trim();
         git('warehouse', 'update-ref', 'refs/remotes/origin/feat/wrap', newer);
         expect((await across('shop'))?.names.filter(needsLook) ?? []).toEqual([]);
+    });
+});
+
+describe('a feature whose branches are named differently', () => {
+    // A form service lets keys through, a warehouse reads them, a dashboard reads the warehouse, and an extract lands beside another.
+    const allow = (keys: string[]) => `package events\n\nvar allowed = map[string]bool{\n${keys.map(k => `\t"${k}": true,\n`).join('')}}\n`;
+    const model = (keys: string[]) => `SELECT\n    form_id\n${keys.map(k => `    , ELEMENT_AT(form_content, '${k}') AS ${k}_said\n`).join('')}FROM {{ ref('brz_form_sent') }}\n`;
+    const landing = (table: string) => `CREATE TABLE IF NOT EXISTS parcels.${table} (\n    landed_row_id text PRIMARY KEY,\n    raw_row_text text,\n    landed_file_key text\n);\nSELECT to_regclass('parcels.${table}'), pg_policies FROM pg_catalog;\n`;
+    const review = { github: {}, exec: (async () => ({ exitCode: 1, stdout: '', stderr: '' })) as Exec };
+
+    beforeEach(() => {
+        repository('forms', { 'events/allow.go': allow(['loyalty_tier', 'parcel_colour']) }, 'https://github.com/acme/forms.git');
+        repository('models', { 'models/brz_form_sent.sql': "SELECT form_id, form_content FROM {{ source('raw', 'form_sent') }}\n", 'models/brz_letter_windows.sql': 'SELECT landed_row_id, raw_row_text, landed_file_key FROM parcels.letter_windows_raw\n' });
+        repository('dashboards', { 'views/old.view.lkml': 'view: old {\n  sql_table_name: gold.gifts.gld_old_daily ;;\n}\n' });
+        repository('extracts', { 'sql/1.sql': 'SELECT 1;\n' });
+        for (const [repo, branch] of [['forms', 'wrap/capture'], ['models', 'gift-history'], ['dashboards', 'wrap-dash'], ['extracts', 'landing-windows']]) git(repo, 'checkout', '-q', '-b', branch);
+        commit('forms', { 'events/allow.go': allow(['loyalty_tier', 'parcel_colour', 'wrap_history', 'ribbon_page_url']) });
+        commit('models', {
+            'models/int_wrap_touches.sql': model(['wrap_history', 'ribbon_page_url', 'mail_opt_out_said']),
+            'models/gld_wrap_daily.sql': "SELECT wrap_day, wrap_count_total FROM {{ ref('int_wrap_touches') }}\n",
+            'models/_wrap.yml': 'models:\n  - name: gld_wrap_daily\n    columns:\n      - name: wrap_count_total\n',
+            'models/brz_parcel_windows.sql': "SELECT landed_row_id, raw_row_text FROM {{ source('raw_parcels', 'parcel_windows_raw') }}\n",
+        });
+        commit('dashboards', { 'views/wrap.view.lkml': 'view: wrap {\n  sql_table_name: gold.gifts.gld_wrap_daily ;;\n  measure: total { sql: ${TABLE}.wrap_count_total ;; }\n}\n' });
+        commit('extracts', { 'sql/2.sql': landing('parcel_windows_raw') });
+    });
+
+    it('is put together from the author\'s branches that bring in the same names, and says the key the other side does not let through', async () => {
+        const found = (await across('models', review))!;
+        expect(found.names.find(n => n.kind === 'unmatched')).toMatchObject({ name: 'mail_opt_out_said', repo: 'models', ends: [{ repo: 'forms', branch: 'wrap/capture', file: 'events/allow.go' }] });
+        expect(found.names.filter(n => n.kind === 'unmatched').map(n => n.name)).toEqual(['mail_opt_out_said']);
+        expect((await across('forms', review))!.names.filter(n => n.kind === 'unmatched').map(n => n.name)).toEqual(['mail_opt_out_said']);
+    });
+
+    it('says a table only the other branch builds has to ship first, and never a column, a look-alike table or the database\'s own names', async () => {
+        expect(acrossLines((await across('dashboards', review))!)[0]).toBe('- `gld_wrap_daily` (views/wrap.view.lkml:2) is new here, and only on a branch in models@gift-history/models/_wrap.yml:2: one side has to ship first');
+        const landed = acrossLines((await across('extracts', review))!);
+        expect(landed.slice(0, -1).map(line => /`([^`]+)`/.exec(line)![1])).toEqual(['parcel_windows_raw']);
+    });
+
+    it('leaves another person\'s branch, and an agent about to finish, out of the search for names', async () => {
+        expect((await across('models'))?.names.filter(n => n.kind === 'unmatched') ?? []).toEqual([]);
+        git('forms', '-c', 'user.email=x@y.z', '-c', 'user.name=X', 'commit', '-q', '--amend', '--reset-author', '--no-edit');
+        expect((await across('models', review))?.names.filter(n => n.kind === 'unmatched') ?? []).toEqual([]);
+    });
+});
+
+describe('a search that is not finished', () => {
+    it('is said, never taken for nothing found', async () => {
+        write('shop', { 'src/orders.ts': ORDERS.replace('gift_wrap_note', 'gift_wrap_message') });
+        const found = await across('shop', { timeoutMs: 0 });
+        expect(acrossSays(found)).toBe(true);
+        expect(acrossHeading(found!)).toContain('could not finish');
+        expect(acrossLines(found!)).toEqual([expect.stringMatching(/^Read 1 repository.*Not read in time: shop, warehouse\.$/)]);
+    });
+
+    it('reads files itself when there are many names, and finds the same places', async () => {
+        const many = Array.from({ length: 60 }, (_, i) => `parcel_kind_${'abcdefghij'[i % 10]}${'klmnop'[Math.floor(i / 10)]}`);
+        commit('warehouse', { 'jobs/many.py': `# \u00e9\r\n${many.map(n => `x = row["${n}"]`).join('\n')}\n` });
+        for (const ref of ['HEAD', undefined]) {
+            const all = (await endsOf({ dir: dirOf('warehouse'), ref }, [...many, 'gift_wrap_note'], 20_000))!;
+            for (const name of [many[0], many[59], 'gift_wrap_note']) expect(all.get(name)).toEqual((await endsOf({ dir: dirOf('warehouse'), ref }, [name], 20_000))!.get(name));
+            expect(all.get(many[59])).toMatchObject([{ file: 'jobs/many.py', line: 61 }]);
+        }
     });
 });
 

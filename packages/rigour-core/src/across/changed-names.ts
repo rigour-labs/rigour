@@ -2,11 +2,13 @@
 import { isGeneratedSource } from '../review/generated-files.js';
 import { diffPath } from '../review/verification-diff.js';
 import { wordsOf } from './common-words.js';
-import { isMigration, isTrial, namesDropped, namesOnLine, opensSecret, readsNames } from './names.js';
+import { isMigration, isTrial, methodsOn, namesDropped, namesOnLine, opensSecret, readsNames, type NameOnLine } from './names.js';
 
 export interface ChangedName {
     name: string;
     sure: boolean;
+    /** Only ever a table's column, or a table: how SQL names it in this change. */
+    as?: NameOnLine['as'];
     /** Its line in the file as the change leaves it; for a name taken away, where that line was. */
     file: string;
     line: number;
@@ -26,12 +28,13 @@ interface Hunk { file: string; removed: Line[]; added: Line[]; beside: Line[] }
 /** Every shared-looking name the change's lines hold or stand beside, outside tests and generated files, one entry a name. */
 export function changedNames(diff: string): ChangedName[] {
     const names = new Map<string, ChangedName>();
-    const put = (name: string, sure: boolean, side: 'removed' | 'added' | 'beside', file: string, { line, text }: Line, to?: string) => {
+    const put = ({ name, sure, as }: NameOnLine, side: 'removed' | 'added' | 'beside', file: string, { line, text }: Line, to?: string) => {
         const known = names.get(name);
         if (!known) {
-            names.set(name, { name, sure, file, line, text, places: new Set(side === 'added' ? [`${file}:${line}`] : []), removed: side === 'removed', added: side === 'added', ...(to ? { to } : {}) });
+            names.set(name, { name, sure, file, line, text, places: new Set(side === 'added' ? [`${file}:${line}`] : []), removed: side === 'removed', added: side === 'added', ...(as ? { as } : {}), ...(to ? { to } : {}) });
             return;
         }
+        if (known.as !== as) known.as = [known.as, as].find(a => a !== 'column');
         if (side === 'added') known.places.add(`${file}:${line}`);
         // Where it stands now is where to look, not where it stood; a sure place says more than an unsure one.
         if ((side === 'added' && !known.added) || (side === 'removed' && !known.added && !known.removed) || (side !== 'beside' && sure && !known.sure && known.added === (side === 'added'))) Object.assign(known, { file, line, text });
@@ -40,6 +43,7 @@ export function changedNames(diff: string): ChangedName[] {
         if (to) known.to ??= to;
     };
     const hunks = withoutMoves(hunksOf(diff));
+    const methods = new Set(hunks.flatMap(h => [...h.removed, ...h.added, ...h.beside].flatMap(l => methodsOn(h.file, l.text))));
     for (const hunk of hunks) {
         // An old migration taken out took no name with it.
         const before = (isMigration(hunk.file) ? [] : hunk.removed).flatMap(l => namesOnLine(hunk.file, l.text).map(n => ({ ...n, at: { line: l.line, text: l.text.trim() } })));
@@ -48,12 +52,12 @@ export function changedNames(diff: string): ChangedName[] {
         const constants = constantsIn(hunk.added);
         const gone = before.filter(b => !after.some(a => a.name === b.name));
         const fresh = after.filter(a => !before.some(b => b.name === a.name) && !dropped.some(d => d.name === a.name));
-        for (const b of before) if (!(gone.includes(b) && constants.has(plain(b.name)))) put(b.name, b.sure, 'removed', hunk.file, b.at, gone.includes(b) ? renamedTo(b.name, fresh.map(f => f.name)) : undefined);
-        for (const a of after) if (!dropped.some(d => d.name === a.name)) put(a.name, a.sure, 'added', hunk.file, a.at);
-        for (const l of hunk.beside) for (const n of namesOnLine(hunk.file, l.text)) put(n.name, n.sure, 'beside', hunk.file, { line: l.line, text: l.text.trim() });
-        for (const d of dropped) put(d.name, true, 'removed', hunk.file, d.at, d.to);
+        for (const b of before) if (!(gone.includes(b) && constants.has(plain(b.name)))) put(b, 'removed', hunk.file, b.at, gone.includes(b) ? renamedTo(b.name, fresh.map(f => f.name)) : undefined);
+        for (const a of after) if (!dropped.some(d => d.name === a.name)) put(a, 'added', hunk.file, a.at);
+        for (const l of hunk.beside) for (const n of namesOnLine(hunk.file, l.text)) put(n, 'beside', hunk.file, { line: l.line, text: l.text.trim() });
+        for (const d of dropped) put({ ...d, sure: true }, 'removed', hunk.file, d.at, d.to);
     }
-    return [...names.values()];
+    return [...names.values()].filter(n => !methods.has(n.name));
 }
 
 const plain = (name: string): string => name.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
