@@ -1,10 +1,10 @@
 /**
  * Whether a behaviour's test proves it: it passes with the change and fails without it. Both are run in one separate
- * copy of the repository, first with the tests alone on the code as it was, then with the change; the checkout is
- * never written to. A new rule also needs a test of ordinary work, which has to pass both times.
+ * copy of the repository, first with the tests alone on the code as it was, then with the change; Rigour never writes to
+ * the checkout. A new rule also needs a test of ordinary work, which has to pass both times.
  *
  * A test that fails without the change only because what it imports is not there yet is weak proof: it would fail for
- * any test of a new function. A test that could not run is not proof of anything, and never held against the work.
+ * any test of a new function. A test that could not run, or whose file does not load either way, is not proof of anything, and never held against the work.
  */
 import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
@@ -16,6 +16,8 @@ import { EXEMPT } from '../goal/goal.js';
 import { removeWorktreeOnTermination } from '../review/reviewer/throwaway-worktree.js';
 import { ProjectFacts } from '../semantic/project-facts.js';
 import { scratchDir } from '../utils/scratch-dir.js';
+import { withoutGit } from '../utils/without-git.js';
+import { insideRepository } from './inside-repository.js';
 import { KEPT_FROM } from './confined.js';
 import type { PlanDiff } from './plan-diff.js';
 import { isAnyTest } from './plan-guard.js';
@@ -27,7 +29,7 @@ const NOT_THERE = /the test file did not load|does not provide an export|Cannot 
 
 interface Runs { before: Map<string, RunResults>; after: Map<string, RunResults>; here: Map<string, RunResults> }
 
-const git = (cwd: string, args: string[]) => spawnSync('git', ['-c', `core.hooksPath=${os.devNull}`, ...args], { cwd, encoding: 'utf8', timeout: 60_000 });
+const git = (cwd: string, args: string[]) => spawnSync('git', ['-c', `core.hooksPath=${os.devNull}`, ...args], { cwd, encoding: 'utf8', timeout: 60_000, env: withoutGit() });
 const firstLine = (message: string): string => (message.split('\n').map(l => l.trim()).find(Boolean) ?? '').slice(0, 200);
 
 /** What a proof was made from: the behaviour's tests and everything the plan's work changed. */
@@ -42,15 +44,28 @@ function proofKey(top: string, diff: PlanDiff, listed: Behaviour): string {
 
 const refs = (listed: Behaviour): TestRef[] => [listed.test, listed.unchanged].filter((ref): ref is TestRef => !!ref);
 
-/** Puts the files of the change into the copy, or takes out the ones it deleted. */
+/** Takes away a link in the copy on the way to `file`: what is written there would land where the link leads. */
+function unlinkTheWay(copy: string, file: string): void {
+    const parts = file.split('/');
+    for (let i = 1; i < parts.length; i++) {
+        const at = path.join(copy, ...parts.slice(0, i));
+        if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(at);
+    }
+}
+
+/** Puts the files of the change into the copy, a link as a link, or takes out the ones it deleted. */
 function overlay(top: string, copy: string, files: string[]): void {
-    for (const file of files) {
+    for (const file of files.filter(file => insideRepository(top, file))) {
         const from = path.join(top, file);
         const to = path.join(copy, file);
-        if (!fs.existsSync(from)) { fs.rmSync(to, { force: true, recursive: true }); continue; }
-        if (!fs.statSync(from).isFile()) continue;
+        const stat = fs.lstatSync(from, { throwIfNoEntry: false });
+        if (stat?.isDirectory()) continue; // a submodule
+        unlinkTheWay(copy, file);
+        fs.rmSync(to, { force: true, recursive: true });
+        if (!stat) continue;
         fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.copyFileSync(from, to);
+        if (!stat.isSymbolicLink()) fs.copyFileSync(from, to);
+        else try { fs.symlinkSync(fs.readlinkSync(from), to); } catch { /* Windows lets only some make a link: the test then says it is not there */ }
     }
 }
 
@@ -106,6 +121,8 @@ function seen(ran: RunResults | undefined, ref: TestRef): Seen {
     return { state: worst.state, message: worst.message };
 }
 
+const notLoaded = (ran: RunResults | undefined, ref: TestRef): boolean => !!ran && 'files' in ran && !!ran.files.get(ref.file)?.message && !testsCalled(ran.files.get(ref.file), ref.name).length;
+
 type Verdict = Pick<Proof, 'state' | 'note'>;
 
 /** How the test did with the change; undefined when it passed and the other run decides. */
@@ -116,7 +133,10 @@ function withChange(ref: TestRef, runs: Runs): Verdict | undefined {
     if (after.state === 'missing') return { state: 'fails', note: `no test called "${ref.name}" ran in ${ref.file}` };
     if (after.state === 'skip') return { state: 'fails', note: `"${ref.name}" is skipped` };
     if (KEPT_FROM.test(after.message)) return { state: 'not-run', note: `"${ref.name}" needs the network, a login or files outside the repository, which a proof run does not get: ${firstLine(after.message)}` };
+    const before = runs.before.get(ref.file);
+    if (notLoaded(runs.after.get(ref.file), ref) && notLoaded(before, ref)) return { state: 'not-run', note: `${ref.file} does not load, with or without the change: ${firstLine(after.message)}` };
     const here = seen(runs.here.get(ref.file), ref);
+    if ('state' in here && here.state === 'fail' && KEPT_FROM.test(here.message)) return { state: 'not-run', note: `"${ref.name}" fails in a clean copy of your checkout, and may only read the checkout itself: ${firstLine(here.message)}` };
     if ('state' in here && here.state === 'pass') return { state: 'not-run', note: `"${ref.name}" passes in your checkout and not in a clean copy of it, so it could not be tried without the change` };
     return { state: 'fails', note: `"${ref.name}" fails with the change: ${firstLine(after.message)}` };
 }
