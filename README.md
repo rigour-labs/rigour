@@ -84,7 +84,7 @@ mistake. Lessons are advice by default: they never block until you say so.
 | When | What Rigour does | Learn more |
 | --- | --- | --- |
 | 📝 **Before an edit** | Gives the agent the few things that matter for the files it is about to change, each with its source. | [Briefing](docs/BRIEF.md) |
-| 🧭 **While it works** | Keeps the plan you approved and asks you before an edit outside it. A broken must rule stops the work, and you can accept it with a reason. | [Plan](docs/PLAN.md) · [Rules](docs/RULES.md) |
+| 🧭 **While it works** | Keeps the plan you approved and asks you before an edit outside it. A must rule it can check stops the work when it is broken, and you can accept that with a reason. | [Plan](docs/PLAN.md) · [Rules](docs/RULES.md) |
 | 🚦 **Before a push** | Reviews the change against the branch it merges into, then runs your type check and related tests. | [Checks](docs/CHECKS.md) |
 | 🔁 **After a fix** | Turns the fix, or a reviewer's comment, into a lesson. A person decides what is kept; nothing is promoted on its own. | [Lessons](docs/LESSONS.md) |
 | 🤝 **When it notices a habit** | Asks you once, with the evidence, whether that is how your team wants it, then tells every agent. | [Habits](docs/HABITS.md) |

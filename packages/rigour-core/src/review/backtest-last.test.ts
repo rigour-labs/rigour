@@ -121,7 +121,7 @@ describe('rigour backtest --last', () => {
         expect((await roundsForPr(repo, 7, config, into('main'))).rounds[0].base).toBe(stale);
         expect((await roundsForPr(repo, 7, config, into('gone'))).rounds[0].base).toBe(stale); // its base was deleted: main, as before
         git('update-ref', '-d', 'refs/remotes/origin/develop');
-        const cloned: Exec = async (command, args, options) => (command === 'git' && args[0] === 'fetch' ? (git('update-ref', 'FETCH_HEAD', develop), { exitCode: 0, stdout: '', stderr: '' }) : into('develop')(command, args, options));
+        const cloned: Exec = async (command, args, options) => (command === 'git' && args[0] === 'fetch' ? (fs.writeFileSync(path.join(repo, '.git', 'FETCH_HEAD'), `${develop}\t\tbranch 'develop'\n`), { exitCode: 0, stdout: '', stderr: '' }) : into('develop')(command, args, options));
         expect((await roundsForPr(repo, 7, config, cloned)).rounds[0].base).toBe(develop); // a clone of one branch fetches it
     });
 
