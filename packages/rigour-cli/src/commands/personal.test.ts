@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { beginHabitsLook } from '@rigour-labs/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asUserLevel, disableHere, enabledHere, enableHere } from './personal.js';
 import { setupCommand } from './setup.js';
@@ -109,6 +110,10 @@ describe('a personal setup', () => {
 });
 
 describe('the guard on a machine-level hook', () => {
+    // A session's first prompt looks for the team's habits, in a process of its own that runs in the repository and outlives
+    // the hook, once a day. Claimed for today here: Windows deletes no folder a process runs in, so the cleanup would fail.
+    beforeEach(() => expect(beginHabitsLook(repo)).toBe(true));
+
     /** The command a project hook becomes in the user-level Claude settings. */
     const guarded = (command: string): string => JSON.parse(asUserLevel({ path: '.claude/settings.json', content: JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }] } }) }).content).hooks.UserPromptSubmit[0].hooks[0].command;
     /** One team rule, about a folder the repository has. */
