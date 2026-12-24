@@ -15,10 +15,11 @@ import chalk from 'chalk';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { ghOfflineRefusal, originOfflineRefusal, scratchDir } from '@rigour-labs/core';
+import yaml from 'yaml';
+import { ConfigSchema, ghOfflineRefusal, originOfflineRefusal, scratchDir } from '@rigour-labs/core';
 import { getCliVersion } from '../utils/cli-version.js';
 import { detectDefaultBranch, type DefaultBranchSource } from './github-default-branch.js';
-import { githubWorkflows, type GeneratedWorkflow, type PackageManager } from './github-workflows.js';
+import { githubWorkflows, type GeneratedWorkflow, type PackageManager, type WorkflowReviewer } from './github-workflows.js';
 import { sharedBotWarnings } from './setup-migrations.js';
 
 export interface SetupGithubOptions {
@@ -26,8 +27,14 @@ export interface SetupGithubOptions {
     rigourVersion?: string;
     enforce?: boolean;
     checkRun?: boolean;
+    /** A job that closes Rigour's comment threads once their finding is gone. */
+    closeThreads?: boolean;
+    /** A `/rigour review` comment runs the review again. */
+    onRequest?: boolean;
     force?: boolean;
     openPr?: boolean;
+    /** The full reviewer on GitHub, run by this judge: `claude` (a Claude plan's token or an API key) or `api`. */
+    reviewer?: string;
     /** Run the project's install scripts in the review job (off by default: a pull request's script would run there). */
     installScripts?: boolean;
 }
@@ -79,11 +86,27 @@ function installFor(root: string, enforce: boolean | undefined): PackageManager 
     return manager;
 }
 
+/**
+ * The judge named with --reviewer, held against the project's rigour.yml: a judge the settings never pick would leave
+ * every review on GitHub without a verdict.
+ */
+export function reviewerFor(root: string, judge: string | undefined): WorkflowReviewer | undefined {
+    if (judge === undefined) return undefined;
+    if (judge !== 'claude' && judge !== 'api') throw new Error(`--reviewer ${judge}: the judges a CI runner can sign in are claude and api`);
+    const file = path.join(root, 'rigour.yml');
+    const settings = ConfigSchema.parse(fs.existsSync(file) ? yaml.parse(fs.readFileSync(file, 'utf8')) ?? { version: 1 } : { version: 1 }).review.reviewer;
+    if (!settings.reviewers.includes(judge)) throw new Error(`--reviewer ${judge}: review.reviewer.reviewers in rigour.yml does not list ${judge}, so the reviewer would find no judge`);
+    if (judge === 'claude') return { judge };
+    if (!settings.api) throw new Error('--reviewer api: rigour.yml has no review.reviewer.api (docs/REVIEWER.md)');
+    return { judge, keyEnv: settings.api.key_env };
+}
+
 /** The workflows for the project at `root` (the working tree, or --open-pr's checkout of the default branch). */
 function workflowsFor(root: string, options: SetupGithubOptions, defaultBranch: string): GeneratedWorkflow[] {
     return githubWorkflows({
-        version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun,
+        version: options.rigourVersion ?? getCliVersion(), enforce: options.enforce, checkRun: options.checkRun, closeThreads: options.closeThreads, onRequest: options.onRequest,
         install: installFor(root, options.enforce), installScripts: options.installScripts, defaultBranch,
+        reviewer: reviewerFor(root, options.reviewer),
     });
 }
 

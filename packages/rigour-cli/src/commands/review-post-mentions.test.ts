@@ -1,6 +1,7 @@
 import { buildRecord } from '@rigour-labs/core';
 import { describe, expect, it } from 'vitest';
-import { commentBody, postReview, summaryBody, type ReportFinding, type ReviewReport } from './review-post.js';
+import { commentBody, postReview, type ReportFinding, type ReviewReport } from './review-post.js';
+import { summaryBody } from './review-post-summary.js';
 import { withoutMentions } from './review-post-mentions.js';
 
 const ZWJ = '‍';
@@ -52,7 +53,7 @@ describe('model text in a pull request comment', () => {
 
 describe('the summary comment', () => {
     const record = buildRecord({ head: 'abcdef0123456789', base: '0123456789abcdef', scope: 'full', verdict: { prior_points: [], redundant: [], reads: [], scans: [], merge_impact: [], findings: [], carried: [], resolved_previous: [] } as any,
-        accounted: { open: [{ id: 'i1', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'ask @dev-a, then &#64;dev-b' }], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], disputed: [], dismissed: [] },
+        accounted: { open: [{ id: 'i1', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'ask @dev-a, then &#64;dev-b' }], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], dismissed: [] },
         judges: [{ reviewer: 'claude' }], lessonsServed: 0, humanReviews: 0 });
     const report: ReviewReport = {
         status: 'FAIL', failures: [], control_files_changed: ['.rigour/x@victim.json'],

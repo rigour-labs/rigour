@@ -5,9 +5,8 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultExec } from './exec.js';
-import { bigChange, EMPTY_VERDICT, gitIn } from './__tests__/judge-fakes.js';
-import { cleanedUp, gone, harnessEnv, inCopy, MACOS_ONLY, ON_MACOS, reviewIn, runCodeHarness } from './__tests__/run-code-harness.js';
-import { VerdictStore } from './store.js';
+import { EMPTY_VERDICT, gitIn } from './__tests__/judge-fakes.js';
+import { cleanedUp, ended, gone, harnessEnv, inCopy, RUNS_CODE_ONLY, RUNS_CODE, reviewIn, runCodeHarness } from './__tests__/run-code-harness.js';
 import { sweepStaleCopies } from './throwaway-copy.js';
 
 // Whole reviews, some several: under a full suite's load, past 5 s.
@@ -15,7 +14,7 @@ vi.setConfig({ testTimeout: 60_000 });
 const h = runCodeHarness();
 const here = path.dirname(new URL(import.meta.url).pathname);
 
-describe.runIf(ON_MACOS)(`run_code cleans up after itself ${MACOS_ONLY}`, () => {
+describe.runIf(RUNS_CODE)(`run_code cleans up after itself ${RUNS_CODE_ONLY}`, () => {
     it('removes the copy when the judge fails, and when it times out: the judge and what it started are ended', async () => {
         h.judges.behave({ exitCode: 1 });
         expect((await reviewIn(h.repo)).outcome).toBe('unavailable');
@@ -31,22 +30,22 @@ describe.runIf(ON_MACOS)(`run_code cleans up after itself ${MACOS_ONLY}`, () => 
         const timedOut = h.judges.runs().slice(2);
         expect(timedOut.length).toBeGreaterThan(0);
         cleanedUp(h.repo, timedOut);
-        for (const run of timedOut) expect(gone(run.pid)).toBe(true);
-        expect(gone(h.judges.grandchild())).toBe(true);
+        for (const run of timedOut) expect(await ended(run.pid)).toBe(true);
+        expect(await ended(h.judges.grandchild())).toBe(true);
     });
 
     it('ends a nohup process the judge left running after it answered', async () => {
         h.judges.behave({ answer: JSON.stringify(EMPTY_VERDICT), grandchild: true });
         expect((await reviewIn(h.repo)).outcome).toBe('passed');
         expect(h.judges.grandchild()).toBeGreaterThan(0);
-        expect(gone(h.judges.grandchild())).toBe(true);
+        expect(await ended(h.judges.grandchild())).toBe(true);
     });
 
     it('ends a process the judge left running in a session of its own, as Claude Code\'s shell starts one, after it answered', async () => {
         h.judges.behave({ answer: JSON.stringify(EMPTY_VERDICT), grandchild: 'own-session' });
         expect((await reviewIn(h.repo)).outcome).toBe('passed');
         expect(h.judges.grandchild()).toBeGreaterThan(0);
-        expect(gone(h.judges.grandchild())).toBe(true);
+        expect(await ended(h.judges.grandchild())).toBe(true);
     });
 
     it('removes what Claude Code keeps under the copy\'s name in its temporary folder, and keeps no session of the copy', async () => {
@@ -65,18 +64,6 @@ describe.runIf(ON_MACOS)(`run_code cleans up after itself ${MACOS_ONLY}`, () => 
         h.judges.behave({ answer: JSON.stringify(EMPTY_VERDICT), codexTrust: true });
         expect((await reviewIn(h.repo)).outcome).toBe('passed');
         expect(fs.readFileSync(path.join(h.homes, 'codex', 'config.toml'), 'utf8')).toBe(config);
-    });
-
-    it('runs orchestrated passes in at most two copies, all removed', async () => {
-        bigChange(h.repo, 20);
-        (await VerdictStore.open(h.repo, defaultExec))!.recordCost({ at: new Date().toISOString(), mode: 'orchestrator', lines: 1, projectedSingleChars: 10_000_000, actualChars: 0, actualUsd: 0, runs: 0 });
-        const result = await reviewIn(h.repo, { timeout_ms: 60_000 }, { orchestrator: true });
-        const runs = h.judges.runs();
-        expect(result.mode?.specialists?.passes.length).toBe(runs.length);
-        expect(runs.length).toBeGreaterThan(1);
-        expect(new Set(runs.map(run => run.cwd)).size).toBeLessThanOrEqual(2);
-        for (const run of runs) expect(inCopy(run)).toBe(true);
-        cleanedUp(h.repo, runs);
     });
 
     /** A review in a process of its own, its judge running until killed; resolves once the judge and its child run. */
@@ -112,8 +99,8 @@ describe.runIf(ON_MACOS)(`run_code cleans up after itself ${MACOS_ONLY}`, () => 
             child.kill(signal);
             expect(await exited).toBe(code);
             expect(fs.existsSync(path.dirname(run.cwd))).toBe(false);
-            expect(gone(run.pid)).toBe(true);
-            expect(gone(h.judges.grandchild())).toBe(true);
+            expect(await ended(run.pid)).toBe(true);
+            expect(await ended(h.judges.grandchild())).toBe(true);
             expect(ownedBy(child.pid)).toEqual([]); // its input folder too
             expect(fs.existsSync(run.env.CLAUDE_CODE_TMPDIR)).toBe(false); // and the judge's temporary base
         });
@@ -135,7 +122,7 @@ describe.runIf(ON_MACOS)(`run_code cleans up after itself ${MACOS_ONLY}`, () => 
     });
 });
 
-describe.runIf(ON_MACOS)(`a copy a killed review left behind ${MACOS_ONLY}`, () => {
+describe.runIf(RUNS_CODE)(`a copy a killed review left behind ${RUNS_CODE_ONLY}`, () => {
     // A temporary directory of these tests' own: a review in another test file sweeps the shared one meanwhile.
     beforeEach(() => {
         const tmp = path.join(h.homes, 'tmp');

@@ -51,7 +51,9 @@ describe("a path in another profile's repository, named to rigour check or scan"
             expect(mixed.stdout + mixed.stderr, command).not.toContain('secret.ts:');
         }
         expect(holding(homes.acme, 'secret.ts')).toEqual([]);
-        expect(holding(homes.acme, 'ghp_')).toEqual([]);
+        // Rigour's own compiled code names the prefix it looks for; no part of the token itself is there or anywhere else.
+        expect(holding(homes.acme, 'ghp_').filter(file => !file.includes(`${path.sep}compiled${path.sep}`))).toEqual([]);
+        expect(holding(homes.acme, TOKEN.slice(4, 16))).toEqual([]);
         expect(holding(path.join(acme, '.rigour'), 'secret.ts')).toEqual([]);
     }, 120_000);
 

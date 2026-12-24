@@ -1,5 +1,5 @@
 /**
- * The panel measured against the ledger, per judge: which human points each judge raised on its
+ * Two judges or more measured against the ledger, per judge: which human points each judge raised on its
  * own, how often two judges agree (Cohen's kappa over the ledger's points, where the set of items
  * is fixed, so agreeing on "not raised" is meaningful), and what a caught point cost. A high kappa
  * means the judges share blind spots and a second one adds little; a judge whose catches the others
@@ -24,22 +24,13 @@ export interface JudgeCatches {
     runs: number;
 }
 
-/** Each judge's own raises: the panel's record when there was one, else the items tagged with the judge who found them. */
+/** Each judge's own raises: the items tagged with the judge who found them. */
 export function judgedFrom(result: ReviewerResult): JudgeRun | undefined {
     if (result.reviewers.length < 2) return undefined;
     const raised: JudgeRun['raised'] = [];
-    if (result.panel) {
-        for (const d of result.panel) {
-            for (const judge of d.judges) {
-                const own = d.members?.find(m => m.judge === judge)?.item ?? d.item;
-                raised.push({ judge, file: own.file ?? '', line: own.line, text: [own.issue, own.consequence, own.evidence].filter(Boolean).join(' ') });
-            }
-        }
-    } else {
-        for (const item of [...result.items, ...result.unverified, ...result.notes]) {
-            if (item.kind === 'prior' || !item.reviewer) continue;
-            for (const judge of item.reviewer.split('+')) raised.push({ judge, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' ') });
-        }
+    for (const item of [...result.items, ...result.unverified, ...result.notes]) {
+        if (item.kind === 'prior' || !item.reviewer) continue;
+        for (const judge of item.reviewer.split('+')) raised.push({ judge, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' ') });
     }
     return { judges: result.reviewers, raised, ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}), runs: result.runs ?? result.reviewers.length };
 }

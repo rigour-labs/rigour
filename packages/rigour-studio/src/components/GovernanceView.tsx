@@ -8,11 +8,12 @@ import './governance.css';
 export const GOVERNANCE_LEAD = 'Is every agent covered, which rules hold, who decided what and why, and what review used. Read from what Rigour recorded on this machine.';
 
 /** The Governance page drawn from its data: the numbers it leads with, coverage and decisions, then rules, review use and the team. */
-export const GovernanceView: React.FC<{ data: GovernanceData; onSetup: () => void }> = ({ data, onSetup }) => (
+export const GovernanceView: React.FC<{ data: GovernanceData; onSetup: () => void; rules?: React.ReactNode }> = ({ data, onSetup, rules }) => (
     <div className="ui-page">
         <PageHeader title="Governance" lead={GOVERNANCE_LEAD} />
         <Kpis items={governanceKpis(data)} />
         <CoverageCard coverage={data.coverage} fixes={data.fixes} onSetup={onSetup} />
+        {rules}
         <div className="ui-cols">
             <div className="ui-col">
                 <DecisionsCard decisions={data.decisions} />

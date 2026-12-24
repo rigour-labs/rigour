@@ -297,7 +297,7 @@ export const GatesSchema = z.object({
     }).optional().default({}),
     /** A parameter the change adds as optional that only tests omit (review/optional-params.ts). */
     optional_params: z.object({ enabled: z.boolean().optional().default(true) }).optional().default({}),
-    /** A changed function whose body duplicates another in the files the change touched (review/duplicate-functions.ts). */
+    /** A function the change adds or edits whose body the repository already has (review/duplicate-functions.ts, review/repository-copies.ts). */
     duplicate_functions: z.object({ enabled: z.boolean().optional().default(true), /** Opt in: its findings block. By default they are notes (learned from one team's review history). */ block: z.boolean().optional().default(false) }).optional().default({}),
     /** Code files the change adds that nothing imports or runs (review/orphan-files.ts). */
     orphan_files: z.object({
@@ -310,6 +310,12 @@ export const GatesSchema = z.object({
     compiled_lessons: z.object({
         enabled: z.boolean().optional().default(true),
         block: z.boolean().optional().default(false),
+    }).optional().default({}),
+    /** The rules a team wrote in AGENTS.md, CLAUDE.md, REVIEW.md or Cursor rules (rules/rule-check.ts). What breaking one does is set per rule, under `rules`. */
+    team_rules: z.object({
+        enabled: z.boolean().optional().default(true),
+        /** The stop hook asks the agent about each rule its change touches and no words settle. false: those rules are only reported as not checked. */
+        ask_agent: z.boolean().optional().default(true),
     }).optional().default({}),
     verification_integrity: z.object({ enabled: z.boolean().default(true) }).optional().default({}),
     migration_order: z.object({
@@ -402,6 +408,15 @@ export const ConfigSchema = z.object({
     commands: CommandsSchema.optional().default({}),
     gates: GatesSchema.optional().default({}),
     hooks: HooksSchema,
+    /**
+     * What breaking one of the team's written rules does, by the rule's id (`rigour rules`, or Studio): stop, warn or off.
+     * A rule not here follows its wording: an order stops, advice warns.
+     */
+    rules: z.record(z.object({
+        mode: z.enum(['stop', 'warn', 'off']),
+        /** The rule's words when it was set, for whoever reads this file. */
+        rule: z.string().optional(),
+    })).optional(),
     output: z.object({
         report_path: z.string().default('rigour-report.json'),
     }).optional().default({}),
@@ -411,6 +426,14 @@ export const ConfigSchema = z.object({
         enabled: z.boolean().optional().default(true),
         /** At most this many items, never more than 10. */
         max_items: z.number().int().min(1).max(10).optional().default(10),
+    }).optional().default({}),
+    /** The work held to the plan a person approved (plan/); nothing here does anything until one is. */
+    plan: z.object({
+        /** `on`: an edit outside the approved plan waits for a person's yes. `warn`: it is only said. `off`: plans are not read. A looser value counts once it is on the base. */
+        guard: z.enum(['off', 'warn', 'on']).optional().default('on'),
+        /** A round that changes more lines or files than this (tests and generated files not counted) is said once, and again at each doubling. */
+        warn_lines: z.number().int().min(1).optional().default(400),
+        warn_files: z.number().int().min(1).optional().default(10),
     }).optional().default({}),
     /** What Rigour learns from, beyond the reviews themselves. */
     learning: z.object({
@@ -431,19 +454,14 @@ export const ConfigSchema = z.object({
         /** Also report findings the base already had; by default only what the change introduced is (baseline.ts). */
         show_preexisting: z.boolean().optional().default(false),
         /**
-         * The model reviewer accounts for every changed unit (function, or hunk named by its enclosing code): a
-         * finding, or what it checked and why it holds. A unit left out gets one follow-up run, then is reported as
-         * not reviewed (review/reviewer/coverage.ts). Applies only when the reviewer runs. Off by default: measured, it
-         * cost 1.4 to 2.5 times more per review with no gain in what the reviewer found.
-         */
-        coverage: z.boolean().optional().default(false),
-        /**
          * The model reviewer also raises review points: what a careful reviewer would ask to change though nothing goes
          * wrong today (one job done twice, a cheaper path, an unneeded lock, a forgotten branch). Never a block; at most
-         * five, the most confident first, each with a quote Rigour checks (review/reviewer/verdict.ts). Off by default,
-         * with coverage: the measured run found no gain in what the reviewer found for the cost.
+         * max_review_points, the most confident first, each with a quote Rigour checks (review/reviewer/verdict.ts). Off by default:
+         * the measured run found no gain in what the reviewer found for the cost.
          */
         review_points: z.boolean().optional().default(false),
+        /** The most review points one review asks for and shows; the rest are counted. `rigour review --find-everything` has no limit. */
+        max_review_points: z.number().int().min(1).max(100).optional().default(5),
         /**
          * Check the change against the goal its pull request's description declares (goal/goal.ts): a changed file
          * outside the declared Scope or inside Out of scope, a "Done when" item naming a file or symbol the change never
@@ -480,12 +498,6 @@ export const ConfigSchema = z.object({
             /** A model per reviewer name, e.g. { cursor: "auto" }. */
             models: z.record(ModelName).optional().default({}),
             timeout_ms: z.number().optional().default(15 * 60_000),
-            /**
-             * With two vendors: match their findings, cross-examine only what one raised, and block only on what is
-             * confirmed (review/reviewer/panel.ts). `on` implies mode full. `required`: no user or run may turn it off,
-             * and a run without two vendors is unavailable instead of falling back to one.
-             */
-            panel: z.enum(['off', 'on', 'required']).optional().default('off'),
             /** No user or run may review with fewer than the team's mode (a protected branch, CI). */
             mode_required: z.boolean().optional().default(false),
             /**
@@ -494,40 +506,30 @@ export const ConfigSchema = z.object({
              */
             dismissals: z.boolean().optional().default(false),
             /**
-             * Review only the parts a change needs, picked without a model, usually in one pass (reviewer/orchestrator.ts,
-             * triage.ts): off, on, or required (no person, environment variable or flag may turn it off). Experimental.
-             */
-            orchestrator: z.enum(['off', 'on', 'required']).optional().default('off'),
-            /** Findings cross-examined per review at most; the rest are shown as disputed. */
-            panel_max_items: z.number().int().positive().optional().default(20),
-            /**
              * Spending caps per repository and local day (40 runs, $10 by default; a team raises them here). Runs are
-             * checked before any judge starts (a cross-examination counts too, and the deep review's cloud model);
+             * checked before any judge starts (the deep review's cloud model counts too);
              * dollars are the ones the CLIs and APIs reported, so a cap stops new runs once reached. Past a cap a review
              * is skipped, or unavailable when the team requires the reviewer.
              */
             max_runs_per_day: z.number().int().positive().optional().default(40),
             max_usd_per_day: z.number().positive().optional().default(10),
             /**
-             * Dollars one review may spend ($2 by default), checked before each judge, retry, cross-examination and
-             * follow-up it starts: past it, the review stops there, says why, and records what it had.
+             * Dollars one review may spend ($2 by default), checked before each judge and retry it
+             * starts: past it, the review stops there, says why, and records what it had.
              */
             max_usd_per_review: z.number().positive().optional().default(2),
-            /** Judges in a full or panel review, each from a different vendor; capped by the vendors installed. */
+            /** Judges in a full review, each from a different vendor; capped by the vendors installed. */
             judges: z.union([z.literal(2), z.literal(3)]).optional().default(2),
             /**
-             * When a full or panel review adds judges. `always`: every review. `risk`: only when the change has a
-             * risky function (the router's score), a human review exists, or the run is the --full hard stop; any
-             * other change gets one judge. Measured against `always` by the backtest before you rely on it.
+             * Which of `reviewers` goes first (reviewer/judge-record.ts). `listed`: the order written. `record`: that order,
+             * with a judge moved back when its plan is out of room, or when people dismissed more of its findings as not a bug.
              */
-            escalate: z.enum(['always', 'risk']).optional().default('always'),
-            /** A model per reviewer name for cross-examination (a narrow verification task), e.g. { claude: "haiku" }. */
-            cross_models: z.record(ModelName).optional().default({}),
+            judge_order: z.enum(['listed', 'record']).optional().default('listed'),
             /**
-             * Cheap-model-first (reviewer/tiering.ts), off unless set: a cheaper model per reviewer name for a change with no
-             * risk signal. Experimental: not to be recommended until a backtest shows what the cheap model misses.
+             * What a judge is told (reviewer/prompt.ts). `steps`: the numbered steps. `short`: what to find and how to show
+             * it, the method left to the judge. `rigour backtest --compare-prompts` measures both on your own history.
              */
-            tiers: z.object({ cheap: z.record(ModelName).optional().default({}) }).optional().default({}),
+            prompt: z.enum(['steps', 'short']).optional().default('steps'),
             /** Reasoning effort per reviewer name where the CLI or API takes one (codex, api): low, medium or high. */
             reasoning: z.record(z.enum(['low', 'medium', 'high'])).optional().default({}),
             /**

@@ -1,7 +1,6 @@
 /**
  * rigour_reviewer_verdict: what the model reviewer last decided for this branch, for the agent
- * that does the fixing. Confirmed items are the work, each with the id a person can dismiss it by;
- * disputed items have no majority and are not work. Read only: it never runs a model (that spends
+ * that does the fixing. Open items are the work, each with the id a person can dismiss it by. Read only: it never runs a model (that spends
  * the person's money) and never dismisses (a person decides what is not a bug).
  */
 import { execFileSync } from 'child_process';
@@ -16,7 +15,7 @@ const git = (cwd: string, args: string[]) => {
     }
 };
 
-const brief = (item: OpenItem) => ({ id: item.id, class: item.class, file: item.file ?? null, line: item.line ?? null, issue: item.issue, consequence: item.consequence ?? null, evidence: item.evidence ?? null, judges: item.reviewer ?? null });
+const brief = (item: OpenItem) => ({ id: item.id, class: item.class, file: item.file ?? null, line: item.line ?? null, issue: item.issue, ...(item.locations?.length ? { also: item.locations } : {}), consequence: item.consequence ?? null, evidence: item.evidence ?? null, judges: item.reviewer ?? null });
 
 export async function handleReviewerVerdict(cwd: string): Promise<ToolResult> {
     const branch = git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
@@ -34,7 +33,6 @@ export async function handleReviewerVerdict(cwd: string): Promise<ToolResult> {
             scope: last.mode,
             ran: last.ran ?? null,
             fix: last.open.map(brief),
-            disputed_not_work: last.disputed.map(brief),
         } : null,
         next: !last && status.attempt
             ? `The last review ${status.attempt.outcome === 'skipped' ? 'was skipped' : 'could not run'}: ${status.attempt.reason}. Tell the person; there is nothing from the reviewer to fix yet.`

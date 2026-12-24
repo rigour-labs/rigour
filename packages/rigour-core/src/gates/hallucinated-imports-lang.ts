@@ -7,7 +7,8 @@ import fs from 'fs-extra';
 import path from 'path';
 import { HallucinatedImport } from './hallucinated-imports/index.js';
 import { isGoStdlib, isRubyStdlib, isDotNetFramework, isRustStdCrate, isJavaStdlib, isKotlinStdlib } from './hallucinated-imports-stdlib.js';
-import { declaredByGroup, versionCatalogGroups } from './hallucinated-imports/java-deps.js';
+import { declaredByGroup, mavenDeclarations, versionCatalogGroups } from './hallucinated-imports/java-deps.js';
+import type { ProjectImports } from './hallucinated-imports/used-elsewhere.js';
 
 export function checkGoImports(
     content: string, file: string, cwd: string,
@@ -168,9 +169,12 @@ function goPackageExists(dir: string): boolean {
     }
 }
 
+/** Why an import its language's manifest does not explain is a note (hallucinated-imports/used-elsewhere.ts). */
+const UNEXPLAINED = 'no declared dependency explains it, and no other file imports from there';
+
 export function checkRubyImports(
     content: string, file: string, cwd: string,
-    projectFiles: Set<string>, hallucinated: HallucinatedImport[]
+    projectFiles: Set<string>, hallucinated: HallucinatedImport[], project: ProjectImports
 ): void {
     const lines = content.split('\n');
 
@@ -180,8 +184,8 @@ export function checkRubyImports(
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trim();
 
-        // Skip comments
-        if (line.startsWith('#')) continue;
+        // Skip comments, and a path the program makes up as it runs
+        if (line.startsWith('#') || /^require(?:_relative)?\s*\(?\s*"[^"]*#\{/.test(line)) continue;
 
         // require_relative 'path' — must resolve to a real file
         const relMatch = line.match(/require_relative\s+['"]([^'"]+)['"]/);
@@ -218,12 +222,13 @@ export function checkRubyImports(
                 'lib/' + reqPath + '.rb',
                 'lib/' + reqPath,
             ];
-            const found = candidates.some(c => projectFiles.has(c));
+            // A repository of several gems keeps each one's code in its own lib folder.
+            const found = candidates.some(c => projectFiles.has(c)) || [...projectFiles].some(f => f.endsWith(`/lib/${reqPath}.rb`));
             if (!found) {
                 // If we have a Gemfile and it's not in it, it might be hallucinated
-                if (gemDeps.size > 0) {
+                if (gemDeps.size > 0 && !project.usedElsewhere('ruby', reqPath, file)) {
                     hallucinated.push({
-                        file, line: i + 1, importPath: reqPath, type: 'ruby',
+                        file, line: i + 1, importPath: reqPath, type: 'ruby', uncertain: true, uncertainWhy: UNEXPLAINED,
                         reason: `require '${reqPath}' — not in stdlib, Gemfile, or project files`,
                     });
                 }
@@ -290,7 +295,7 @@ export function loadRubyGems(cwd: string, projectFiles?: Set<string>): Set<strin
 
 export function checkCSharpImports(
     content: string, file: string, cwd: string,
-    projectFiles: Set<string>, hallucinated: HallucinatedImport[]
+    projectFiles: Set<string>, hallucinated: HallucinatedImport[], project: ProjectImports
 ): void {
     const lines = content.split('\n');
     // Search for .csproj in file's directory and parent dirs (monorepo support)
@@ -330,9 +335,9 @@ export function checkCSharpImports(
         if (!hasMatch && namespace.includes('.') && nugetPackages.size >= 0) {
             // Check if we actually have .csproj context (a real .NET project)
             const hasCsproj = nugetPackages.size > 0 || hasCsprojFile(cwd);
-            if (hasCsproj) {
+            if (hasCsproj && !project.declaresNamespace(namespace) && !project.usedElsewhere('csharp', namespace, file)) {
                 hallucinated.push({
-                    file, line: i + 1, importPath: namespace, type: 'csharp',
+                    file, line: i + 1, importPath: namespace, type: 'csharp', uncertain: true, uncertainWhy: UNEXPLAINED,
                     reason: `Namespace '${namespace}' — no matching files in project, not in NuGet packages`,
                 });
             }
@@ -590,9 +595,9 @@ function sectionDeps(content: string): string[] {
     return names;
 }
 
-/** `[dependencies.foo]` tables. */
+/** `[dependencies.foo]` tables, target-specific ones included. */
 function tableDeps(content: string): string[] {
-    return [...content.matchAll(/^\[(?:(?:dev|build)-)?dependencies\.([\w][\w-]*)\]/gm)].map(m => m[1]);
+    return [...content.matchAll(/^\[(?:target\.(?:'[^'\n]*'|"[^"\n]*"|[\w-]+)\.)?(?:(?:dev|build)-)?dependencies\.([\w][\w-]*)\]/gm)].map(m => m[1]);
 }
 
 /** Optional dependencies a feature enables (`"dep:foo"` in [features]). */
@@ -603,7 +608,7 @@ function featureDeps(content: string): string[] {
 
 export function checkJavaKotlinImports(
     content: string, file: string, ext: string, cwd: string,
-    projectFiles: Set<string>, hallucinated: HallucinatedImport[]
+    projectFiles: Set<string>, hallucinated: HallucinatedImport[], project: ProjectImports
 ): void {
     const lines = content.split('\n');
     // Search for build.gradle/pom.xml by walking up from the file's directory (monorepo support)
@@ -641,16 +646,13 @@ export function checkJavaKotlinImports(
         ];
         const found = candidates.some(c => projectFiles.has(c)) ||
             [...projectFiles].some(f => f.includes(javaPath));
-
-        if (!found) {
-            // Only flag if we have build deps context (Gradle/Maven project)
-            if (buildDeps.size > 0) {
-                hallucinated.push({
-                    file, line: i + 1, importPath, type: isKotlin ? 'kotlin' : 'java',
-                    reason: `import '${importPath}' — not in stdlib, build deps, or project files`,
-                });
-            }
-        }
+        // Only with a Gradle or Maven manifest to compare with.
+        if (found || buildDeps.size === 0 || project.usedElsewhere('java', importPath, file)) continue;
+        hallucinated.push({
+            file, line: i + 1, importPath, type: isKotlin ? 'kotlin' : 'java', uncertain: true,
+            uncertainWhy: UNEXPLAINED,
+            reason: `import '${importPath}' — not in stdlib, build deps, or project files`,
+        });
     }
 }
 
@@ -663,15 +665,17 @@ export function loadJavaDeps(cwd: string): Set<string> {
             if (fs.pathExistsSync(gradlePath)) {
                 const content = fs.readFileSync(gradlePath, 'utf-8');
                 // Match: implementation 'group:artifact:version' or "group:artifact:version"
-                const depPattern = /(?:implementation|api|compile|testImplementation|testCompile|runtimeOnly|compileOnly|annotationProcessor)\s*[('"]([^:'"]+)/g;
+                const depPattern = /(?:implementation|api|compile|testImplementation|testCompile|runtimeOnly|compileOnly|annotationProcessor)\s*[('"]+([^:'"]+)(?::([\w.-]+))?/g;
                 let m;
                 while ((m = depPattern.exec(content)) !== null) {
                     deps.add(m[1]); // group ID like "com.google.guava"
+                    if (m[2]) deps.add(`${m[1]}:${m[2]}`);
                 }
                 // Also match Kotlin DSL format: implementation("group:artifact:version")
-                const kotlinDslPattern = /(?:implementation|api|testImplementation|runtimeOnly|compileOnly)\s*\(\s*"([^:"]+)/g;
+                const kotlinDslPattern = /(?:implementation|api|testImplementation|runtimeOnly|compileOnly)\s*\(\s*"([^:"]+)(?::([\w.-]+))?/g;
                 while ((m = kotlinDslPattern.exec(content)) !== null) {
                     deps.add(m[1]);
+                    if (m[2]) deps.add(`${m[1]}:${m[2]}`);
                 }
             }
         }
@@ -711,11 +715,8 @@ export function loadJavaDeps(cwd: string): Set<string> {
         const pomPath = path.join(cwd, 'pom.xml');
         if (fs.pathExistsSync(pomPath)) {
             const content = fs.readFileSync(pomPath, 'utf-8');
-            const groupPattern = /<groupId>([^<]+)<\/groupId>/g;
+            for (const declared of mavenDeclarations(content)) deps.add(declared);
             let m;
-            while ((m = groupPattern.exec(content)) !== null) {
-                deps.add(m[1]);
-            }
             // Maven <modules> — multi-module projects
             const modulePattern = /<module>([^<]+)<\/module>/g;
             while ((m = modulePattern.exec(content)) !== null) {
@@ -725,11 +726,7 @@ export function loadJavaDeps(cwd: string): Set<string> {
                 if (fs.pathExistsSync(subPomPath)) {
                     try {
                         const subContent = fs.readFileSync(subPomPath, 'utf-8');
-                        const subGroupPattern = /<groupId>([^<]+)<\/groupId>/g;
-                        let sm;
-                        while ((sm = subGroupPattern.exec(subContent)) !== null) {
-                            deps.add(sm[1]);
-                        }
+                        for (const declared of mavenDeclarations(subContent)) deps.add(declared);
                     } catch { /* skip */ }
                 }
             }

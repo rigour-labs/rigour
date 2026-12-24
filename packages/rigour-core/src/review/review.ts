@@ -8,6 +8,7 @@
  * and so does a proven gate that crashed (a heuristic one is only listed).
  */
 import { spawnSync } from 'child_process';
+import micromatch from 'micromatch';
 import { GateRunner, gateOf } from '../gates/runner.js';
 import type { Config, DeepOptions, Failure, Report } from '../types/index.js';
 import { changedLinesByFile, parseDiff, removedByFile } from '../utils/diff.js';
@@ -17,7 +18,7 @@ import { deepAnalysisError } from '../utils/deep-status.js';
 import { splitByChangedLines } from './changed-lines.js';
 import { changedFunctionSpans } from './changed-function-spans.js';
 import { isGeneratedFile, withoutGenerated } from './generated-files.js';
-import { findingKey, findingKeys, isProven, legacyFindingKey, quietSplit, shownSeverity, upgradeDismissals } from './quiet.js';
+import { findingKey, findingKeys, isProven, legacyFindingKey, mustFix, quietSplit, shownSeverity, upgradeDismissals } from './quiet.js';
 import { identifyFindings } from './finding-identity.js';
 import { checkId, rememberReported } from './check-outcomes.js';
 import { diffFromGit, type DiffSource } from './git-diff.js';
@@ -30,6 +31,7 @@ import { unusedExportFailures } from './unused-exports.js';
 import { queryPatternFailures } from './query-patterns.js';
 import { optionalParamFailures } from './optional-params.js';
 import { duplicateFunctionFailures } from './duplicate-functions.js';
+import { repositoryCopyFailures } from './repository-copies.js';
 import { TYPED_CHECKS, type Redundancy } from './typed/redundancy.js';
 import { boundedTypedChecks } from './typed/bounded.js';
 import { loopCopyFailures } from './loop-copies.js';
@@ -41,7 +43,8 @@ import { isOffline } from '../utils/offline.js';
 import type { ConfigBase } from './config-at-base.js';
 import { fileSizeFailures } from './file-size.js';
 import { isCi } from './reviewer/run-code.js';
-import { blockingByCheck } from './blocking-checks.js';
+import { blockingByCheck, checksOf } from './blocking-checks.js';
+import { checkRules, droppedRules, type RuleStatus } from '../rules/rule-check.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
@@ -113,6 +116,10 @@ export interface ReviewResult {
     deepError?: string;
     /** Gates that crashed instead of running; a proven one makes the result ERROR. */
     gateErrors: string[];
+    /** The checks that judged this change, as the summary names them: a finding of any other that is missing is not gone. */
+    checksRun?: string[];
+    /** Which checks each blocking finding came from, by its key. */
+    findingChecks?: Record<string, string[]>;
     /** rigour.yml or .rigour/ files this change edits: they steer the review, so they are called out. */
     controlFilesChanged: string[];
     /** Candidates for the reviewer to confirm (a nested scan, a property that only leaves through serialisation), from the typed checks. */
@@ -127,6 +134,15 @@ export interface ReviewResult {
     diffTestsRefused?: string;
     /** The goal the description declared, when the goal check ran on one with something to check. */
     goal?: Goal;
+    /**
+     * The team's written rules that can stop work and apply to this change, and what is known of each: broken, no break
+     * found by its words, what the agent that wrote the change says, or not checked (rules/rule-check.ts).
+     */
+    rules?: RuleStatus[];
+    /** Must rules that say too little of where they apply to match them to this change: counted, never as checked. */
+    rulesUnplaced?: number;
+    /** Must rules the base has that this change took out or reworded (rules/rule-check.ts): said, for the person reviewing it. */
+    rulesDropped?: Array<{ source: string; line?: number; text: string }>;
     /** The lessons the team's compiled checks covered on this change: a model reviewer is told so instead of the lesson. */
     covered: CoveredLesson[];
     /** Blocking findings by the check that produced them, as the summary names it (blocking-checks.ts). */
@@ -203,7 +219,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     const optIn = (failures: Failure[], block: boolean | undefined): Failure[] => failures.map(f => ({ ...f, certainty: block ? 'proven' : 'likely' }));
     reviewCheck('query-patterns', 'query_patterns', optIn(queryPatternFailures(input.cwd, changedLines, input.config), input.config.gates.query_patterns?.block));
     reviewCheck('optional-params', 'optional_params', optionalParamFailures(input.cwd, changedLines, input.config));
-    reviewCheck('duplicate-functions', 'duplicate_functions', optIn(duplicateFunctionFailures(input.cwd, changedLines, input.config), input.config.gates.duplicate_functions?.block));
+    const copies = duplicateFunctionFailures(input.cwd, changedLines, input.config);
+    copies.push(...await repositoryCopyFailures(input.cwd, { changedLines, diff: whole }, input.config, copies));
+    reviewCheck('duplicate-functions', 'duplicate_functions', optIn(copies, input.config.gates.duplicate_functions?.block));
     reviewCheck('change-sweep', 'change_sweep', optIn([
         ...loopCopyFailures(input.cwd, changedLines, input.config),
         ...partialFixFailures(input.cwd, changedLines, input.config),
@@ -237,6 +255,13 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     split.fileFindings = identifyFindings(input.cwd, split.fileFindings);
     split.contextFindings = identifyFindings(input.cwd, split.contextFindings);
     const quiet = quietSplit(input.cwd, [...split.findings, ...identifyFindings(input.cwd, goalFindings)], input.config.review?.include_heuristics, input.trustedRef);
+    // The team's written rules. A broken one is accepted by a person's override (rules/rule-overrides.ts), not by a dismissal, which an agent can record.
+    const rules = checkRules({ cwd: input.cwd, config: input.config, diff, files: notIgnored(Object.keys(changedLines), input.config.ignore), ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), own: input.record !== false && !untrusted });
+    // With a trusted base the rules were read there: taking one out of the change's own copy changed nothing.
+    const dropped = input.trustedRef || input.config.gates.team_rules?.enabled === false ? [] : droppedRules(input.cwd, whole);
+    for (const f of rules.failures) owner.set(f, 'team-rules');
+    const rulesWord = rulesSummary(rules.rules, rules.failures);
+    if (rulesWord) report.summary['team-rules'] = rulesWord;
     if (testChanges) {
         let mutedTestChanges = 0;
         const notes: Failure[] = testChanges.changes.map(change => {
@@ -269,11 +294,17 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         if (!input.trustedRef) upgradeDismissals(input.cwd, quiet.legacyDismissals);
     }
     const gateErrors = crashedGates(report);
+    quiet.speaking.push(...rules.failures.filter(mustFix));
+    quiet.advisory.push(...rules.failures.filter(f => !mustFix(f)));
+    const checks = checksOf([...report.failures, ...goalFindings, ...rules.failures], owner);
     // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
     const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));
     return {
         status: deepError || provenCrashed ? 'ERROR' : quiet.speaking.length > 0 ? 'FAIL' : 'PASS',
         ...(testChanges ? { testChanges } : {}),
+        rules: rules.rules,
+        ...(rules.unplaced ? { rulesUnplaced: rules.unplaced } : {}),
+        ...(dropped.length ? { rulesDropped: dropped } : {}),
         findings: quiet.speaking,
         advisory: quiet.advisory,
         muted: quiet.muted,
@@ -293,7 +324,9 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         controlFilesChanged: controlFiles(whole),
         hints: typed.hints,
         covered: compiled.covered,
-        blockingByCheck: blockingByCheck(quiet.speaking, [...report.failures, ...goalFindings], owner),
+        blockingByCheck: blockingByCheck(quiet.speaking, checks),
+        findingChecks: Object.fromEntries(quiet.speaking.map(f => [findingKey(f), checks(f)])),
+        checksRun: Object.entries(report.summary).filter(([id, status]) => JUDGED.has(status) && !(id === 'redundancy' && typed.skipped)).map(([id]) => id),
         ...(deepError ? { deepError } : {}),
         ...(typed.error ? { typedError: typed.error } : {}),
         ...(typed.notRun ? { typedNotRun: typed.notRun } : {}),
@@ -301,6 +334,18 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
         ...(diffTestsRefused ? { diffTestsRefused } : {}),
         ...(checkedGoal ? { goal: checkedGoal } : {}),
     };
+}
+
+/** The changed files `ignore` in rigour.yml does not leave out. */
+function notIgnored(files: string[], ignore: string[] | undefined): string[] {
+    return ignore?.length ? files.filter(file => !micromatch.isMatch(file, ignore, { dot: true })) : files;
+}
+
+/** The written rules' word in the summary: PASS only when each that applies was read by its words. Without one, the coverage table says what each rests on. */
+function rulesSummary(rules: RuleStatus[], failures: Failure[]): 'PASS' | 'FAIL' | 'NOTE' | undefined {
+    if (failures.some(mustFix)) return 'FAIL';
+    if (failures.length) return 'NOTE';
+    return rules.length && rules.every(r => r.state === 'no-break-found') ? 'PASS' : undefined;
 }
 
 /**
@@ -380,6 +425,9 @@ function blocks(config: Config, id: string): boolean {
     const gate: unknown = (config.gates as Record<string, unknown>)[id.replace(/-/g, '_')];
     return typeof gate === 'object' && gate !== null && (gate as { block?: unknown }).block === true;
 }
+
+/** A summary's word for a check that looked at this change: not one that is off, was skipped or crashed. */
+const JUDGED = new Set(['PASS', 'FAIL', 'NOTE']);
 
 function crashedGates(report: Report): string[] {
     return Object.entries(report.summary).filter(([, status]) => status === 'ERROR').map(([id]) => id);

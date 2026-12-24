@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readiness, readinessJson, type ReviewResult, type ReviewerResult } from '@rigour-labs/core';
 import { postCheckRun } from './review-check-run.js';
-import { summaryBody, type ReviewReport } from './review-post.js';
+import type { ReviewReport } from './review-post.js';
+import { summaryBody } from './review-post-summary.js';
 import { storedVerdictDistrust } from './review-stored-trust.js';
 
 const NOT_TRUSTED = 'not verified (stored verdict not trusted in enforcing run)';

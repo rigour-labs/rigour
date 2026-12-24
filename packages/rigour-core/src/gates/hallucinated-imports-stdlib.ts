@@ -233,6 +233,8 @@ export function isJavaStdlib(importPath: string): boolean {
     const prefixes = [
         'java.', 'javax.', 'jakarta.',
         'sun.', 'com.sun.', 'jdk.',
+        // The JDK's java.xml and java.security.jgss modules
+        'org.w3c.dom.', 'org.xml.sax.', 'org.ietf.jgss.',
         // Android SDK
         'android.', 'androidx.',
         // Common ecosystem (so ubiquitous they're basically stdlib)

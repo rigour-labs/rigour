@@ -68,7 +68,7 @@ One round per human review:
 | --- | --- |
 | `id` | The round's name, used by `--round` |
 | `commit` | The commit the person reviewed (at least 7 characters). It must exist in your clone; fetch the branch it was reviewed on if it does not |
-| `base` | Where the reviewed commit left the main branch (their merge-base), so the round reviews only the branch's own changes, never main's |
+| `base` | Where the reviewed commit left the branch it merges into (their merge-base), so the round reviews only the change's own commits, never that branch's |
 | `reviewed_at` | Optional. With `--reviewer`, reviews and comments posted from this time on are hidden from the reviewer, and it reads the pull request description as it was at that time (from GitHub's edit history). If that version cannot be recovered, it gets no description, never today's |
 | `pr` | Optional. The pull request the reviewer reads, since the round's checkout is detached. Without it, `--reviewer` reviews the commit **blind**: no human review, no description, and GitHub is never asked |
 | `points` | What the person said. Each has an `id`, a `point` (the sentence, for the report) and a match |
@@ -89,7 +89,7 @@ This reads the pull request's reviews through `gh` and writes one round per revi
 
 - An inline comment becomes a point with its file (as an escaped pattern) and a window of 10 lines either side of its line. A comment with no line is marked `needs`.
 - Each bulleted or numbered line in the review body, and each bold or heading block (`**1. The retry window is unbounded**`), becomes a point with no file, marked `needs`: add its `file` and `text` patterns once. The body is read as `rigour learn-reviews` reads it, so the ledger and the learner see the same points.
-- `base` is the merge-base of the reviewed commit and the main branch as it was when the review was posted. A branch that merged main in is measured from the newest main it contains. When a round's base is older than that, `rigour backtest` warns: the diff would include main's own commits, and anything found on them would be scored as the branch's.
+- `base` is the merge-base of the reviewed commit and the branch the pull request merges into, as it was when the review was posted. That branch is fetched when your clone does not have it; when it was deleted since, main is used. A branch that merged main in is measured from the newest main it contains. When a round's base is older than that, `rigour backtest` warns: the diff would include main's own commits, and anything found on them would be scored as the branch's.
 - `must_not_flag` is left empty for you to fill in.
 
 Rounds already in the ledger with the same `id` are replaced; others are kept. The command prints how many points still need a pattern. Set `review.github_account` in `rigour.yml` (or `RIGOUR_GITHUB_ACCOUNT`) when `gh` holds several accounts.
@@ -100,6 +100,7 @@ Rounds already in the ledger with the same `id` are replaced; others are kept. T
 rigour backtest                 # every round
 rigour backtest --round pr212-r2  # one round
 rigour backtest --reviewer      # the reviewer too, with each round's review hidden
+rigour backtest --compare-prompts # the reviewer with two prompts, and which found more
 rigour backtest --json          # { passed, unadjudicated, rounds } as JSON
 rigour backtest -c <path>       # this rigour.yml, as it is in your working tree today, for every round
 rigour backtest --config-now    # today's rigour.yml for every round, not the commit's
@@ -178,7 +179,7 @@ A blocking finding that matches no point and no `must_not_flag` row is **unadjud
 
 ### Comparing judges
 
-When two or more judges ran (`mode: full`, or a panel), the report adds what each judge raised on its own. An example of its shape (illustrative numbers):
+When two or more judges ran (`mode: full`), the report adds what each judge raised on its own. An example of its shape (illustrative numbers):
 
 ```
 Judges (4 round(s), 11 human point(s))
@@ -190,15 +191,45 @@ Judges (4 round(s), 11 human point(s))
 
 Kappa is Cohen's kappa over the ledger's points: agreement beyond chance on which points each judge raised. Above 0.8 the report adds that the judges share blind spots and a second one adds little. A judge whose catches the others always make too is not earning its runs. Dollars appear only when the CLIs report them, and the cost per caught point divides by every point caught in those rounds, by any check or judge.
 
-To decide whether `escalate: risk` is safe, run the same rounds with it and with `escalate: always`, and compare: switch only if no point the always-on panel caught goes missing. Write each setting into its own copy of `rigour.yml` and pass it with `-c`, which uses that file exactly, on every round, whatever the commits had:
+To decide whether one judge is enough, run the same rounds with `mode: single` and with `mode: full`, and compare: keep one only if no point the second judge caught goes missing. Write each setting into its own copy of `rigour.yml` and pass it with `-c`, which uses that file exactly, on every round, whatever the commits had:
 
 ```bash
-rigour backtest --reviewer -c rigour.risk.yml --json > risk.json
-rigour backtest --reviewer -c rigour.always.yml --json > always.json
+rigour backtest --reviewer -c rigour.single.yml --json > single.json
+rigour backtest --reviewer -c rigour.full.yml --json > full.json
 ```
+
+### Comparing prompts
+
+```bash
+rigour backtest --compare-prompts
+```
+
+It reviews every round in the ledger twice, with the [numbered steps and with the short prompt](./REVIEWER.md#the-short-prompt),
+the same judges and [every point reported](./REVIEWER.md#find-everything-and-decide-yourself-what-blocks). An example of its
+shape (illustrative numbers):
+
+```
+Two prompts on the same 14 round(s), 41 point(s) people made
+  the numbered steps: raised 24/41, 52 other point(s), 1 block(s) on code people approved, $11.20, 260s a round
+  the short prompt: raised 27/41, 80 other point(s), 1 block(s) on code people approved, $6.90, 170s a round
+  only the numbered steps raised: pr12-r1 R1-2, pr31-r2 R2-1
+  only the short prompt raised: pr9-r1 R1-1, pr12-r1 R1-4, pr27-r1 R1-1, pr27-r1 R1-3, pr40-r3 R3-2
+Neither is clearly better: a gap this size can be chance. Keep the prompt you have, or add rounds and run it again.
+```
+
+- **Raised** is a person's point the reviewer found itself, at any severity, with a quote that is in the code. Points your
+  deterministic checks found don't count, since they are the same under both.
+- **Other points** match nothing in the ledger. Some are real and nobody wrote them down, so read a few before you switch:
+  they are in `.rigour/backtest/<round>-<commit>-<prompt>.json`.
+- **A winner is named** only when two equal prompts would rarely give a lead like it: at most 1 time in 10, counted over
+  the points only one of them raised. That takes at least 5 such points, and more when they split both ways.
+- A round where either prompt gave no verdict is left out of both, and listed.
+
+It takes two reviews a round, on your own agent logins. `--round <id>` tries it on one first. The exit code is 0 when
+every round counted, whoever won, and 1 otherwise.
 
 ## What the number means
 
-The score is on your own history, not a benchmark: the reviewer's points are the standard, so the ledger says what your team's reviews would have been spared. It measures recall against points people made and false blocks on code they approved. It does not measure findings no one wrote down: a blocking finding that matches no point and no `must_not_flag` row is counted as unadjudicated and scored neither way.
+The score is on your own history, not a benchmark (for that, see [the public benchmark](./PUBLIC_BENCHMARK.md)): the reviewer's points are the standard, so the ledger says what your team's reviews would have been spared. It measures recall against points people made and false blocks on code they approved. It does not measure findings no one wrote down: a blocking finding that matches no point and no `must_not_flag` row is counted as unadjudicated and scored neither way.
 
 Keep the rounds of every reviewed pull request you care about, and judge a rule by its rows rather than by what it should catch.

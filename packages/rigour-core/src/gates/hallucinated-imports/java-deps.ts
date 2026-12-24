@@ -28,14 +28,38 @@ function sharedParent(parent: string): boolean {
     return SHARED_PARENTS.has(parent) || SHARED_ROOTS.some(root => parent === root || parent.startsWith(`${root}.`));
 }
 
+/** Words that say who hosts a library, not what it is: `com.googlecode.x`, `io.github.y`. */
+const HOST_WORDS = new Set(['com', 'org', 'net', 'io', 'dev', 'java', 'google', 'googlecode', 'github', 'gitlab', 'sourceforge', 'apache', 'eclipse', 'maven', 'spring', 'springframework', 'android', 'kotlin']);
+const words = (name: string) => name.toLowerCase().split(/[-._]/).filter(Boolean);
+
+/**
+ * An import a declared `group:artifact` accounts for though the group is not the package's: a jar may use any package
+ * root it likes. Either the artifact's own words are the import's, in order (`commons-io` → `org.apache.commons.io`,
+ * `joda-time` → `org.joda.time`, `junit:junit` → `org.junit`), or the import's organisation is named in a library that
+ * another one publishes (`com.googlecode.owasp-java-html-sanitizer` → `org.owasp.html`).
+ */
+function declaredByArtifact(importPath: string, group: string, artifact: string): boolean {
+    const segments = importPath.toLowerCase().split('.');
+    const named = words(artifact);
+    if (named.length > 1 || group === artifact) {
+        if (segments.some((_, i) => i > 0 && named.every((word, j) => segments[i + j] === word))) return true;
+    }
+    const organisation = segments[1] ?? '';
+    if (organisation.length < 4 || HOST_WORDS.has(organisation) || group.toLowerCase().split('.')[1] === organisation) return false;
+    return [...words(group), ...named].includes(organisation);
+}
+
 /**
  * An import a declared group accounts for: one under the group itself; one under the group's parent when that parent
  * is still three or more segments (`com.fasterxml.jackson.core` → `com.fasterxml.jackson.*`), never an organisation's
  * whole namespace (`com.google`, `org.springframework`, `io.github`) nor a vendor's shared one (SHARED_PARENTS); or one under a known package root of the group.
+ * A declaration written `group:artifact` also counts by its artifact.
  */
 export function declaredByGroup(importPath: string, groups: Set<string>): boolean {
     const under = (root: string) => importPath === root || importPath.startsWith(`${root}.`);
-    for (const group of groups) {
+    for (const declared of groups) {
+        const [group, artifact] = declared.split(':');
+        if (artifact && declaredByArtifact(importPath, group, artifact)) return true;
         if (under(group)) return true;
         const parent = group.split('.').slice(0, -1);
         if (parent.length >= 3 && !sharedParent(parent.join('.')) && under(parent.join('.'))) return true;
@@ -44,7 +68,7 @@ export function declaredByGroup(importPath: string, groups: Set<string>): boolea
     return false;
 }
 
-/** The groups a Gradle version catalog declares (`module = "g:a"`, `group = "g"`, or `"g:a:v"`), in `dir`'s gradle folder. */
+/** What a Gradle version catalog declares (`module = "g:a"`, `group = "g"`, or `"g:a:v"`), as groups and `group:artifact`, in `dir`'s gradle folder. */
 export function versionCatalogGroups(dir: string): string[] {
     const file = path.join(dir, 'gradle', 'libs.versions.toml');
     let text: string;
@@ -54,7 +78,16 @@ export function versionCatalogGroups(dir: string): string[] {
         return [];
     }
     const groups = new Set<string>();
-    for (const m of text.matchAll(/\b(?:module|group)\s*=\s*"([\w.-]+)(?::[^"]*)?"/g)) groups.add(m[1]);
-    for (const m of text.matchAll(/=\s*"([\w.-]+\.[\w.-]+):[\w.-]+:[^"]+"/g)) groups.add(m[1]);
+    const add = (group: string, artifact?: string) => {
+        groups.add(group);
+        if (artifact) groups.add(`${group}:${artifact}`);
+    };
+    for (const m of text.matchAll(/\b(?:module|group)\s*=\s*"([\w.-]+)(?::([\w.-]+))?"(?:\s*,\s*name\s*=\s*"([\w.-]+)")?/g)) add(m[1], m[2] ?? m[3]);
+    for (const m of text.matchAll(/=\s*"([\w.-]+):([\w.-]+):[^"]+"/g)) add(m[1], m[2]);
     return [...groups];
+}
+
+/** Every group a pom.xml names, and each `group:artifact` where the two stand together. */
+export function mavenDeclarations(pom: string): string[] {
+    return [...pom.matchAll(/<groupId>\s*([^<\s]+)\s*<\/groupId>(?:\s*<artifactId>\s*([^<\s]+)\s*<\/artifactId>)?/g)].flatMap(m => (m[2] ? [m[1], `${m[1]}:${m[2]}`] : [m[1]]));
 }

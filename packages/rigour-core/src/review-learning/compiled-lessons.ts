@@ -1,6 +1,6 @@
 /**
  * A verified lesson turned into a check that runs without a model. Only lessons a person confirmed (accepted, a
- * correction) or that recurred across pull requests qualify, never one an outcome alone promoted. Compilation is a
+ * correction, or one recurrence had promoted that they kept) qualify, never one an outcome alone promoted. Compilation is a
  * template, not a model: a lesson compiles only when it names its file and its symbols in backticks and says, in so many
  * words, what is wrong:
  *
@@ -20,11 +20,17 @@ import micromatch from 'micromatch';
 import type { Config, Failure } from '../types/index.js';
 import { execFileSync } from 'child_process';
 import { lessonState, readLessons, updateLessons, type ReviewLesson } from './lessons.js';
+import { countedKeys, readAsItIs } from '../person/counted.js';
+import { recordDecision } from '../person/decisions.js';
+import { teamText } from '../person/team-base.js';
+import { readStateFile } from '../review/trusted-state.js';
+import { nameOf, recordLessonDecision, type Decider } from './counted-lessons.js';
 import type { CoveredLesson } from '../review/settled-checks.js';
 import { branchBase } from '../gates/logic-drift-git-base.js';
 import { threadReviews } from '../outcomes/run.js';
 import { parseDiff } from '../utils/diff.js';
-import { sharedStateDir } from '../utils/local-state.js';
+import { writeJsonAtomic } from '../utils/file-lock.js';
+import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 
 const STORE = path.join('.rigour', 'compiled-checks.json');
 /** How far from the trigger line the required symbol may sit for a `require` check. */
@@ -75,7 +81,7 @@ const FORBID = [
 ];
 const REQUIRE = /\b(?:always|must|every|needs? to|has to)\b/i;
 
-/** Whether a lesson may be compiled: verified by a person, a correction or recurrence, never by an outcome alone. */
+/** Whether a lesson may be compiled: verified by a person or a correction, or kept by one, never by an outcome alone. */
 function compilable(lesson: ReviewLesson | undefined): boolean {
     if (!lesson) return false;
     const { state, promotedBy } = lessonState(lesson);
@@ -102,7 +108,7 @@ function compileLesson(lesson: ReviewLesson, at = new Date().toISOString()): Com
  * (new proposals only); returns them. A decided check is never re-proposed.
  */
 export function proposeCompiledChecks(cwd: string): CompiledCheck[] {
-    const checks = readCompiledChecks(cwd);
+    const checks = storedChecks(cwd);
     const known = new Set(checks.map(c => c.lessonId));
     const proposed = readLessons(cwd).filter(l => !known.has(l.id)).map(l => compileLesson(l)).filter((c): c is CompiledCheck => !!c);
     if (proposed.length === 0) return [];
@@ -112,9 +118,10 @@ export function proposeCompiledChecks(cwd: string): CompiledCheck[] {
 }
 
 /** A person's decision on a compiled check: approve it (it runs) or take it back (it stops). Undefined when there is no such check. */
-export function decideCompiledCheck(cwd: string, id: string, state: 'active' | 'withdrawn', by: string): CompiledCheck | undefined {
+export function decideCompiledCheck(cwd: string, id: string, state: 'active' | 'withdrawn', who: Decider): CompiledCheck | undefined {
+    const by = nameOf(who);
     if (!by.trim()) throw new Error('a compiled check is decided by a named person: their git email is committed with it');
-    const checks = readCompiledChecks(cwd);
+    const checks = storedChecks(cwd);
     const check = checks.find(c => c.id === id);
     if (!check) return undefined;
     return updateLessons(cwd, lessons => {
@@ -125,7 +132,12 @@ export function decideCompiledCheck(cwd: string, id: string, state: 'active' | '
         Object.assign(check, { state, by, at });
         writeCompiledChecks(cwd, checks);
         // The lesson keeps the decision too: what its check did is part of its trail.
-        if (lesson) lesson.evidence.push({ kind: 'compiled', pr: lesson.evidence[0]?.pr ?? 0, comment: `compiled-${check.id}-${at}`, author: by, detail: `${state === 'active' ? 'approved' : 'took back'} compiled check ${check.id}`, at });
+        if (lesson) {
+            const evidence = { kind: 'compiled' as const, pr: lesson.evidence[0]?.pr ?? 0, comment: `compiled-${check.id}-${at}`, author: by, detail: `${state === 'active' ? 'approved' : 'took back'} compiled check ${check.id}`, at };
+            lesson.evidence.push(evidence);
+            recordLessonDecision(cwd, lesson, evidence, who);
+        }
+        recordDecision(cwd, { kind: 'lesson', key: checkKey(check), answer: 'yes', by, via: typeof who === 'string' ? 'terminal' : who.via });
         return check;
     });
 }
@@ -147,18 +159,40 @@ export function suspension(check: CompiledCheck, lessons: Map<string, ReviewLess
     return compilable(lesson) ? undefined : `lesson ${check.lessonId} no longer qualifies (${lessonState(lesson).state}): suspended, the lesson is back with the model reviewer`;
 }
 
-export function readCompiledChecks(cwd: string): CompiledCheck[] {
+function checksIn(text: string | null | undefined): CompiledCheck[] {
     try {
-        const data = JSON.parse(fs.readFileSync(path.join(cwd, STORE), 'utf8'));
+        const data = JSON.parse(text ?? '');
         return Array.isArray(data?.checks) ? data.checks : [];
     } catch {
         return [];
     }
 }
 
+/** What the file says, for whoever writes it back. */
+const storedChecks = (cwd: string): CompiledCheck[] => checksIn(readStateFile(cwd, STORE));
+
+/** A decision on a check, as the person's record names it. */
+const checkKey = (check: CompiledCheck): string => `check/${check.id}/${check.state}/${check.at}`;
+
+/**
+ * The checks as people decided on them. Approving one or taking it back counts when the team's copy says so or a person
+ * did it here (person/counted.ts); otherwise the check is as the team has it, or a proposal still. One the team runs
+ * runs on when the file here has lost it.
+ */
+export function readCompiledChecks(cwd: string): CompiledCheck[] {
+    const stored = storedChecks(cwd);
+    if (readAsItIs(cwd)) return stored;
+    const team = checksIn(teamText(cwd, STORE));
+    const counted = countedKeys(cwd, 'compiled-checks', 'lesson', stored.filter(c => c.state !== 'proposed').map(checkKey), () => team.map(checkKey));
+    const here = new Set(stored.map(c => c.id));
+    return [
+        ...stored.map((check): CompiledCheck => (check.state === 'proposed' || counted.has(checkKey(check)) ? check : team.find(c => c.id === check.id) ?? { ...check, state: 'proposed' })),
+        ...team.filter(c => c.state === 'active' && !here.has(c.id)),
+    ];
+}
+
 function writeCompiledChecks(cwd: string, checks: CompiledCheck[]): void {
-    sharedStateDir(cwd);
-    fs.writeFileSync(path.join(cwd, STORE), `${JSON.stringify({ version: 1, checks }, null, 2)}\n`);
+    writeJsonAtomic(sharedFileToWrite(cwd, STORE), { version: 1, checks });
 }
 
 const word = (symbol: string) => new RegExp(`(^|[^\\w$])${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w$]|$)`);

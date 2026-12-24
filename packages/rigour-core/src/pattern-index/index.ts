@@ -27,6 +27,7 @@ export {
     loadPatternIndex,
     getDefaultIndexPath
 } from './indexer.js';
+export { readIndex } from './index-store.js';
 
 // Matcher
 export {
@@ -38,6 +39,7 @@ export {
 
 // Reuse check before writing
 export { assessPattern, type PatternQuery, type PatternAssessment } from './assess.js';
+export { namesByFile } from '../brief/likely-code.js';
 
 // Staleness Detection
 export {

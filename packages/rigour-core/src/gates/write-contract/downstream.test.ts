@@ -64,9 +64,12 @@ describe('the run\'s own budgets', () => {
 
     it('names the time allowed when a run runs out of it, pointing the hook at `rigour check`', () => {
         const sources = new Sources(repo, { changed: ['src/build.ts'], bounds: EDIT_BOUNDS, budgetMs: 0 });
+        // The clock is held still for the first check: with no time allowed, a millisecond passing between its two
+        // reads of the clock would already be past the deadline.
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
         sources.checkTime();
-        const later = Date.now() + 1;
-        vi.spyOn(Date, 'now').mockReturnValue(later);
+        clock.mockReturnValue(now + 1);
         expect(() => sources.checkTime()).toThrow(expect.objectContaining({ note: 'too far to follow: past the 0 ms allowed; run `rigour check`' }));
     });
 });

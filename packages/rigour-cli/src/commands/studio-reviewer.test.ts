@@ -28,28 +28,29 @@ afterEach(() => {
 describe('the reviewer in Studio', () => {
     it('shows the defaults, where each value comes from, and which agent CLIs exist', async () => {
         const view = await loadStudioReviewer(repo);
-        expect(view).toMatchObject({ branch: 'feature', teamFile: false, user: {}, effective: { enabled: false, mode: 'single', panel: false, source: { mode: 'team', panel: 'team' } } });
-        expect(view.team).toMatchObject({ mode: 'single', panel: 'off', judges: 2, escalate: 'always' });
+        expect(view).toMatchObject({ branch: 'feature', teamFile: false, user: {}, effective: { enabled: false, mode: 'single', source: { mode: 'team' } } });
+        expect(view.team).toMatchObject({ mode: 'single', judges: 2 });
         expect(view.available.map(a => a.name)).toEqual(['claude', 'cursor', 'codex']);
     });
 
     it('saves a person\'s own choice, applies it over the team\'s, and goes back to the team\'s on null', async () => {
-        const on = await saveStudioReviewer(repo, { enabled: true, panel: true, judges: 3 });
-        expect(on.user).toEqual({ enabled: true, panel: true, judges: 3 });
-        expect(on.effective).toMatchObject({ enabled: true, mode: 'full', panel: true, judges: 3, source: { panel: 'user' } });
-        const back = await saveStudioReviewer(repo, { panel: null });
+        const on = await saveStudioReviewer(repo, { enabled: true, mode: 'full', judges: 3 });
+        expect(on.user).toEqual({ enabled: true, mode: 'full', judges: 3 });
+        expect(on.effective).toMatchObject({ enabled: true, mode: 'full', judges: 3, source: { mode: 'user' } });
+        const back = await saveStudioReviewer(repo, { mode: null });
         expect(back.user).toEqual({ enabled: true, judges: 3 });
-        expect(back.effective.panel).toBe(false);
+        expect(back.effective.mode).toBe('single');
     });
 
     it('refuses what a person cannot set, and the team\'s floor still wins over a person\'s choice', async () => {
         await expect(saveStudioReviewer(repo, { mode_required: false })).rejects.toThrow('not a reviewer setting a person can change: mode_required');
         await expect(saveStudioReviewer(repo, { judges: 4 })).rejects.toThrow('judges is 2 or 3');
-        fs.writeFileSync(path.join(repo, 'rigour.yml'), 'version: 1\nreview:\n  reviewer:\n    mode: full\n    panel: required\n');
-        const view = await saveStudioReviewer(repo, { panel: false });
+        fs.writeFileSync(path.join(repo, 'rigour.yml'), 'version: 1\nreview:\n  reviewer:\n    mode: full\n    mode_required: true\n');
+        const view = await saveStudioReviewer(repo, { mode: 'single' });
         expect(view.teamFile).toBe(true);
-        expect(view.effective).toMatchObject({ panel: true, required: { panel: true } });
-        expect(view.effective.refused).toEqual(['panel off (user) refused: rigour.yml sets review.reviewer.panel: required']);
+        expect(view.effective).toMatchObject({ mode: 'full', required: { mode: true } });
+        expect(view.effective.refused).toEqual(['mode single (user) refused: rigour.yml sets review.reviewer.mode_required with mode full']);
+        await expect(saveStudioReviewer(repo, { panel: true })).rejects.toThrow('not a reviewer setting a person can change: panel');
     });
 
     it('dismisses only with a finding id and a reason', async () => {
@@ -65,14 +66,14 @@ describe('the reviewer in Studio', () => {
         fs.writeFileSync(path.join(repo, 'rigour.yml'), yml);
         execFileSync('git', ['-C', repo, 'add', 'rigour.yml']);
         execFileSync('git', ['-C', repo, 'commit', '-qm', 'team config']);
-        const view = await saveTeamReviewer(repo, { patch: { mode: 'full', panel: 'required', judges: 3 } });
+        const view = await saveTeamReviewer(repo, { patch: { mode: 'full', mode_required: true, judges: 3 } });
         const after = fs.readFileSync(path.join(repo, 'rigour.yml'), 'utf8');
         expect(after).toContain('# Team gates');
         expect(after).toContain('# agreed in the retro');
-        expect(after).toMatch(/mode: full[\s\S]*panel: required[\s\S]*judges: 3/);
+        expect(after).toMatch(/mode: full[\s\S]*mode_required: true[\s\S]*judges: 3/);
         expect(view.diff).toContain('-    mode: single');
-        expect(view.diff).toContain('+    panel: required');
-        expect(view.effective).toMatchObject({ mode: 'full', panel: true, judges: 3, required: { panel: true } });
+        expect(view.diff).toContain('+    mode_required: true');
+        expect(view.effective).toMatchObject({ mode: 'full', judges: 3, required: { mode: true } });
         await saveTeamReviewer(repo, { patch: { judges: null } });
         expect(fs.readFileSync(path.join(repo, 'rigour.yml'), 'utf8')).not.toContain('judges');
     });

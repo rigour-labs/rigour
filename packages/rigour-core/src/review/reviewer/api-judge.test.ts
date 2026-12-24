@@ -40,6 +40,15 @@ function model(turns: Array<{ tools?: Array<{ name: string; args: object }>; tex
 const options = (fetchImpl: typeof fetch, extra: Partial<Parameters<typeof runApiJudge>[1]> = {}) => ({ url: 'https://example.test/v1', model: 'some-model', key: 'k', maxTurns: 10, timeoutMs: 30_000, cwd: repo, roots: [repo, work], fetchImpl, ...extra });
 
 describe('the API judge', () => {
+    it("offers the host's tools beside its own, and gives the model what one said", async () => {
+        const { fetchImpl, seen } = model([{ tools: [{ name: 'prod__errors', args: { path: 'a.ts' } }] }, { text: 'done' }]);
+        const hostTools = { tools: [{ name: 'prod__errors', server: 'prod', tool: 'errors', description: 'Errors', inputSchema: { type: 'object' } }], call: async (name: string, args: object) => ({ text: `${name} ${JSON.stringify(args)}: 412`, failed: false }) };
+        const answer: ApiJudgeAnswer = JSON.parse((await runApiJudge('review this', options(fetchImpl, { hostTools }))).stdout);
+        expect(seen[0].tools.map((t: any) => t.function.name)).toEqual(['read_file', 'search', 'list_dir', 'git', 'prod__errors']);
+        expect(seen[1].messages.at(-1).content).toBe('prod__errors {"path":"a.ts"}: 412');
+        expect(answer.trace.calls).toMatchObject([{ tool: 'prod__errors', target: '{"path":"a.ts"}' }]);
+    });
+
     it('runs the tools the model asks for inside the checkout and the inputs, then returns its answer with the usage and the trace', async () => {
         const { fetchImpl, seen } = model([
             { tools: [{ name: 'read_file', args: { path: path.join(work, 'full.diff') } }, { name: 'read_file', args: { path: 'src/job.ts', start_line: 2, end_line: 2 } }] },
@@ -74,6 +83,24 @@ describe('the API judge', () => {
             'refused: option --output=/tmp/x is not allowed for git log', 'refused: only git log, show, diff, blame, ls-files, rev-parse, merge-base (search the files with the search tool)',
             'refused: no tool named nope',
         ]);
+    });
+
+    it('reads and searches a related repository the host gave, git history or not, and what git ignores there is left out', async () => {
+        const related = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'related-')));
+        try {
+            fs.writeFileSync(path.join(related, 'client.ts'), 'export const send = () => job();\n');
+            fs.writeFileSync(path.join(related, '.gitignore'), 'dist.ts\n');
+            fs.writeFileSync(path.join(related, 'dist.ts'), 'const built = job();\n');
+            const { fetchImpl, seen } = model([
+                { tools: [{ name: 'search', args: { pattern: 'job\\(\\)', path: related } }, { name: 'read_file', args: { path: path.join(related, 'client.ts') } }] },
+                { text: 'ok' },
+            ]);
+            await runApiJudge('p', options(fetchImpl, { roots: [repo, work, related] }));
+            const results = seen[1].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content.trim());
+            expect(results).toEqual(['client.ts:1:export const send = () => job();', '1: export const send = () => job();\n2:']);
+        } finally {
+            fs.rmSync(related, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
     });
 
     it('runs only the git options on its list, so no spelling or prefix of another runs a command, writes, or reads outside', async () => {

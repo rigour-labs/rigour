@@ -30,12 +30,12 @@ This writes, for you to commit (setup ends by listing each file it wrote or chan
 | File | What it is |
 | --- | --- |
 | `rigour.yml` | The team's settings. Start with the defaults; see [Configuration](./CONFIGURATION.md). |
-| Each agent's project hooks | After every edit, before "done" and before a push, as each agent supports ([which agent gets which](./DEVELOPMENT.md#which-agent-gets-which-moment)). Written for the agents the repository shows signs of (a `.claude`, `.cursor`, `.windsurf` or `.clinerules` folder, a `.windsurfrules` file or a `CLAUDE.md`), Claude Code when there are none: `.claude/settings.json`, `.cursor/hooks.json`, `.windsurf/hooks.json` (or `.devin/hooks.json` when it defines hooks: [Windsurf](./AGENTS.md#windsurf)), `.clinerules/hooks/`. Merged into what is there; your other settings stay, and so does the file's indentation (a file setup creates uses 2 spaces). |
-| `.mcp.json`, `.cursor/mcp.json` | Rigour's MCP server for Claude Code and Cursor, so agents can ask Rigour for review tasks, lessons and existing helpers. |
+| Each agent's project hooks | After every edit, before "done" and before a push, as each agent supports ([which agent gets which](./DEVELOPMENT.md#which-agent-gets-which-moment)). Written for the agents the repository shows signs of (a `.claude`, `.codex`, `.cursor`, `.windsurf` or `.clinerules` folder, a `.windsurfrules` file or a `CLAUDE.md`), Claude Code when there are none: `.claude/settings.json`, `.codex/hooks.json` (each person [trusts it once](./AGENTS.md#codex) in Codex), `.cursor/hooks.json`, `.windsurf/hooks.json` (or `.devin/hooks.json` when it defines hooks: [Windsurf](./AGENTS.md#windsurf)), `.clinerules/hooks/`. Merged into what is there; your other settings stay, and so does the file's indentation (a file setup creates uses 2 spaces). |
+| `.mcp.json`, `.cursor/mcp.json`, `.codex/config.toml` | Rigour's MCP server for Claude Code, Cursor and Codex, so agents can ask Rigour for review tasks, lessons and existing helpers. |
 | `.rigour/bin/rigour.mjs` | Rigour's launcher, which the hooks run Rigour through: the pinned version installed in the clone (`npm install -D @rigour-labs/cli@<version>`) or on `PATH`, else through npx, which downloads it when its cache is empty ([how hooks run Rigour](./AGENTS.md)). |
 | `.gitignore` lines | Keep Rigour's local state out of git, except the files a team shares (below). |
 
-To add an agent later, run `rigour hooks init --tool cursor` (or `cline`, `windsurf`, `all`) and commit what it writes.
+To add an agent later, run `rigour hooks init --tool cursor` (or `codex`, `cline`, `windsurf`, `all`) and commit what it writes.
 
 Agent instructions are optional: the MCP tools describe themselves and the hooks enforce. With
 `rigour setup --team --instructions`, Rigour writes one `AGENTS.md` (the file most coding agents read) and a
@@ -97,7 +97,7 @@ repository on that person's machine.
 
 The team can set floors no personal choice goes below:
 
-- `review.reviewer.panel: required` or `review.reviewer.mode_required: true`: no person or run may review
+- `review.reviewer.mode_required: true`: no person or run may review
   with fewer judges, turn the reviewer off, or add judges only for risky changes.
 - `review.reviewer.dismissals`: only the team decides whether the reviewer's findings can be dismissed.
 - Caps: a person can set a lower daily cap, never a higher one.

@@ -18,7 +18,7 @@
   },
   "scripts": {
     "build": "pnpm -r build",
-    "test": "pnpm -r test && pnpm test:release && pnpm test:docs",
+    "test": "pnpm -r test && pnpm test:release && pnpm test:docs && pnpm test:benchmark && pnpm test:with-without",
     "test:release": "node --test scripts/action.test.mjs scripts/commit-types.test.mjs scripts/npm-release-readiness.test.mjs scripts/promote-release.test.mjs scripts/release-config.test.mjs scripts/release-gates.test.mjs scripts/publish-packages.test.mjs scripts/published-files.test.mjs",
     "lint": "pnpm -r lint",
     "accuracy:check": "pnpm --filter @rigour-labs/core exec vitest run src/gates/hallucinated-imports.test.ts src/gates/phantom-apis.test.ts src/gates/security-patterns.test.ts src/gates/security-patterns-owasp.test.ts src/gates/test-quality.test.ts src/gates/deprecated-apis.test.ts src/gates/hallucinated-imports-sveltekit.test.ts src/gates/side-effect-analysis.test.ts src/gates/frontend-secret-exposure.test.ts src/semantic/benchmark.test.ts src/semantic/learn/learn.test.ts src/semantic/intent/intent.test.ts src/gates/semantic-bugs.test.ts",
@@ -28,7 +28,11 @@
     "verify:release": "node scripts/verify-release-readiness.mjs",
     "publish:packages": "node scripts/publish-packages.mjs",
     "test:docs": "node --test scripts/docs/config-reference.test.mjs",
+    "test:benchmark": "node --import tsx --test scripts/public-benchmark/scoring.test.mjs scripts/public-benchmark/review.test.mjs scripts/public-benchmark/run.test.mjs scripts/real-judge-check.test.mjs",
+    "test:with-without": "node --test scripts/with-without/score.test.mjs scripts/with-without/stops.test.mjs scripts/with-without/report.test.mjs scripts/with-without/tools.test.mjs scripts/with-without/hooks.test.mjs",
     "docs:config": "node scripts/docs/config-reference.mjs --write",
+    "benchmark:public": "node scripts/public-benchmark/run.mjs",
+    "with-without": "node scripts/with-without/run.mjs",
     "learning-report": "node scripts/learning-report/run.mjs",
     "learning-report:brief-check": "node scripts/learning-report/brief-check.mjs"
   },

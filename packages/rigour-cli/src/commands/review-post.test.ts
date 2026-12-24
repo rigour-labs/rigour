@@ -1,6 +1,7 @@
 import { buildRecord, readiness, readinessJson, type ReviewResult } from '@rigour-labs/core';
 import { describe, expect, it, vi } from 'vitest';
-import { findingKey, postReview, rankFindings, receiptLines, summaryBody, type ReportFinding, type ReviewReport } from './review-post.js';
+import { findingKey, postReview, rankFindings, type ReportFinding, type ReportReceipt, type ReviewReport } from './review-post.js';
+import { summaryBody } from './review-post-summary.js';
 
 const target = { token: 't', repo: 'acme/app', pr: 7, sha: 'abc123' };
 const BOT = { login: 'github-actions[bot]' };
@@ -28,7 +29,7 @@ function fakeGitHub(state: { review: any[]; issue: any[] }, refuseInline = false
         if (method === 'GET' && path === '/issues/7/comments') return reply(true, page(state.issue));
         if (method === 'POST' && path === '/pulls/7/reviews') {
             if (refuseInline) return reply(false);
-            state.review.push(...body.comments.map((c: any) => ({ body: c.body, user: BOT })));
+            state.review.push(...body.comments.map((c: any) => ({ id: 1000 + state.review.length, body: c.body, path: c.path, line: c.line, user: BOT })));
             return reply(true);
         }
         if (method === 'POST' && path === '/issues/7/comments') { state.issue.push({ id: state.issue.length + 1, body: body.body, user: BOT }); return reply(true); }
@@ -53,7 +54,7 @@ const report: ReviewReport = {
 describe('the summary with a review record', () => {
     it('carries the record: blocks, should-fixes, counts, judges and the hash', () => {
         const record = buildRecord({ head: 'abcdef0123456789', base: '0123456789abcdef', scope: 'full', verdict: { prior_points: [], redundant: [], reads: [], scans: [], merge_impact: [], findings: [], carried: [], resolved_previous: [] } as any,
-            accounted: { open: [{ id: 'i1', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock' }], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], disputed: [], dismissed: [] },
+            accounted: { open: [{ id: 'i1', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock' }], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], dismissed: [] },
             judges: [{ reviewer: 'claude', cost_usd: 0.5 }], lessonsServed: 0, humanReviews: 0 });
         const body = summaryBody({ ...report, reviewer: { record } }, 1, 1, 0);
         expect(body).toContain('**Review record** · 1 blocking · 0 should-fix');
@@ -172,6 +173,12 @@ describe('postReview', () => {
         expect(state.issue[0].body).toContain('1 finding(s) on changed lines were dismissed');
         expect(state.issue[0].body).toContain('`.rigour/dismissed.json`');
     });
+
+    /** The receipt's lines in the summary. */
+    const receiptLines = (receipt: ReportReceipt) => {
+        const lines = summaryBody({ status: 'PASS', failures: [], receipt }, 0, 0, 0).split('\n');
+        return lines.slice(lines.findIndex(line => line.startsWith('**Quality receipt:**')));
+    };
 
     it('shows the quality receipt: what was reviewed before the PR and what was not', () => {
         const lines = receiptLines({

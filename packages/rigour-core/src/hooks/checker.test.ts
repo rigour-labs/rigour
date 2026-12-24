@@ -52,6 +52,16 @@ describe('runHookChecker', () => {
         expect(optedIn.failures.some(f => f.gate === 'governance')).toBe(true);
     });
 
+    it('stops an edit that adds what a written rule bans by name', async () => {
+        fs.writeFileSync(path.join(testDir, 'AGENTS.md'), '- Never use `console.log`: it is lost in production.\n');
+        const filePath = path.join(testDir, 'src.ts');
+        fs.writeFileSync(filePath, 'export function show(x: number) {\n  console.log(x);\n}\n');
+        const result = await runHookChecker({ cwd: testDir, files: [filePath] });
+        expect(result.failures.filter(f => f.gate === 'team-rule')).toMatchObject([{ file: 'src.ts', line: 2, message: expect.stringContaining('AGENTS.md:1') }]);
+        fs.writeFileSync(filePath, 'export function show(x: number) {\n  return x;\n}\n');
+        expect((await runHookChecker({ cwd: testDir, files: [filePath] })).failures.filter(f => f.gate === 'team-rule')).toEqual([]);
+    });
+
     it("refuses an agent edit to Rigour's own state, even when rigour.yml ignores .rigour/", async () => {
         fs.writeFileSync(path.join(testDir, 'rigour.yml'), 'version: 1\nignore:\n  - ".rigour/**"\n');
         fs.mkdirSync(path.join(testDir, '.rigour'), { recursive: true });
@@ -121,6 +131,16 @@ describe('runHookChecker', () => {
         const result = await runHookChecker({ cwd: testDir, files: [filePath] });
         expect(result.status).toBe('fail');
         expect(result.failures.some(f => f.gate === 'promise-safety')).toBe(true);
+    });
+
+    it('holds nobody for an unguarded JSON.parse in a test, where the parse error is the test failing', async () => {
+        const stopped = async (file: string) => {
+            fs.mkdirSync(path.dirname(path.join(testDir, file)), { recursive: true });
+            fs.writeFileSync(path.join(testDir, file), 'export const read = (text: string) => JSON.parse(text);\n');
+            return (await runHookChecker({ cwd: testDir, files: [file] })).failures.map(f => f.gate);
+        };
+        for (const file of ['src/read.test.ts', 'src/read.spec.mjs', 'tests/helpers.ts', 'src/__tests__/read.ts']) expect(await stopped(file), file).toEqual([]);
+        for (const file of ['src/read.ts', 'src/latest.ts', 'src/testing-tools.js']) expect(await stopped(file), file).toEqual(['promise-safety']);
     });
 
     it('should skip non-existent files gracefully', async () => {

@@ -38,13 +38,16 @@ rigour learn-reviews --promote <id> --why "a retry once re-ran a week of jobs"
 ```
 
 `--list` shows the candidates and lessons so far, each with the id the other commands take. `--promote` makes a
-candidate a lesson, recorded as your decision. The other decisions:
+candidate a lesson, recorded as your decision: it asks at your terminal, and refuses an agent
+([What only a person decides](./PERSON_DECISIONS.md)). The other decisions:
 
 | Command | Use it when |
 | --- | --- |
 | `--reject <id>` | You decided against it; the reviewer is told so |
 | `--not-a-rule <id>` | It was about that one pull request, not a practice |
 | `--scope <id> --to folder` (or `repo`) | The lesson holds beyond the file it was written on |
+| `--scope <id> --to src/orders` (or `"src/orders/**/*.ts"`) | The lesson is for those files, wherever it was learned |
+| `--use-wording <id> --as "…"` | The comment does not say the practice well: say it in your own words |
 | `--take-back <id>` | You change your mind; it becomes a candidate again |
 
 `rigour studio` shows the same list, with a button for each decision.
@@ -59,8 +62,21 @@ Use a file the lesson was written on. The lesson appears with its source, for ex
 `rigour setup`, Claude Code is told it before its first edit of that file; Cursor and Codex get it when they call the
 `rigour_brief` tool ([Coding agents and MCP](./AGENTS.md)).
 
-Candidates and lessons are kept in this checkout, so a fresh clone or a new worktree starts with none: run
-`rigour learn-reviews` there too. Where they are kept and how they are shared: [The reviewer](./REVIEWER.md#how-it-learns).
+Candidates and lessons are kept on this machine for every worktree of the repository, so a fresh clone starts with none:
+run `rigour learn-reviews` there too. Where they are kept and how they are shared: [The reviewer](./REVIEWER.md#how-it-learns).
+
+## From a reply to Rigour's own comment
+
+When Rigour comments on a line of your pull request and is wrong, say so in that thread:
+
+```
+/rigour not a bug because the caller holds the order lock
+```
+
+The next `rigour learn-reviews` keeps the finding with your reason as a candidate. It is settled once someone with
+write access, other than the pull request's author, replies `/rigour approve` there, or you decide yourself with
+`rigour learn-reviews --reject <id>`; later reviews are then told not to raise it again. Who may do what, and what is
+ignored: [The reviewer](./REVIEWER.md#how-it-learns).
 
 ## From a fix commit, no GitHub needed
 

@@ -6,18 +6,24 @@ import { runReviewer, type ReviewerOptions } from '../reviewer.js';
 import { ADAPTERS } from './adapters.js';
 import { defaultExec } from './exec.js';
 import { EMPTY_VERDICT, gitIn, makeRepo, write } from './__tests__/judge-fakes.js';
-import { cleanedUp, harnessEnv, inCopy, MACOS_ONLY, ON_MACOS, reviewIn, runCodeConfig, runCodeHarness } from './__tests__/run-code-harness.js';
+import { cleanedUp, harnessEnv, fakeSandbox, inCopy, realTmp, RUNS_CODE_ONLY, RUNS_CODE, reviewIn, runCodeConfig, runCodeHarness } from './__tests__/run-code-harness.js';
 import { recordLines } from './record.js';
 import { copyPool } from './copy-pool.js';
+import { runCodePlatformRefusal } from './judge-sandbox.js';
 import { judgeRunCodeRefusal, runCodeModel, runInCopy } from './run-code.js';
 
 // Each test runs whole reviews (some several, a failed judge asked twice): under a full suite's load, past 5 s.
+const appArmorRestricts = () => {
+    const file = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns';
+    return fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim() === '1';
+};
+
 vi.setConfig({ testTimeout: 60_000 });
 const h = runCodeHarness();
 const review = (extra: Record<string, unknown> = {}, options: ReviewerOptions = {}) => reviewIn(h.repo, extra, options);
 const GIT_OFF = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_CONFIG_GLOBAL: '/dev/null' };
 
-describe.runIf(ON_MACOS)(`run_code: codex ${MACOS_ONLY}`, () => {
+describe.runIf(RUNS_CODE)(`run_code: codex ${RUNS_CODE_ONLY}`, () => {
     it('runs codex sandboxed, no network, ignoring every config but the pins, in a standalone throwaway copy of the head', async () => {
         h.judges.behave({ answer: JSON.stringify(EMPTY_VERDICT), scratch: { file: 'scratch.test.mjs', content: 'console.log(1)\n' } });
         const result = await review();
@@ -29,7 +35,7 @@ describe.runIf(ON_MACOS)(`run_code: codex ${MACOS_ONLY}`, () => {
         const dir = path.join(tmp, `claude-${process.getuid!()}`);
         expect(run.argv.slice(0, 18)).toEqual([
             'exec', '--ignore-user-config', '--ignore-rules', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true',
-            '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'approval_policy=never', '-c', 'allow_login_shell=false', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify([`/private${tmp}`])}`, '--json',
+            '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'approval_policy=never', '-c', 'allow_login_shell=false', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify([realTmp(tmp)])}`, '--json',
         ]);
         expect(run.env).toMatchObject({ TMPDIR: dir, TMP: dir, TEMP: dir, GOCACHE: path.join(dir, 'go-build'), GOTMPDIR: dir, GOTELEMETRY: 'off' });
         expect(run.argv.join(' ')).not.toMatch(/read-only|danger|network_access=true/);
@@ -77,7 +83,7 @@ describe.runIf(ON_MACOS)(`run_code: codex ${MACOS_ONLY}`, () => {
         gitIn(h.repo, 'commit', '-qm', 'hostile codex config');
         await review();
         const [run] = h.judges.runs();
-        expect(run.argv).toEqual(expect.arrayContaining(['--ignore-user-config', '--ignore-rules', `sandbox_workspace_write.writable_roots=${JSON.stringify([`/private${run.env.CLAUDE_CODE_TMPDIR}`])}`, 'sandbox_workspace_write.network_access=false']));
+        expect(run.argv).toEqual(expect.arrayContaining(['--ignore-user-config', '--ignore-rules', `sandbox_workspace_write.writable_roots=${JSON.stringify([realTmp(run.env.CLAUDE_CODE_TMPDIR)])}`, 'sandbox_workspace_write.network_access=false']));
         expect(run.files).toContain('.codex'); // the copy has the file; codex is told not to load it
         fs.rmSync(outside, { recursive: true, force: true });
     });
@@ -113,7 +119,7 @@ describe.runIf(ON_MACOS)(`run_code: codex ${MACOS_ONLY}`, () => {
     });
 });
 
-describe.runIf(ON_MACOS)(`run_code: a repository that borrows its objects ${MACOS_ONLY}`, () => {
+describe.runIf(RUNS_CODE)(`run_code: a repository that borrows its objects ${RUNS_CODE_ONLY}`, () => {
     it('is copied whole (--dissociate): the copy has no alternates file, so nothing leads back', async () => {
         const borrower = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'judge-switches-')));
         h.made.push(borrower);
@@ -129,7 +135,7 @@ describe.runIf(ON_MACOS)(`run_code: a repository that borrows its objects ${MACO
     });
 });
 
-describe.runIf(ON_MACOS)(`run_code: codex keeps the person's model ${MACOS_ONLY}`, () => {
+describe.runIf(RUNS_CODE)(`run_code: codex keeps the person's model ${RUNS_CODE_ONLY}`, () => {
     const config = (model: string) => [
         `model = "${model}"`, 'model_provider = "acme"', 'approval_policy = "on-request"', '',
         '[model_providers.acme]', 'name = "Acme"', 'base_url = "https://llm.example.com/v1" # the gateway', 'env_key = "ACME_API_KEY"', '',
@@ -193,7 +199,7 @@ describe.runIf(ON_MACOS)(`run_code: codex keeps the person's model ${MACOS_ONLY}
     });
 });
 
-describe.runIf(ON_MACOS)(`run_code: claude ${MACOS_ONLY}`, () => {
+describe.runIf(RUNS_CODE)(`run_code: claude ${RUNS_CODE_ONLY}`, () => {
     it('runs claude restricted to no settings file, sandboxed with no network, no escape, the credential files unreadable and other sessions\' temp files unwritable', async () => {
         const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-tmp-base-'));
         h.made.push(tmpBase);
@@ -217,7 +223,7 @@ describe.runIf(ON_MACOS)(`run_code: claude ${MACOS_ONLY}`, () => {
         expect(run.env.CLAUDE_CODE_TMPDIR).toMatch(/^\/tmp\/rgr-[A-Za-z0-9]{6}$/);
         expect(`${run.env.CLAUDE_CODE_TMPDIR}/claude-${process.getuid!()}`.length).toBeLessThanOrEqual(30);
         expect(run.env.TMPDIR).toBe(`${run.env.CLAUDE_CODE_TMPDIR}/claude-${process.getuid!()}`);
-        expect(settings.sandbox.filesystem.allowRead).toContain(`/private${run.env.CLAUDE_CODE_TMPDIR}`);
+        expect(settings.sandbox.filesystem.allowRead).toContain(realTmp(run.env.CLAUDE_CODE_TMPDIR));
         for (const allowed of settings.sandbox.filesystem.allowRead) expect(allowed.startsWith(home) ? /\/(\.nvm|\.volta|\.asdf|\.pyenv|\.rbenv|\.rustup|\.cargo\/bin|go\/(bin|pkg\/mod)|\.bun\/bin|\.deno\/bin|\.local\/bin|Library\/pnpm|\.npm\/_cacache|\.npm\/_npx)$/.test(allowed) : true, allowed).toBe(true);
         expect(settings.sandbox.filesystem.denyWrite).toEqual([fs.realpathSync(session), path.join(run.cwd, '.git')]);
         expect(run.argv.slice(run.argv.indexOf('--allowedTools') + 1, run.argv.indexOf('--disallowedTools'))).toEqual(['Read', 'Grep', 'Glob', 'Bash']);
@@ -262,27 +268,50 @@ describe('run_code read from the base', () => {
 });
 
 describe('run_code refused', () => {
-    it('stays read-only below the Claude Code version, and on a platform, its sandbox was verified on', () => {
-        expect(ADAPTERS.claude.runCodeRefusal('2.1.285 (Claude Code)')).toBe(process.platform === 'darwin' ? undefined : `its sandbox is verified on macOS only, and this is ${process.platform}`);
-        expect(judgeRunCodeRefusal('claude', '2.1.200 (Claude Code)')).toMatch(/^run_code: its sandbox is verified on (Claude Code 2\.1\.285 or later, and this is 2\.1\.200 \(Claude Code\)|macOS only, and this is \w+); claude stays read-only$/);
+    const LINUX = process.platform === 'linux';
+
+    it('stays read-only below the versions its sandbox was verified on', () => {
+        const floor = LINUX ? '2.1.357 or later on Linux' : '2.1.285 or later';
+        expect(judgeRunCodeRefusal('claude', '2.1.200 (Claude Code)')).toBe(`run_code: its sandbox is verified on Claude Code ${floor}, and this is 2.1.200 (Claude Code); claude stays read-only`);
+        if (LINUX) expect(judgeRunCodeRefusal('codex', 'codex-cli 0.150.0')).toBe('run_code: its sandbox is verified on codex-cli 0.160.1 or later on Linux, and this is codex-cli 0.150.0; codex stays read-only');
     });
 
-    it(`off macOS (here: ${process.platform === 'darwin' ? 'linux, stubbed' : process.platform}): every judge stays read-only and says why`, async () => {
-        const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-        const offMacos = process.platform === 'darwin' ? 'linux' : process.platform;
-        Object.defineProperty(process, 'platform', { ...platform, value: offMacos });
-        try {
-            for (const judge of ['codex', 'claude']) {
-                const result = await reviewIn(h.repo, { reviewers: [judge] });
-                const run = h.judges.runs().at(-1)!;
-                expect(fs.realpathSync(run.cwd)).toBe(fs.realpathSync(h.repo)); // in the checkout: no copy is made
-                expect(run.argv).toEqual(expect.arrayContaining(judge === 'codex' ? ['--sandbox', 'read-only'] : ['--setting-sources', '']));
-                expect(result.mode?.ranCode).toBeUndefined();
-                expect(result.mode?.caveats).toContain(`run_code: its sandbox is verified on macOS only, and this is ${offMacos}; ${judge} stays read-only`);
-            }
-        } finally {
-            Object.defineProperty(process, 'platform', platform);
+    /** Both judges read-only in the checkout, no copy made, each saying `why`. */
+    const bothReadOnly = async (why: string) => {
+        for (const judge of ['codex', 'claude']) {
+            const result = await reviewIn(h.repo, { reviewers: [judge] });
+            const run = h.judges.runs().at(-1)!;
+            expect(fs.realpathSync(run.cwd)).toBe(fs.realpathSync(h.repo)); // in the checkout: no copy is made
+            expect(run.argv).toEqual(expect.arrayContaining(judge === 'codex' ? ['--sandbox', 'read-only'] : ['--setting-sources', '']));
+            expect(result.mode?.ranCode).toBeUndefined();
+            expect(result.mode?.caveats).toContain(`run_code: ${why}; ${judge} stays read-only`);
         }
+    };
+
+    it(`off macOS and Linux (here: ${RUNS_CODE ? 'win32, stubbed' : process.platform}): every judge stays read-only and says why`, () => {
+        for (const judge of ['codex', 'claude'] as const) expect(runCodePlatformRefusal(judge, 'win32')).toBe('its sandbox is verified on macOS and Linux only, and this is win32');
+    });
+
+    it.runIf(LINUX)('on a Linux that cannot start the sandbox: every judge stays read-only, with what to change', async () => {
+        fakeSandbox(h.judges.dir, 'bwrap: setting up uid map: Permission denied');
+        harnessEnv.set({ PATH: `${process.env.PATH}:` }); // asked again: the answer is kept for one PATH
+        const rule = appArmorRestricts() ? `; Ubuntu's AppArmor allows it with one rule: docs/REVIEWER.md, "On Linux"` : '';
+        await bothReadOnly(`bubblewrap cannot start its sandbox here (bwrap: setting up uid map: Permission denied)${rule}`);
+    });
+
+    it.runIf(LINUX)('on a Linux without bubblewrap, or without socat for claude: names the package', () => {
+        const only = fs.mkdtempSync(path.join(os.tmpdir(), 'no-sandbox-'));
+        h.made.push(only);
+        harnessEnv.set({ PATH: only });
+        expect(judgeRunCodeRefusal('codex', 'codex-cli 9999.0.0')).toContain('there is no bwrap here (Ubuntu and Debian: apt install bubblewrap socat)');
+        const bwrapOnly = fs.mkdtempSync(path.join(os.tmpdir(), 'no-socat-'));
+        h.made.push(bwrapOnly);
+        fakeSandbox(bwrapOnly);
+        fs.rmSync(path.join(bwrapOnly, 'socat'));
+        fs.symlinkSync('/bin/sh', path.join(bwrapOnly, 'sh'));
+        harnessEnv.set({ PATH: bwrapOnly });
+        expect(judgeRunCodeRefusal('codex', 'codex-cli 9999.0.0')).toBeUndefined();
+        expect(judgeRunCodeRefusal('claude', '9999.0.0 (Claude Code)')).toContain('its sandbox needs socat');
     });
 
     const readOnly = async (expected: string, extra: Record<string, unknown> = {}, options: ReviewerOptions = {}) => {

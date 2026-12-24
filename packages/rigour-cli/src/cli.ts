@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-import { Command } from 'commander';
+import fs from 'fs';
+import path from 'path';
+import { Command, Option } from 'commander';
 import { initCommand } from './commands/init.js';
+import { allowCommand, writtenByRigour } from './commands/settings-person.js';
 import { checkCommand } from './commands/check.js';
 import { scanCommand } from './commands/scan.js';
 import { explainCommand } from './commands/explain.js';
@@ -8,12 +11,15 @@ import { runLoop } from './commands/run.js';
 import { guideCommand } from './commands/guide.js';
 import { setupCommand } from './commands/setup.js';
 import { setupGithubCommand } from './commands/setup-github.js';
+import { setupGitlabCommand } from './commands/setup-gitlab.js';
 import { indexCommand } from './commands/index.js';
 import { studioCommand } from './commands/studio.js';
 import { exportAuditCommand } from './commands/export-audit.js';
 import { demoCommand } from './commands/demo.js';
 import { hooksInitCommand, hooksCheckCommand } from './commands/hooks.js';
+import { hooksRunCommand } from './commands/hooks-run.js';
 import { hooksStopCommand } from './commands/hooks-stop.js';
+import { answerCommand } from './commands/answer.js';
 import { backtestCommand, backtestInitCommand } from './commands/backtest.js';
 import { threadCommand } from './commands/thread.js';
 import { outcomesCommand } from './commands/outcomes.js';
@@ -34,6 +40,7 @@ import { reviewAckCommand, reviewExportCommand, reviewImportCommand, reviewTaskC
 import { reviewPostCommand } from './commands/review-post.js';
 import { learnReviewsCommand } from './commands/learn-reviews.js';
 import { dismissCommand } from './commands/dismiss.js';
+import { rulesAnswerCommand, rulesCommand, rulesSetCommand, rulesWordCommand } from './commands/rules.js';
 import { precisionCommand } from './commands/precision.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { defaultBaseRef, durationBucket, flushDailyUsage, trackUsage, useEnvProxy } from '@rigour-labs/core';
@@ -44,11 +51,12 @@ import { checkPatternCommand } from './commands/check-pattern.js';
 import { learnCommand } from './commands/learn.js';
 import { securityAuditCommand } from './commands/security-audit.js';
 import { createFirewallCommand } from './commands/firewall.js';
+import { createPlanCommand } from './commands/plan.js';
 import { teamCommand } from './commands/team.js';
 import { createSkillsCommand } from './commands/skills.js';
 import { checkForUpdates } from './utils/version.js';
 import { getCliVersion } from './utils/cli-version.js';
-import { hookStdin, runOnlyIfEnabled } from './commands/hook-input.js';
+import { hookStdin, leaveToCursorsOwn, runOnlyIfEnabled } from './commands/hook-input.js';
 import { ownFileListOrExit, ownPathsOrExit } from './commands/own-paths.js';
 import { configureHelp, isBareInvocation, TAGLINE, welcomeText } from './cli-help.js';
 import { reportUncaught } from './cli-error.js';
@@ -69,6 +77,7 @@ program.addCommand(deepCommand);
 program.addCommand(teamCommand);
 program.addCommand(createSkillsCommand());
 program.addCommand(createFirewallCommand());
+program.addCommand(createPlanCommand());
 
 program
     .name('rigour')
@@ -102,7 +111,9 @@ Examples:
   $ rigour init --ide claude,cursor        # Hooks and MCP for these agents only
     `)
     .action(async (options: any) => {
-        await initCommand(process.cwd(), options);
+        const run = () => initCommand(process.cwd(), options);
+        // A new rigour.yml is Rigour's own template; one written over the team's is judged like any other change to it.
+        await (fs.existsSync(path.join(process.cwd(), 'rigour.yml')) ? run() : writtenByRigour(process.cwd(), run));
     });
 
 program
@@ -259,18 +270,23 @@ program
     .option('--instructions', 'With --team: also write AGENTS.md, and a one-line CLAUDE.md that imports it, where the project has none')
     .option('--semantic', 'Install semantic search (about 250 MB, once per machine) without asking: a script or an agent installs it only with this flag')
     .option('--no-semantic', 'Do not install semantic search, now or in a later setup on this machine (recall and pattern matching then use keywords)')
-    .option('--no-brief', 'Do not brief the agent with the team\'s rules and lessons (on by default: from each session\'s first prompt, and on the first edit of each file)')
+    .option('--no-brief', 'Do not brief the agent with the team\'s rules and lessons (on by default: at the prompt that starts each task, and on the first edit of each file)')
     .option('--report-only', 'A team\'s first week: the edit check, the stop review and the push gate (git\'s pre-push hook too) say what they would block and block nothing. A real credential is still refused. With --team, for everyone (rigour.yml)')
     .option('--block', 'Make the gates block again after --report-only')
     .option('--github', "Write Rigour's GitHub workflows instead: review on each pull request, learn on merge, a nightly outcomes sweep (docs/CI.md)")
+    .option('--gitlab', "Write Rigour's GitLab merge request jobs instead (.gitlab/rigour.yml, docs/GITLAB.md)")
     .option('--open-pr', 'With --github: commit them on a new branch off the default branch and open a pull request (needs gh); the working tree is left alone')
-    .option('--enforce', 'With --github: the review fails the job on FAIL or ERROR, reviewing with --independent (a required check)')
+    .option('--enforce', 'With --github or --gitlab: the review fails the job on FAIL or ERROR, reviewing with --independent (a required check)')
     .option('--check-run', 'With --github: post findings as a check run with annotations instead of inline comments')
-    .option('--rigour-version <version>', 'With --github: the exact @rigour-labs/cli version to pin (default: the installed one)')
-    .option('--force', 'With --github: replace a workflow file that is already there')
+    .option('--close-threads', 'With --github: close a comment thread once its finding is gone, in a job of its own with the contents: write GitHub asks for')
+    .option('--on-request', 'With --github: a "/rigour review" comment by someone who may write to the repository reviews the pull request again, whole')
+    .option('--reviewer <judge>', "With --github or --gitlab: run the full reviewer on each pull request, by claude (a Claude plan's token or an API key as a secret) or api (review.reviewer.api)")
+    .option('--rigour-version <version>', 'With --github or --gitlab: the exact @rigour-labs/cli version to pin (default: the installed one)')
+    .option('--force', 'With --github or --gitlab: replace a workflow file that is already there')
     .option('--install-scripts', "With --github: run the project's install scripts in the review job (off by default: a pull request's own script would run before the review and could change what it reports)")
-    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
+    .action(async (options: { semantic?: boolean; team?: boolean; instructions?: boolean; brief?: boolean; reportOnly?: boolean; block?: boolean; github?: boolean; gitlab?: boolean; openPr?: boolean; enforce?: boolean; checkRun?: boolean; closeThreads?: boolean; onRequest?: boolean; reviewer?: string; rigourVersion?: string; force?: boolean; installScripts?: boolean }) => {
         if (options.github) process.exit(await setupGithubCommand(process.cwd(), options));
+        if (options.gitlab) process.exit(setupGitlabCommand(process.cwd(), options));
         if (options.reportOnly && options.block) {
             console.error('Choose one: --report-only or --block.');
             process.exit(2);
@@ -315,11 +331,15 @@ program
     .option('--reviewer', 'Then run the reviewer (your coding agent CLI, read-only, no key): every point of every human review checked against the code, what a fix left behind, every read traced, then new findings')
     .option('--full', 'With --reviewer: two vendors, verdicts merged. Run it before asking a person to review')
     .option('--single', 'With --reviewer: one judge for this run, whatever your settings say (a team floor still applies)')
-    .option('--panel', 'With --reviewer: a panel of judges for this run; only what a majority confirms blocks')
-    .option('--no-panel', 'With --reviewer: no panel for this run (a team that requires one refuses this)')
-    .option('--orchestrator', 'With --reviewer: only the parts of the review this change needs, picked without a model, usually in one pass (experimental)')
-    .option('--no-orchestrator', 'With --reviewer: one judge for the whole review, for this run (a team that requires the orchestrator refuses this)')
+    .addOption(new Option('--panel').hideHelp())
+    .addOption(new Option('--no-panel').hideHelp())
+    .addOption(new Option('--orchestrator').hideHelp())
+    .addOption(new Option('--no-orchestrator').hideHelp())
     .option('--blind', 'With --reviewer: review the change alone, with no pull request lookup, description or human reviews (no GitHub CLI needed; also RIGOUR_REVIEWER_BLIND=1)')
+    .option('--context-file <path>', 'With --reviewer: a file of facts for every judge (CI results, a ticket, production numbers): background, never evidence')
+    .option('--related <dir>', 'With --reviewer: a checkout of a related repository every judge may read, never write (repeat it for more)', (dir: string, dirs: string[] = []) => [...dirs, dir])
+    .option('--mcp <path>', 'With --reviewer: a file naming MCP servers and, for each, the read-only tools every judge may call')
+    .option('--find-everything', 'With --reviewer: report every real point with its tier, however small; none of them blocks, you decide')
     .option('--status', 'What the background reviewer has done for this branch: running, last verdict, open items')
     .option('--all', 'Show every finding, not the first five, and the readiness table: what was verified, check by check')
     .option('--notes', 'List the notes that never block')
@@ -377,10 +397,11 @@ program
 
 program
     .command('review-post')
-    .description('Post a `rigour review --json` report on the pull request (GitHub Actions): a few inline comments and one summary')
-    .requiredOption('--report <path>', 'The JSON report from rigour review --json')
+    .description('Post a `rigour review --json` report on the pull request (GitHub Actions, GitLab CI): a few inline comments and one summary')
+    .option('--report <path>', 'The JSON report from rigour review --json')
     .option('--max-comments <n>', 'Inline comments at most (default 2)', '2')
     .option('--as <how>', 'comments (default): a few inline comments; check-run: every finding as an annotation on one check run (needs checks: write). The summary comment is posted either way')
+    .option('--close-threads', 'Instead of posting: close the conversations review-post answered as fixed and could not close (needs contents: write)')
     .option('--blocking', 'With --as check-run: FAIL and ERROR conclude failure, for a required check (default: neutral)')
     .action(async (options: any) => {
         await reviewPostCommand(options);
@@ -399,6 +420,48 @@ program
     .requiredOption('--reason <reason>', 'Why it is not a bug')
     .action(async (key: string, options: any) => {
         await dismissCommand(process.cwd(), key, options);
+    });
+
+program
+    .command('allow [settings...]')
+    .description('For a person: let this checkout go by a rigour.yml setting that lets more through than your team\'s copy does. Without one, lists what waits')
+    .action(async (settings: string[]) => {
+        await allowCommand(process.cwd(), settings);
+    });
+
+const rules = program
+    .command('rules')
+    .description('The rules your team wrote (AGENTS.md, CLAUDE.md, REVIEW.md, Cursor rules): what breaking each does, and how it gets checked')
+    .option('--json', 'Output as JSON')
+    .action((options: any) => {
+        rulesCommand(process.cwd(), options);
+    });
+
+rules
+    .command('set <id> <mode>')
+    .description('What breaking a rule does: stop, warn, off, or default (what its wording says). Written to rigour.yml; letting more through asks a person at the terminal')
+    .option('--create', 'Create rigour.yml when there is none: this makes it the team\'s setup')
+    .action(async (id: string, mode: string, options: any) => {
+        await rulesSetCommand(process.cwd(), id, mode, options);
+    });
+
+rules
+    .command('answer <id>')
+    .description('For the agent: answer a rule Rigour asked about at the finish. Shown as the agent\'s own word, never as a check')
+    .requiredOption('--verdict <verdict>', 'kept, broken or not-applicable')
+    .option('--quote <line>', 'A line of the change, copied exactly, that shows it')
+    .requiredOption('--note <note>', 'What you checked, or why the rule does not apply')
+    .action((id: string, options: any) => {
+        rulesAnswerCommand(process.cwd(), id, options);
+    });
+
+rules
+    .command('word <id>')
+    .description('For the agent: word a rule that names no file or code so that a change can be held to it. A person is shown both wordings and says yes or no. Without an option, says what to do')
+    .option('--as <wording>', 'The rule, reworded to name a file, a folder or a function in backticks; - reads it from standard input')
+    .option('--judgment <why>', 'No file or code could settle this rule: say why, and it is not asked about again')
+    .action(async (id: string, options: any) => {
+        rulesWordCommand(process.cwd(), id, options.as === '-' ? { ...options, as: await hookStdin() } : options);
     });
 
 program
@@ -449,6 +512,7 @@ program
     .requiredOption('-n, --name <name>', 'Name of the function, class, or component to create')
     .option('-t, --type <type>', 'Pattern type (function, component, hook, class)')
     .option('-i, --intent <intent>', 'What the code is for (e.g., "format dates", "import lodash")')
+    .option('-f, --file <path>', 'The file it is or will be in; code written there already is looked for under any name')
     .option('--json', 'Output report in JSON format')
     .addHelpText('after', `
 Examples:
@@ -470,14 +534,18 @@ program
     .option('--rules', "Write each newly promoted lesson as the rule behind it, with the team's reviewer CLI (counts toward review.reviewer.max_usd_per_day)")
     .option('--list', 'List the lessons learned so far')
     .option('--include-bots', 'With --list: also list candidates only review bots raised (hidden by default)')
+    .option('--export <file>', "Write what the team knows to one file for a review on GitHub, the team database's decisions included and no one's name (docs/CI.md)")
+    .option('--own', 'With --export: only what this repository taught, nothing from the team database (for a public repository)')
     .option('--promote <id>', 'Accept a candidate as a lesson (recorded as your decision)')
     .option('--reject <id>', 'Reject a candidate or lesson: the judges are told this team decided against it')
     .option('--not-a-rule <id>', 'Drop a candidate that is a one-off for its pull request, not a practice either way: never served, the judges are told nothing')
     .option('--take-back <id>', 'Take back the last decision on a lesson (promote, reject or not a rule): a candidate again; the decision stays in its history')
     .option('--why <text>', 'Why, recorded with --promote, --reject, --not-a-rule or --take-back')
-    .option('--scope <id>', 'Set how far a lesson reaches, with --to: its file, its folder, or every change (a team standard); recorded as your decision')
-    .option('--to <reach>', 'With --scope: file, folder or repo')
-    .option('--use-wording <id>', 'Take the corrected wording a newer version suggests for a lesson you decided (the old wording is kept as evidence)')
+    .option('--scope <id>', 'Set how far a lesson reaches, with --to: its file, its folder, the files you name, or every change (a team standard); recorded as your decision')
+    .option('--to <reach>', 'With --scope: file, folder or repo, or a folder or glob (src/orders, "src/orders/**/*.ts")')
+    .option('--use-wording <id>', 'Take the corrected wording a newer version suggests for a lesson you decided, or, with --as, say any lesson in your own words (the old wording is kept as evidence)')
+    .option('--word <key>', 'For the agent: word a person\'s correction of its work as the rule behind it, with --as; the person is asked before it is a lesson')
+    .option('--as <rule>', 'With --word: the rule, one sentence. With --use-wording: your own words for the lesson')
     .option('--compile', 'Propose a deterministic check for each verified lesson a template fits, and list the compiled checks')
     .option('--approve-check <id>', 'Approve a compiled check: it runs on every review (a note unless gates.compiled_lessons.block)')
     .option('--withdraw-check <id>', 'Take a compiled check back: it stops running')
@@ -557,16 +625,17 @@ Examples:
     // A personal install's machine hooks carry --if-enabled: the guard runs here, not in a shell only POSIX has.
     .hook('preAction', async (_hooks, action) => {
         if (action.opts().ifEnabled) await runOnlyIfEnabled();
+        if (!action.opts().git && !(action.name() === 'check' && !action.opts().stdin)) await leaveToCursorsOwn(action.name(), action.opts().tool);
     });
 
 hooksCmd
     .command('init')
-    .description('Generate hook configs for AI coding tools (Claude, Cursor, Cline, Windsurf)')
-    .option('-t, --tool <name>', 'Target tool(s): claude, cursor, cline, windsurf, all. Auto-detects if not specified.')
+    .description('Generate hook configs for AI coding tools (Claude, Codex, Cursor, Cline, Windsurf)')
+    .option('-t, --tool <name>', 'Target tool(s): claude, codex, cursor, cline, windsurf, all. Auto-detects if not specified.')
     .option('--dry-run', 'Show what files would be created without writing them')
     .option('-f, --force', 'Overwrite existing hook files')
     .option('--block', 'Configure hooks to block on failure (exit code 2)')
-    .option('--brief', 'Also brief Claude Code with the team\'s rules and lessons: from each session\'s first prompt, and on the first edit of each file (off unless asked)')
+    .option('--brief', 'Also brief Claude Code, Codex and Cursor with the team\'s rules and lessons: at the prompt that starts each task, and on the first edit of each file (off unless asked)')
     .addHelpText('after', `
 Examples:
   $ rigour hooks init                    # Auto-detect tools, generate hooks
@@ -581,7 +650,7 @@ Examples:
 
 hooksCmd
     .command('brief')
-    .description('Prompt hook: brief the agent once per session from its first prompt (installed by rigour setup); reads the hook payload on stdin')
+    .description('Claude Code\'s prompt hook: brief the agent when a task starts, and take a person\'s answer to a question of Rigour\'s (installed by rigour setup); reads the hook payload on stdin')
     .option('--if-enabled', IF_ENABLED)
     .action(async () => {
         const stdin = await hookStdin();
@@ -607,13 +676,34 @@ hooksCmd
 hooksCmd
     .command('stop')
     .description('Stop hook: review the branch against main (on main, what the session changed) before the agent finishes; reads the hook payload on stdin')
-    .option('--tool <name>', 'Hook format to reply in: claude or cursor', 'claude')
+    .option('--tool <name>', 'Hook format to reply in: claude, codex or cursor', 'claude')
     .option('--if-enabled', IF_ENABLED)
     .action(async (options: any) => {
         const stdin = await hookStdin();
-        const tool = options.tool === 'cursor' ? 'cursor' : 'claude';
+        const tool = options.tool === 'cursor' || options.tool === 'codex' ? options.tool : 'claude';
         const reply = await hooksStopCommand(tool, stdin, process.cwd());
         if (reply) process.stdout.write(reply + '\n');
+    });
+
+hooksCmd
+    .command('run')
+    .description('Everything Rigour does at one moment of an agent\'s work (a start, a prompt, before and after an edit or a command, a subagent, the finish), read from the hook payload on stdin: what rigour setup installs for Codex and Cursor')
+    .requiredOption('--tool <name>', 'The agent whose hook this is: claude, codex or cursor')
+    .option('--block', 'What the check after an edit finds must be fixed before the agent goes on')
+    .option('--no-brief', 'Without briefings')
+    .option('--no-dlp', 'Without the credential check')
+    .option('--if-enabled', IF_ENABLED)
+    .action(async (options: any) => {
+        const reply = await hooksRunCommand(await hookStdin(), process.cwd(), options);
+        if (reply) process.stdout.write(reply + '\n');
+    });
+
+program
+    .command('answer [id] [answer]')
+    .description('What waits for your yes or no here (a lesson, a habit, a rule\'s wording, a plan), and your answer: rigour answer <id> yes|no. A person\'s, in their own terminal: an agent\'s shell is refused')
+    .option('--note <note>', 'Why, in your words')
+    .action((id: string | undefined, answer: string | undefined, options: { note?: string }) => {
+        process.exitCode = answerCommand(process.cwd(), id, answer, options);
     });
 
 program
@@ -653,6 +743,7 @@ const backtestCmd = program
     .option('--reviewer', 'Run the reviewer too, with each round\'s human review hidden')
     .option('--share-deps', 'Run every round on this checkout\'s node_modules, not the commit\'s own lockfile (each round\'s report says so)')
     .option('--config-now', 'Review every round with today\'s rigour.yml, not the one at the commit')
+    .option('--compare-prompts', 'Run the reviewer on every round twice, with the numbered steps and with the short prompt, and say which raised more of the points people made (two reviews a round)')
     .option('--deps-env', 'Install a commit\'s dependencies with your whole environment: sends your registry credentials to the registries the commit\'s .npmrc names')
     .option('--json', 'Output the score in JSON format')
     .option('-c, --config <path>', 'A rigour.yml to review every round with, as it is today (default: each commit\'s own rigour.yml)')

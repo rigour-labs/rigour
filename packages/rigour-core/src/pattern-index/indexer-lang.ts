@@ -1,297 +1,97 @@
 /**
- * Pattern Indexer — Language-Specific Extractors
- *
- * Standalone extraction functions for Go, Rust, JVM (Java/Kotlin/C#),
- * Python, and a generic C-style fallback. Each function is pure and
- * receives all required context as parameters.
+ * Go and Rust, as the pattern index reads them: functions, the methods of each type, and the types themselves.
  */
-
-import * as path from 'path';
+import { SourceText } from './source-text.js';
 import type { PatternEntry, PatternType } from './types.js';
-import {
-    createPatternEntry,
-    extractKeywords,
-    getCOMLineComments,
-    getJavaDoc,
-    findBraceBlockEnd,
-    getBraceBlockContent,
-} from './indexer-helpers.js';
 
-// ---------------------------------------------------------------------------
-// Go
-// ---------------------------------------------------------------------------
+export function extractGoPatterns(source: SourceText): PatternEntry[] {
+    const { masked, text } = source;
+    const found: PatternEntry[] = [];
+    for (const m of masked.matchAll(/^func[ \t]+(?:\(([^)]*)\)[ \t]*)?([A-Za-z_]\w*)[ \t]*(?:\[[^\n(]*\])?\(/gm)) {
+        const name = m[2];
+        const open = m.index + m[0].length - 1;
+        const body = goBody(source, source.past(open));
+        if (body === undefined) continue; // declared here, written in assembly
+        const receiver = m[1]?.replace(/\[.*$/, '').match(/(\w+)\s*$/)?.[1];
+        const params = goParams(masked.slice(open + 1, source.past(open) - 1));
+        found.push(source.entry({
+            type: receiver ? 'method' : 'function', name, start: m.index, end: source.past(body),
+            signature: text.slice(m.index, body), exported: /^[A-Z]/.test(name),
+            ...(receiver ? { container: receiver } : {}),
+            body: { from: body + 1, to: source.past(body) - 1, params: [...goParams(m[1] ?? ''), ...params] },
+        }));
+    }
+    for (const m of masked.matchAll(/^type[ \t]+([A-Za-z_]\w*)[^\n{]*?\b(struct|interface)\b[ \t]*\{/gm)) {
+        found.push(source.entry({
+            type: m[2] as PatternType, name: m[1], start: m.index, end: source.past(m.index + m[0].length - 1),
+            signature: `type ${m[1]} ${m[2]}`, exported: /^[A-Z]/.test(m[1]),
+        }));
+    }
+    return found;
+}
 
-export function extractGoPatterns(
-    filePath: string,
-    content: string,
-    rootDir: string,
-): PatternEntry[] {
-    const patterns: PatternEntry[] = [];
-    const relativePath = path.relative(rootDir, filePath);
-    const lines = content.split('\n');
+/** The `{` of a function's body, over a result type that may hold braces of its own (`interface{}`); undefined without one. */
+function goBody(source: SourceText, from: number): number | undefined {
+    const { masked } = source;
+    for (let at = from; at < masked.length; at++) {
+        const c = masked[at];
+        if (c === '\n') return undefined;
+        if (c === '{' && !/\b(interface|struct)\s*$/.test(masked.slice(Math.max(0, at - 12), at))) return at;
+        if (c === '(' || c === '[' || c === '{') at = source.past(at) - 1;
+    }
+    return undefined;
+}
 
-    const funcRegex = /^func\s+(?:\([^)]*\)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*([^\{]*)\s*\{/;
-    const typeRegex = /^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(struct|interface)/;
+/** `a, b int, run func() error`: a, b, run. */
+function goParams(list: string): string[] {
+    return topLevel(list).map(p => /^\s*(\w+)/.exec(p)?.[1]).filter((p): p is string => !!p && p !== '_');
+}
 
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+export function extractRustPatterns(source: SourceText): PatternEntry[] {
+    const { masked, text } = source;
+    const blocks = (pattern: RegExp) => [...masked.matchAll(pattern)].map(m => ({ name: m[1] ?? '', from: m.index, to: source.past(m.index + m[0].length - 1) }));
+    const tests = blocks(/^[ \t]*(?:#\[cfg\(test\)\]\s*)mod\s+(\w+)\s*\{/gm);
+    const impls = blocks(/^[ \t]*(?:unsafe\s+)?(?:impl|(?:pub\s+)?trait)\b([^{;]*)\{/gm);
+    const found: PatternEntry[] = [];
+    for (const m of masked.matchAll(/^[ \t]*(pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|default|extern)\s+)*fn\s+(\w+)\s*(?:<[^({]*>)?\s*\(/gm)) {
+        const inside = (block: { from: number; to: number }) => m.index > block.from && m.index < block.to;
+        if (tests.some(inside)) continue;
+        const open = m.index + m[0].length - 1;
+        const body = /[{;]/g;
+        body.lastIndex = source.past(open);
+        const at = body.exec(masked);
+        if (!at || at[0] === ';') continue; // a trait's promise, with no code
+        const owner = impls.find(inside);
+        const params = topLevel(masked.slice(open + 1, source.past(open) - 1)).map(p => /(\w+)\s*:/.exec(p)?.[1]).filter((p): p is string => !!p);
+        found.push(source.entry({
+            type: owner ? 'method' : 'function', name: m[2], start: m.index + m[0].search(/\S/), end: source.past(at.index),
+            signature: text.slice(m.index, at.index), exported: !!m[1],
+            ...(owner ? { container: rustOwner(owner.name) } : {}),
+            body: { from: at.index + 1, to: source.past(at.index) - 1, params },
+        }));
+    }
+    return found;
+}
 
-        const funcMatch = line.match(funcRegex);
-        if (funcMatch) {
-            const name = funcMatch[1];
-            patterns.push(createPatternEntry({
-                type: 'function',
-                name,
-                file: relativePath,
-                line: i + 1,
-                endLine: findBraceBlockEnd(lines, i),
-                signature: `func ${name}(${funcMatch[2]}) ${funcMatch[3].trim()}`,
-                description: getCOMLineComments(lines, i - 1),
-                keywords: extractKeywords(name),
-                content: getBraceBlockContent(lines, i),
-                exported: /^[A-Z]/.test(name),
-            }));
-        }
+/** `<T> Display for Money<T>`: Money. */
+function rustOwner(header: string): string {
+    const plain = header.replace(/<[^<>]*>/g, '').replace(/<[^<>]*>/g, '').replace(/\bwhere\b[\s\S]*$/, '');
+    return (plain.split(/\bfor\b/).pop() ?? '').match(/(\w+)/)?.[1] ?? 'impl';
+}
 
-        const typeMatch = line.match(typeRegex);
-        if (typeMatch) {
-            const name = typeMatch[1];
-            patterns.push(createPatternEntry({
-                type: typeMatch[2] as PatternType,
-                name,
-                file: relativePath,
-                line: i + 1,
-                endLine: findBraceBlockEnd(lines, i),
-                signature: `type ${name} ${typeMatch[2]}`,
-                description: getCOMLineComments(lines, i - 1),
-                keywords: extractKeywords(name),
-                content: getBraceBlockContent(lines, i),
-                exported: /^[A-Z]/.test(name),
-            }));
+/** A parameter list at its own commas, not those inside a type or a default value. */
+export function topLevel(list: string): string[] {
+    const parts: string[] = [];
+    let depth = 0;
+    let from = 0;
+    for (let i = 0; i < list.length; i++) {
+        if ('([{<'.includes(list[i])) depth++;
+        else if (')]}'.includes(list[i]) || (list[i] === '>' && !/[-=]/.test(list[i - 1] ?? ''))) depth--;
+        else if (list[i] === ',' && depth <= 0) {
+            parts.push(list.slice(from, i));
+            from = i + 1;
         }
     }
-    return patterns;
-}
-
-// ---------------------------------------------------------------------------
-// Rust
-// ---------------------------------------------------------------------------
-
-export function extractRustPatterns(
-    filePath: string,
-    content: string,
-    rootDir: string,
-): PatternEntry[] {
-    const patterns: PatternEntry[] = [];
-    const relativePath = path.relative(rootDir, filePath);
-    const lines = content.split('\n');
-
-    const fnRegex = /^(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(][^)]*[>)]\s*(?:->\s*[^\{]+)?\s*\{/;
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-
-        const fnMatch = line.match(fnRegex);
-        if (fnMatch) {
-            const name = fnMatch[1];
-            patterns.push(createPatternEntry({
-                type: 'function',
-                name,
-                file: relativePath,
-                line: i + 1,
-                endLine: findBraceBlockEnd(lines, i),
-                signature: line.split('{')[0].trim(),
-                description: getCOMLineComments(lines, i - 1),
-                keywords: extractKeywords(name),
-                content: getBraceBlockContent(lines, i),
-                exported: line.startsWith('pub'),
-            }));
-        }
-    }
-    return patterns;
-}
-
-// ---------------------------------------------------------------------------
-// JVM-style (Java, Kotlin, C#)
-// ---------------------------------------------------------------------------
-
-export function extractJVMStylePatterns(
-    filePath: string,
-    content: string,
-    rootDir: string,
-): PatternEntry[] {
-    const patterns: PatternEntry[] = [];
-    const relativePath = path.relative(rootDir, filePath);
-    const lines = content.split('\n');
-
-    const classRegex = /^(?:public|private|protected|internal)?\s*(?:static\s+)?(?:final\s+)?(?:class|interface|enum)\s+([A-Za-z0-9_]+)/;
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-
-        const classMatch = line.match(classRegex);
-        if (classMatch) {
-            patterns.push(createPatternEntry({
-                type: 'class',
-                name: classMatch[1],
-                file: relativePath,
-                line: i + 1,
-                endLine: findBraceBlockEnd(lines, i),
-                signature: line,
-                description: getJavaDoc(lines, i - 1),
-                keywords: extractKeywords(classMatch[1]),
-                content: getBraceBlockContent(lines, i),
-                exported: line.includes('public'),
-            }));
-        }
-    }
-    return patterns;
-}
-
-// ---------------------------------------------------------------------------
-// Generic C-style fallback (C++, PHP, etc.)
-// ---------------------------------------------------------------------------
-
-export function extractGenericCPatterns(
-    _filePath: string,
-    _content: string,
-): PatternEntry[] {
-    return [];
-}
-
-// ---------------------------------------------------------------------------
-// Python
-// ---------------------------------------------------------------------------
-
-export function extractPythonPatterns(
-    filePath: string,
-    content: string,
-    rootDir: string,
-    minNameLength: number,
-): PatternEntry[] {
-    const patterns: PatternEntry[] = [];
-    const relativePath = path.relative(rootDir, filePath);
-    const lines = content.split('\n');
-
-    const classRegex = /^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(\([^)]*\))?\s*:/;
-    const funcRegex = /^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:->\s*[^:]+)?\s*:/;
-    const constRegex = /^([A-Z][A-Z0-9_]*)\s*=\s*(.+)$/;
-
-    for (let i = 0; i < lines.length; i++) {
-        const originalLine = lines[i];
-        const lineNum = i + 1;
-
-        const classMatch = originalLine.match(classRegex);
-        if (classMatch) {
-            const name = classMatch[1];
-            if (name.length >= minNameLength) {
-                patterns.push(createPatternEntry({
-                    type: detectPythonClassType(name),
-                    name,
-                    file: relativePath,
-                    line: lineNum,
-                    endLine: findPythonBlockEnd(lines, i),
-                    signature: `class ${name}${classMatch[2] || ''}`,
-                    description: getPythonDocstring(lines, i + 1),
-                    keywords: extractKeywords(name),
-                    content: getPythonBlockContent(lines, i),
-                    exported: !name.startsWith('_'),
-                }));
-                continue;
-            }
-        }
-
-        const funcMatch = originalLine.match(funcRegex);
-        if (funcMatch) {
-            const name = funcMatch[1];
-            if (name.length >= minNameLength) {
-                patterns.push(createPatternEntry({
-                    type: detectPythonFunctionType(name),
-                    name,
-                    file: relativePath,
-                    line: lineNum,
-                    endLine: findPythonBlockEnd(lines, i),
-                    signature: `def ${name}(${funcMatch[2]})`,
-                    description: getPythonDocstring(lines, i + 1),
-                    keywords: extractKeywords(name),
-                    content: getPythonBlockContent(lines, i),
-                    exported: !name.startsWith('_'),
-                }));
-                continue;
-            }
-        }
-
-        const constMatch = originalLine.match(constRegex);
-        if (constMatch) {
-            const name = constMatch[1];
-            if (name.length >= minNameLength) {
-                patterns.push(createPatternEntry({
-                    type: 'constant',
-                    name,
-                    file: relativePath,
-                    line: lineNum,
-                    endLine: lineNum,
-                    signature: `${name} = ...`,
-                    description: '',
-                    keywords: extractKeywords(name),
-                    content: originalLine,
-                    exported: !name.startsWith('_'),
-                }));
-            }
-        }
-    }
-
-    return patterns;
-}
-
-// ---------------------------------------------------------------------------
-// Python helpers (private to this module)
-// ---------------------------------------------------------------------------
-
-function detectPythonClassType(name: string): PatternType {
-    if (name.endsWith('Error') || name.endsWith('Exception')) return 'error';
-    if (name.endsWith('Model')) return 'model';
-    if (name.endsWith('Schema')) return 'schema';
-    return 'class';
-}
-
-function detectPythonFunctionType(name: string): PatternType {
-    if (name.includes('middleware')) return 'middleware';
-    if (name.includes('handler')) return 'handler';
-    return 'function';
-}
-
-function getPythonDocstring(lines: string[], startIndex: number): string {
-    if (startIndex >= lines.length) return '';
-    const nextLine = lines[startIndex].trim();
-    if (nextLine.startsWith('"""') || nextLine.startsWith("'''")) {
-        const quote = nextLine.startsWith('"""') ? '"""' : "'''";
-        let doc = nextLine.replace(quote, '');
-        if (doc.endsWith(quote)) return doc.replace(quote, '').trim();
-
-        for (let i = startIndex + 1; i < lines.length; i++) {
-            if (lines[i].includes(quote)) {
-                doc += ' ' + lines[i].split(quote)[0].trim();
-                break;
-            }
-            doc += ' ' + lines[i].trim();
-        }
-        return doc.trim();
-    }
-    return '';
-}
-
-function findPythonBlockEnd(lines: string[], startIndex: number): number {
-    const startIndent = lines[startIndex].search(/\S/);
-    for (let i = startIndex + 1; i < lines.length; i++) {
-        if (lines[i].trim() === '') continue;
-        const currentIndent = lines[i].search(/\S/);
-        if (currentIndent <= startIndent) return i;
-    }
-    return lines.length;
-}
-
-function getPythonBlockContent(lines: string[], startIndex: number): string {
-    const endLine = findPythonBlockEnd(lines, startIndex);
-    return lines.slice(startIndex, endLine).join('\n');
+    parts.push(list.slice(from));
+    return parts.filter(p => p.trim());
 }

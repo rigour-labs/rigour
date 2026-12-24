@@ -43,7 +43,10 @@ const RIGOUR_DIR = rigourUserDir();
 const DB_PATH = path.join(RIGOUR_DIR, 'rigour.db');
 
 /** Current schema version — bump when adding migrations. */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 10;
+
+/** How long an open waits for another process's lock. */
+const BUSY_TIMEOUT_MS = 5000;
 
 const SCHEMA_SQL = `
 -- Schema version tracking
@@ -354,24 +357,67 @@ export async function openDatabase(dbPath?: string): Promise<RigourDB | null> {
 
     // Wait for a lock instead of failing at once: a hook and an MCP server often open the database
     // at the same moment, and without this the second open fails with SQLITE_BUSY.
-    await db.exec('PRAGMA busy_timeout = 5000');
+    await db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     // WAL mode for better concurrent read performance
     await enableWal(db);
     await db.exec('PRAGMA foreign_keys = ON');
 
-    // Run schema creation + migrations
-    await db.exec(SCHEMA_SQL);
-    await runMigrations(db);
+    await setUpSchema(db);
 
     return db;
+}
+
+/**
+ * Rows read at once, for a hook that must answer in a few milliseconds: read-only, so nothing is created or upgraded.
+ * None where there is no store yet, or it cannot be read now.
+ */
+export function readRows(sql: string, ...params: SQLInputValue[]): Array<Record<string, unknown>> {
+    const sqlite = loadSqlite();
+    if (!sqlite || !fs.existsSync(DB_PATH)) return [];
+    let db: DatabaseSync | undefined;
+    try {
+        db = new sqlite.DatabaseSync(DB_PATH, { readOnly: true });
+        return db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+    } catch {
+        return [];
+    } finally {
+        db?.close();
+    }
+}
+
+/**
+ * Create or upgrade the tables. A new or older store is set up in one transaction that takes the write lock first:
+ * committed one statement at a time, several processes opening it together on a slow disk each waited behind dozens of
+ * the others' commits, past busy_timeout, and failed. A store already up to date is only read here.
+ */
+async function setUpSchema(db: RigourDB): Promise<void> {
+    const setUp = async () => {
+        await db.exec(SCHEMA_SQL);
+        await runMigrations(db);
+    };
+    if (await storedSchemaVersion(db) >= SCHEMA_VERSION) return setUp();
+    // One at a time within this process: waiting for the lock blocks the thread, so an open that waited for another in
+    // the same process would keep that one from ever finishing.
+    const turn = settingUp.then(() => db.transaction(setUp, { immediate: true }));
+    settingUp = turn.catch(() => undefined);
+    await turn;
+}
+
+/** The last schema set-up this process started. */
+let settingUp: Promise<void> = Promise.resolve();
+
+/** The schema version the store holds; 0 for a new one. */
+async function storedSchemaVersion(db: RigourDB): Promise<number> {
+    if (!await db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'")) return 0;
+    const row = await db.get("SELECT value FROM meta WHERE key = 'schema_version'");
+    return row ? parseInt(row.value, 10) : 0;
 }
 
 /**
  * Run incremental schema migrations based on stored version.
  */
 async function runMigrations(db: RigourDB): Promise<void> {
-    const row = await db.get("SELECT value FROM meta WHERE key = 'schema_version'");
-    const current = row ? parseInt(row.value, 10) : 0;
+    const current = await storedSchemaVersion(db);
 
     if (current < 1) {
         await db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1')");
@@ -567,17 +613,19 @@ async function runMigrations(db: RigourDB): Promise<void> {
 
 /**
  * Switch to WAL. On a new database, two connections switching at once make the second fail with
- * SQLITE_BUSY at once (busy_timeout does not cover a journal-mode change), so retry briefly; the
- * mode is persistent, so once either succeeds, every later open finds WAL already set.
+ * SQLITE_BUSY at once (busy_timeout does not cover a journal-mode change), so retry for as long as
+ * busy_timeout would wait; the mode is persistent, so once either succeeds, every later open finds
+ * WAL already set.
  */
-async function enableWal(db: RigourDB, attempts = 10): Promise<void> {
+async function enableWal(db: RigourDB): Promise<void> {
+    const deadline = Date.now() + BUSY_TIMEOUT_MS;
     for (let attempt = 1; ; attempt++) {
         try {
             await db.exec('PRAGMA journal_mode = WAL');
             return;
         } catch (error) {
-            if (!/SQLITE_BUSY|database is locked/i.test(String(error)) || attempt >= attempts) throw error;
-            await new Promise(resolve => setTimeout(resolve, 25 * attempt));
+            if (!/SQLITE_BUSY|database is locked/i.test(String(error)) || Date.now() >= deadline) throw error;
+            await new Promise(resolve => setTimeout(resolve, Math.min(25 * attempt, 250)));
         }
     }
 }

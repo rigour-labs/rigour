@@ -67,11 +67,14 @@ const IMPORT_NAMES: Record<string, string[]> = {
     'llama-cpp-python': ['llama_cpp'], 'ruff': [], 'black': ['black', 'blib2to3'], 'pytest': ['pytest', '_pytest', 'py'],
 };
 
+/** Read as its own entry: a word like `constructor` is not one of the table's. */
+const known = (name: string): string[] | undefined => (Object.hasOwn(IMPORT_NAMES, name) ? IMPORT_NAMES[name] : undefined);
+
 /** Every import name a declared distribution may have, lower case. */
-function importNamesOf(distribution: string): string[] {
+export function importNamesOf(distribution: string): string[] {
     const name = distribution.toLowerCase();
     const canonical = name.replace(/[-_.]+/g, '-');
-    const names = new Set([name, canonical.replace(/-/g, '_'), ...(IMPORT_NAMES[canonical] ?? IMPORT_NAMES[name] ?? [])]);
+    const names = new Set([name, canonical.replace(/-/g, '_'), ...(known(canonical) ?? known(name) ?? [])]);
     const stripped = canonical.replace(/^(?:python|py)-/, '').replace(/-(?:python|py|binary|headless|contrib|cpu|gpu|client|sdk|lib)$/, '');
     names.add(stripped.replace(/-/g, '_'));
     if (/^py[a-z]{3,}/.test(stripped)) names.add(stripped.slice(2).replace(/-/g, '_'));

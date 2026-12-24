@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { beginHabitsLook } from '@rigour-labs/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asUserLevel, disableHere, enabledHere, enableHere } from './personal.js';
 import { setupCommand } from './setup.js';
@@ -95,7 +96,24 @@ describe('the switch for a repository', () => {
     });
 });
 
+describe('a personal setup', () => {
+    it('builds the code index, in the git directory, so the first briefing can name code that exists already', async () => {
+        fakeClaude();
+        fs.mkdirSync(path.join(repo, 'src'));
+        fs.writeFileSync(path.join(repo, 'src/money.ts'), 'export function formatMoney() {}\n');
+        git('add', '-A');
+        git('commit', '-qm', 'money');
+        expect(await setupCommand(repo, { semantic: false })).toBe(0);
+        expect(JSON.parse(fs.readFileSync(path.join(repo, '.git/rigour/patterns.json'), 'utf8')).patterns.map((p: { name: string }) => p.name)).toEqual(['formatMoney']);
+        expect(git('status', '--porcelain')).toBe('');
+    });
+});
+
 describe('the guard on a machine-level hook', () => {
+    // A session's first prompt looks for the team's habits, in a process of its own that runs in the repository and outlives
+    // the hook, once a day. Claimed for today here: Windows deletes no folder a process runs in, so the cleanup would fail.
+    beforeEach(() => expect(beginHabitsLook(repo)).toBe(true));
+
     /** The command a project hook becomes in the user-level Claude settings. */
     const guarded = (command: string): string => JSON.parse(asUserLevel({ path: '.claude/settings.json', content: JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }] } }) }).content).hooks.UserPromptSubmit[0].hooks[0].command;
     /** One team rule, about a folder the repository has. */
@@ -127,7 +145,7 @@ describe('the guard on a machine-level hook', () => {
             expect(result.status, shell[0]).toBe(0);
             expect(result.stdout, shell[0]).toContain('must call `withLock()`');
         }
-    });
+    }, 60_000); // four processes, two of them PowerShell
 
     it("finds the project from the payload's cwd when the agent names none", () => {
         enableHere(repo);

@@ -17,7 +17,7 @@ Follow-ups are read by file on main's first-parent history, so a merge commit an
 A record is evidence, not a verdict. A commit that says "fix typo" touches a file as much as a real fix does, and a CI failure can be a flaky test. After each run, `rigour outcomes` reads every record it keeps against the team's review lessons:
 
 - for a point its pull request left alone, a later fix inside the window that changed the point's own lines (within three either side, followed as the code moves, touching at most fifteen files) is `lines` evidence, with CI regressing or a revert recorded as context; a fix elsewhere in the point's file is `followup`. Neither promotes a lesson: Studio shows them on the candidate for a person to promote or dismiss ([REVIEWER.md](REVIEWER.md#how-it-learns) says why);
-- a later pull request that a review found repeating a lesson (`lessons_applied` on the [thread](THREAD.md)), merged anyway and settled clean, is `against` it; `learning.outcomes.demote_after` of those, independent, take back a lesson recurrence promoted (an outcome never promotes one; a lesson a person decided is taken back only by a person).
+- a later pull request that a review found repeating a lesson (`lessons_applied` on the [thread](THREAD.md)), merged anyway and settled clean, is `against` it; `learning.outcomes.demote_after` of those, independent, take back a lesson recurrence promoted in an earlier version and a person kept (neither promotes one now; a lesson a person decided is taken back only by a person).
 
 The rules, and what is never taken back, are in [REVIEWER.md](REVIEWER.md#how-it-learns). The lessons file is written only when something changed.
 
@@ -65,7 +65,7 @@ When this machine worked on the pull request's branch, its [thread](THREAD.md) g
   - `reviewed` covers the pull requests a review by Rigour ran on (from the threads); `notReviewed` covers the rest.
 - **The model reviewer**, over settled pull requests a review by Rigour ran on:
   - `share`: the model's findings (blocking and should-fix) out of all findings, the deterministic checks' included, at each pull request's first review that recorded both, before the review's own points changed the code. Below 10 such pull requests, counts only.
-  - `costPerPr`: the dollars of every review round on a pull request, summed per pull request, with the total and the median. Every run counts, a failed one included: the same dollars as the review's row in the [savings ledger](REVIEWER.md#the-orchestrator). A cached verdict spent nothing. Below 10 pull requests, no median. A pull request with any review from before 6.9.0, when the dollars missed failed runs and repeated a cached verdict's, is left out and counted in `prsEarlierBasis`, never pooled: the two bases are not comparable.
+  - `costPerPr`: the dollars of every review round on a pull request, summed per pull request, with the total and the median. Every run counts, a failed one included: the same dollars as `spent_usd` in the review's JSON. A cached verdict spent nothing. Below 10 pull requests, no median. A pull request with any review from before 6.9.0, when the dollars missed failed runs and repeated a cached verdict's, is left out and counted in `prsEarlierBasis`, never pooled: the two bases are not comparable.
 - **Lessons:**
   - `awaitingDecision`: candidates waiting on a person (a later fix on their lines, back to candidate, or taken back).
   - `promotedFromEvidence`: lessons a person promoted after such evidence.

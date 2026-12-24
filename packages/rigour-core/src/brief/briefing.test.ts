@@ -7,7 +7,7 @@ import { readAgentEvents } from '../review/effectiveness.js';
 import { type ReviewLesson } from '../review-learning/lessons.js';
 import { seedLessons } from '../review-learning/seed-lessons.test-support.js';
 import { readThread } from '../task/thread.js';
-import { BRIEFING_MAX_ITEMS, briefFile, briefingText, briefTask, buildBriefing, buildFileBriefing, fileBriefingText } from './briefing.js';
+import { BRIEFING_MAX_ITEMS, briefFile, briefingText, briefTask, buildBriefing, buildFileBriefing, fileBriefingText, shortBriefingText } from './briefing.js';
 
 let repo: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
@@ -100,6 +100,34 @@ describe('the briefing', () => {
         expect(event).toMatchObject({ kind: 'brief', session: 's1', agent: 'claude', items: briefing.items.length, ids: briefing.items.map(i => i.id), files: ['src/jobs/retry.ts'] });
     });
 
+});
+
+describe('a second briefing in one session', () => {
+    const given = (input: Parameters<typeof buildBriefing>[1]) => new Set(buildBriefing(repo, input).items.map(i => i.id));
+
+    it('leaves out what the agent was given already, and gives what is new', () => {
+        const first = { goal: 'retry the partner job with backoff', files: ['src/jobs/retry.ts'] };
+        const second = buildBriefing(repo, { goal: 'charge in cents', files: ['src/jobs/retry.ts', 'services/billing/charge.ts'], given: given(first) });
+        expect(second.items.some(i => i.text.includes('integer cents'))).toBe(true);
+        expect(second.items.filter(i => given(first).has(i.id))).toEqual([]);
+        expect(briefingText(buildBriefing(repo, { ...first, given: given(first) }))).toBe('');
+    });
+
+    it('reaches past the rules given already to the ones that were not', () => {
+        write('AGENTS.md', Array.from({ length: 12 }, (_, i) => `- Every job in \`src/jobs/\` must call \`step${i}()\` before it reads.\n`).join('\n'));
+        const first = { goal: 'retry', files: ['src/jobs/retry.ts'] };
+        expect(buildBriefing(repo, { ...first, given: given(first) }).items.filter(i => i.requirement)).toHaveLength(2);
+    });
+});
+
+describe('the short briefing a subagent gets', () => {
+    it('holds only the rules that stop the work, in about 1,000 characters', () => {
+        write('AGENTS.md', Array.from({ length: 12 }, (_, i) => `- Every job in \`src/jobs/\` must call \`step${i}()\` before it reads anything at all, whatever its size, because a job that reads first can send twice.\n`).join('\n'));
+        const text = shortBriefingText(buildBriefing(repo, { files: ['src/jobs/retry.ts'], short: true }));
+        expect(text).toContain('1. [must] Every job in `src/jobs/` must call `step');
+        expect(text.length).toBeLessThan(1000);
+        expect(shortBriefingText(buildBriefing(repo, { files: ['README.md'], short: true }))).toBe('');
+    });
 });
 
 describe('a briefing in the event log Studio reads', () => {

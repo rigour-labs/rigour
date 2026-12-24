@@ -12,9 +12,8 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { RunTrace, Spend, Tokens } from './adapters.js';
-import type { PanelItem } from './panel.js';
-import { textSimilarity } from './consensus.js';
-import type { Coverage, UnitCheck } from './coverage.js';
+import { agreement, textSimilarity } from './consensus.js';
+import { mostImportantFirst } from './importance.js';
 
 export interface PriorPoint { point: string; review?: string; severity?: 'blocking' | 'should-fix' | 'non-blocking'; resolved: boolean; evidence?: string; checked_siblings?: string[]; reviewer?: string; file?: string; line?: number; quote?: string; absent?: string }
 
@@ -25,12 +24,12 @@ export interface Approval { login: string; at: string; commit?: string }
  * What an item is checked against besides its quote: who approved (a prior point), whether the checkout has what a
  * point calls missing, and which lines the change touched (a block must sit on one; unknown when absent).
  */
-export interface PriorChecks { approvals: Approval[]; inCheckout: (text: string) => string | undefined; changed?: ChangedLines; labels?: LabelledPoint[]; /** The changed units (coverage.ts): a review point inside one is about the change. */ units?: Array<{ file: string; start: number; end: number }> }
+export interface PriorChecks { approvals: Approval[]; inCheckout: (text: string) => string | undefined; changed?: ChangedLines; labels?: LabelledPoint[]; /** The most review points shown (review.max_review_points); Infinity shows every one. */ maxReviewPoints?: number; }
 
 /** A point under a severity heading the reviewer wrote ("Blocking", "Should fix", "Nits"): the reviewer's own label. */
 export interface LabelledPoint { login: string; at: string; severity: NonNullable<PriorPoint['severity']>; text: string }
 
-/** The most review points one review shows: recall bought by volume is noise. The rest are counted. */
+/** The most review points one review shows, unless the team sets another number: recall bought by volume is noise. The rest are counted. */
 const REVIEW_POINTS_SHOWN = 5;
 
 /** How alike a judge's prior point and a labelled line of the review must read to take the reviewer's label. */
@@ -59,7 +58,7 @@ function labelled(p: PriorPoint, labels: LabelledPoint[]): { point: PriorPoint; 
     const note = `the review labels it ${best.label.severity}${p.severity ? `; the judge read ${p.severity}` : ''}`;
     return { point: { ...p, severity: best.label.severity, evidence: p.evidence ? `${p.evidence}; ${note}` : note }, took: true, disagreed: true };
 }
-const NO_PRIOR_CHECKS: PriorChecks = { approvals: [], inCheckout: () => undefined };
+export const NO_PRIOR_CHECKS: PriorChecks = { approvals: [], inCheckout: () => undefined };
 
 /** The lines a change touched, per file: every line added, and the place of every deletion, in the new file's numbering. */
 export type ChangedLines = Map<string, Set<number>>;
@@ -90,10 +89,10 @@ export function changedLinesOf(diff: string): ChangedLines {
     return changed;
 }
 
-/** A line near one the change touched, or inside a changed unit (with the same window either side). */
+/** A line near one the change touched. */
 function inChange(file: string, line: number | undefined, prior: PriorChecks): boolean {
     if (line === undefined) return false;
-    return nearChanged(prior.changed!, file, line) || (prior.units ?? []).some(u => u.file === file && line >= u.start - CHANGED_WINDOW && line <= u.end + CHANGED_WINDOW);
+    return nearChanged(prior.changed!, file, line);
 }
 
 /** Whether a line of a file is within CHANGED_WINDOW lines of one the change touched. */
@@ -142,10 +141,6 @@ export interface Verdict {
     lessons?: LessonCheck[];
     rules?: RuleCheck[];
     goal?: GoalCheck[];
-    /** Every changed unit given to the reviewer, accounted for (coverage.ts); absent when coverage is off. */
-    functions?: UnitCheck[];
-    /** How much of the change the reviewer accounted for (coverage.ts). */
-    coverage?: Coverage;
     findings: Finding[];
     carried: string[];
     resolved_previous: Array<{ id: string; evidence: string }>;
@@ -155,8 +150,6 @@ export interface Verdict {
     /** Where the run's tokens went and what it read (measurement only). */
     trace?: RunTrace;
     reviewers?: Array<{ reviewer: string; cost_usd?: number; tokens?: Tokens; trace?: RunTrace }>;
-    /** With a panel: every judge's own item ids, and the panel's decision on each finding (reviewer/panel.ts). */
-    panel?: { judgeItemIds: string[]; items: PanelItem[] };
 }
 
 export interface OpenItem {
@@ -196,7 +189,9 @@ export function checkoutVerifier(cwd: string): Verify {
     return (file, line, quote) => {
         if (!files.has(file)) {
             try {
-                files.set(file, fs.readFileSync(path.join(cwd, file), 'utf8').split('\n'));
+                // A file outside the checkout (a related repository's, `../api/x.ts`) is no evidence about it, whatever it says.
+                const outside = path.relative(cwd, path.join(cwd, file)).split(path.sep)[0] === '..';
+                files.set(file, outside ? undefined : fs.readFileSync(path.join(cwd, file), 'utf8').split('\n'));
             } catch {
                 files.set(file, undefined);
             }
@@ -249,8 +244,9 @@ const ACCEPTED_SIMILARITY = 0.4;
 /** The reviewer's working steps: shown so a person can follow the reasoning, never a block on their own. */
 const WORKING_NOTES = new Set<OpenItem['kind']>(['redundant', 'read', 'scan', 'merge', 'journey', 'sibling', 'claim', 'lesson']);
 
-const SHAPE: Array<keyof Verdict> = ['prior_points', 'reads', 'findings'];
-const LISTS: Array<keyof Verdict> = ['redundant', 'scans', 'merge_impact', 'journey', 'siblings', 'claims', 'lessons', 'rules', 'goal', 'functions', 'carried', 'resolved_previous'];
+const SHAPE: Array<keyof Verdict> = ['prior_points', 'findings'];
+/** What a judge may leave out, as the short prompt has it do. */
+const LISTS: Array<keyof Verdict> = ['redundant', 'reads', 'scans', 'merge_impact', 'journey', 'siblings', 'claims', 'lessons', 'rules', 'goal', 'carried', 'resolved_previous'];
 
 /** The verdict in a reviewer's answer, or why it is not one. `needsPriorPoints`: a human review exists and none of its points is carried. */
 export function parseVerdict(text: string, needsPriorPoints: boolean, reviewer: string, spend: Spend): { verdict: Verdict } | { error: string } {
@@ -305,7 +301,6 @@ export function mergeVerdicts(parts: Verdict[]): Verdict {
         lessons: tagged(part => part.lessons ?? []),
         rules: tagged(part => part.rules ?? []),
         goal: tagged(part => part.goal ?? []),
-        functions: tagged(part => part.functions ?? []),
         findings: tagged(part => part.findings),
         carried: parts.flatMap(part => part.carried),
         resolved_previous: parts.length === 1 ? parts[0].resolved_previous : parts[0].resolved_previous.filter(x => parts.every(part => part.resolved_previous.some(y => y.id === x.id))),
@@ -343,9 +338,9 @@ export interface Accounting {
     answerInReply: PriorPoint[];
     /** Findings with no wrong outcome and no cost (an opinion): shown, never a block, however many judges agree. */
     notes: OpenItem[];
-    /** Should-fixes the judge could show (a verified quote): worth a person's time, never a block. */
+    /** Should-fixes the judge could show (a verified quote), most important first: worth a person's time, never a block. */
     advisory: OpenItem[];
-    /** Review points (class review) whose quote checks out: never a block, at most REVIEW_POINTS_SHOWN, most confident first. */
+    /** Review points (class review) whose quote checks out: never a block, at most review.max_review_points, most confident first. */
     reviewPoints?: OpenItem[];
     /** Review points past the cap: counted, not shown. */
     reviewPointsHidden?: number;
@@ -364,7 +359,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
     const notes: OpenItem[] = [];
     const advisory: OpenItem[] = [];
     const seen = new Set<string>();
-    // Every item kept, by id: the same item from a second judge or specialist names it too instead of vanishing.
+    // Every item kept, by id: the same item from a second judge names it too instead of vanishing.
     const kept = new Map<string, OpenItem>();
     const again = (item: OpenItem) => {
         const first = kept.get(item.id);
@@ -395,7 +390,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
         if (!placed) return void keep(unverified, item);
         // A block is about this change. A finding or rule break in a touched file but on lines the change did not touch is
         // what the code already had: shown as a note, never a block on this change. A human's point is about the change by
-        // definition. Without the diff (a judge's own items for a panel, a test) nothing is known and nothing is moved.
+        // definition. Without the diff (a test) nothing is known and nothing is moved.
         if (item.kind !== 'prior' && prior.changed && (item.line === undefined || !nearChanged(prior.changed, item.file!, item.line))) {
             return void keep(notes, { ...item, evidence: `${item.evidence ? `${item.evidence}; ` : ''}${item.line === undefined ? 'names no line' : 'on a line this change did not touch'}: what the code already had, never a block on this change` });
         }
@@ -487,6 +482,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
     const stillOpen = new Set((previousOpen ?? []).map(item => item.id));
     const reviewPointItems: OpenItem[] = [];
     let reviewPointsOutside = 0;
+    const maxPoints = prior.maxReviewPoints ?? REVIEW_POINTS_SHOWN;
     for (const f of verdict.findings) {
         if (f.class === 'review') {
             // A review point is never a block: shown when its quote is the code at the line it names, else unverified.
@@ -494,9 +490,14 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
             if (seen.has(point.id)) continue;
             seen.add(point.id);
             if (!(!!point.file && !!point.quote?.trim() && verify(point.file, point.line, point.quote))) { keep(unverified, point); continue; }
-            // Only about code the change adds or changes: on a changed line, or inside a changed unit. Asked in the prompt,
+            // Only about code the change adds or changes: on a changed line, or one near it. Asked in the prompt,
             // enforced here; a point elsewhere is counted, not shown.
-            if (prior.changed && !inChange(point.file!, point.line, prior)) { reviewPointsOutside++; continue; }
+            if (prior.changed && !inChange(point.file!, point.line, prior)) {
+                reviewPointsOutside++;
+                // Told to find everything: shown as a note, like any finding about what the code already had.
+                if (maxPoints === Infinity) keep(notes, point);
+                continue;
+            }
             keep(reviewPointItems, point);
             continue;
         }
@@ -532,7 +533,7 @@ export function account(verdict: Verdict, previousOpen: OpenItem[] | undefined, 
         }
     }
     const ranked = [...reviewPointItems].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
-    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes, advisory: onePerRootCause(advisory), reviewPoints: ranked.slice(0, REVIEW_POINTS_SHOWN), reviewPointsHidden: Math.max(0, ranked.length - REVIEW_POINTS_SHOWN), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
+    return { open: onePerRootCause(open), unverified, resolved, answerInReply, notes, advisory: onePerRootCause(mostImportantFirst(advisory)), reviewPoints: ranked.slice(0, maxPoints), reviewPointsHidden: Math.max(0, ranked.length - maxPoints), reviewPointsOutside, labels: { served: prior.labels?.length ?? 0, taken: read.filter(r => r.took).length, disagreed: read.filter(r => r.disagreed).length } };
 }
 
 /** How alike two items' words must be to be the same point made in two places; and, on the same lines, to be one point said two ways. */
@@ -543,6 +544,8 @@ const SAME_LINES = 3;
 /**
  * The same point found in several places is one item carrying every location, so a person reads one
  * line, not one per file. Blocking is unchanged: the item blocks until every location is fixed.
+ * Two judges' findings in one file are one only where they plainly wrote the same (consensus.ts agreement): like words
+ * alone would hide a bug only one of them saw behind another.
  */
 function onePerRootCause(items: OpenItem[]): OpenItem[] {
     const kept: OpenItem[] = [];
@@ -554,6 +557,7 @@ function onePerRootCause(items: OpenItem[]): OpenItem[] {
         const nearby = (k: OpenItem) => !!k.file && k.file === item.file && k.line !== undefined && item.line !== undefined && Math.abs(k.line - item.line) <= SAME_LINES;
         const same = item.kind === 'prior' ? undefined : kept.find(k => k.kind === 'prior'
             ? nearby(k) && textSimilarity(k, item) >= SAME_PLACE
+            : twoJudges(k, item) && k.file === item.file ? agreement(k, item) > 0
             : (k.class === item.class && textSimilarity(k, item) >= SAME_POINT) || (nearby(k) && textSimilarity(k, item) >= SAME_PLACE));
         if (!same) {
             kept.push(item);
@@ -565,7 +569,14 @@ function onePerRootCause(items: OpenItem[]): OpenItem[] {
     return kept;
 }
 
-/** Who found an item, each once: `claude:correctness+claude:cleanup`, as the panel tags `claude+codex`. */
+/** Findings of two judges, none of whom raised both. */
+function twoJudges(a: OpenItem, b: OpenItem): boolean {
+    if (a.kind !== 'finding' || b.kind !== 'finding' || !a.reviewer || !b.reviewer) return false;
+    const [x, y] = [a, b].map(i => i.reviewer!.split('+'));
+    return !x.some(judge => y.includes(judge));
+}
+
+/** Who found an item, each once: `claude+codex`. */
 function bothReviewers(a: string | undefined, b: string | undefined): string | undefined {
     const names = [...new Set([...(a ?? '').split('+'), ...(b ?? '').split('+')].filter(Boolean))];
     return names.length ? names.join('+') : undefined;

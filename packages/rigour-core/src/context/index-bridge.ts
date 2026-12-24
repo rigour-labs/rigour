@@ -4,12 +4,8 @@
 
 import fs from 'fs-extra';
 import path from 'path';
-import type { PatternIndex } from '../pattern-index/types.js';
-import { localStatePath } from '../utils/local-state.js';
-
-function getIndexPath(cwd: string): string {
-    return localStatePath(cwd, 'patterns.json');
-}
+import { changesPath } from '../pattern-index/index-changes.js';
+import { getDefaultIndexPath, readIndex } from '../pattern-index/index-store.js';
 
 export interface IndexHealthReport {
     indexPath: string;
@@ -30,7 +26,7 @@ const DEFAULT_STALE_MS = 24 * 60 * 60 * 1000;
  */
 export async function getIndexHealth(cwd: string, staleThresholdMs = DEFAULT_STALE_MS): Promise<IndexHealthReport> {
     const resolved = path.resolve(cwd);
-    const indexPath = getIndexPath(resolved);
+    const indexPath = getDefaultIndexPath(resolved);
 
     if (!await fs.pathExists(indexPath)) {
         return {
@@ -42,13 +38,12 @@ export async function getIndexHealth(cwd: string, staleThresholdMs = DEFAULT_STA
         };
     }
 
-    const stat = await fs.stat(indexPath);
-    const ageMs = Date.now() - stat.mtimeMs;
-    let index: PatternIndex | null = null;
+    // As fresh as the last file read again, which is written beside it.
+    const writtenAt = (file: string) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    const ageMs = Date.now() - Math.max(writtenAt(indexPath), writtenAt(changesPath(indexPath)));
+    const index = readIndex(indexPath);
 
-    try {
-        index = await fs.readJson(indexPath) as PatternIndex;
-    } catch {
+    if (!index) {
         return {
             indexPath,
             exists: true,

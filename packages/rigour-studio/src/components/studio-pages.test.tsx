@@ -53,19 +53,17 @@ describe('Studio pages', () => {
         expect(html(<p>{inlineCode('use `x` here')}</p>)).toBe('<p>use <code class="st-mono st-inline-code">x</code> here</p>');
     });
 
-    it('shows the reviewer\'s verdict, what ran against what was asked, and only confirmed findings as work', () => {
-        const data = reviewerData({ status: { last: { head: 'abcdef0123456', at: '2026-10-06T10:00:00Z', mode: 'full', ran: { asked: 'panel', ran: 'single', source: 'user', degraded: '3 judges asked, claude could run (not installed: codex, cursor-agent)' },
-            open: [{ id: 'abcdef0123', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', consequence: 'two runs send the same email', reviewer: 'claude+codex' }],
-            disputed: [{ id: 'ffff000011', kind: 'finding', class: 'production-cost', file: 'src/job.ts', line: 9, issue: 'maybe slow' }] } } });
+    it('shows the reviewer\'s verdict, what ran against what was asked, and what to fix', () => {
+        const data = reviewerData({ status: { last: { head: 'abcdef0123456', at: '2026-10-06T10:00:00Z', mode: 'full', ran: { asked: 'full', ran: 'single', source: 'user', degraded: '3 judges asked, claude could run (not installed: codex, cursor-agent)' },
+            open: [{ id: 'abcdef0123', kind: 'finding', class: 'correctness', file: 'src/job.ts', line: 2, issue: 'returns before the lock', consequence: 'two runs send the same email', reviewer: 'claude+codex' }] } } });
         const out = html(<Verdict data={{ ...data, effective: { ...data.effective, dismissals: true } }} canWrite onChange={() => undefined} />);
         expect(html(<Verdict data={data} canWrite onChange={() => undefined} />)).not.toContain('Not a bug'); // the team has not allowed dismissals
         expect(out).toContain('1 finding to fix');
-        expect(out).toContain('Asked for a panel: only what a majority confirms blocks (user); ran one judge. 3 judges asked, claude could run (not installed: codex, cursor-agent)');
+        expect(out).toContain('Asked for one judge per vendor, findings merged (user); ran one judge. 3 judges asked, claude could run (not installed: codex, cursor-agent)');
         expect(out).toContain('one judge, the whole branch at abcdef012');
         expect(out).toContain('found by claude and codex');
         expect(out).toContain('What goes wrong: two runs send the same email');
-        expect(out).toContain('No majority, so these never block:');
-        expect(out.match(/Not a bug/g)).toHaveLength(1); // a disputed finding is not work, so there is nothing to dismiss
+        expect(out.match(/Not a bug/g)).toHaveLength(1);
         expect(html(<Verdict data={reviewerData({})} canWrite={false} onChange={() => undefined} />)).toContain('No verdict yet.');
         const stuck = html(<Verdict data={reviewerData({ status: { attempt: { head: 'abcdef0123456', outcome: 'unavailable', reason: 'rigour.yml requires two reviewers from different vendors', at: '2026-10-06T10:00:00Z' } } })} canWrite={false} onChange={() => undefined} />);
         expect(stuck).toContain('could not run');
@@ -74,25 +72,25 @@ describe('Studio pages', () => {
     });
 
     it('shows every setting as what runs, yours and the team\'s, locks a team floor, and is read-only without the launch key', () => {
-        const locked = reviewerData({ effective: { ...reviewerData({}).effective, panel: true, mode: 'full', required: { mode: false, panel: true }, refused: ['panel off (user) refused: rigour.yml sets review.reviewer.panel: required'] }, team: { panel: 'required', mode: 'full' }, teamFile: true, user: { panel: false } });
+        const locked = reviewerData({ effective: { ...reviewerData({}).effective, mode: 'full', required: { mode: true }, refused: ['mode single (user) refused: rigour.yml sets review.reviewer.mode_required with mode full'] }, team: { mode_required: true, mode: 'full' }, teamFile: true, user: { mode: 'single' } });
         const out = html(<Settings data={locked} canWrite saving={null} onSave={() => undefined} onSaveTeam={() => undefined} />);
-        expect(out).toContain('aria-label="your team requires the panel"');
+        expect(out).toContain('aria-label="your team requires at least this"');
         expect(out).toContain('in <span class="st-mono">rigour.yml</span>: a change here edits the file, and you commit it');
-        expect(out).toContain('role="radiogroup" aria-label="Team Panel"');
-        expect(out).toMatch(/aria-label="Team Panel"[^]*?aria-checked="true" class="on"[^>]*>required</);
+        expect(out).toContain('role="radiogroup" aria-label="Team Mode"');
+        expect(out).toMatch(/aria-label="Team Mode"[^]*?aria-checked="true" class="on"[^>]*>one per vendor</);
         expect(out).toContain('not applied');
         const readOnly = html(<Settings data={reviewerData({})} canWrite={false} saving={null} onSave={() => undefined} onSaveTeam={() => undefined} />);
         expect(readOnly).toContain('Open Studio from the link the terminal printed');
         expect(readOnly).not.toContain('Set team defaults');
         expect(readOnly).toContain('disabled=""');
-        expect(out).toContain('role="radiogroup" aria-label="Your Panel"');
+        expect(out).toContain('role="radiogroup" aria-label="Your Mode"');
         expect(out).toContain('aria-label="Team Judges"');
         expect(out).toMatch(/role="radio" aria-checked="true" class="on"[^>]*>off</); // the person's own choice, not the team's
     });
 
     it('marks the team\'s choice when a person has not chosen', () => {
         const out = html(<Settings data={reviewerData({})} canWrite saving={null} onSave={() => undefined} onSaveTeam={() => undefined} />);
-        expect(out.match(/aria-checked="true" class="on"[^>]*>Team</g)).toHaveLength(5); // every setting a person can choose
+        expect(out.match(/aria-checked="true" class="on"[^>]*>Team</g)).toHaveLength(3); // every setting a person can choose
         expect(out).toContain('aria-label="Team Dismissals"'); // a team decision only
         expect(out).toContain('Set team defaults'); // no rigour.yml: creating one is an explicit step
     });
@@ -167,6 +165,18 @@ describe('a lesson taken back on the learning page', () => {
     });
 });
 
+describe('a lesson overruled in a pull request thread, on the learning page', () => {
+    const card = (overruled: object, state: string) => html(<LessonCard lesson={{ id: 'a1b2c3d4e5f6', text: 'take the lock first', origin: 'pr', learnedFrom: 'At PR #1', state, scope: 'this repo', told: 0, stoppedInDevelopment: null, reachedPr: null, canDecide: true, overruled } as any} onDecide={() => undefined} onDecideReview={() => undefined} />);
+
+    it('shows who said why, as text, and asks a person to decide', () => {
+        const out = card({ by: 'dev-a', detail: 'the job <b>runs</b> alone', pr: 7, approved: true, isLesson: false }, 'candidate');
+        expect(out).toContain('dev-a approved overruling it on PR #7: “the job &lt;b&gt;runs&lt;/b&gt; alone”');
+        expect(out).toContain('Dismiss');
+        expect(out).not.toContain('Promote it if this is how your team works');
+        expect(card({ by: 'dev-a', detail: 'ten rows', pr: 9, approved: false, isLesson: true }, 'verified')).toContain('People keep overruling this lesson.');
+    });
+});
+
 describe('a corrected wording, on the learning page', () => {
     it('shows the wording a newer version suggests beside the one a person decided, and offers to take it', () => {
         const out = html(<LessonCard lesson={{ id: 'c1b2c3d4e5f6', text: 'This reads every row.', origin: 'pr', learnedFrom: 'At PR #3, from r1', state: 'verified', scope: 'this repo', told: 0, stoppedInDevelopment: null, reachedPr: null, canDecide: false, suggestedText: { text: 'This reads every row. Filter in the query.', why: 'parser fix' } } as any} onDecide={() => undefined} onDecideReview={() => undefined} />);
@@ -196,6 +206,13 @@ describe('how far a lesson reaches, on the learning page', () => {
         expect(widened).toContain('reaches: team standard');
         expect(widened).toContain('This file only');
         expect(widened).not.toContain('Make team standard');
+    });
+
+    it('shows the files a person named, and offers to name others or say it in their own words', () => {
+        const out = html(<LessonCard lesson={{ ...base, reach: { scope: 'folder', hasFile: false, files: 'src/orders/**' } } as any} onDecide={() => undefined} onScope={() => undefined} />);
+        expect(out).toContain('reaches: src/orders/**');
+        for (const label of ['Make team standard', 'Changes it is about', 'Name the files…', 'Reword…']) expect(out).toContain(label);
+        expect(out).not.toContain('Folder only');
     });
 });
 
@@ -247,8 +264,8 @@ describe('the goal check on the Setup page', () => {
 
 function reviewerData(over: Record<string, unknown>): any {
     return {
-        branch: 'feature', status: null, teamFile: false, user: {}, team: { enabled: false, mode: 'single', panel: 'off', judges: 2, escalate: 'always' }, available: [],
-        effective: { enabled: false, mode: 'single', panel: false, judges: 2, escalate: 'always', dismissals: false, reviewers: ['claude'], source: { mode: 'team', panel: 'team' }, required: { mode: false, panel: false }, refused: [] },
+        branch: 'feature', status: null, teamFile: false, user: {}, team: { enabled: false, mode: 'single', judges: 2 }, available: [],
+        effective: { enabled: false, mode: 'single', judges: 2, dismissals: false, reviewers: ['claude'], source: { mode: 'team' }, required: { mode: false }, refused: [] },
         ...over,
     };
 }

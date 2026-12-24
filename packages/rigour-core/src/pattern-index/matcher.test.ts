@@ -290,4 +290,21 @@ describe('checkPatternDuplicate', () => {
 
         expect(result.status).toBe('FOUND_SIMILAR');
     });
+
+    describe('class methods', () => {
+        const method = (name: string, container: string) => createPattern({ id: `${container}.${name}`, type: 'method', name, container, file: `src/${container}.ts`, keywords: [], signature: '()' });
+
+        it('a name every class has is never "already exists"', async () => {
+            const common = ['render', 'constructor', 'toString', 'handle'];
+            const index = createIndex(['A', 'B', 'C'].flatMap(c => common.map(name => method(name, c))));
+            for (const name of [...common, 'handler', 'renders']) expect((await new PatternMatcher(index, { useEmbeddings: false }).match({ name })).status, name).toBe('NO_MATCH');
+        });
+
+        it("another class's method of a specific name is shown to look at, never a block; an example's or a test's code never", async () => {
+            const look = await new PatternMatcher(createIndex([method('sendWelcomeEmail', 'Users')]), { useEmbeddings: false }).match({ name: 'sendWelcomeEmail' });
+            expect([look.status, look.action]).toEqual(['FOUND_SIMILAR', 'WARN']);
+            const example = createPattern({ name: 'readItems', file: 'docs_src/tutorial/main.py' });
+            expect((await new PatternMatcher(createIndex([example]), { useEmbeddings: false }).match({ name: 'readItems' })).status).toBe('NO_MATCH');
+        });
+    });
 });

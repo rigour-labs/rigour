@@ -3,6 +3,8 @@
  * hooks of a personal install) answers here, in the CLI, what a `sh -c` guard used to answer in the shell: a guard only
  * a POSIX shell could run, so on Windows without Git Bash (Claude Code then runs hooks in PowerShell) every hook failed.
  */
+import { readAgentEvent } from '../agents/event.js';
+import { cursorHasItsOwn } from '../agents/in-cursor.js';
 import { enabledHere } from './personal.js';
 import { hookRepository } from '../hook-target.js';
 
@@ -37,4 +39,14 @@ export async function runOnlyIfEnabled(): Promise<void> {
     } catch {
         process.exit(0); // the directory went away: nothing to check
     }
+}
+
+/**
+ * Cursor also runs the hooks written for Claude Code. Where Rigour's own hooks are in Cursor's config, one of Claude
+ * Code's says and does nothing there: each moment would be checked and briefed twice.
+ */
+export async function leaveToCursorsOwn(command: string, tool: unknown): Promise<void> {
+    if (tool === 'cursor' || !['run', 'brief', 'brief-file', 'stop', 'push', 'check'].includes(command)) return;
+    const event = readAgentEvent(await hookStdin(), process.cwd());
+    if (event?.tool === 'cursor' && cursorHasItsOwn(command, event)) process.exit(0);
 }

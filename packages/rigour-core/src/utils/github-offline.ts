@@ -5,7 +5,8 @@
  *   host for the gh calls it starts, so they demonstrably reach it (`ghChildEnv`); otherwise `gh api` uses github.com
  *   and any other gh command a remote's host, counted only when every remote reaches the same known host (gh may pick
  *   `upstream` over `origin`; an SSH alias is read as ssh reads it, and one ssh cannot resolve is unknown);
- * - the GitHub API calls Rigour makes itself (learn-reviews, review-post) use GITHUB_API_URL, else api.github.com;
+ * - the GitHub API calls Rigour makes itself (learn-reviews, review-post) use GITHUB_API_URL, else api.github.com, and
+ *   GitLab's the API its pipeline names;
  * - `git fetch` / `git push` to origin reach origin's host.
  * GITHUB_API_URL never stands in for gh's host, nor GH_HOST for the API's.
  */
@@ -119,6 +120,13 @@ export function githubApiOfflineRefusal(apiUrl: string | undefined, env: Env = p
     if (!isOffline(env)) return undefined;
     const host = githubApiHost(apiUrl);
     return isCompanyGithubHost(host) ? undefined : offlineRefusal(host, 'set GITHUB_API_URL to your GitHub Enterprise API');
+}
+
+/** The same for another forge's API (GitLab's): allowed only on a company's own server, never a public one. */
+export function forgeApiOfflineRefusal(apiUrl: string, env: Env = process.env): string | undefined {
+    if (!isOffline(env)) return undefined;
+    const host = hostOf(apiUrl) ?? apiUrl;
+    return isCompanyGithubHost(host) ? undefined : offlineRefusal(host, 'run it where the API is your own server');
 }
 
 /** Why a git fetch or push to origin from `cwd` is refused under offline: origin is a public forge. */

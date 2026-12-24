@@ -4,7 +4,7 @@
  * the lead alone is short, the first sentence under it. One reader for the backtest's ledger and the learner, so
  * both see the same points.
  */
-import { HELP_SUMMARY, plain, sectionOf, sectionReason } from './body-sections.js';
+import { collapsedSection, isToolBlock, plain, sectionOf, sectionReason } from './body-sections.js';
 import { asksSomething, type NotRequestReason } from './requests.js';
 
 export const BULLET = /^\s*(?:[-*]|\d+[.)])\s+(.{8,})$/;
@@ -42,13 +42,13 @@ export function bodyPoints(body: string): string[] {
 /**
  * Each point of a review body in order, with its place, by structure: a bullet in the list under a change-summary
  * heading describes the change, one under a praise heading is praise, one under a preamble to what was fixed since
- * the last round is a status report, and a point inside a collapsed block whose summary is about the tool is the
- * tool's own help. A heading or bold line that only names a section (those, or a severity: "Blocking", "Nits"), or
+ * the last round is a status report, and a point inside a collapsed block whose summary is about the tool, a hidden
+ * comment or a code block is the tool's own. Each keeps its place in the list: a point is known by it when read again. A heading or bold line that only names a section (those, or a severity: "Blocking", "Nits"), or
  * that a list or another heading follows, is a section title, not a point.
  */
 export function readBody(body: string): BodyPoint[] {
     const lines = body.split('\n');
-    const walk: Walk = { lines, points: [], section: undefined, help: false, collapsed: 0, fence: false, joined: false };
+    const walk: Walk = { lines, points: [], section: undefined, help: 0, hidden: false, collapsed: [], fence: false, joined: false };
     lines.forEach((_, i) => readLine(walk, i));
     return walk.points;
 }
@@ -59,10 +59,12 @@ interface Walk {
     points: BodyPoint[];
     /** What the section the walk is in makes of its points. */
     section: NotRequestReason | undefined;
-    /** Inside a collapsed block about the review tool itself. */
-    help: boolean;
-    /** How many collapsed blocks the walk is inside: tools collapse their status and settings, so only bullets count there. */
-    collapsed: number;
+    /** How deep the collapsed block about the review tool itself is that the walk is in; 0 outside one. */
+    help: number;
+    /** Inside a hidden comment (`<!-- … -->`) of several lines. */
+    hidden: boolean;
+    /** The collapsed blocks the walk is inside, each with the section around it: tools collapse their status and settings, so only bullets count there. */
+    collapsed: Array<NotRequestReason | undefined>;
     fence: boolean;
     /** Inside a block (its lead and the prose straight under it): a bold label there (`**Why:** …`) continues the block. */
     joined: boolean;
@@ -70,6 +72,7 @@ interface Walk {
 
 function readLine(walk: Walk, i: number): void {
     const raw = walk.lines[i];
+    readHidden(walk, raw);
     const summary = readCollapsed(walk, raw);
     const bullet = BULLET.exec(raw)?.[1];
     if (bullet) return addPoint(walk, firstLine(bullet), walk.section, false);
@@ -85,15 +88,23 @@ function readLine(walk: Walk, i: number): void {
     else readPreamble(walk, line, i);
 }
 
-/** A collapsed block's summary opens a section, and one about the tool itself is its help, until the block closes. */
+/** A hidden comment left open on this line hides what follows, until the line that closes it. */
+function readHidden(walk: Walk, raw: string): void {
+    const [opened, closed] = [raw.lastIndexOf('<!--'), raw.lastIndexOf('-->')];
+    if (opened > closed) walk.hidden = true;
+    else if (closed !== -1) walk.hidden = false;
+}
+
+/** A collapsed block's summary opens a section, and one about the tool itself is its own, until the block closes. */
 function readCollapsed(walk: Walk, raw: string): string | undefined {
+    for (const _ of raw.match(/<details\b/gi) ?? []) walk.collapsed.push(walk.section);
     const summary = /<summary>(.*?)<\/summary>/i.exec(raw)?.[1];
     if (summary !== undefined) {
-        walk.help = HELP_SUMMARY.test(plain(summary));
-        walk.section = sectionReason(sectionOf(summary));
+        if (!walk.help && isToolBlock(summary)) walk.help = walk.collapsed.length;
+        walk.section = collapsedSection(summary);
     }
-    walk.collapsed = Math.max(0, walk.collapsed + (raw.match(/<details\b/gi)?.length ?? 0) - (raw.match(/<\/details>/gi)?.length ?? 0));
-    if (/<\/details>/i.test(raw)) walk.help = false;
+    for (const _ of raw.match(/<\/details>/gi) ?? []) if (walk.collapsed.length) walk.section = walk.collapsed.pop();
+    if (walk.collapsed.length < walk.help) walk.help = 0;
     return summary;
 }
 
@@ -105,7 +116,7 @@ function outsideProse(walk: Walk, raw: string, line: string): boolean {
 }
 
 function addPoint(walk: Walk, text: string, reason: NotRequestReason | undefined, inBlock: boolean): void {
-    walk.points.push({ text, place: walk.help ? 'review tool status' : reason });
+    walk.points.push({ text, place: walk.help || walk.hidden || walk.fence ? 'review tool status' : reason });
     walk.joined = inBlock;
 }
 
@@ -115,7 +126,7 @@ function readHeading(walk: Walk, heading: string, i: number): void {
     const next = nextLine(walk.lines, i);
     walk.section = sectionReason(named);
     walk.joined = false;
-    if (!named && !walk.collapsed && !isToolTitle(heading) && next !== undefined && isProse(next)) addPoint(walk, blockText(heading, '', walk.lines, i), undefined, true);
+    if (!named && !walk.collapsed.length && !isToolTitle(heading) && next !== undefined && isProse(next)) addPoint(walk, blockText(heading, '', walk.lines, i), undefined, true);
 }
 
 /**
@@ -131,7 +142,7 @@ function readBoldLead(walk: Walk, span: string, rest: string, i: number): void {
         walk.joined = false;
         return;
     }
-    if (walk.collapsed || isToolValue(span, rest, named, labelled)) {
+    if (walk.collapsed.length || isToolValue(span, rest, named, labelled)) {
         walk.joined = false;
         return;
     }
@@ -150,7 +161,7 @@ function leadReason(walk: Walk, rest: string, named: ReturnType<typeof sectionOf
 
 /** Whether a whole bold line titles a section: it names one, sits in a collapsed block, or titles what follows. */
 function isBoldTitle(walk: Walk, span: string, named: ReturnType<typeof sectionOf>, labelled: boolean, i: number): boolean {
-    return !!named || walk.collapsed > 0 || titlesSection(span, labelled, nextLine(walk.lines, i));
+    return !!named || walk.collapsed.length > 0 || titlesSection(span, labelled, nextLine(walk.lines, i));
 }
 
 /** A plain preamble straight before a list ("Fixed since the last round:") names the list's section. */

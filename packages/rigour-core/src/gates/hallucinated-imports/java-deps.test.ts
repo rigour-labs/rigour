@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { declaredByGroup } from './java-deps.js';
+import { declaredByGroup, mavenDeclarations } from './java-deps.js';
 
 const by = (...groups: string[]) => (importPath: string) => declaredByGroup(importPath, new Set(groups));
 
@@ -28,5 +28,27 @@ describe('declaredByGroup', () => {
         expect(by('com.google.android.material')('com.google.android.material.button.MaterialButton')).toBe(true);
         expect(by('com.fasterxml.jackson.core')('com.fasterxml.jackson.databind.ObjectMapper')).toBe(true);
     });
+
+    it('accepts a package root that only the artifact names', () => {
+        // Seen on keycloak: declared in the module's own pom.xml, and reported as an import that does not resolve.
+        expect(by('com.googlecode.owasp-java-html-sanitizer:owasp-java-html-sanitizer')('org.owasp.html.PolicyFactory')).toBe(true);
+        expect(by('commons-io:commons-io')('org.apache.commons.io.FileUtils')).toBe(true);
+        expect(by('joda-time:joda-time')('org.joda.time.DateTime')).toBe(true);
+        expect(by('junit:junit')('org.junit.Test')).toBe(true);
+    });
+
+    it('never lets an artifact vouch for a package it does not name', () => {
+        expect(by('com.googlecode.owasp-java-html-sanitizer:owasp-java-html-sanitizer')('org.apache.fakelib.Foo')).toBe(false);
+        expect(by('commons-io:commons-io')('org.apache.commons.lang3.StringUtils')).toBe(false);
+        expect(by('com.google.guava:guava')('com.google.fakelib.Foo')).toBe(false);
+        expect(by('org.springframework.boot:spring-boot-starter-web')('org.springframework.fakelib.Foo')).toBe(false);
+        expect(by('org.hibernate.orm:hibernate-core')('org.hibernatez.fake.Invented')).toBe(false);
+        expect(by('org.example:core')('org.fake.core.Foo')).toBe(false);
+    });
 });
 
+describe('mavenDeclarations', () => {
+    it('names each group, with its artifact where one follows', () => {
+        expect(mavenDeclarations('<parent><groupId>org.a</groupId></parent><dependency>\n  <groupId>junit</groupId>\n  <artifactId>junit</artifactId>\n</dependency>')).toEqual(['org.a', 'junit', 'junit:junit']);
+    });
+});

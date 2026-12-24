@@ -10,7 +10,7 @@ import { splitByChangedLines } from './changed-lines.js';
 import { anchorInChangedFunction, changedFunctionSpans } from './changed-function-spans.js';
 import { diffFromGit } from './git-diff.js';
 import { reviewChange, toReviewFinding } from './review.js';
-import { findingKey, legacyFindingKey } from './quiet.js';
+import { dismissFinding, findingKey, legacyFindingKey } from './quiet.js';
 import { reportedCheck } from './check-outcomes.js';
 
 /** These tests are about other checks; a new unreferenced fixture file is not their subject. */
@@ -113,6 +113,10 @@ describe('git-backed review', () => {
         // The per-file finding becomes the violation on the changed line, both of the check's notes on it in one finding.
         expect(deprecated).toEqual([expect.objectContaining({ line: 4, lines: [4] })]);
         expect(deprecated[0].details.match(/^\s*L\d+:/gm)).toEqual(['  L4:', '  L4:']);
+        // Which check found it, also for the copy re-anchored here: a comment thread is closed only when that one ran again.
+        expect(result.findingChecks?.[toReviewFinding(deprecated[0]).key]).toEqual(['deprecated-apis']);
+        expect(result.checksRun).toContain('deprecated-apis');
+        expect(result.checksRun).not.toContain('unused-exports'); // off here
         expect(result.status).toBe('FAIL');
     }, 30_000);
 
@@ -311,6 +315,10 @@ describe('git-backed review', () => {
         const introduced = await reviewChange({ cwd: repo, config });
         expect(introduced.preexistingByCheck[gate]).toBeGreaterThanOrEqual(1);
         expect(introduced.report?.summary[gate]).toBe('FAIL');
+        // What a comment thread is closed on (review-post): which check found it, and which checks judged this change.
+        expect(introduced.checksRun).toContain(gate);
+        const off = await reviewChange({ cwd: repo, config: ConfigSchema.parse({ version: 1, gates: { ast: { enabled: false } } }), typed: true });
+        expect(off.checksRun).not.toContain('redundancy'); // no tsconfig.json: nothing was judged
     }, 30_000); // two whole reviews, each running the rules on the change and on the base tree
 
     it('passes a check whose findings sit only on files or lines the change did not touch, counting them', async () => {
@@ -350,6 +358,10 @@ describe('git-backed review', () => {
         git('add', '-A');
         git('commit', '-qm', 'pr');
 
+        // Written into the file, it is nobody's decision: only a person's counts, wherever the review runs.
+        const written = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
+        expect([written.status, written.dismissed]).toEqual(['FAIL', 0]);
+        dismissFinding(repo, key, 'trust me');
         const trusting = await reviewChange({ cwd: repo, config, source: { mode: 'base', base: 'main' } });
         expect([trusting.status, trusting.dismissed]).toEqual(['PASS', 1]);
         expect(trusting.controlFilesChanged).toEqual(['.rigour/dismissed.json']);
@@ -368,7 +380,7 @@ describe('git-backed review', () => {
         // What an earlier version printed and recorded: its message, line and all.
         const legacy = legacyFindingKey(finding);
         expect(legacy).not.toBe(findingKey(finding));
-        write('.rigour/dismissed.json', JSON.stringify({ version: 1, entries: [{ key: legacy, reason: 'signature is public', at: 'then' }] }));
+        dismissFinding(repo, legacy, 'signature is public');
 
         const upgraded = await reviewChange({ cwd: repo, config });
         expect([upgraded.status, upgraded.dismissed]).toEqual(['PASS', 1]);

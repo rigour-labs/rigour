@@ -7,10 +7,10 @@
  */
 import chalk from 'chalk';
 import path from 'path';
-import { backtestLast, backtestPassed, formatBacktest, formatLast, loadLedger, runBacktest, scaffoldLedger, unadjudicatedTotal, LEDGER_PATH } from '@rigour-labs/core';
+import { comparePrompts, formatPrompts, backtestLast, backtestPassed, formatBacktest, formatLast, loadLedger, runBacktest, scaffoldLedger, unadjudicatedTotal, LEDGER_PATH } from '@rigour-labs/core';
 import { loadConfig, UsageError } from './review-config.js';
 
-export interface BacktestOptions { round?: string; reviewer?: boolean; json?: boolean; config?: string; last?: string; shareDeps?: boolean; configNow?: boolean; depsEnv?: boolean }
+export interface BacktestOptions { round?: string; reviewer?: boolean; json?: boolean; config?: string; last?: string; shareDeps?: boolean; configNow?: boolean; depsEnv?: boolean; comparePrompts?: boolean }
 
 /** What every round is held to besides its commit: the settings (the file -c names, as it is today), and how its dependencies are installed. */
 function replayOptions(cwd: string, options: BacktestOptions) {
@@ -19,6 +19,12 @@ function replayOptions(cwd: string, options: BacktestOptions) {
 
 export async function backtestCommand(cwd: string, options: BacktestOptions): Promise<number> {
     const config = await loadConfig(cwd, options);
+    if (options.comparePrompts) {
+        if (options.last !== undefined) throw new UsageError(`--compare-prompts runs on the ledger (${LEDGER_PATH}), not with --last: write one with \`rigour backtest init --pr <number>\``);
+        const compared = await comparePrompts(cwd, config, loadLedger(cwd), { round: options.round, ...replayOptions(cwd, options), progress: message => process.stderr.write(`${message}\n`) });
+        console.log(options.json ? JSON.stringify(compared, null, 2) : formatPrompts(compared));
+        return compared.rounds && !compared.left_out.length ? 0 : 1;
+    }
     if (options.last !== undefined) {
         const last = Number(options.last);
         if (!Number.isInteger(last) || last <= 0) throw new UsageError('--last takes how many merged pull requests to run, a positive number');

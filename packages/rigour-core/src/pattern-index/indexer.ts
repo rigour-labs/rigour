@@ -1,252 +1,141 @@
 /**
- * Pattern Indexer
+ * Pattern Indexer: builds the index of what the codebase declares and keeps it up to date.
  *
- * Scans the codebase and extracts patterns using AST parsing.
- * This is the core engine of the Pattern Index system.
- *
- * Language-specific extractors live in indexer-lang.ts.
- * TypeScript/JS AST helpers live in indexer-ts.ts.
- * Pure utility functions live in indexer-helpers.ts.
+ * Which files it holds is decided in indexed-files.ts, what each declares in declarations.ts.
  */
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { walkFiles } from '../utils/scanner.js';
-import ts from 'typescript';
-import micromatch from 'micromatch';
-import type {
-    PatternEntry,
-    PatternIndex,
-    PatternIndexConfig,
-    PatternIndexStats,
-    IndexedFile,
-} from './types.js';
+import type { IndexedFile, PatternEntry, PatternIndex, PatternIndexConfig } from './types.js';
+import { isGeneratedSource, isMinified } from '../review/generated-files.js';
+import { CODE_EXTENSIONS, MIN_NAME_LENGTH, patternsOf, slashed } from './declarations.js';
 import { EMBEDDING_TEXT_VERSION, embedPattern } from './embeddings.js';
+import { applyChanges, statsOf, type FileChange } from './index-changes.js';
+import { INDEX_VERSION, isCurrentIndex } from './index-store.js';
+import { filesOfOurs, filesToIndex, indexedBy, isSource, NOT_OURS } from './indexed-files.js';
 import { hashContent } from './indexer-helpers.js';
-import {
-    extractGoPatterns,
-    extractRustPatterns,
-    extractJVMStylePatterns,
-    extractPythonPatterns,
-    extractGenericCPatterns,
-} from './indexer-lang.js';
-import { nodeToPattern } from './indexer-ts.js';
-import { directoriesAsGlobs, withDirectoryForms } from '../utils/glob-paths.js';
-import { localStatePath } from '../utils/local-state.js';
+import { searchable } from './reusable.js';
+import { vectorKey } from './vectors.js';
 
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
+export { getDefaultIndexPath, isCurrentIndex, loadPatternIndex, savePatternIndex } from './index-store.js';
 
 const DEFAULT_CONFIG: PatternIndexConfig = {
-    include: ['**/src/**/*', 'lib/**/*', 'app/**/*', 'components/**/*', 'utils/**/*', 'hooks/**/*', '**/tests/**/*', '**/test/**/*'],
-    exclude: [
-        '**/node_modules/**', '**/dist/**', '**/build/**', '**/.git/**',
-        '**/coverage/**', '**/venv/**', '**/.venv/**', '**/__pycache__/**',
-        '**/site-packages/**', '**/.pytest_cache/**', '**/target/**',
-        '**/bin/**', '**/.gradle/**', '**/.mvn/**',
-    ],
-    extensions: ['.ts', '.tsx', '.js', '.jsx', '.py', '.go', '.rs', '.java', '.cpp', '.h', '.rb', '.php', '.cs', '.kt'],
+    include: [],
+    exclude: NOT_OURS,
+    extensions: CODE_EXTENSIONS,
     indexTests: false,
     indexNodeModules: false,
-    minNameLength: 2,
+    minNameLength: MIN_NAME_LENGTH,
     categories: {},
     useEmbeddings: false,
 };
 
-const INDEX_VERSION = '1.0.0';
+const BATCH_SIZE = 10;
 
-// ---------------------------------------------------------------------------
-// PatternIndexer class
-// ---------------------------------------------------------------------------
+type ReadFile = NonNullable<FileChange['read']>;
 
 export class PatternIndexer {
     private config: PatternIndexConfig;
     private rootDir: string;
+    /** Whether the index holds a file git lists, by its path from the root: the same files a full build finds. */
+    readonly covers: (relativePath: string) => boolean;
 
     constructor(rootDir: string, config: Partial<PatternIndexConfig> = {}) {
         this.rootDir = rootDir;
         this.config = { ...DEFAULT_CONFIG, ...config };
+        this.covers = indexedBy(this.config);
     }
 
     async buildIndex(): Promise<PatternIndex> {
-        const startTime = Date.now();
-        const files = await this.findFiles();
-
-        const BATCH_SIZE = 10;
-        const patterns: PatternEntry[] = [];
-        const indexedFiles: IndexedFile[] = [];
-
-        for (let i = 0; i < files.length; i += BATCH_SIZE) {
-            const batch = files.slice(i, i + BATCH_SIZE);
-            const results = await Promise.all(batch.map(async (file) => {
-                try {
-                    const relativePath = path.relative(this.rootDir, file);
-                    const content = await fs.readFile(file, 'utf-8');
-                    const fileHash = hashContent(content);
-                    const filePatterns = await this.extractPatterns(file, content);
-                    return {
-                        patterns: filePatterns,
-                        fileInfo: {
-                            path: relativePath,
-                            hash: fileHash,
-                            patternCount: filePatterns.length,
-                            indexedAt: new Date().toISOString(),
-                        },
-                    };
-                } catch (error) {
-                    console.error(`Error indexing ${file}:`, error);
-                    return null;
-                }
-            }));
-
-            for (const result of results) {
-                if (result) {
-                    patterns.push(...result.patterns);
-                    indexedFiles.push(result.fileInfo);
-                }
-            }
-        }
-
-        if (this.config.useEmbeddings && patterns.length > 0) {
-            process.stderr.write(`Generating embeddings for ${patterns.length} patterns...\n`);
-            for (let i = 0; i < patterns.length; i += BATCH_SIZE) {
-                const batch = patterns.slice(i, i + BATCH_SIZE);
-                await Promise.all(batch.map(async (pattern) => {
-                    pattern.embedding = await embedPattern(pattern);
-                }));
-            }
-        }
-
-        const endTime = Date.now();
-        const stats = this.calculateStats(patterns, indexedFiles, endTime - startTime);
-
-        return {
-            version: INDEX_VERSION,
-            // Set only when this build embedded the patterns.
-            ...(this.config.useEmbeddings ? { embeddingTextVersion: EMBEDDING_TEXT_VERSION } : {}),
-            lastUpdated: new Date().toISOString(),
-            rootDir: this.rootDir,
-            patterns,
-            stats,
-            files: indexedFiles,
-        };
+        return this.scan(new Map(), undefined);
     }
 
+    /**
+     * The index with every changed file read again. One written by an earlier version is read again whole, and keeps the
+     * vectors of the entries whose name and description are still what they were.
+     */
     async updateIndex(existingIndex: PatternIndex): Promise<PatternIndex> {
-        const startTime = Date.now();
-        const files = await this.findFiles();
-
-        const updatedPatterns: PatternEntry[] = [];
-        const updatedFiles: IndexedFile[] = [];
-
-        const existingFileMap = new Map(existingIndex.files.map(f => [f.path, f]));
-
-        const BATCH_SIZE = 10;
-        for (let i = 0; i < files.length; i += BATCH_SIZE) {
-            const batch = files.slice(i, i + BATCH_SIZE);
-            const results = await Promise.all(batch.map(async (file) => {
-                const relativePath = path.relative(this.rootDir, file);
-                const content = await fs.readFile(file, 'utf-8');
-                const fileHash = hashContent(content);
-                const existingFile = existingFileMap.get(relativePath);
-
-                if (existingFile && existingFile.hash === fileHash) {
-                    const existingPatterns = existingIndex.patterns.filter(p => p.file === relativePath);
-                    return { patterns: existingPatterns, fileInfo: existingFile };
-                }
-
-                const filePatterns = await this.extractPatterns(file, content);
-                return {
-                    patterns: filePatterns,
-                    fileInfo: {
-                        path: relativePath,
-                        hash: fileHash,
-                        patternCount: filePatterns.length,
-                        indexedAt: new Date().toISOString(),
-                    },
-                };
-            }));
-
-            for (const result of results) {
-                updatedPatterns.push(...result.patterns);
-                updatedFiles.push(result.fileInfo);
-            }
-        }
-
-        if (this.config.useEmbeddings && updatedPatterns.length > 0) {
-            for (let i = 0; i < updatedPatterns.length; i += BATCH_SIZE) {
-                const batch = updatedPatterns.slice(i, i + BATCH_SIZE);
-                await Promise.all(batch.map(async (pattern) => {
-                    if (!pattern.embedding) {
-                        pattern.embedding = await embedPattern(pattern);
-                    }
-                }));
-            }
-        }
-
-        const endTime = Date.now();
-        const stats = this.calculateStats(updatedPatterns, updatedFiles, endTime - startTime);
-
-        return {
-            version: INDEX_VERSION,
-            // Kept from the index being updated, so an incremental update never looks stale.
-            embeddingTextVersion: this.config.useEmbeddings ? EMBEDDING_TEXT_VERSION : existingIndex.embeddingTextVersion,
-            lastUpdated: new Date().toISOString(),
-            rootDir: this.rootDir,
-            patterns: updatedPatterns,
-            stats,
-            files: updatedFiles,
-        };
+        if (isCurrentIndex(existingIndex)) return this.scan(readFiles(existingIndex), existingIndex);
+        const vectors = new Map(existingIndex.patterns.filter(p => p.embedding?.length).map(p => [vectorKey(p), p.embedding]));
+        return this.scan(new Map(), existingIndex, vectors);
     }
 
-    async updateFiles(existingIndex: PatternIndex, changedFiles: string[]): Promise<PatternIndex> {
+    private async scan(known: Map<string, ReadFile>, existing: PatternIndex | undefined, vectors = new Map<string, number[] | undefined>()): Promise<PatternIndex> {
         const startTime = Date.now();
-        const root = path.resolve(this.rootDir);
-        const changed = new Set(changedFiles.flatMap(file => {
-            const absolute = path.resolve(root, file);
-            const relative = path.relative(root, absolute);
-            if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return [];
-            return [relative.split(path.sep).join('/')];
-        }));
-        const patterns = existingIndex.patterns.filter(pattern => !changed.has(pattern.file));
-        const files = existingIndex.files.filter(file => !changed.has(file.path));
-
-        for (const relativePath of changed) {
-            const absolutePath = path.join(root, relativePath);
-            const supported = this.config.extensions.includes(path.extname(relativePath).toLowerCase());
-            const included = micromatch.isMatch(relativePath.replace(/\\/g, '/'), this.config.include, { dot: false });
-            const excluded = micromatch.isMatch(relativePath.replace(/\\/g, '/'), this.config.exclude, { dot: true });
-            if (!supported || !included || excluded) continue;
-            try {
-                const content = await fs.readFile(absolutePath, 'utf-8');
-                const filePatterns = await this.extractPatterns(absolutePath, content);
-                if (this.config.useEmbeddings) {
-                    await Promise.all(filePatterns.map(async pattern => {
-                        pattern.embedding = await embedPattern(pattern);
-                    }));
-                }
-                patterns.push(...filePatterns);
-                files.push({
-                    path: relativePath,
-                    hash: hashContent(content),
-                    patternCount: filePatterns.length,
-                    indexedAt: new Date().toISOString(),
-                });
-            } catch (error: any) {
-                if (error?.code !== 'ENOENT') throw error;
+        const changesUntil = new Date(startTime).toISOString(); // what is read again from here on may not be in it
+        const files = await filesToIndex(this.rootDir, this.config);
+        const patterns: PatternEntry[] = [];
+        const read: IndexedFile[] = [];
+        for (let i = 0; i < files.length; i += BATCH_SIZE) {
+            for (const file of await Promise.all(files.slice(i, i + BATCH_SIZE).map(f => this.readFile(f, known.get(f))))) {
+                if (!file) continue;
+                for (const p of file.patterns) patterns.push(p);
+                read.push(file.info);
             }
         }
-
+        if (vectors.size) for (const p of patterns) p.embedding = vectors.get(vectorKey(p));
+        if (this.config.useEmbeddings) await embedLacking(patterns, existing);
+        // The version of the text its vectors were built from: kept in an update, so one never looks stale.
+        const embedded = this.config.useEmbeddings ? EMBEDDING_TEXT_VERSION : existing?.embeddingTextVersion;
         return {
             version: INDEX_VERSION,
-            embeddingTextVersion: this.config.useEmbeddings ? EMBEDDING_TEXT_VERSION : existingIndex.embeddingTextVersion,
+            changesUntil,
+            ...(embedded === undefined ? {} : { embeddingTextVersion: embedded }),
             lastUpdated: new Date().toISOString(),
             rootDir: this.rootDir,
             patterns,
-            files,
-            stats: this.calculateStats(patterns, files, Date.now() - startTime),
+            stats: statsOf(patterns, read, Date.now() - startTime),
+            files: read,
         };
+    }
+
+    /** The index with the given files read again. */
+    async updateFiles(existingIndex: PatternIndex, changedFiles: string[]): Promise<PatternIndex> {
+        const held = new Set(existingIndex.files.map(f => f.path));
+        return { ...applyChanges(existingIndex, await this.readChanges(changedFiles, file => held.has(file))), lastUpdated: new Date().toISOString() };
+    }
+
+    /**
+     * The given files as they are now, for the index to take in. `holds`: whether it has a file already; one it does not
+     * have is taken only when git would list it, so a build's output never is.
+     */
+    async readChanges(files: string[], holds: (file: string) => boolean): Promise<FileChange[]> {
+        const given = [...new Set(this.inside(files))].map(file => ({ file, held: holds(file), source: this.covers(file) && isSource(path.join(this.rootDir, file)) }));
+        const unknown = given.filter(f => f.source && !f.held).map(f => f.file);
+        const ours = new Set(unknown.length ? filesOfOurs(this.rootDir, unknown) : []);
+        const changes: FileChange[] = [];
+        for (const { file, held, source } of given) {
+            const read = source && (held || ours.has(file)) ? await this.readFile(file, undefined) : undefined;
+            if (read) changes.push({ file, read });
+            else if (held && !(source && isSource(path.join(this.rootDir, file)))) changes.push({ file }); // one that could not be read keeps what was known of it
+        }
+        return changes;
+    }
+
+    /** The files under the root, by their path from it. */
+    private inside(files: string[]): string[] {
+        const root = path.resolve(this.rootDir);
+        return files.flatMap(file => {
+            const relative = path.relative(root, path.resolve(root, file));
+            return !relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ? [] : [slashed(relative)];
+        });
+    }
+
+    /** What a file declares; what was read before when its text is the same; nothing for one that is gone. One that cannot be read keeps what was known. A generated or minified file is listed with no entries: nobody edits or copies it. */
+    private async readFile(file: string, known: ReadFile | undefined): Promise<ReadFile | undefined> {
+        const absolute = path.join(this.rootDir, file);
+        try {
+            const indexedAt = new Date().toISOString(); // before it is read: a write meanwhile is newer
+            const content = await fs.readFile(absolute, 'utf-8');
+            const hash = hashContent(content);
+            if (known?.info.hash === hash) return { patterns: known.patterns, info: { ...known.info, path: file } };
+            const patterns = isGeneratedSource(file, content) || isMinified(content) ? [] : patternsOf(absolute, content, this.rootDir, this.config.minNameLength);
+            return { patterns, info: { path: file, hash, patternCount: patterns.length, indexedAt } };
+        } catch (error: any) {
+            if (error?.code === 'ENOENT') return undefined;
+            console.error(`Error indexing ${file}:`, error);
+            return known;
+        }
     }
 
     async enrichIndex(existingIndex: PatternIndex): Promise<PatternIndex> {
@@ -254,123 +143,41 @@ export class PatternIndexer {
         const patterns = existingIndex.patterns.map(pattern => ({ ...pattern }));
         // An index embedded from an older text is re-embedded whole: mixed vectors would not compare.
         const stale = existingIndex.embeddingTextVersion !== EMBEDDING_TEXT_VERSION;
-        const pending = patterns.filter(pattern => stale || !pattern.embedding?.length);
+        const pending = searchable(patterns).filter(pattern => stale || !pattern.embedding?.length);
         if (pending.length > 0) {
             pending[0].embedding = await embedPattern(pending[0]);
             if (!pending[0].embedding.length) return existingIndex;
         }
-        const batchSize = 10;
-        for (let i = 1; i < pending.length; i += batchSize) {
-            await Promise.all(pending.slice(i, i + batchSize).map(async pattern => {
-                pattern.embedding = await embedPattern(pattern);
-            }));
-        }
+        await embedAll(pending.slice(1));
         return {
             ...existingIndex,
             embeddingTextVersion: EMBEDDING_TEXT_VERSION,
             lastUpdated: new Date().toISOString(),
             patterns,
-            stats: this.calculateStats(patterns, existingIndex.files, Date.now() - startTime),
-        };
-    }
-
-    // -------------------------------------------------------------------------
-    // Private helpers
-    // -------------------------------------------------------------------------
-
-    private async findFiles(): Promise<string[]> {
-        const patterns = this.config.include
-            .map(p => this.config.extensions.map(ext => (p.endsWith('*') ? `${p}${ext}` : p)))
-            .flat();
-
-        const exclude = [...this.config.exclude];
-        if (!this.config.indexTests) {
-            exclude.push('**/*.test.*', '**/*.spec.*', '**/__tests__/**');
-        }
-
-        // Never into a linked folder (utils/scanner.ts walkFiles).
-        return walkFiles(directoriesAsGlobs(this.rootDir, patterns), {
-            cwd: this.rootDir,
-            absolute: true,
-            ignore: withDirectoryForms(exclude),
-            expandDirectories: false,
-            gitignore: true,
-        });
-    }
-
-    private async extractPatterns(filePath: string, content: string): Promise<PatternEntry[]> {
-        const ext = path.extname(filePath).toLowerCase();
-        const { rootDir, config } = this;
-
-        if (ext === '.py') return extractPythonPatterns(filePath, content, rootDir, config.minNameLength);
-        if (ext === '.go') return extractGoPatterns(filePath, content, rootDir);
-        if (ext === '.rs') return extractRustPatterns(filePath, content, rootDir);
-        if (ext === '.java' || ext === '.kt' || ext === '.cs') return extractJVMStylePatterns(filePath, content, rootDir);
-
-        if (['.ts', '.tsx', '.js', '.jsx'].includes(ext)) {
-            const patterns: PatternEntry[] = [];
-            const relativePath = path.relative(this.rootDir, filePath);
-            const sourceFile = ts.createSourceFile(
-                filePath, content, ts.ScriptTarget.Latest, true, this.getScriptKind(filePath)
-            );
-            const visit = (node: ts.Node) => {
-                const pattern = nodeToPattern(node, sourceFile, relativePath, content, config.minNameLength);
-                if (pattern) patterns.push(pattern);
-                ts.forEachChild(node, visit);
-            };
-            visit(sourceFile);
-            return patterns;
-        }
-
-        return extractGenericCPatterns(filePath, content);
-    }
-
-    private getScriptKind(filePath: string): ts.ScriptKind {
-        switch (path.extname(filePath).toLowerCase()) {
-            case '.ts': return ts.ScriptKind.TS;
-            case '.tsx': return ts.ScriptKind.TSX;
-            case '.js': return ts.ScriptKind.JS;
-            case '.jsx': return ts.ScriptKind.JSX;
-            default: return ts.ScriptKind.TS;
-        }
-    }
-
-    private calculateStats(
-        patterns: PatternEntry[],
-        files: IndexedFile[],
-        durationMs: number,
-    ): PatternIndexStats {
-        const byType: Record<string, number> = {};
-        for (const pattern of patterns) {
-            byType[pattern.type] = (byType[pattern.type] || 0) + 1;
-        }
-        return {
-            totalPatterns: patterns.length,
-            totalFiles: files.length,
-            byType: byType as PatternIndexStats['byType'],
-            indexDurationMs: durationMs,
+            stats: statsOf(patterns, existingIndex.files, Date.now() - startTime),
         };
     }
 }
 
-// ---------------------------------------------------------------------------
-// Standalone utilities (re-exported through pattern-index/index.ts)
-// ---------------------------------------------------------------------------
-
-export async function savePatternIndex(index: PatternIndex, outputPath: string): Promise<void> {
-    await fs.mkdir(path.dirname(outputPath), { recursive: true });
-    await fs.writeFile(outputPath, JSON.stringify(index, null, 2), 'utf-8');
+/** Embeds what has no vector yet; everything, when those of `existing` were made from an older text. */
+async function embedLacking(patterns: PatternEntry[], existing: PatternIndex | undefined): Promise<void> {
+    const stale = !!existing && existing.embeddingTextVersion !== EMBEDDING_TEXT_VERSION;
+    const pending = searchable(patterns).filter(p => stale || !p.embedding);
+    if (!existing && pending.length) process.stderr.write(`Generating embeddings for ${pending.length} patterns...\n`);
+    await embedAll(pending);
 }
 
-export async function loadPatternIndex(indexPath: string): Promise<PatternIndex | null> {
-    try {
-        const content = await fs.readFile(indexPath, 'utf-8');
-        return JSON.parse(content) as PatternIndex;
-    } catch {
-        return null;
+async function embedAll(patterns: PatternEntry[]): Promise<void> {
+    for (let i = 0; i < patterns.length; i += BATCH_SIZE) {
+        await Promise.all(patterns.slice(i, i + BATCH_SIZE).map(async pattern => {
+            pattern.embedding = await embedPattern(pattern);
+        }));
     }
 }
 
-export function getDefaultIndexPath(rootDir: string): string {
-    return localStatePath(rootDir, 'patterns.json');
+/** An index's entries by the file they came from. */
+function readFiles(index: PatternIndex): Map<string, ReadFile> {
+    const files = new Map(index.files.map(info => [info.path, { patterns: [] as PatternEntry[], info }]));
+    for (const p of index.patterns) files.get(p.file)?.patterns.push(p);
+    return files;
 }

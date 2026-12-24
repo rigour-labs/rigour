@@ -121,7 +121,7 @@ export function validateTeamDatabaseUrl(databaseUrl: string): void {
     }
 }
 
-async function readTeamFile(): Promise<Partial<TeamConfiguration>> {
+export async function readTeamFile(): Promise<Partial<TeamConfiguration>> {
     if (appliedProfileHasHome() === false) return {}; // a profile's team is its own, never the default home's team.json
     try {
         return await fs.readJson(TEAM_CONFIG_PATH);

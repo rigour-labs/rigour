@@ -11,6 +11,10 @@ person's combine. Every setting, with its default, is in the [Configuration refe
 | Your own settings: `settings.json` in your Rigour home (`~/.rigour`, or the home of the [profile](./PROFILES.md) the repository uses) | You, in every repository on this machine: model keys and your reviewer choices. | `rigour settings set-key <provider> <key>`, `rigour settings set <key> <value>`, or your settings in Studio's Setup page. |
 | Flags and environment variables | One run, or a hook or CI job that takes no flags. | See [Environment variables](#environment-variables). |
 
+A change to `rigour.yml` that lets more through than your team's copy does counts for your agents' work only once a person
+allows it (`rigour allow <setting>`) or it is merged; a stricter one counts at once. See
+[What only a person decides](./PERSON_DECISIONS.md).
+
 You do not need a `rigour.yml`. Without one, every check runs with its defaults, which are chosen to report
 only what Rigour can show is wrong. `rigour setup --team` writes one, so the team has a file to change
 when it needs to.
@@ -109,9 +113,8 @@ For the checks, `rigour.yml` is the only source: a person cannot change what the
 
 The reviewer is the exception, because it runs each person's own agent CLIs on their machine. For it, the
 nearest choice wins: a flag on this run, then an environment variable, then the person's own settings, then
-`rigour.yml`. The team can set floors no nearer choice goes below (`review.reviewer.panel: required`,
-`mode_required`), and some settings only the team can set (`dismissals`, `on_push`, `timeout_ms`,
-`panel_max_items`, `cross_models`, `judge_env`). A person can set a lower daily cap, never a higher one. Studio's Setup
+`rigour.yml`. The team can set floors no nearer choice goes below (`review.reviewer.mode_required`), and some settings only the team can set (`dismissals`, `on_push`, `timeout_ms`,
+`judge_env`). A person can set a lower daily cap, never a higher one. Studio's Setup
 page shows, for each setting, what runs, yours and the team's, and where the running value comes from.
 
 [Model review](./MODEL_REVIEW.md) with an API key is chosen per run, by flags or your own settings. The
@@ -127,8 +130,8 @@ as in a required pull request check, run it with `--independent`:
 rigour review --base origin/main --independent
 ```
 
-It reads `rigour.yml`, the dismissals and the record of past findings as they are on the base, not as the
-branch left them, and counts no review an agent recorded for itself. `rigour review` also names any change
+It reads `rigour.yml`, the dismissals, [the rules your team wrote](./RULES.md) with the breaks people accepted,
+and the record of past findings as they are on the base, not as the branch left them, and counts no review an agent recorded for itself. `rigour review` also names any change
 the branch makes to Rigour's own settings, so a person reviewing it sees that. See
 [Pull requests and CI](./CI.md).
 
@@ -151,7 +154,7 @@ rigour init --preset api --paradigm functional --force
 | --- | --- |
 | `RIGOUR_HOME` | The folder Rigour keeps its state under (in `$RIGOUR_HOME/.rigour`), instead of your home or a profile's. A value ending in `.rigour` is the state folder itself; state an earlier version wrote one level deeper (`$RIGOUR_HOME/.rigour`) stays in use, and `rigour doctor` says how to move it. Set it yourself and no [profile](./PROFILES.md) applies to that run, so an isolated run stays isolated; agent CLIs the reviewer runs still use your real home and logins. |
 | `RIGOUR_API_KEY` | The key for [model review](./MODEL_REVIEW.md) when no `--api-key` is given. |
-| `RIGOUR_REVIEWER_MODE`, `RIGOUR_REVIEWER_PANEL` | The reviewer's mode (`single`, `cross`, `full`) and panel (`on`, `off`), for runs that take no flags. |
+| `RIGOUR_REVIEWER_MODE` | The reviewer's mode (`single`, `cross`, `full`), for runs that take no flags. |
 | `RIGOUR_GITHUB_ACCOUNT` | The `gh` account whose token reads pull requests and their reviews. `GH_TOKEN` wins when set. When GitHub answers 401, 403 or 404, `rigour learn-reviews` names the account (or the variable) it read as, never the token, since with several accounts that usually means this one cannot see the repository. |
 | `RIGOUR_REVIEWER_BLIND` | `1`: the reviewer reviews the change alone, with no pull request lookup, description or human reviews, as `--blind` does (no GitHub CLI needed). |
 | `RIGOUR_MCP_TOOLS` | `governance` adds the agent-team tools to the MCP server ([Coding agents and MCP](./AGENTS.md)). |

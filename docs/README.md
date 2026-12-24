@@ -16,6 +16,7 @@ To see it all in about 15 seconds, run `npx @rigour-labs/cli demo`.
 | Know what happens while you and your agent work, and what to do with a finding | [During development](./DEVELOPMENT.md) |
 | Give everyone on a repository the same setup | [Team setup](./TEAM_SETUP.md) |
 | Review every pull request, or make it a required check | [Pull requests and CI](./CI.md) |
+| Review merge requests on GitLab | [GitLab](./GITLAB.md) |
 | Change what Rigour checks | [Configuration](./CONFIGURATION.md), and every setting in the [Configuration reference](./CONFIG_REFERENCE.md) |
 | Approve it for your organization | [Security, privacy and network use](./SECURITY.md) and [Telemetry](../TELEMETRY.md) |
 | Run it where models are reached only through your own gateway | [Behind a model gateway](./GATEWAY.md) |
@@ -26,10 +27,15 @@ To see it all in about 15 seconds, run `npx @rigour-labs/cli demo`.
 | --- | --- |
 | Every check, what it finds, whether it blocks, and how accuracy is kept honest | [What Rigour checks](./CHECKS.md) |
 | Which agents it works with, the hooks it writes for each, and its MCP tools | [Coding agents and MCP](./AGENTS.md) |
-| A second opinion from your agents' own CLIs, from one judge up to a panel | [The reviewer](./REVIEWER.md) |
+| A second opinion from your agents' own CLIs, from one judge up to three | [The reviewer](./REVIEWER.md) |
 | A model review with an API key, or a local model | [Model review](./MODEL_REVIEW.md) |
 | Measuring Rigour against your team's own past reviews | [Backtest](./BACKTEST.md) |
+| Scoring Rigour on a public benchmark beside other review tools (for people working on Rigour) | [Public benchmark](./PUBLIC_BENCHMARK.md) |
 | What an agent is told about the team before it writes | [The briefing](./BRIEF.md) |
+| How a change is held to the rules your team wrote | [Rules your team wrote](./RULES.md) |
+| How an agent is held to the plan a person approved, and what it has to prove at the finish | [The approved plan](./PLAN.md) |
+| What an agent cannot decide for you, and how you decide it | [What only a person decides](./PERSON_DECISIONS.md) |
+| The habits your team never wrote down, and how Rigour asks about them | [Your team's habits](./HABITS.md) |
 | Whether a change stays inside the goal its pull request declares | [The goal check](./GOAL.md) |
 | What happened after a pull request merged: CI, later fixes, reverts | [Outcomes](./OUTCOMES.md) |
 | What happened to one task, across agents, checks, pushes and reviews | [The task thread](./THREAD.md) |
@@ -50,6 +56,7 @@ Newest first. Releases without a page here (7.0.3 to 7.3.1, 7.4.0, 7.4.3, 7.4.4,
 
 | Version | What changed |
 | --- | --- |
+| [7.6.1](./releases/7.6.1.md) | The reviewer's panel, orchestrator and second look are gone (upgrade notes), team lessons reach reviews on GitHub |
 | [7.6.0](./releases/7.6.0.md) | Useful brief on a new repository, learned rules advise by default, report-only still refuses credentials (upgrade notes) |
 | [7.4.2](./releases/7.4.2.md) | The reviewer no longer loads a reviewed repository's Claude Code settings; cost caps that hold |
 | [7.4.1](./releases/7.4.1.md) | Offline CI and a company's GitHub server |

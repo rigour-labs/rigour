@@ -6,9 +6,7 @@ import { ConfigSchema } from '../../types/index.js';
 import { runReviewer, type ReviewerResult } from '../reviewer.js';
 import { defaultExec } from './exec.js';
 import { instructionsCaveats, readInstructions } from './instructions.js';
-import { bigChange, gitIn, installFakeJudges, makeRepo, write, type FakeJudges } from './__tests__/judge-fakes.js';
-import { passLimit } from './orchestrator.js';
-import { VerdictStore } from './store.js';
+import { EMPTY_VERDICT, gitIn, installFakeJudges, makeRepo, write, type FakeJudges } from './__tests__/judge-fakes.js';
 
 const RUBRIC = 'docs/review-rubric.md';
 const SECTION = "The team's review instructions (from docs/review-rubric.md).";
@@ -25,7 +23,7 @@ afterEach(() => {
     for (const dir of [repo, ...outside.splice(0)]) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const config = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { coverage: false, reviewer: { enabled: true, reviewers: ['claude'], instructions: RUBRIC, ...extra } } });
+const config = (extra: Record<string, unknown> = {}) => ConfigSchema.parse({ version: 1, review: { reviewer: { enabled: true, reviewers: ['claude'], instructions: RUBRIC, ...extra } } });
 const review = (extra: Record<string, unknown> = {}, options: Record<string, unknown> = {}): Promise<ReviewerResult> =>
     runReviewer(repo, 'main', config(extra), defaultExec, () => undefined, { blind: true, force: true, ...options });
 const prompts = () => judges.runs().map(run => run.prompt);
@@ -106,27 +104,5 @@ describe("the team's review instructions", () => {
         const head = gitIn(repo, 'rev-parse', 'HEAD');
         expect((await review({}, { trustedRef: head })).mode?.caveats?.[0]).toMatch(/^review instructions docs\/review-rubric\.md resolve outside the repository and were refused; reviewed with the general prompt \(read from the base /);
         for (const prompt of prompts()) expect(prompt).not.toContain('OUTSIDE THE REPOSITORY');
-    });
-});
-
-describe("the team's review instructions with the orchestrator", () => {
-    it('go to every pass in full; the focus says where to look first, and each pass\'s diff makes room for them', async () => {
-        repo = makeRepo({}, { [RUBRIC]: 'Flag any query without a row cap.\n' });
-        bigChange(repo, 20);
-        (await VerdictStore.open(repo, defaultExec))!.recordCost({ at: new Date().toISOString(), mode: 'orchestrator', lines: 1, projectedSingleChars: 10_000_000, actualChars: 0, actualUsd: 0, runs: 0 });
-        const result = await review({ timeout_ms: 60_000 }, { orchestrator: true });
-        const passes = prompts();
-        expect(passes.length).toBeGreaterThan(1);
-        for (const prompt of passes) {
-            expect(prompt).toContain('Flag any query without a row cap.');
-            expect(prompt).toContain("The team's review\ninstructions apply in full");
-            expect(prompt).toContain('Look first at step(s)');
-            expect(prompt).not.toContain('Report findings only of class');
-        }
-        const specialists = result.mode!.specialists!;
-        expect(specialists.instructionsEveryPass).toBe(true);
-        const block = passes[0].slice(passes[0].indexOf(SECTION), passes[0].indexOf('--- end team instructions ---') + '--- end team instructions ---'.length);
-        expect(specialists.limit.chars).toBe(passLimit('claude', 60_000) - block.length);
-        for (const pass of specialists.passes) expect(pass.chars).toBeLessThanOrEqual(specialists.limit.chars);
-    });
+    }, 30_000); // three reviews, each in a real git repository: about 4 s on a Mac runner
 });

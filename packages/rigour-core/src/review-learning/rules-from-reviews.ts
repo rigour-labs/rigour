@@ -2,8 +2,7 @@
  * Turning reviews into rules: a frontier model rewrites each point a person made, which the pull
  * request then acted on, as the plain-language rule behind it, or says it is not a rule (a test
  * report, a status note, a one-off fix). Memory, never training: the rule is text the next judge and
- * agent read, it keeps the person's own words as evidence, and it stays a candidate until the same
- * rule recurs in two or more pull requests or a person promotes it.
+ * agent read, it keeps the person's own words as evidence, and only a person makes it a lesson.
  */
 import crypto from 'crypto';
 import type { ReviewLesson } from './lessons.js';

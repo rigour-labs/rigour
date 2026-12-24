@@ -14,8 +14,8 @@
  * and settled clean: CI passed on the merge commit, no fix touched the lesson's file in the window, and no revert. A
  * pull request that followed the lesson, or that no review checked against it, never counts. `demote_after` such pull
  * requests, independent (more than one author, or merged at least a week apart), take back a lesson recurrence
- * promoted: it is `demoted` to a candidate. A lesson a person promoted, or corrected into being,
- * is not.
+ * promoted in an earlier version, which a person kept without promoting it: it is `demoted` to a candidate. A lesson a
+ * person promoted, or corrected into being, is not.
  */
 import type { PrOutcome } from '../outcomes/outcome.js';
 import type { Git } from './acted-on.js';

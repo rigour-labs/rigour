@@ -176,11 +176,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
             // Memory
             case "rigour_remember":      result = await handleRemember(cwd, (args as any).key, (args as any).value || (args as any).content, (args as any).scope); break;
             case "rigour_recall":        result = await handleRecall(cwd, { key: (args as any).key, query: (args as any).query }); break;
-            case "rigour_brief":         result = handleBrief(cwd, config, args as any); break;
+            case "rigour_brief":         result = await handleBrief(cwd, config, args as any); break;
             case "rigour_forget":        result = await handleForget(cwd, (args as any).key, (args as any).scope); break;
 
             // Pattern intelligence
-            case "rigour_check_pattern": result = await handleCheckPattern(cwd, (args as any).name, (args as any).type, (args as any).intent, (args as any).file, (args as any).signature, (args as any).keywords); break;
+            case "rigour_check_pattern": result = await handleCheckPattern(cwd, args as any); break;
             case "rigour_security_audit": result = await handleSecurityAudit(cwd); break;
 
             // Execution

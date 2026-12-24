@@ -53,9 +53,6 @@ export interface RigourSettings {
   // Learn from what happened after this person's pull requests merged; rigour.yml's learning.outcomes.mode is the team's (switches.ts).
   outcomes?: boolean;
 
-  // Route the review through the orchestrator (only the parts a change needs, usually one pass); rigour.yml's review.reviewer.orchestrator is the team's (switches.ts).
-  orchestrator?: boolean;
-
   // Semantic search on this machine: false once the person chose not to install it (rigour setup --no-semantic, or no at
   // its question), so a later setup never downloads it unasked; `rigour setup --semantic` installs it and clears this.
   semantic?: boolean;
@@ -70,9 +67,7 @@ export interface RigourSettings {
 export interface UserReviewerSettings {
   enabled?: boolean;
   mode?: 'single' | 'cross' | 'full';
-  panel?: boolean;
   judges?: 2 | 3;
-  escalate?: 'always' | 'risk';
   /** A lower cap for your own runs; never above the team's. */
   max_runs_per_day?: number;
   max_usd_per_day?: number;

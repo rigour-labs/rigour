@@ -33,7 +33,7 @@ describe('repository rules', () => {
         expect(rules.map(r => r.text.slice(0, 30))).toEqual(['**Migrations are append-only.*', 'Every outbound send goes throu', 'Prefer `fetchWithTimeout` over']);
         expect(rules[1]).toMatchObject({ paths: ['src/lib/delivery.ts'], symbols: ['deliverOrder'] });
         expect(rules[0].paths).toEqual(['migrations/']);
-        expect(rules.map(r => r.requirement)).toEqual([true, true, false]); // "never", "every"; "prefer" is guidance
+        expect(rules.map(r => r.requirement)).toEqual([true, false, false]); // "never" orders; "every" says how much and "prefer" advises
         // A section that only describes an exception, with no imperative, is guidance; one that ends in an imperative is a requirement.
         const [exceptionOnly, withImperative] = splitRules('AGENTS.md', '- **One narrow exception:** the queue table is still literally named `study_jobs`, not renamed with the feature.\n\n- **One narrow exception:** the queue table is still literally named `study_jobs`. Import the `JOBS_TABLE` constant; do not inline the raw table name again.\n');
         expect([exceptionOnly.requirement, withImperative.requirement]).toEqual([false, true]);

@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dismissedKeys } from '@rigour-labs/core';
 import { dismissCommand } from './dismiss.js';
 
+// A person at their terminal types what it asks for; that an agent cannot is only-a-person.test.ts's to show.
+vi.mock('./rules-person.js', async original => ({ ...await original<typeof import('./rules-person.js')>(), decidedByAPerson: async () => undefined }));
+
 let repo: string;
 let exitCode: typeof process.exitCode;
 const REPORTED = '0123456789abcdef';

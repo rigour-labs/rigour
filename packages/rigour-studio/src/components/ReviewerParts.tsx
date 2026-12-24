@@ -6,19 +6,19 @@ import { ago, plural } from './storyData';
 import './story.css';
 
 interface Item { id: string; kind: string; class: string; file?: string; line?: number; issue: string; consequence?: string; evidence?: string; reviewer?: string }
-interface ModeRecord { asked: string; ran: string; source: string; degraded?: string; escalation?: string; refused?: string[] }
+interface ModeRecord { asked: string; ran: string; source: string; degraded?: string; refused?: string[] }
 type Source = 'flag' | 'env' | 'user' | 'team';
 export interface ReviewerData {
     branch: string;
-    status: { today?: { runs: number; usd: number }; running?: { head: string }; attempt?: { head: string; outcome: 'unavailable' | 'skipped'; reason: string; at: string }; last?: { head: string; at: string; mode: string; open: Item[]; disputed: Item[]; ran?: ModeRecord } } | null;
-    effective: { enabled: boolean; mode: string; panel: boolean; judges: number; escalate: string; dismissals: boolean; max_runs_per_day?: number; max_usd_per_day?: number; reviewers: string[]; source: { mode: Source; panel: Source }; required: { mode: boolean; panel: boolean }; refused: string[] };
+    status: { today?: { runs: number; usd: number }; running?: { head: string }; attempt?: { head: string; outcome: 'unavailable' | 'skipped'; reason: string; at: string }; last?: { head: string; at: string; mode: string; open: Item[]; ran?: ModeRecord } } | null;
+    effective: { enabled: boolean; mode: string; judges: number; dismissals: boolean; max_runs_per_day?: number; max_usd_per_day?: number; reviewers: string[]; source: { mode: Source }; required: { mode: boolean }; refused: string[] };
     team: Record<string, unknown>;
     teamFile: boolean;
     user: Record<string, unknown>;
     available: Array<{ name: string; vendor: string; binary: string; installed: boolean; version?: string }>;
 }
 
-const RAN: Record<string, string> = { single: 'one judge', cross: 'one judge from another vendor', full: 'one judge per vendor, findings merged', panel: 'a panel: only what a majority confirms blocks' };
+const RAN: Record<string, string> = { single: 'one judge', cross: 'one judge from another vendor', full: 'one judge per vendor, findings merged' };
 const where = (item: Item) => (item.file ? `${item.file}${item.line ? `:${item.line}` : ''}` : '');
 
 export const Verdict: React.FC<{ data: ReviewerData; canWrite: boolean; onChange: () => void }> = ({ data, canWrite, onChange }) => {
@@ -41,19 +41,17 @@ export const Verdict: React.FC<{ data: ReviewerData; canWrite: boolean; onChange
                             <span className="st-sub">{last.ran ? `${RAN[last.ran.ran] ?? last.ran.ran}, ` : ''}{last.mode === 'delta' ? 'new commits' : 'the whole branch'} at {last.head.slice(0, 9)}, {ago(last.at)}</span>
                         </span>
                     </div>
-                    {last.ran && (last.ran.degraded || last.ran.escalation || last.ran.asked !== last.ran.ran) && (
-                        <div className="st-sub">Asked for {RAN[last.ran.asked] ?? last.ran.asked} ({last.ran.source}); ran {RAN[last.ran.ran] ?? last.ran.ran}. {[last.ran.degraded, last.ran.escalation].filter(Boolean).join('; ')}</div>
+                    {last.ran && (last.ran.degraded || last.ran.asked !== last.ran.ran) && (
+                        <div className="st-sub">Asked for {RAN[last.ran.asked] ?? last.ran.asked} ({last.ran.source}); ran {RAN[last.ran.ran] ?? last.ran.ran}. {last.ran.degraded}</div>
                     )}
                     {last.open.map(item => <Finding key={item.id} item={item} canWrite={canWrite && data.effective.dismissals} onChange={onChange} />)}
-                    {last.disputed.length > 0 && <div className="st-sub" style={{ marginTop: 8 }}>No majority, so these never block:</div>}
-                    {last.disputed.map(item => <Finding key={item.id} item={item} disputed canWrite={false} onChange={onChange} />)}
                 </div>
             )}
         </section>
     );
 };
 
-const Finding: React.FC<{ item: Item; disputed?: boolean; canWrite: boolean; onChange: () => void }> = ({ item, disputed, canWrite, onChange }) => {
+const Finding: React.FC<{ item: Item; canWrite: boolean; onChange: () => void }> = ({ item, canWrite, onChange }) => {
     const [reason, setReason] = useState('');
     const [open, setOpen] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
@@ -69,7 +67,7 @@ const Finding: React.FC<{ item: Item; disputed?: boolean; canWrite: boolean; onC
                 <span className="st-mono st-sub">{where(item)}</span>
             </div>
             <div className="st-sub" style={{ marginTop: 6 }}>
-                {disputed ? <span className="st-chip warn">disputed</span> : <span className="st-chip">{item.class}</span>}
+                <span className="st-chip">{item.class}</span>
                 {item.reviewer && <> found by {item.reviewer.split('+').join(' and ')}</>}
             </div>
             {item.consequence && <div style={{ marginTop: 8, fontSize: 14 }}>What goes wrong: {item.consequence}</div>}
@@ -108,11 +106,9 @@ interface Row { key: string; label: string; help: string; effective: string; use
 
 const SOURCE: Record<Source, string> = { flag: 'this run', env: 'environment', user: 'yours', team: 'team' };
 
-/** Where the running value comes from: the resolver says for mode and panel (a panel makes the mode full); otherwise yours when you chose. */
+/** Where the running value comes from: the resolver says for the mode; otherwise yours when you chose. */
 function sourceOf(r: Row, e: ReviewerData['effective']): Source {
     if (r.key === 'mode') return e.source.mode;
-    if (r.key === 'panel') return e.source.panel;
-    if (r.key === 'escalate' && (e.required.panel || e.required.mode)) return 'team'; // the team's floor runs every judge
     return r.user && r.user.value !== undefined ? 'user' : 'team';
 }
 
@@ -123,15 +119,13 @@ export const Settings: React.FC<{ data: ReviewerData; canWrite: boolean; saving:
     const [creating, setCreating] = useState(false);
     const e = data.effective;
     const t = data.team;
-    const floor = e.required.panel || e.required.mode;
+    const floor = e.required.mode;
     const rows: Row[] = [
         { key: 'enabled', label: 'Review at push', help: 'Ask the reviewer when you push a branch that has an open pull request.', effective: e.enabled ? 'on' : 'off', user: { value: data.user.enabled, options: on }, team: { value: t.enabled ?? false, options: on } },
         { key: 'mode', label: 'Mode', help: 'One judge; one from a vendor that did not write the code; or one judge per vendor (up to Judges), findings merged.', effective: e.mode, user: { value: data.user.mode, options: modes }, team: { value: t.mode ?? 'single', options: modes }, locked: e.required.mode ? 'your team requires at least this' : undefined },
         { key: 'mode_required', label: 'Required for everyone', help: 'No person or run may review with fewer judges than the team\'s, in CI or anywhere.', effective: e.required.mode ? 'yes' : 'no', team: { value: t.mode_required ?? false, options: [{ value: true, label: 'yes' }, { value: false, label: 'no' }] } },
-        { key: 'panel', label: 'Panel', help: 'Judges cross-examine what only one of them found; only what a majority confirms blocks. Required: no one may turn it off.', effective: e.panel ? 'on' : 'off', user: { value: data.user.panel, options: on }, team: { value: t.panel ?? 'off', options: [{ value: 'off', label: 'off' }, { value: 'on', label: 'on' }, { value: 'required', label: 'required' }] }, locked: e.required.panel ? 'your team requires the panel' : undefined },
         { key: 'dismissals', label: 'Dismissals', help: 'Whether people may mark a reviewer finding "not a bug". Off: a wrong finding is fixed by improving the reviewer, a right one by fixing the code.', effective: e.dismissals ? 'allowed' : 'off', team: { value: t.dismissals ?? false, options: [{ value: true, label: 'allowed' }, { value: false, label: 'off' }] } },
-        { key: 'judges', label: 'Judges', help: 'How many judges a full or panel review uses, each from a different vendor. Three give a real majority.', effective: String(e.judges), user: { value: data.user.judges, options: [{ value: 2, label: '2' }, { value: 3, label: '3' }] }, team: { value: t.judges ?? 2, options: [{ value: 2, label: '2' }, { value: 3, label: '3' }] } },
-        { key: 'escalate', label: 'When to add judges', help: 'Always, or only for a risky change or one a person has reviewed. The backtest shows whether that loses anything.', effective: e.escalate, user: { value: data.user.escalate, options: [{ value: 'always', label: 'always' }, { value: 'risk', label: 'when risky' }] }, team: { value: t.escalate ?? 'always', options: [{ value: 'always', label: 'always' }, { value: 'risk', label: 'when risky' }] }, locked: floor ? 'your team requires every review to be full' : undefined },
+        { key: 'judges', label: 'Judges', help: 'How many judges a full review uses, each from a different vendor.', effective: String(e.judges), user: { value: data.user.judges, options: [{ value: 2, label: '2' }, { value: 3, label: '3' }] }, team: { value: t.judges ?? 2, options: [{ value: 2, label: '2' }, { value: 3, label: '3' }] } },
     ];
     const teamEditable = canWrite && (data.teamFile || creating);
     return (
@@ -199,7 +193,7 @@ const Spend: React.FC<{ data: ReviewerData }> = ({ data }) => {
 export const Agents: React.FC<{ data: ReviewerData }> = ({ data }) => {
     // Only the reviewers this repository's settings name can be judges.
     const vendors = new Set(data.available.filter(a => a.installed && data.effective.reviewers.includes(a.name)).map(a => a.vendor)).size;
-    const floor = data.effective.required.panel || data.effective.required.mode;
+    const floor = data.effective.required.mode;
     return (
         <section style={{ marginTop: 20 }}>
             <h3 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 600 }}>Agent CLIs on this machine</h3>

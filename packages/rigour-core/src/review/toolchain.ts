@@ -15,6 +15,7 @@ import type { Config } from '../types/index.js';
 import { splitCommand } from '../utils/command-line.js';
 import { installedBin } from '../utils/installed-bin.js';
 import { dependenciesMissing, installCommandOf, scriptCommand } from '../utils/package-manager.js';
+import { withoutGit } from '../utils/without-git.js';
 import { onChangedLines, overlayUnavailable, writeOverlayConfig } from './lint-overlay.js';
 import { ownOutputs } from './unused-exports.js';
 import { workspaceTypecheck } from './workspace-typecheck.js';
@@ -213,7 +214,7 @@ const WINDOWS_NOT_FOUND = /is not recognized as an internal or external command/
 
 async function once(tool: ToolResult['tool'], cwd: string, bin: string, args: string[]): Promise<ToolResult> {
     const command = `${programName(bin)} ${args.slice(0, 6).join(' ')}${args.length > 6 ? ' …' : ''}`;
-    const result = await execa(bin, args, { cwd, reject: false, timeout: TIMEOUT_MS, env: { ...process.env, CI: '1', FORCE_COLOR: '0' } });
+    const result = await execa(bin, args, { cwd, reject: false, timeout: TIMEOUT_MS, extendEnv: false, env: { ...withoutGit(), CI: '1', FORCE_COLOR: '0' } });
     if (result.exitCode === 0 && !result.timedOut) return { tool, status: 'pass', command };
     // The program, or one its script runs, is not there (a spawn error, a POSIX shell's 127, or cmd's "is not
     // recognized" on Windows, where a program without .exe runs through cmd): the tool could not run.

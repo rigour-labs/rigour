@@ -26,7 +26,7 @@ npx @rigour-labs/cli brief "Add retries to the webhook sender" --files src/webho
 This is what an agent is told before it edits those files, at most ten items, each with its source:
 
 ```
-Rigour briefing for branch:webhook-retries: how this team builds the code this task will likely touch. Follow these; a [must] broken in your change blocks at review.
+Rigour briefing for branch:webhook-retries: how this team builds the code this task will likely touch. Follow these. When you finish, Rigour checks each [must] it can, by its words or by asking you, and one your change breaks holds you until it is fixed or a person accepts it.
 1. Build and test with pnpm: `pnpm run build`, `pnpm run test`, `pnpm run lint`. (package.json scripts, pnpm-lock.yaml)
 2. Past fixes here, read them before changing this code: `6b2e6eb8` fix: retry only between the run's start and end (2026-02-09). (git log of `src/webhooks/send.ts`, last 412 commits)
 3. Usually changes together with `src/webhooks/send.ts`: `src/webhooks/send.test.ts` (4 of 5 commits). Check whether your change needs them too. (git log of `src/webhooks/send.ts`, last 412 commits)
@@ -82,14 +82,14 @@ After an in-place global upgrade, `rigour` may be missing from your `PATH` altho
 `rigour setup` is **personal** by default: nothing in your working tree, nothing to commit. It:
 
 - switches Rigour on for this repository with a marker inside `.git/`, and adds `.rigour/` to `.git/info/exclude` (not your `.gitignore`);
-- installs the agent hooks **once per machine**, for the agents installed on it (Claude Code, Cursor, Windsurf, Cline), in each one's user-level config. They are merged into what you have (your settings and own hooks stay), and each starts with a guard that stays silent in any repository you have not switched on;
+- installs the agent hooks **once per machine**, for the agents installed on it (Claude Code, Codex, Cursor, Windsurf, Cline), in each one's user-level config. They are merged into what you have (your settings and own hooks stay), and each starts with a guard that stays silent in any repository you have not switched on. **Codex runs them only once you trust them:** start `codex`, type `/hooks` and trust Rigour's; `rigour doctor` says whether they have run;
 - installs git's `pre-push` hook in `.git/hooks`, so every tool and your terminal go through the same gate;
-- registers Rigour's MCP server at user level for Claude Code and Cursor;
+- registers Rigour's MCP server at user level for Claude Code, Codex and Cursor;
 - installs semantic search, once per machine (about 250 MB on Linux, 280 MB on macOS, shared by every Rigour version). It lets "have we learned this before?" and "is there already a helper for this?" work by meaning. At a terminal, setup asks first, with the size (yes by default). A script, an agent or CI downloads nothing unless you pass `--semantic`, and setup says so. `--no-semantic` (or no at the question) skips it and is remembered: a later `rigour setup --block` or `--report-only` never downloads it unasked; `rigour setup --semantic` installs it.
 
 Settings are Rigour's defaults until you want them shared. It ends by checking that each piece works.
 
-**Your first week: `rigour setup --report-only`.** The edit check, the stop review and the push gate (git's `pre-push` hook too) say what they would have blocked and let the work through, so you see what Rigour would stop before it stops anything. A real credential is still refused: before the agent writes it, and by the push gate when any commit a push sends adds one (a later commit that removes it does not take it out of the history the push carries). When you trust what it reports, run `rigour setup --block`. The switch is a marker in `.git/`, per repository; with `--team` it is `hooks.report_only` in `rigour.yml`, for everyone.
+**Your first week: `rigour setup --report-only`.** The edit check, the stop review and the push gate (git's `pre-push` hook too) say what they would have blocked and let the work through, so you see what Rigour would stop before it stops anything. A real credential is still refused: before the agent writes it, and by the push gate when any commit a push sends adds one (a later commit that removes it does not take it out of the history the push carries). When you trust what it reports, run `rigour setup --block`. Once Rigour blocks here, only a person at a terminal can set it back to report only. The switch is a marker in `.git/`, per repository; with `--team` it is `hooks.report_only` in `rigour.yml`, for everyone.
 
 **For a team:** `rigour setup --team` commits Rigour to the repository instead: `rigour.yml`, the hooks of the agents the repository uses and the MCP server in `.mcp.json`, so everyone who clones gets the same gate. Configs you already have are merged into, never replaced. Only `--team` writes into the repository: where the team has already committed Rigour's hooks, a plain `rigour setup` leaves every file as committed and says which ones. See [Team setup](./TEAM_SETUP.md).
 
@@ -125,7 +125,7 @@ Either way, `.rigour/` (your dismissals, backtest ledger and learned rules), any
 ## When you want more
 
 - **Pull requests.** The same review on every pull request, posted as comments, optionally a required check: [Pull requests and CI](./CI.md).
-- **The reviewer.** A read-only review by your coding agents' own CLIs that checks every point of every human review against the code, from one judge up to a panel of three that blocks only on what most of them agree. Off by default; your team sets it in `rigour.yml`, you set your own in Studio's Setup page. See [The reviewer](./REVIEWER.md).
+- **The reviewer.** A read-only review by your coding agents' own CLIs that checks every point of every human review against the code, from one judge up to three from different vendors. Off by default; your team sets it in `rigour.yml`, you set your own in Studio's Setup page. See [The reviewer](./REVIEWER.md).
 - **Keep a fix round to what the review asked.** `rigour review --scope` lists the files the branch changed since the latest human review on its pull request that no point of that review cited, by an inline comment or by naming the file. Merges from main are not counted, and a test beside a cited file is in scope. It exits 1 when there are such files. `--scope-review <id>` measures from an earlier review.
 - **Measure it on your history.** `rigour backtest` replays the review on commits your team reviewed and scores it against what they found. See [Backtest](./BACKTEST.md).
 - **Watch it work.** `rigour studio`.

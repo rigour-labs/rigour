@@ -22,6 +22,7 @@ describe('githubWorkflows', () => {
     const plain = githubWorkflows({ version: '7.1.0', defaultBranch: 'main' });
     const of3 = (install: 'yarn') => githubWorkflows({ version: '7.1.0', defaultBranch: 'main', enforce: true, install });
     const enforcing = githubWorkflows({ version: '7.1.0', enforce: true, checkRun: true, install: 'npm', defaultBranch: 'trunk' });
+    const judged = githubWorkflows({ version: '7.1.0', enforce: true, reviewer: { judge: 'claude' }, defaultBranch: 'main' });
 
     it('writes three workflows that parse as YAML, at their paths, each marked on its first line', () => {
         for (const set of [plain, enforcing]) {
@@ -49,8 +50,8 @@ describe('githubWorkflows', () => {
     });
 
     it('gives each workflow only the permissions it needs, and a concurrency group', () => {
-        expect(parse(of(plain, 'review')).permissions).toEqual({ contents: 'read', 'pull-requests': 'write' });
-        expect(parse(of(enforcing, 'review')).permissions).toEqual({ contents: 'read', 'pull-requests': 'write', checks: 'write' });
+        expect(parse(of(plain, 'review')).permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'write' });
+        expect(parse(of(enforcing, 'review')).permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'write', checks: 'write' });
         for (const kind of ['learn', 'outcomes'] as const) {
             expect(parse(of(plain, kind)).permissions).toEqual({ contents: 'read', 'pull-requests': 'read', checks: 'read' });
         }
@@ -88,8 +89,11 @@ describe('githubWorkflows', () => {
         expect(sync.run).toMatch(/if \[ -z .*\]; then\n.*::notice::/);
     });
 
-    it('shares its cache only on the default branch, where no pull request can write it, and keeps no dead artifact', () => {
-        for (const w of [...plain, ...enforcing]) expect(w.content).not.toMatch(/upload-artifact/);
+    it('shares its cache only on the default branch, where no pull request can write it, and uploads nothing but the lessons', () => {
+        for (const w of [...plain, ...enforcing]) {
+            const uploads = steps(parse(w)).filter(s => String(s.uses).startsWith('actions/upload-artifact@')).map(s => s.with.name);
+            expect(uploads).toEqual(w.kind === 'review' ? [] : ['rigour-lessons']);
+        }
         for (const [kind, guard] of [['learn', DEFAULT_BRANCH_IF], ['outcomes', SCHEDULED_OR_DEFAULT_BRANCH_IF]] as const) {
             const doc = parse(of(enforcing, kind));
             expect(Object.keys(doc.on)).not.toContain('pull_request');
@@ -108,9 +112,8 @@ describe('githubWorkflows', () => {
     });
 
     it('installs Rigour before the project, outside the checkout, and runs it and node by absolute path', () => {
-        for (const set of [plain, enforcing]) {
-            for (const w of set) {
-                const doc = parse(w);
+        for (const set of [plain, enforcing, judged]) {
+            for (const doc of set.flatMap(w => Object.values<any>(parse(w).jobs).map(job => ({ jobs: { job } })))) {
                 const install = steps(doc)[step(doc, 'Install Rigour')];
                 expect(install['working-directory']).toBe('${{ runner.temp }}');
                 expect(install.run).toContain(`ln -s "$(node -p process.execPath)" "${RIGOUR_DIR}/node"`);
@@ -352,7 +355,7 @@ describe('githubWorkflows', () => {
         if (probe.status !== 0) return; // not installed here: the YAML checks above still ran
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'actionlint-'));
         try {
-            const files = [...plain, ...enforcing.map(w => ({ ...w, path: w.path.replace('.yml', '-enforcing.yml') }))].map(w => {
+            const files = [...plain, ...enforcing.map(w => ({ ...w, path: w.path.replace('.yml', '-enforcing.yml') })), ...judged.map(w => ({ ...w, path: w.path.replace('.yml', '-judged.yml') }))].map(w => {
                 fs.mkdirSync(path.dirname(path.join(dir, w.path)), { recursive: true });
                 fs.writeFileSync(path.join(dir, w.path), w.content);
                 return w.path;

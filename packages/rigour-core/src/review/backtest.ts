@@ -15,6 +15,7 @@ import path from 'path';
 import { z } from 'zod';
 import type { Config, Failure } from '../types/index.js';
 import { branchBase } from '../gates/logic-drift-git-base.js';
+import { DiffTooLargeError } from './git-diff.js';
 import { reviewChange } from './review.js';
 import { defaultExec, runReviewer, type Exec, type OpenItem, type Progress } from './reviewer.js';
 import { reviewerInputs } from './reviewer/context.js';
@@ -58,7 +59,13 @@ type LedgerMatch = z.infer<typeof Match>;
 export const LEDGER_PATH = '.rigour/backtest.json';
 
 /** A finding as the score sees it, from a gate or the reviewer. */
-export interface BacktestItem { gate: string; file: string; line: number | undefined; text: string; blocking: boolean }
+export interface BacktestItem {
+    gate: string; file: string; line: number | undefined; text: string; blocking: boolean;
+    /** Findings a panel's judges grouped under this one: a point any of them makes is caught, and it is one block. */
+    also?: Array<{ file: string; line: number | undefined; text: string }>;
+    /** The reviewer's own point, with its quote found in the code: what it would block, a should-fix, a review point. */
+    shown?: true;
+}
 
 export interface PointOutcome extends Pick<LedgerPoint, 'id' | 'point'> {
     caught: boolean;
@@ -93,14 +100,18 @@ export interface BacktestOptions {
     reviewer?: boolean;
     exec?: Exec;
     progress?: Progress;
+    /** The prompt the judges are given, with every point reported (backtest-prompts.ts compares them). */
+    prompt?: 'steps' | 'short';
     /** Produces the findings for a worktree; tests replace it. */
-    collect?: (worktree: string, round: LedgerRound, config: Config) => Promise<Collected>;
+    collect?: (worktree: string, round: LedgerRound, config: Config, prompt?: 'steps' | 'short') => Promise<Collected>;
     /** Run every round on this checkout's dependencies, not the commit's (`--share-deps`). */
     shareDeps?: boolean;
     /** Review every round with today's settings, not the commit's rigour.yml (`--config-now`). */
     configNow?: boolean;
     /** The file -c named: every round reviews with it as it is today. */
     configFile?: string;
+    /** Told of a round whose change is too large to read, which is then left out; without it the run stops there. */
+    leaveOut?: (round: LedgerRound, why: string) => void;
     /** Install the commit's dependencies with your whole environment, registry credentials included (`--deps-env`). */
     depsEnv?: boolean;
 }
@@ -146,8 +157,15 @@ export async function runBacktest(cwd: string, config: Config, ledger: Ledger, o
     const progress = options.progress ?? (() => undefined);
     const results: RoundResult[] = [];
     for (const round of rounds) {
-        const result = await runRound(cwd, config, round, options, { exec, progress });
-        record(cwd, result);
+        let result: RoundResult;
+        try {
+            result = await runRound(cwd, config, round, options, { exec, progress });
+        } catch (error) {
+            if (!(error instanceof DiffTooLargeError) || !options.leaveOut) throw error;
+            options.leaveOut(round, error.message);
+            continue;
+        }
+        record(cwd, result, options.prompt);
         results.push(result);
     }
     return results;
@@ -166,10 +184,10 @@ async function runRound(cwd: string, today: Config, round: LedgerRound, options:
     const moment = await replayMoment(worktree, round.reviewed_at, exec);
     const envIgnored = lessonsEnvIgnored();
     if (envIgnored) progress(`backtest ${round.id}: ${envIgnored}`);
-    const collect = options.collect ?? ((tree, r, c) => collectItems(tree, r, c, !!options.reviewer, exec, progress));
+    const collect = options.collect ?? ((tree, r, c) => collectItems(tree, r, c, options, exec, progress));
     return withLessonCutoff(worktree, moment.at, async lessons => {
         readLessons(worktree); // the report counts what the cutoff left out even when nothing in the round reads lessons
-        const { items, reviewerError, judged, costUsd, judgesNotIsolated } = await collect(worktree, round, config);
+        const { items, reviewerError, judged, costUsd, judgesNotIsolated } = await collect(worktree, round, config, options.prompt);
         const replay: Replay = { asOf: `${moment.at} (${moment.why})`, config: source, dependencies, lessons: { ...lessons }, ...(envIgnored ? { lessonsEnvIgnored: envIgnored } : {}), ...(judgesNotIsolated?.length ? { judgesNotIsolated } : {}) };
         return { ...score(round, head, items, Date.now() - started, reviewerError), ...(judged ? { judges: judgeCatches(round, judged) } : {}), ...(costUsd !== undefined ? { costUsd } : {}), replay };
     });
@@ -214,6 +232,10 @@ export function score(round: LedgerRound, head: string, items: BacktestItem[], d
 
 /** The file pattern must match, then either the line window holds the finding's line or the text pattern matches its text. */
 export function matches(row: LedgerMatch, item: BacktestItem): boolean {
+    return [item, ...(item.also ?? [])].some(found => matchesOne(row, found));
+}
+
+function matchesOne(row: LedgerMatch, item: Pick<BacktestItem, 'file' | 'line' | 'text'>): boolean {
     if (!new RegExp(row.file, 'i').test(item.file)) return false;
     const inWindow = !!row.lines && item.line !== undefined && item.line >= row.lines[0] && item.line <= row.lines[1];
     const inText = row.text !== undefined && new RegExp(row.text, 'i').test(item.text);
@@ -255,7 +277,7 @@ function judgeCatches(round: LedgerRound, judged: JudgeRun): JudgeCatches {
     return { judges: judged.judges, caught, points: round.points.map(p => p.id), runs: judged.runs, ...(judged.costUsd !== undefined ? { costUsd: judged.costUsd } : {}) };
 }
 
-async function collectItems(worktree: string, round: LedgerRound, config: Config, reviewer: boolean, exec: Exec, progress: Progress): Promise<Collected> {
+async function collectItems(worktree: string, round: LedgerRound, config: Config, { reviewer, prompt }: BacktestOptions, exec: Exec, progress: Progress): Promise<Collected> {
     // A replayed commit is not the person's code: its committed or installed node_modules never runs in Rigour.
     const review = await reviewChange({ cwd: worktree, config, source: { mode: 'base', base: round.base }, typed: true, projectCode: false });
     const items = [
@@ -265,12 +287,12 @@ async function collectItems(worktree: string, round: LedgerRound, config: Config
     if (!reviewer) return { items };
     const judgeHome = path.join(path.dirname(worktree), 'judge-home');
     const judges = backtestJudgeHomes(judgeHome);
-    const result = await runReviewer(worktree, round.base, config, exec, progress, { pr: round.pr, reviewsBefore: reviewsHiddenFrom(round), blind: round.pr === undefined, trigger: 'backtest', force: true, judgeHomes: judges.homes, ...reviewerInputs(review) });
+    const result = await runReviewer(worktree, round.base, config, exec, progress, { pr: round.pr, reviewsBefore: reviewsHiddenFrom(round), blind: round.pr === undefined, trigger: 'backtest', force: true, judgeHomes: judges.homes, ...(prompt ? { choice: { prompt }, findEverything: true } : {}), ...reviewerInputs(review) });
     if (result.outcome === 'unavailable' || result.outcome === 'skipped') return { items, reviewerError: result.reason ?? result.outcome };
     const judgesNotIsolated = notIsolated(result.record, judgeHome, judges.notIsolated);
     // The reviewer behind each catch is part of the score, so the gate is `reviewer:<name>`.
-    const asReviewerItem = (item: OpenItem, blocking: boolean): BacktestItem => ({ gate: `reviewer:${item.reviewer ?? result.reviewers[0]}`, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' '), blocking });
-    items.push(...result.items.map(i => asReviewerItem(i, true)), ...[...result.advisory, ...result.unverified, ...result.notes, ...result.disputed].map(i => asReviewerItem(i, false)));
+    const asReviewerItem = (item: OpenItem, blocking: boolean, shown = blocking): BacktestItem => ({ gate: `reviewer:${item.reviewer ?? result.reviewers[0]}`, file: item.file ?? '', line: item.line, text: [item.issue, item.consequence, item.evidence].filter(Boolean).join(' '), blocking, ...(shown ? { shown } : {}) });
+    items.push(...result.items.map(i => asReviewerItem(i, true)), ...[...result.advisory, ...(result.reviewPoints ?? [])].map(i => asReviewerItem(i, false, true)), ...[...result.unverified, ...result.notes].map(i => asReviewerItem(i, false)));
     const judged = judgedFrom(result);
     return { items, judgesNotIsolated, ...(judged ? { judged } : {}), ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}) };
 }
@@ -280,11 +302,11 @@ function asItem(failure: Failure, blocking: boolean): BacktestItem {
 }
 
 /** The score and every item reported, beside the worktrees, so a pattern that missed can be checked against what was there. */
-function record(cwd: string, result: RoundResult): void {
+function record(cwd: string, result: RoundResult, prompt?: string): void {
     try {
         const dir = path.join(sharedStateDir(cwd), 'backtest');
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, `${result.round}-${result.head.slice(0, 12)}.json`), JSON.stringify(result, null, 2));
+        fs.writeFileSync(path.join(dir, `${result.round}-${result.head.slice(0, 12)}${prompt ? `-${prompt}` : ''}.json`), JSON.stringify(result, null, 2));
     } catch {
         // the score is printed either way
     }

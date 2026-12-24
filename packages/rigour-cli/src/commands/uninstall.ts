@@ -1,7 +1,7 @@
 /**
  * `rigour uninstall`: take Rigour back out of a repository, and only Rigour.
  *
- * - Agent configs (`.claude/settings.json`, `.cursor/hooks.json`, `.windsurf/hooks.json`, `.devin/hooks.json`, the MCP
+ * - Agent configs (`.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`, `.windsurf/hooks.json`, `.devin/hooks.json`, the MCP
  *   files): Rigour's hook entries and its `rigour` MCP server are removed; every other setting and
  *   the person's own hooks stay. A config Rigour created and that is now empty is deleted.
  * - Files Rigour created (instructions such as CLAUDE.md when there was none, Cline hook scripts,
@@ -22,15 +22,17 @@
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import { jsonText } from './json-file.js';
+import { removeCodexMcp } from './codex-config.js';
 import { APPENDED_COMMENT, isRigourHookScript, pushHookTarget } from './hooks-git.js';
 import { disableHere, enabledHere, forgetRepository, gitTop, recordedRepositories, uninstallMachine } from './personal.js';
 import { gitCommonDir } from '../enabled-marker.js';
 import { setReportOnlyHere } from './report-only.js';
-import { isEmptyConfig, isRigourScript, readInstallRecord, unchangedSinceInstall, withoutRigour } from './install-record.js';
+import { configWithoutRigour, isRigourScript, readInstallRecord, unchangedSinceInstall } from './install-record.js';
 import { GITIGNORE_PATTERNS } from './init.js';
 
-const CONFIGS = ['.claude/settings.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.devin/hooks.json', '.cursor/mcp.json', '.mcp.json'];
+const CONFIGS = ['.claude/settings.json', '.codex/hooks.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.devin/hooks.json', '.cursor/mcp.json', '.mcp.json'];
+/** Codex's project settings, where a team's MCP servers are. */
+const CODEX_CONFIG = '.codex/config.toml';
 /** Files Rigour may have written without a record (an install older than the record): known by their content. */
 const KNOWN_SCRIPTS = ['.clinerules/hooks/PostToolUse', '.clinerules/hooks/PreToolUse'];
 // What setup adds, and the older single `.rigour/` line.
@@ -56,22 +58,21 @@ export function uninstall(cwd: string, options: UninstallOptions = {}): Uninstal
     for (const rel of CONFIGS) {
         const file = path.join(cwd, rel);
         if (!fs.existsSync(file)) continue;
-        let parsed: unknown;
-        const text = fs.readFileSync(file, 'utf8');
+        let without: ReturnType<typeof configWithoutRigour>;
         try {
-            parsed = JSON.parse(text);
+            without = configWithoutRigour(record, rel, fs.readFileSync(file, 'utf8'));
         } catch {
             report.kept.push(`${rel}: not valid JSON, left alone`);
             continue;
         }
-        const stripped = withoutRigour(parsed);
-        if (JSON.stringify(stripped) === JSON.stringify(parsed)) continue;
-        if (isEmptyConfig(stripped) && rel in record.created) act(`delete ${rel}`, () => fs.unlinkSync(file));
-        else act(`remove Rigour entries from ${rel}`, () => fs.writeFileSync(file, jsonText(stripped, text)));
+        if (without?.deletes) act(`delete ${rel}`, () => fs.unlinkSync(file));
+        else if (without) { const { text } = without; act(`remove Rigour entries from ${rel}`, () => fs.writeFileSync(file, text)); }
     }
+    const codex = removeCodexMcp(path.join(cwd, CODEX_CONFIG), CODEX_CONFIG in record.created);
+    if (codex) act(codex.deletes ? `delete ${CODEX_CONFIG}` : `remove Rigour's MCP server from ${CODEX_CONFIG}`, codex.run);
 
     for (const [rel] of Object.entries(record.created)) {
-        if (CONFIGS.includes(rel)) continue;
+        if (CONFIGS.includes(rel) || rel === CODEX_CONFIG) continue;
         const file = path.join(cwd, rel);
         if (!fs.existsSync(file)) continue;
         if (unchangedSinceInstall(record, rel, fs.readFileSync(file, 'utf8'))) act(`delete ${rel}`, () => fs.unlinkSync(file));

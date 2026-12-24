@@ -11,12 +11,11 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import type { ChatTool, ToolCall } from '../inference/types.js';
+import { isSecretFile } from '../utils/secret-files.js';
 
 const MAX_READ_LINES = 200;
 const MAX_GREP_LINES = 40;
 const MAX_LINE_CHARS = 240;
-/** Never sent to a model provider: environment files, keys, credentials. */
-const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_[a-z0-9]+|\.npmrc|\.netrc|credentials(\.json)?)$/i;
 
 export const REVIEW_TOOLS: ChatTool[] = [
     {
@@ -88,7 +87,7 @@ export class ReviewToolbox {
         } catch {
             return 'No matches.';
         }
-        const matches = out.split('\n').filter(line => line && !SECRET_FILE.test(line.split(':')[0]));
+        const matches = out.split('\n').filter(line => line && !isSecretFile(line.split(':')[0]));
         const shown = matches.slice(0, MAX_GREP_LINES).map(line => line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line);
         this.readText += `\n${shown.join('\n')}`;
         return shown.length ? shown.join('\n') + (matches.length > shown.length ? `\n… ${matches.length - shown.length} more` : '') : 'No matches.';
@@ -101,7 +100,7 @@ export class ReviewToolbox {
         const relative = path.relative(root, resolved);
         if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('path is outside the repository');
         const posix = relative.split(path.sep).join('/');
-        if (posix.startsWith('.git/') || SECRET_FILE.test(posix)) throw new Error('this file is not readable by the reviewer');
+        if (posix.startsWith('.git/') || isSecretFile(posix)) throw new Error('this file is not readable by the reviewer');
         return posix;
     }
 }

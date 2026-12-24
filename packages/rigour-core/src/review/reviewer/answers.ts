@@ -1,7 +1,7 @@
 /**
  * The judge's answers a readiness verdict reads (readiness.ts), from the verdict as the judge gave it: each goal item's
  * answer with whether its quote is the code at the line it names (the check every quote gets), and how many distinct
- * team lessons it answered as repeated or not. With a panel the judges' answers are all kept, so each can be weighed.
+ * team lessons it answered as repeated or not. With two judges, both answers are kept, so each can be weighed.
  */
 import { createHash } from 'crypto';
 import { parseGoal } from '../../goal/goal.js';

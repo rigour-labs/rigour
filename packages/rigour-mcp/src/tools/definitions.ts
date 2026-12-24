@@ -201,7 +201,7 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "rigour_brief",
-        description: "Before writing: with goal, the team's rules, lessons and settled points for the task, the repo's build and test commands and its git history for the files (max 10, cited); with only files, the word on each file you will edit. A [must] you break blocks at review.",
+        description: "Before writing: with goal, the team's rules, lessons and settled points for the task, code that exists already, notes agents saved, the repo's build and test commands and its git history (max 10, cited); with only files, the word on each file you will edit. A [must] you break blocks at review.",
         inputSchema: {
             type: "object",
             properties: {
@@ -273,6 +273,7 @@ export const TOOL_DEFINITIONS = [
                 intent: { type: "string", description: "What the code is for (e.g., 'format dates', 'user authentication')." },
                 signature: { type: "string", description: "Optional. The signature you plan to write, e.g. '(items: T[], size: number) => T[][]'. Matches existing code by shape, not only by name." },
                 keywords: { type: "array", items: { type: "string" }, description: "Optional. Words for what it does, e.g. ['retry', 'backoff']." },
+                code: { type: "string", description: "Optional. Your draft: finds the same code under any name, even with variables renamed." },
                 file: { type: "string", description: "Target file path (relative to cwd) where the code will be written. Used to enforce protected path rules — writes to .github/, rigour.yml, etc. will be BLOCKED." },
             },
             required: ["cwd", "name"],
@@ -571,7 +572,7 @@ export const TOOL_DEFINITIONS = [
 
     {
         name: "rigour_reviewer_verdict",
-        description: "What the model reviewer last decided for this branch: the confirmed items to fix (with id, file:line, consequence and evidence), the disputed ones that are not work, which mode ran, and whether the verdict is for the current commit. Read-only: never runs a model, never dismisses.",
+        description: "What the model reviewer last decided for this branch: the items to fix (with id, file:line, consequence and evidence), which mode ran, and whether the verdict is for the current commit. Read-only: never runs a model, never dismisses.",
         inputSchema: {
             type: "object",
             properties: { ...cwdParam() },

@@ -103,6 +103,7 @@ export async function handleAgentRegister(
         validateAgentClaimedScope,
         loadOperatorScopes,
         readExactScopeGrant,
+        isLiveClaim,
         isPathInScope,
         isScopeSubset,
     } = await import('@rigour-labs/core');
@@ -162,7 +163,8 @@ export async function handleAgentRegister(
     if (await fs.pathExists(sessionPath)) {
         const parsed = parseJsonOrNull<typeof session>(await fs.readFile(sessionPath, 'utf-8'));
         if (parsed) {
-            session = parsed;
+            // An agent not seen for a working day is gone, and its claim with it.
+            session = { ...parsed, agents: (parsed.agents ?? []).filter((a: any) => a.agentId === agentId || isLiveClaim(a)) };
         }
     }
 
@@ -172,6 +174,7 @@ export async function handleAgentRegister(
     if (existingIdx >= 0) {
         session.agents[existingIdx] = {
             agentId, taskScope, scopeGrantRef,
+            ...(session.agents[existingIdx].session ? { session: session.agents[existingIdx].session } : {}),
             registeredAt: session.agents[existingIdx].registeredAt,
             lastCheckpoint: new Date().toISOString(),
             indexBinding: {

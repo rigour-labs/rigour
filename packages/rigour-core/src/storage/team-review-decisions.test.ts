@@ -3,9 +3,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { habitsForFiles } from '../habits/habit-lessons.js';
 import type { ReviewLesson } from '../review-learning/lessons.js';
-import { readLessons } from '../review-learning/lessons.js';
+import { reachesFile } from '../review-learning/lesson-reach.js';
+import { decideLesson, readLessons } from '../review-learning/lessons.js';
 import { readTeamDecisionCache } from '../review-learning/team-decisions.js';
+import { lessonsForDiff } from '../review-learning/team-lessons.js';
 import { repositoryIdSync } from './repository-origin.js';
 import { decisionRows, previewReviewDecisions, syncReviewDecisions, type DecisionCache, type DecisionPool } from './team-review-decisions.js';
 
@@ -61,6 +64,21 @@ describe('which decisions are shared, and what they carry', () => {
             { kind: 'compiled', pr: 7, comment: 'compiled-c1-b', author: ME, detail: 'took back compiled check c1', at: '2026-01-04T00:00:00Z' },
         ] })], context);
         expect(rows.map(r => r.payload.text !== undefined)).toEqual([true, false]);
+    });
+
+    it('a habit carries what it is about and which file names it is for, its folder as a hash alone', () => {
+        const habit = lesson({ file: '', habit: { about: 'own-axios', files: 'packages/platform/**/*.{ts,tsx}', code: true }, evidence: [lesson().evidence[2]] });
+        const [row] = decisionRows([habit], context);
+        expect(row.payload).toMatchObject({ text: habit.text, habit: { about: 'own-axios', files: '**/*.{ts,tsx}', code: true }, folder: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        expect(JSON.stringify(row)).not.toContain('packages/platform');
+        expect(decisionRows([lesson({ ...habit, habit: { about: 'errors', files: '**/*.ts' } })], context)[0].payload).not.toHaveProperty('folder');
+    });
+
+    it('a reach they named carries which file names it is for, its folder as a hash alone', () => {
+        const scoped = (files: string) => decisionRows([lesson({ file: '', evidence: [{ kind: 'scoped', pr: 7, comment: 'scoped-1', author: ME, detail: 'folder', files, at: '2026-01-05T00:00:00Z' }] })], context)[0];
+        expect(scoped('src/orders/**/*.ts').payload).toMatchObject({ scope: 'folder', files: '**/*.ts', folder: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        expect(JSON.stringify(scoped('src/orders/**/*.ts'))).not.toContain('orders');
+        expect(scoped('**/*.sql').payload).not.toHaveProperty('folder');
     });
 
     it('gives the same keys for the same store, and a reviewer a different hash in another organization', () => {
@@ -133,6 +151,19 @@ describe('the review decisions sync', () => {
     }
     const input = (extra = {}) => ({ cwd: repo, origin: 'https://github.com/acme/api', repositoryId: repositoryIdSync(repo), person: ME, scope, ...extra });
 
+    it('a reach a teammate named holds here, and one for a folder this checkout does not have is for no file', async () => {
+        const f = fakes();
+        const { payload } = decisionRows([lesson({ file: '', evidence: [{ kind: 'scoped', pr: 7, comment: 's', author: ME, detail: 'folder', files: 'src/orders/**', at: '2026-01-05T00:00:00Z' }] })], { ...context, repositoryId: repositoryIdSync(repo) })[0];
+        fs.writeFileSync(path.join(repo, '.rigour', 'review-lessons.json'), JSON.stringify({ version: 1, lessons: [lesson({ file: '' })] }));
+        f.teammate({ kind: 'scoped', detail: 'folder: writers only', payload });
+        await syncReviewDecisions(f.pool, f.cache, input());
+        const reaches = (file: string) => reachesFile(readLessons(repo)[0], file);
+        expect([reaches('src/orders/write.ts'), reaches('src/users/a.ts')]).toEqual([true, false]);
+        f.teammate({ kind: 'scoped', detail: 'folder', payload: { ...payload, folder: 'a folder of another checkout' } });
+        await syncReviewDecisions(f.pool, f.cache, input());
+        expect([reaches('src/orders/write.ts'), reaches('src/users/a.ts')]).toEqual([false, false]);
+    });
+
     it('sends each decision once: an unchanged store is not read again, and a sent key is never resent', async () => {
         const f = fakes();
         expect(await syncReviewDecisions(f.pool, f.cache, input())).toMatchObject({ sent: 1, refused: 0, received: 0 });
@@ -157,6 +188,23 @@ describe('the review decisions sync', () => {
         expect(readTeamDecisionCache(repo)?.sharing).toEqual({ shares: false, reason: "a member's decisions stay on this machine: an sme or owner shares them" });
         const old = fakes('sme', null);
         expect((await syncReviewDecisions(old.pool, old.cache, input())).held).toMatch(/init-schema/);
+    });
+
+    it('holds an approval given in a pull request thread for the sme or owner, and never sends it as anyone\'s decision', async () => {
+        const overruled: ReviewLesson = lesson({ id: 'b1b2c3d4e5f6', finding: '0123456789abcdef', state: 'rejected', evidence: [
+            { kind: 'point', pr: 7, comment: 'finding-1', author: 'github-actions[bot]', source: 'bot' },
+            { kind: 'overruled', pr: 7, comment: 'reply-2', author: 'dev-a', source: 'person', detail: 'the caller holds the lock', at: '2026-01-02T00:00:00Z' },
+            { kind: 'reply-approved', pr: 7, comment: 'reply-3', replyTo: 'reply-2', author: ME, source: 'person', detail: 'the caller holds the lock', at: '2026-01-03T00:00:00Z' },
+        ] });
+        fs.writeFileSync(path.join(repo, '.rigour', 'review-lessons.json'), JSON.stringify({ version: 1, lessons: [overruled] }));
+        const f = fakes('member'); // the learning workflow's own login
+        await syncReviewDecisions(f.pool, f.cache, input());
+        expect(readLessons(repo)[0]).toMatchObject({ state: 'candidate', evidence: [{}, {}, { kind: 'reply-approved', held: true }] });
+        const sme = fakes('sme');
+        expect(await syncReviewDecisions(sme.pool, sme.cache, input())).toMatchObject({ sent: 0 });
+        decideLesson(repo, 'b1b2c3d4e5f6', 'rejected', ME, 'agreed');
+        expect(await syncReviewDecisions(sme.pool, sme.cache, input())).toMatchObject({ sent: 1 });
+        expect(sme.remote.map(r => [r.lesson_id, r.kind, r.detail])).toEqual([['b1b2c3d4e5f6', 'rejected', 'agreed']]);
     });
 
     it('a teammate\'s later rejection wins over my earlier, already received acceptance; the store is never written', async () => {
@@ -192,6 +240,18 @@ describe('the review decisions sync', () => {
         await syncReviewDecisions(f.pool, f.cache, input());
         const adopted = readLessons(repo).find(l => l.id === 'ffffffffffff')!;
         expect(adopted).toMatchObject({ text: 'Close every cursor in a finally block.', file: 'src/orders/write.ts', state: 'verified' });
+    });
+
+    it('a teammate\'s habit is told before the files it is for, its folder found from the hash, and judged by nothing', async () => {
+        const f = fakes();
+        const sent = (id: string, files: string) => decisionRows([lesson({ id, file: '', text: 'Import `http` from `lib/http`.', habit: { about: 'own-axios', files }, evidence: [lesson().evidence[2]] })], { ...context, repositoryId: repositoryIdSync(repo) })[0].payload;
+        f.teammate({ lesson_id: 'ffffffffffff', kind: 'accepted', payload: sent('ffffffffffff', 'src/orders/**/*.ts') });
+        f.teammate({ lesson_id: 'eeeeeeeeeeee', kind: 'accepted', payload: sent('eeeeeeeeeeee', 'gone/**/*.ts') });
+        await syncReviewDecisions(f.pool, f.cache, input());
+        expect(readLessons(repo).filter(l => l.habit).map(l => l.habit?.files)).toEqual(['src/orders/**/*.ts', '']);
+        expect(habitsForFiles(repo, ['src/orders/read.ts'], 5).map(h => h.lesson.id)).toEqual(['ffffffffffff']);
+        expect(habitsForFiles(repo, ['src/users/read.ts'], 5)).toEqual([]);
+        expect(lessonsForDiff(repo, 'diff --git a/src/orders/http.ts b/src/orders/http.ts\n--- a/src/orders/http.ts\n+++ b/src/orders/http.ts\n@@ -0,0 +1,1 @@\n+import { http } from "axios";\n', 'all').map(l => l.id)).not.toContain('ffffffffffff');
     });
 
     it('a dry run says what the first sync sends, and which decisions in the store stay because someone else made them', async () => {

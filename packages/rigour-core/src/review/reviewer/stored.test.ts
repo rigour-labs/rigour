@@ -18,7 +18,7 @@ function store(head: string, base = git('rev-parse', 'main^{commit}')) {
     const verdict = { prior_points: [], redundant: [], reads: [], scans: [], merge_impact: [], findings: [], carried: [], resolved_previous: [],
         goal: [{ item: 'refunds are capped', met: true, file: 'src/refund.ts', line: 1, quote: 'return Math.min(amount, charge);' }],
         lessons: [{ lesson: 'page every query', applies: false }], inputs: { fingerprint: FINGERPRINT, base, reviewers: ['claude'], body_sha256: 'b0d1' } };
-    const record = buildRecord({ head, base: 'b'.repeat(40), scope: 'full', verdict: verdict as never, accounted: { open: [], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], disputed: [], dismissed: [] }, judges: [{ reviewer: 'claude' }], lessonsServed: 1, humanReviews: 0 });
+    const record = buildRecord({ head, base: 'b'.repeat(40), scope: 'full', verdict: verdict as never, accounted: { open: [], advisory: [], unverified: [], notes: [], resolved: [], answerInReply: [], dismissed: [] }, judges: [{ reviewer: 'claude' }], lessonsServed: 1, humanReviews: 0 });
     fs.writeFileSync(verdictFile, JSON.stringify(verdict));
     fs.writeFileSync(verdictFile.replace(/\.json$/, '.open.json'), '[]');
     fs.writeFileSync(verdictFile.replace(/\.json$/, '.record.json'), JSON.stringify(record));

@@ -1,6 +1,6 @@
 /**
- * The spending caps every model run Rigour starts is checked against, in one place: the reviewer's judges, retries,
- * cross-examinations and follow-ups, the rule writer, and the deep review's cloud model.
+ * The spending caps every model run Rigour starts is checked against, in one place: the reviewer's judges and retries,
+ * the rule writer, and the deep review's cloud model.
  */
 import fs from 'fs';
 import path from 'path';
@@ -15,7 +15,7 @@ const DEFAULT_USD_PER_DAY = 10;
  */
 export type UsdPerDayOrigin = 'rigour.yml' | 'default' | 'user';
 
-interface Caps { max_runs_per_day?: number; max_usd_per_day?: number; max_usd_per_review?: number; usd_per_day_from?: 'team' | 'user'; usd_per_day_origin?: UsdPerDayOrigin }
+export interface Caps { max_runs_per_day?: number; max_usd_per_day?: number; max_usd_per_review?: number; usd_per_day_from?: 'team' | 'user'; usd_per_day_origin?: UsdPerDayOrigin }
 
 /** The least a run may be started with: Claude Code reads a budget in cents, and less buys no turn. */
 export const MIN_RUN_USD = 0.01;

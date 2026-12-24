@@ -1,6 +1,6 @@
 /**
  * Studio's "Reviewer": the model reviewer as a person controls it. What it last decided on this
- * branch (which mode ran against what was asked, the findings to fix, the disputed ones and the
+ * branch (which mode ran against what was asked, the findings to fix and the
  * cost), every setting with where its value comes from (this run's defaults, the person, the
  * team), and which agent CLIs this machine has, since those bound the judges. A person can change
  * their own settings and dismiss a finding here. A team setting is written to rigour.yml in the
@@ -15,9 +15,10 @@ import {
     type ReviewStatus, type UserReviewerPatch,
 } from '@rigour-labs/core';
 import { loadConfig } from './review-config.js';
-import { writeTeamSettings } from './studio-team-settings.js';
+import { mustBeAPersons } from './studio-rules.js';
+import { personsTeamSettings } from './studio-team-settings.js';
 
-const TEAM_KEYS = ['enabled', 'mode', 'panel', 'mode_required', 'judges', 'escalate', 'reviewers', 'on_push', 'panel_max_items', 'dismissals'] as const;
+const TEAM_KEYS = ['enabled', 'mode', 'mode_required', 'judges', 'reviewers', 'on_push', 'dismissals'] as const;
 
 export interface StudioReviewer {
     branch: string;
@@ -64,6 +65,7 @@ function currentBranch(cwd: string): string {
 
 /** A person's own settings, changed from Studio; refused when it is not a setting a person may change. */
 export async function saveStudioReviewer(cwd: string, body: unknown): Promise<StudioReviewer> {
+    mustBeAPersons();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('send the settings to change as an object');
     saveUserReviewer(body as UserReviewerPatch);
     return loadStudioReviewer(cwd);
@@ -71,6 +73,7 @@ export async function saveStudioReviewer(cwd: string, body: unknown): Promise<St
 
 /** "Not a bug" on a reviewer finding, from Studio: the same record as `rigour dismiss <id>`. */
 export async function dismissFromStudio(cwd: string, body: unknown): Promise<{ dismissed: string }> {
+    mustBeAPersons();
     const { id, reason } = (body ?? {}) as { id?: unknown; reason?: unknown };
     if (typeof id !== 'string' || !/^[0-9a-f]{10}$/.test(id)) throw new Error('a reviewer finding id (10 hex characters) is required');
     if (typeof reason !== 'string' || reason.trim().length < 5) throw new Error('say why it is not a bug, in a few words');
@@ -87,10 +90,11 @@ const TEAM_WRITABLE = new Set<string>(TEAM_KEYS);
  * created only when asked (`create: true`), since that turns a personal install into the team's.
  */
 export async function saveTeamReviewer(cwd: string, body: unknown): Promise<StudioReviewer & { diff: string }> {
+    mustBeAPersons();
     const { patch, create } = (body ?? {}) as { patch?: Record<string, unknown>; create?: boolean };
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('send the team settings to change as an object');
     const unknown = Object.keys(patch).find(key => !TEAM_WRITABLE.has(key));
     if (unknown) throw new Error(`not a team reviewer setting: ${unknown}`);
-    const diff = writeTeamSettings(cwd, Object.entries(patch).map(([key, value]) => [['review', 'reviewer', key], value]), create === true);
+    const diff = personsTeamSettings(cwd, Object.entries(patch).map(([key, value]) => [['review', 'reviewer', key], value]), create === true);
     return { ...(await loadStudioReviewer(cwd)), diff };
 }

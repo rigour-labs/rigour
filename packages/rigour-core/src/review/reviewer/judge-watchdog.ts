@@ -15,11 +15,17 @@ const timer = setInterval(() => {
     if (!alive(-group)) process.exit(0);
     if (alive(parent)) return;
     try { process.kill(-group, 'SIGKILL'); } catch {}
-    const listed = require('child_process').spawnSync('lsof', ['-a', '-d', 'cwd', '-Fpn'], { encoding: 'utf8' }).stdout || '';
-    let pid = 0;
-    for (const line of listed.split('\\n')) {
-        if (line[0] === 'p') pid = Number(line.slice(1));
-        else if (line[0] === 'n' && (line.slice(1) === copy || line.slice(1).startsWith(copy + '/'))) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    const end = (pid, cwd) => { if (pid !== process.pid && (cwd === copy || cwd.startsWith(copy + '/'))) { try { process.kill(pid, 'SIGKILL'); } catch {} } };
+    if (process.platform === 'linux') {
+        const fs = require('fs');
+        for (const pid of fs.readdirSync('/proc').filter(name => Number(name))) { try { end(Number(pid), fs.readlinkSync('/proc/' + pid + '/cwd')); } catch {} }
+    } else {
+        const listed = require('child_process').spawnSync('lsof', ['-a', '-d', 'cwd', '-Fpn'], { encoding: 'utf8' }).stdout || '';
+        let pid = 0;
+        for (const line of listed.split('\\n')) {
+            if (line[0] === 'p') pid = Number(line.slice(1));
+            else if (line[0] === 'n') end(pid, line.slice(1));
+        }
     }
     clearInterval(timer);
     process.exit(0);

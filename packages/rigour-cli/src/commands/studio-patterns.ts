@@ -7,6 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getRepositoryId, getStrongPatterns, localStatePath, openDatabase, type AgentEvent, type PatternRecord } from '@rigour-labs/core';
+import { readIndex as readPatternIndex } from '@rigour-labs/core/pattern-index';
 import { checkoutRoots, eventsAcross } from './studio-checkouts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,7 +45,7 @@ export interface StudioPatterns {
     reuse: { days: number; recent: number; total: number; examples: ReuseSuggestion[] };
 }
 
-interface RawIndex { lastUpdated?: string; patterns?: Array<Partial<IndexEntry>>; files?: Array<{ path?: string; patternCount?: number }> }
+interface RawIndex { lastUpdated?: string; patterns?: Array<Partial<IndexEntry> & { container?: string }>; files?: Array<{ path?: string; patternCount?: number }> }
 
 function readJson<T>(file: string): T | null {
     try {
@@ -67,7 +68,7 @@ function buildIndex(raw: RawIndex | null, status: { semantic?: string } | null):
     const meaning = status?.semantic ? MEANING[status.semantic] ?? null : null;
     if (!raw) return { indexed: false, lastIndexed: null, total: 0, files: 0, byType: [], topFiles: [], entries: [], more: 0, meaning };
     const entries: IndexEntry[] = (raw.patterns ?? []).filter(p => p.name && p.file).map(p => ({
-        name: String(p.name), type: String(p.type ?? 'other'), file: String(p.file), line: Number(p.line ?? 0), exported: !!p.exported,
+        name: p.container ? `${p.container}.${p.name}` : String(p.name), type: String(p.type ?? 'other'), file: String(p.file), line: Number(p.line ?? 0), exported: !!p.exported,
     }));
     const byFile = countBy(entries, e => e.file);
     const ranked = (counts: Map<string, number>) => [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
@@ -78,7 +79,8 @@ function buildIndex(raw: RawIndex | null, status: { semantic?: string } | null):
         files: raw.files?.length ?? byFile.size,
         byType: ranked(countBy(entries, e => e.type)).map(([type, count]) => ({ type, count })),
         topFiles: ranked(byFile).slice(0, TOP_FILES).map(([file, count]) => ({ file, count })),
-        entries: entries.slice(0, ENTRY_CAP),
+        // Methods last: past the cap they are the ones only counted, and what stands on its own is still found.
+        entries: [...entries.filter(e => e.type !== 'method'), ...entries.filter(e => e.type === 'method')].slice(0, ENTRY_CAP),
         more: Math.max(0, entries.length - ENTRY_CAP),
         meaning,
     };
@@ -87,7 +89,7 @@ function buildIndex(raw: RawIndex | null, status: { semantic?: string } | null):
 function readIndex(roots: string[]): StudioIndex {
     const root = roots.find(r => fs.existsSync(localStatePath(r, 'patterns.json'))) ?? roots[0];
     const status = root ? readJson<{ semantic?: string }>(localStatePath(root, 'index-status.json')) : null;
-    return buildIndex(root ? readJson<RawIndex>(localStatePath(root, 'patterns.json')) : null, status);
+    return buildIndex(root ? readPatternIndex(localStatePath(root, 'patterns.json')) ?? null : null, status);
 }
 
 function toRecurring(rows: PatternRecord[]): RecurringPattern[] {

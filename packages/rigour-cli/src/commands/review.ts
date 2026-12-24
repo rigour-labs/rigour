@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
 import chalk from 'chalk';
-import { appendTaskEvent, lastBranchEvent, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns } from '@rigour-labs/core';
+import { appendTaskEvent, lastBranchEvent, trustLessonsAt, learningUsage, readiness, readinessJson, storedReviewerResult, type Config, buildReviewTask, costBucket, diffFromGit, durationBucket, flushDailyUsage, Logger, LogLevel, resolveDeepOptions, trackUsage, resolveSwitch, reviewChange, toReviewFinding, findingKey, typedChecksReason, GitDiffError, gitSourceProblem, mergeBaseOf, receiptReport, recordPrCatches, diffInScope, normalizeScopePatterns, leaveCheckoutOffPath } from '@rigour-labs/core';
 import type { DeepOptions, DiffSource, QualityReceipt, Readiness, ReviewerResult, ReviewResult } from '@rigour-labs/core';
 import { goalReport, type GoalReport } from './review-goal.js';
 import { receiptFor } from './review-receipt.js';
@@ -26,7 +26,7 @@ import { reviewRevision, whatWasChecked, type Checked } from './review-checked.j
 import { printReviewer, printStatus, reviewerBase, reviewerFor, reviewerJson } from './review-reviewer.js';
 import { printHuman, type HumanContext } from './review-human.js';
 import { printScope } from './review-scope.js';
-import { loadConfig, UsageError } from './review-config.js';
+import { reviewConfig, UsageError } from './review-config.js';
 import { deepProvider } from './deep-provider.js';
 import { buildCiReviewSummary, renderGithubSummary } from './review-summary.js';
 import { EXIT_PASS, EXIT_FAIL, EXIT_CONFIG_ERROR, EXIT_INTERNAL_ERROR } from './exit-codes.js';
@@ -57,8 +57,12 @@ export interface ReviewOptions {
     reviewer?: boolean;  // run the reviewer (every human review, diff, repo rules) after the rules
     full?: boolean;      // with --reviewer: two vendors, verdicts merged (the step before asking a person to look)
     single?: boolean;    // with --reviewer: one judge for this run
-    panel?: boolean;     // with --reviewer: --panel / --no-panel for this run
-    orchestrator?: boolean; // with --reviewer: --orchestrator / --no-orchestrator for this run
+    panel?: boolean;     // removed with the panel; accepted so a script that passes it still runs
+    orchestrator?: boolean; // removed with the orchestrator; accepted for the same reason
+    contextFile?: string; // with --reviewer: a file of facts for the judges (CI results, a ticket, production numbers)
+    related?: string[];  // with --reviewer: checkouts of related repositories the judges may read
+    mcp?: string;        // with --reviewer: a file naming MCP servers and the read-only tools the judges may call
+    findEverything?: boolean; // with --reviewer: every real point, none of them blocking
     blind?: boolean;     // with --reviewer: no pull request lookup, description or human reviews (RIGOUR_REVIEWER_BLIND=1 too)
     status?: boolean;    // what the background reviewer has done for this branch
     all?: boolean;       // every finding, not the first five
@@ -70,6 +74,7 @@ export interface ReviewOptions {
 
 export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
     const started = Date.now();
+    leaveCheckoutOffPath(cwd);
     if (options.status) process.exit(await printStatus(cwd, !!options.json));
     // A person reads the verdict, not each gate's progress; warnings and errors still show.
     if (!options.ci && !options.json && !options.githubSummary) Logger.setLevel(LogLevel.WARN);
@@ -82,7 +87,12 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         }
         // An independent PR review trusts Rigour's settings as of the base, not as the PR left them.
         const trustedRef = options.independent && options.base ? mergeBaseOf(cwd, options.base) : undefined;
-        const config = await loadConfig(cwd, options, trustedRef);
+        if (trustedRef) trustLessonsAt(cwd, trustedRef);
+        if (options.findEverything && !options.reviewer) throw new UsageError('--find-everything is for the model reviewer: add --reviewer.');
+        if ((options.contextFile || options.related || options.mcp) && !options.reviewer) throw new UsageError('--context-file, --related and --mcp are for the model reviewer: add --reviewer.');
+        if (options.panel) console.error(chalk.yellow('--panel does nothing: the panel was removed. --full asks two judges.'));
+        if (options.orchestrator) console.error(chalk.yellow('--orchestrator does nothing: the orchestrator was removed. One judge reads the whole change.'));
+        const config = await reviewConfig(cwd, options, trustedRef);
         const diff = await readDiff(cwd, options);
         const isDeep = !!options.deep || !!options.pro || !!options.max || !!options.apiKey;
         if (options.diffTests && !options.max && !options.apiKey) {
@@ -108,7 +118,7 @@ export async function reviewCommand(cwd: string, options: ReviewOptions = {}) {
         // The checkout's event log is its own agents' history: an independent review of it writes nothing there.
         if (options.base && !options.independent) recordPrCatches(cwd, result.findings);
         const receipt = receiptFor(cwd, await inScope(cwd, diff ?? changeDiff(cwd, source), options.files), config, !!options.independent);
-        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, { ...(options.single ? { mode: 'single' as const } : {}), ...(options.panel !== undefined ? { panel: options.panel } : {}) }, result, { goal: options.goal, orchestrator: options.orchestrator, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent }) : undefined;
+        const reviewer = options.reviewer ? await reviewerFor(cwd, reviewerBase(cwd, options.base), config, !!options.full, options.single ? { mode: 'single' } : {}, result, { goal: options.goal, blind: !!options.blind, trustedRef, ci: !!options.ci, independent: !!options.independent, pr: pullRequestUnderReview(options), contextFile: options.contextFile, related: options.related, mcp: options.mcp, findEverything: options.findEverything }) : undefined;
         const checked = options.json || recordComparison ? whatWasChecked(cwd, options, trustedRef, result) : undefined;
         if (startRevision?.head_sha && checked?.head_sha === startRevision.head_sha && checked.base_sha && checked.base_sha === startRevision.base_sha && !startRevision.uncommitted && !checked.uncommitted) {
             if (result.testChanges) result.testChanges.revisions = { base: checked.base_sha, head: checked.head_sha };
@@ -183,6 +193,14 @@ export function readPrBody(cwd: string, options: ReviewOptions, env: NodeJS.Proc
     // A --pr-body file is the description as written, an empty one included: the goal check then says it declares nothing.
     if (options.prBody) return pr?.body;
     return pr ? [pr.title, pr.body].filter(Boolean).join('\n\n') || undefined : undefined;
+}
+
+/**
+ * The pull request a GitHub Actions run is for. Its checkout is a merge commit on no branch, which GitHub finds no pull
+ * request by, so the reviewer is told the number.
+ */
+function pullRequestUnderReview(options: ReviewOptions): number | undefined {
+    return process.env.GITHUB_ACTIONS === 'true' ? readPullRequest('', { ...options, prBody: undefined }, process.env)?.number : undefined;
 }
 
 /** The pull request's title and body: --pr-body is the body alone; a GitHub Actions event has both. */
@@ -307,13 +325,17 @@ function writeJson({ result, ready, receipt, reviewer, checked, goal }: Outcome,
         unlocated_failures: result.unlocated,
         ci_summary: summary,
         ...(stats?.deep ? { deep: stats.deep } : {}),
-        failures: result.findings.map(toReviewFinding),
+        failures: result.findings.map(f => ({ ...toReviewFinding(f), checks: result.findingChecks?.[findingKey(f)] })),
+        checks_run: result.checksRun ?? [],
         file_findings: result.fileFindings.map(toReviewFinding),
         context_findings: result.contextFindings.map(toReviewFinding),
         advisory: result.advisory.map(toReviewFinding),
         muted: result.muted,
         dismissed: result.dismissed,
         preexisting: result.preexisting,
+        rules: result.rules ?? [],
+        rules_unplaced: result.rulesUnplaced ?? 0,
+        rules_dropped: result.rulesDropped ?? [],
         control_files_changed: result.controlFilesChanged,
         hints: result.hints,
         gate_errors: result.gateErrors,
@@ -333,6 +355,8 @@ function printCi(result: ReviewResult): void {
     const note = scoreNote(score, true);
     if (result.findings.length === 0) {
         console.log(`${result.status === 'ERROR' ? 'ERROR' : 'PASS'}${scoreStr}`);
+        const unchecked = (result.rules ?? []).filter(r => r.state === 'not-checked').length;
+        if (unchecked) console.log(`  ${unchecked} must rule${unchecked === 1 ? '' : 's'} of the team not checked (rigour review lists ${unchecked === 1 ? 'it' : 'them'})`);
         if (note) console.log(`  ${note}`);
         return;
     }

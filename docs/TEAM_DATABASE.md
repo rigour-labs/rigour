@@ -146,6 +146,14 @@ A decision is sent only when all of these hold:
 
 A correction (a lesson learned from your own edit of what an agent wrote) is not sent: its text is the code you changed.
 
+**An approval in a pull request thread is not a team decision.** `/rigour approve` under one of Rigour's comments
+([how it learns](./REVIEWER.md#how-it-learns)) is checked against GitHub: write access to the repository. That is not
+the team's `sme` or `owner`, and the learning workflow that reads it signs in as a `member`. So in a repository the team
+database covers, the approval is only recorded as evidence, with who gave it and the reason. The finding stays a
+candidate, marked as approved in the thread in `rigour learn-reviews --list` and Studio, until an `sme` or `owner`
+decides on it (`--reject <id>`); their decision is sent like any other. Each clone reads the replies from GitHub itself
+(`rigour learn-reviews`). An approval recorded before the first sync is held from that sync on, and none is ever sent.
+
 For each decision, the database receives the lesson's id, the kind of decision, when it was made, your reason (at
 most 500 characters; a rewording's previous wording is left out), and:
 
@@ -154,6 +162,8 @@ most 500 characters; a rewording's previous wording is left out), and:
 | `payload.text` | The lesson's wording, only for a decision that approves it (accepted, reworded, a compiled check approved), at most 400 characters |
 | `payload.scope` | For a scope decision: `file`, `folder` or `repo` |
 | `payload.file`, `payload.folder` | SHA-256 hashes of the repository id and the lesson's file or folder, never the path |
+| `payload.files` | Only for a reach a person named (`--to "src/orders/**/*.ts"`): which file names it is for (`**/*.ts`). Its folder is `payload.folder`, as a hash |
+| `payload.habit` | Only for a [habit](./HABITS.md) a person confirmed: what it is about (`own-axios`), which file names it is for (`**/*.{ts,tsx}`, `**/outputs/*`) and whether it was counted in the code. The folder it holds in is `payload.folder`, as a hash. Its wording is in `payload.text` as the person approved it, and can name a module of yours |
 | `payload.points` | For each review point the lesson was learned from: pull request number, comment id, `person` or `bot`, when it was posted, and the reviewer as a hash of the login salted per organization (see [Data and security notes](#data-and-security-notes)). Never the comment's text |
 
 ### Your team's decisions on review lessons
@@ -166,7 +176,7 @@ commits that file. A fresh clone has none until its first sync.
 
 Every reader (the brief, review, Studio, `rigour learn-reviews --list`) sees the lessons with the team's decisions folded
 in: each received decision is on its lesson's trail with the teammate's display name, and a lesson this clone never
-learned is added from the wording they approved, its file found by hashing this checkout's tracked files. For each
+learned is added from the wording they approved, its file (the folder of a habit, or of a reach someone named) found by hashing this checkout's tracked files. For each
 question (accepted or rejected, how far it reaches, its wording) the latest person decision wins:
 
 - a teammate's decision, and a decision of yours already sent, count from when the team database received it;
@@ -175,7 +185,7 @@ question (accepted or rejected, how far it reaches, its wording) the latest pers
   that machine.
 
 The brief cites a lesson a teammate settled with their display name ("approved by Jane D. (team)"). Studio's **Memory** shows each team decision on the lesson's card ("Omar K. (team) rejected it on 2026-10-09: …"), and when a later team decision settled a lesson against your own, says so ("the team decided"), with why your decision is yours only when this machine does not share it. `rigour team
-doctor` says that a clone receives the team's decisions at its first sync. Evidence (a later fix, recurrence) never
+doctor` says that a clone receives the team's decisions at its first sync. Evidence (a later fix, the same point raised again) never
 overrides a person. Deciding on a lesson known only from the team takes it into
 the repository's lessons file first (its wording, file and review points, without the team's decisions), and records
 your decision there.
@@ -226,7 +236,7 @@ with no help from us; run end to end on a test database, the commands take a few
 
 **An empty brief at first is expected.** The brief serves verified lessons only (see [the brief](./BRIEF.md)), and a
 lesson learned from review comments is verified only when a person confirms it (`rigour learn-reviews --promote`, or
-Studio) or the same point recurs from different people. Until someone confirms lessons, teammates' briefings carry the
+Studio). Until someone confirms lessons, teammates' briefings carry the
 repository's rules and few lessons, by design: a person decides what the team's agents are told.
 
 ## What you need
@@ -315,7 +325,7 @@ rigour team configure \
 
 `configure` connects and runs the same checks as `rigour team doctor` before it saves anything. If a check fails, it prints why and saves nothing. On success it writes `~/.rigour/team.json` with file mode 600. That file includes the database URL.
 
-From then on, sharing is automatic. The MCP server syncs when an agent first calls one of its tools in a repository, and again after each tool call, and Studio syncs every 30 seconds while it runs. `rigour team sync` does it by hand. Each sync takes up to 200 queued items, oldest first, and sends those the rules allow. It then receives your own lessons and the team's promoted lessons that changed since its last pull (less 15 minutes, in case a teammate's clock runs behind) into the local store.
+From then on, sharing is automatic. An agent's session with Rigour's briefing hook starts a sync in the background (at most one a minute for a repository), the MCP server syncs when an agent first calls one of its tools in a repository, and again after each tool call, and Studio syncs every 30 seconds while it runs. `rigour team sync` does it by hand. Each sync takes up to 200 queued items, oldest first, and sends those the rules allow. It then receives your own lessons and the team's promoted lessons that changed since its last pull (less 15 minutes, in case a teammate's clock runs behind) into the local store.
 
 ### A fresh clone or a cloud reviewer
 
@@ -324,7 +334,7 @@ lessons with no setup beyond team mode: the database URL (`RIGOUR_TEAM_DATABASE_
 (`RIGOUR_ORGANIZATION_ID`, `RIGOUR_TEAM_ID`, `RIGOUR_ACTOR_ID`) from [Settings from the environment](#settings-from-the-environment)
 are enough, with no `team.json` and no `.rigour` folder in the clone. On a machine that has never pulled the team's
 lessons, the first `rigour_recall` waits up to 8 seconds for the first sync, so it answers with them rather than from an
-empty store. If the sync takes longer, the recall says the team's lessons are still being fetched; if the team database
+empty store, and so does the first `rigour_brief`. If the sync takes longer, the recall says the team's lessons are still being fetched; if the team database
 can't be reached, it says so and why, and the next tool call tries again. A machine that has pulled before answers at
 once while the sync runs. A recall with no arguments lists the lessons too, after the clone's own memories: the team's
 promoted lessons from all its repositories, and this repository's validated ones. Lessons a person promoted reach every

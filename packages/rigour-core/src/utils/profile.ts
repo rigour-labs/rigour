@@ -16,6 +16,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { realPathTo } from './real-path.js';
 import { sshHostName } from './ssh-host.js';
 export { assertOwnRepository, droppedWrites } from './own-repository.js';
 
@@ -119,7 +120,7 @@ function decide(cwd: string, profiles: RigourProfile[], honourChoice = process.e
 function candidates(cwd: string, profiles: RigourProfile[]): Candidate[] {
     if (profiles.length === 0) return [];
     const remote = resolvedRemote(originRemote(cwd), profiles);
-    const where = real(cwd);
+    const where = realPathTo(cwd);
     const places: Array<{ where: string; top: number; source: Source }> = [{ where, top: depth(repositoryTop(cwd) ?? where), source: 'its folder' }];
     const main = mainCheckout(cwd);
     if (main && main !== where) places.push({ where: main, top: depth(main), source: "its main checkout's folder" });
@@ -132,7 +133,7 @@ function candidates(cwd: string, profiles: RigourProfile[]): Candidate[] {
                 found.push({ profile, pattern, source: 'its remote', distance: depth(remote) - depth(want.endsWith('/*') ? want.slice(0, -2) : want) });
                 continue;
             }
-            const target = real(expandHome(pattern));
+            const target = realPathTo(expandHome(pattern));
             const inside = places.filter(place => isInside(place.where, target)).map(place => ({ ...place, distance: place.top - depth(target) }));
             if (inside.length === 0) continue;
             const nearest = inside.reduce((a, b) => (b.distance < a.distance ? b : a));
@@ -275,7 +276,7 @@ function realFile(target: string): string {
     try {
         return fs.realpathSync.native(target);
     } catch {
-        return real(target);
+        return realPathTo(target);
     }
 }
 
@@ -322,7 +323,7 @@ function depth(location: string): number {
 
 export function repositoryTop(cwd: string): string | undefined {
     const result = spawnSync('git', ['-c', 'core.fsmonitor=false', 'rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 5000 });
-    return result.status === 0 ? real(result.stdout.trim()) : undefined;
+    return result.status === 0 ? realPathTo(result.stdout.trim()) : undefined;
 }
 
 /**
@@ -332,7 +333,7 @@ export function repositoryTop(cwd: string): string | undefined {
 function mainCheckout(cwd: string): string | undefined {
     const result = spawnSync('git', ['-c', 'core.fsmonitor=false', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], { cwd, encoding: 'utf8', timeout: 5000 });
     if (result.status !== 0) return undefined;
-    const [common, own] = result.stdout.trim().split('\n').map(line => real(line.trim()));
+    const [common, own] = result.stdout.trim().split('\n').map(line => realPathTo(line.trim()));
     if (!common || common === own || path.basename(common) !== '.git') return undefined;
     return path.dirname(common);
 }
@@ -345,17 +346,6 @@ function originRemote(cwd: string): string | undefined {
 /** A path with a leading `~` made absolute. */
 export function expandHome(entry: string): string {
     return entry.replace(/^~(?=$|[\\/])/, os.homedir());
-}
-
-/** The real path; for a path that does not exist yet, its nearest existing parent's real path plus the rest. */
-function real(dir: string): string {
-    const absolute = path.resolve(dir);
-    try {
-        return fs.realpathSync.native(absolute);
-    } catch {
-        const parent = path.dirname(absolute);
-        return parent === absolute ? absolute : path.join(real(parent), path.basename(absolute));
-    }
 }
 
 function isInside(child: string, parent: string): boolean {

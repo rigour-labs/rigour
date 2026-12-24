@@ -13,6 +13,12 @@ describe('what a briefing told the agent, by kind', () => {
         expect(briefToldText(1, 0, { rules: 0, lessons: 1, history: 0, commands: 0 })).toBe('1 lesson');
     });
 
+    it("names an agent's notes and the code that exists already apart, never as rules or lessons", () => {
+        const kinds = briefKinds([{ kind: 'rule' }, { kind: 'note' }, { kind: 'note' }, { kind: 'code' }]);
+        expect(kinds).toEqual({ rules: 1, lessons: 0, history: 0, commands: 0, notes: 2, code: 1 });
+        expect(briefToldText(4, 4, kinds)).toBe('1 rule, 2 saved notes and code that already exists');
+    });
+
     it('says "from the repository" for an older record that counted only what was not a lesson', () => {
         expect(briefToldText(3, 2, undefined)).toBe('2 from the repository and 1 lesson');
         expect(briefToldText(3, 0, undefined)).toBe('3 items');

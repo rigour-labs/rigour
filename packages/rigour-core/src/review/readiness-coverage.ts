@@ -4,6 +4,7 @@
  * the model reviewer's record already hold. A row the review could not check says so: it is never counted as a pass.
  * A record written before a part of it existed reads that part as not verified.
  */
+import type { RuleStatus } from '../rules/rule-check.js';
 import type { ReadinessInput } from './readiness.js';
 import { plural, reviewerMissing } from './readiness.js';
 import { criteriaRows } from './readiness-product.js';
@@ -33,7 +34,8 @@ export function coverageRows(input: ReadinessInput): CoverageRow[] {
     const missing = reviewerMissing(input.reviewer, input.storedNotTrusted);
     return [
         ...checkRows(input),
-        ...unitRows(input, record),
+        ...unitRows(input),
+        ...writtenRuleRows(input, !!record),
         ...(record ? ruleRows(input, record) : [notChecked('team rules', 'team rules', missing)]),
         ...lessonRows(input, record, missing),
         ...(record ? pointRows(record) : [notChecked('human review points', 'human review points', missing)]),
@@ -92,22 +94,32 @@ function checkRow(check: string, status: string, review: ReadinessInput['review'
     return { ...row, state: 'noted', detail: 'notes only, never blocking' };
 }
 
-/** The changed functions: the model reviewer's coverage when it kept one, else the receipt of reviews before this one. */
-function unitRows({ receipt }: ReadinessInput, record: ReviewRecord | undefined): CoverageRow[] {
-    const coverage = record?.coverage;
-    if (coverage) {
-        return [
-            ...counted('changed units', 'reviewed by the model', 'verified', coverage.accounted ?? 0),
-            ...(coverage.not_reviewed ?? []).map((unit): CoverageRow => ({ category: 'changed units', item: unit, state: 'not verified', detail: 'not reviewed by the model' })),
-            ...counted('changed units', 'not offered to the model', 'not verified', coverage.not_offered ?? 0, 'past the limit'),
-        ];
-    }
+/** The changed functions, from the receipt of the reviews before this one. */
+function unitRows({ receipt }: ReadinessInput): CoverageRow[] {
     if (!receipt) return [{ category: 'changed units', item: 'changed functions', state: 'not verified', detail: 'no review recorded' }];
     const lowRisk = receipt.functions - receipt.reviewed - receipt.notCovered.length;
     return [
         ...counted('changed units', 'reviewed before this', 'verified', receipt.reviewed),
         ...receipt.notCovered.map((gap): CoverageRow => ({ category: 'changed units', item: `${gap.file}:${gap.start} ${gap.function}`, state: 'not verified', detail: gap.changedSinceReview ? 'changed after its review' : 'risky, not reviewed' })),
         ...counted('changed units', 'low risk', 'not verified', lowRisk, 'not reviewed'),
+    ];
+}
+
+/**
+ * The rules checked without a model (rules/rule-check.ts). An agent's own answer is not verified: it wrote the change.
+ * Where a model reviewer answered them all, only what these found stands beside its rows.
+ */
+function writtenRuleRows({ review }: ReadinessInput, judged: boolean): CoverageRow[] {
+    const rules = review.rules ?? [];
+    const count = (...states: RuleStatus['state'][]) => rules.filter(r => r.stops && states.includes(r.state)).length;
+    return [
+        ...counted('team rules', 'broken', 'failed', count('broken'), 'found by the rule check'),
+        ...counted('team rules', 'broken, accepted by a person', 'noted', count('overridden')),
+        ...(judged ? [] : [
+            ...counted('team rules', 'no break found', 'verified', count('no-break-found'), 'what the rule bans is on no added line'),
+            ...counted('team rules', 'answered by the agent', 'not verified', count('agent-says-kept', 'agent-says-not-applicable'), 'its own word, not a check'),
+            ...counted('team rules', 'not checked', 'not verified', count('not-checked'), 'nothing has looked'),
+        ]),
     ];
 }
 

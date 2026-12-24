@@ -8,9 +8,8 @@
  */
 import fs from "fs-extra";
 import path from "path";
-import yaml from "yaml";
 import { randomUUID } from "crypto";
-import { ConfigSchema, localStatePath, rigourUserDir } from "@rigour-labs/core";
+import { changeNotes, ConfigSchema, loadCountedConfig, localStatePath, readMemoryStore, userMemoryEnabled, type MemoryStore } from "@rigour-labs/core";
 import { assertOwnRepository } from '@rigour-labs/core/profile';
 
 // ─── Config Loading ───────────────────────────────────────────────
@@ -25,8 +24,8 @@ export async function loadConfig(cwd: string) {
         noteMissingConfig(cwd);
         return ConfigSchema.parse({});
     }
-    const configContent = await fs.readFile(configPath, "utf-8");
-    return ConfigSchema.parse(yaml.parse(configContent));
+    // As the hooks read it: a setting an agent loosened does not count (core counted-config.ts).
+    return loadCountedConfig(cwd).config;
 }
 
 const notedMissingConfig = new Set<string>();
@@ -38,18 +37,8 @@ function noteMissingConfig(cwd: string): void {
 }
 
 // ─── Memory Persistence ───────────────────────────────────────────
-export interface MemoryStore {
-    memories: Record<string, { value: string; timestamp: string }>;
-}
-
-/**
- * False when RIGOUR_USER_MEMORY=off. A server kept apart from the user's other work (a private
- * HOME per employer, a sandbox) then never reads or writes ~/.rigour/memory.json, even if it is
- * started with the real home by mistake.
- */
-export function userMemoryEnabled(): boolean {
-    return process.env.RIGOUR_USER_MEMORY?.trim().toLowerCase() !== 'off';
-}
+// Where notes live and how they are read is core's (memory/store.ts), so the briefing reads what is saved here.
+export { userMemoryEnabled };
 
 export const USER_MEMORY_OFF = 'User memory is off on this server (RIGOUR_USER_MEMORY=off); use scope "repo".';
 
@@ -59,36 +48,17 @@ export function resolveCwd(args: unknown): string {
     return typeof given === 'string' && given ? given : process.env.RIGOUR_CWD || process.cwd();
 }
 
-/** Where memories live: `repo` in this checkout's local state (in its git directory), `user` in ~/.rigour/ for all. */
+/** Where memories live: `repo` in the git directory every worktree of the repository shares, `user` in ~/.rigour/ for all. */
 export type LocalMemoryScope = 'repo' | 'user';
 
-export async function getMemoryPath(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<string> {
-    const file = scope === 'user' ? path.join(rigourUserDir(), "memory.json") : localStatePath(cwd, "memory.json");
-    await fs.ensureDir(path.dirname(file));
-    return file;
-}
-
 export async function loadMemory(cwd: string, scope: LocalMemoryScope = 'repo'): Promise<MemoryStore> {
-    if (scope === 'user' && !userMemoryEnabled()) return { memories: {} };
-    const memPath = await getMemoryPath(cwd, scope);
-    if (await fs.pathExists(memPath)) {
-        const content = await fs.readFile(memPath, "utf-8");
-        try {
-            const parsed = JSON.parse(content);
-            if (parsed && typeof parsed === 'object' && parsed.memories && typeof parsed.memories === 'object') {
-                return parsed as MemoryStore;
-            }
-        } catch {
-            // fall through to default
-        }
-    }
-    return { memories: {} };
+    return readMemoryStore(cwd, scope);
 }
 
-export async function saveMemory(cwd: string, store: MemoryStore, scope: LocalMemoryScope = 'repo'): Promise<void> {
+/** Changes the notes under their lock: another worktree's agent may be saving at the same moment. */
+export function changeMemory<T>(cwd: string, scope: LocalMemoryScope, change: (notes: MemoryStore['memories']) => T): T {
     if (scope === 'user' && !userMemoryEnabled()) throw new Error(USER_MEMORY_OFF);
-    const memPath = await getMemoryPath(cwd, scope);
-    await fs.writeFile(memPath, JSON.stringify(store, null, 2));
+    return changeNotes(cwd, scope, change);
 }
 
 // ─── MCP Settings ────────────────────────────────────────────────
