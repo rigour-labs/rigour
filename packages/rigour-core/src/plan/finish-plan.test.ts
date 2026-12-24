@@ -1,6 +1,7 @@
 /** Who the finish holds: the agent, for what an agent wrote, and nobody for the rest. */
 import { describe, expect, it } from 'vitest';
 import { finishPlan } from './finish-plan.js';
+import { listBehaviours } from './plan-behaviours.js';
 import { changePlan, planInForce, wroteUnder } from './plan-store.js';
 import { approved, listed, repoWith } from './test-helpers.test-support.js';
 
@@ -19,6 +20,20 @@ describe('the finish', () => {
         expect(own.finish.open).toEqual(['also changed outside the plan, by no agent Rigour saw: README.md']);
         wroteUnder(planInForce(repo.dir)!, ['README.md', 'src/job.mjs']);
         expect((await finish(repo.dir))!.hold).toEqual([expect.stringContaining('README.md is not in the plan. Undo your change to it'), expect.stringContaining('src/job.mjs:2 early return')]);
+    }, LONG);
+
+    it('holds the agent for a lock it put in a file the plan names, until it is listed or taken out', async () => {
+        const job = 'def sync(row):\n    row["count"] += 1\n    return row\n';
+        const locked = 'from threading import Lock\n\nimport redis\n\n_lock = Lock()\n\n\ndef sync(row):\n    with _lock:\n        row["count"] += 1\n    row["at"] = 1\n    return row\n';
+        const repo = repoWith({ 'app/sync/job.py': job });
+        const here = approved(repo, '1. Note when it ran in `app/sync/job.py`');
+        wroteUnder(here, ['app/sync/job.py']);
+        repo.write('app/sync/job.py', locked);
+        expect((await finish(repo.dir))!.hold).toEqual(['app/sync/job.py:3 new dependency on redis: import redis. Not on your list: list it, or take it out.', 'app/sync/job.py:5 lock: _lock = Lock(). Not on your list: list it, or take it out.']);
+        repo.write('app/sync/job.py', locked.replace('import redis\n\n', ''));
+        listBehaviours(planInForce(repo.dir)!, [{ behaviour: 'one sync at a time', step: 'extra', where: 'app/sync/job.py: with _lock:' }]);
+        const listedNow = (await finish(repo.dir))!;
+        expect([listedNow.hold, listedNow.waiting.length]).toEqual([[], 1]);
     }, LONG);
 
     it('sees a changed file whose name is not plain ASCII', async () => {

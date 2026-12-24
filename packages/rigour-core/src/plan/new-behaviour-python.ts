@@ -1,5 +1,6 @@
 /** New behaviour in Python (new-behaviour.ts), found by its lines and their indentation. */
 import type { FileChange, Found, SignalKind } from './new-behaviour.js';
+import { pythonConstructs } from './new-construct-python.js';
 
 const indentOf = (line: string): number => line.length - line.trimStart().length;
 const LEAVES = /^(?:return\b|raise\b|continue\b|break\b)/;
@@ -19,7 +20,7 @@ function blockEnd(lines: string[], at: number): number {
     return last;
 }
 
-interface Def { name: string; line: number; last: number; isNew: boolean; isPublic: boolean }
+interface Def { name: string; isClass: boolean; line: number; last: number; isNew: boolean; isPublic: boolean }
 
 /** Every function and class with the lines it covers; a method is public when its name does not start with `_`. */
 function definitions(change: FileChange): Def[] {
@@ -29,7 +30,7 @@ function definitions(change: FileChange): Def[] {
         const line = i + 1;
         const isNew = change.added.has(line) && !change.renamed(line) && !change.took(`${def[1]} ${def[2]}`);
         const outer = indentOf(text) > 4; // a function inside a function is no one's to call
-        return [{ name: def[2], line, last: blockEnd(change.lines, line), isNew, isPublic: !outer && !def[2].startsWith('_') }];
+        return [{ name: def[2], isClass: def[1] === 'class', line, last: blockEnd(change.lines, line), isNew, isPublic: !outer && !def[2].startsWith('_') }];
     });
 }
 
@@ -53,6 +54,13 @@ export function pythonSignals(change: FileChange): Found[] {
         if (!at || change.took(at.text) || change.renamed(line) || /^if __name__\b/.test(at.text)) continue;
         const within = defs.filter(d => d.line <= line && line <= d.last).at(-1);
         found.push({ line, last: at.kind === 'limit' || at.kind === 'flag' ? line : blockEnd(change.lines, line), kind: at.kind, ...(within && !within.isNew ? { within: within.name } : {}) });
+    }
+    for (const at of pythonConstructs(change, defs, line => blockEnd(change.lines, line))) {
+        // A decorator belongs to the function below it.
+        const line = /^\s*@/.test(change.lines[at.line - 1]) ? defs.find(d => d.line > at.line && d.isNew)?.line : undefined;
+        const within = defs.filter(d => !d.isClass && d.line <= at.line && at.line <= d.last).at(-1);
+        const next = line && change.lines.slice(at.line, line - 1).every(text => /^\s*(?:@|#|$)/.test(text)) ? { line, last: line } : {};
+        found.push({ ...at, ...next, ...(within && !within.isNew ? { within: within.name } : {}) });
     }
     const made = defs.filter(d => d.isNew && !defs.some(outer => outer.isNew && outer.line < d.line && d.last <= outer.last));
     const inNew = (at: Found) => made.find(d => d.line <= at.line && at.line <= d.last);

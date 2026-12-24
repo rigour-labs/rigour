@@ -4,6 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { approvePlan } from './approve-plan.js';
+import { newBehaviour } from './new-behaviour.js';
+import type { PlanDiff } from './plan-diff.js';
 import { planInForce, type Behaviour, type PlanHere } from './plan-store.js';
 
 export interface Repo {
@@ -34,3 +36,13 @@ export function approved(repo: Repo, text: string, session?: string): PlanHere {
 }
 
 export const listed = (given: Partial<Behaviour> & { behaviour: string }): Behaviour => ({ step: 1, where: [], rule: false, ...given });
+
+/** The change from `before` to `after` of one file, as a plain line diff would have it. */
+export function changed(file: string, before: string, after: string) {
+    const top = fs.mkdtempSync(path.join(os.tmpdir(), 'new-behaviour-'));
+    fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true });
+    fs.writeFileSync(path.join(top, file), after);
+    const [was, now] = [before.split('\n'), after.split('\n')];
+    const diff: PlanDiff = { base: '', files: [file], removed: { [file]: was.filter(l => !now.includes(l)) }, added: now.map((text, i) => ({ file, line: i + 1, text })).filter(at => !was.includes(at.text)) };
+    return newBehaviour(top, diff);
+}

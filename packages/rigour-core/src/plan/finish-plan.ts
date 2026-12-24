@@ -8,6 +8,7 @@ import { spawnSync } from 'child_process';
 import { openQuestions, type Question } from '../person/questions.js';
 import { covers } from '../goal/goal.js';
 import { askForBehaviour, someOf } from './approve-plan.js';
+import { signalPlace } from './new-behaviour.js';
 import { account } from './plan-behaviours.js';
 import { planDiff, roundSize, sizeNotice, type PlanDiff } from './plan-diff.js';
 import { isAnyTest, outsidePlan } from './plan-guard.js';
@@ -48,7 +49,7 @@ function outsideWork(here: PlanHere, diff: PlanDiff, waiting: Question[]): Outsi
 }
 
 function missingLines(missing: ReturnType<typeof account>['missing']): string[] {
-    const lines = missing.slice(0, MAX_NAMED).map(s => `${s.file}:${s.line} ${s.kind}${s.within ? ` in ${s.within}` : ''}: ${s.code.slice(0, 120)}. Not on your list: list it, or take it out.`);
+    const lines = missing.slice(0, MAX_NAMED).map(s => `${signalPlace(s)}: ${s.code.slice(0, 120)}. Not on your list: list it, or take it out.`);
     return missing.length > MAX_NAMED ? [...lines, `${missing.length - MAX_NAMED} more: rigour plan behaviours names them all.`] : lines;
 }
 

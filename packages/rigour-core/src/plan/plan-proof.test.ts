@@ -140,7 +140,7 @@ describe('a proof run and what is around it', () => {
         expect(gitFiles(repo.dir).filter(file => !before.includes(file))).toEqual([]);
     }, LONG);
 
-    it('is made in a repository with only its last commits, or with a filter of its own', async () => {
+    it('is made in a repository with only its last commits, or with a filter of its own', () => {
         const repo = start();
         repo.git('commit', '-q', '--allow-empty', '-m', 'second');
         const shallow = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'proof-shallow-')));
