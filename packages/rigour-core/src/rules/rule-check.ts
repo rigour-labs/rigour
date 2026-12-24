@@ -69,20 +69,23 @@ export interface RuleCheck {
     dropped?: Array<{ source: string; line?: number; text: string }>;
 }
 
-interface Change { files: string[]; added: Map<string, AddedLine[]>; names: Map<string, Set<string>>; moved: Set<string> }
+interface Change { files: string[]; added: Map<string, AddedLine[]>; names: Map<string, Set<string>>; moved: Map<string, string[]> }
 
 const words = (text: string) => new Set(text.match(/[A-Za-z_$][\w$]*/g) ?? []);
 
-/** What the change adds, by file. A line it took out somewhere and put back is moved code: whatever it breaks, it broke before. */
+/** What the change adds, by file. A line it took out somewhere and put back is moved code: whatever it breaks, it broke before, where the rule held there too. */
 function changeOf(diff: string, files: string[]): Change {
     const reviewed = new Set(files);
     const added = new Map<string, AddedLine[]>(files.map(f => [f, []]));
     for (const line of addedLines(diff)) if (reviewed.has(line.file)) added.get(line.file)!.push(line);
-    const moved = new Set(Object.values(removedByFile(diff)).flatMap(blocks => blocks.flatMap(b => b.text)).map(t => t.trim()).filter(Boolean));
+    const moved = new Map<string, string[]>();
+    for (const [file, blocks] of Object.entries(removedByFile(diff))) {
+        for (const text of blocks.flatMap(b => b.text).map(t => t.trim()).filter(Boolean)) moved.set(text, [...(moved.get(text) ?? []), file]);
+    }
     return { files, added, moved, names: new Map([...added].map(([file, lines]) => [file, words(lines.map(l => l.text).join('\n'))])) };
 }
 
-const fresh = (change: Change, file: string) => change.added.get(file)!.filter(l => !change.moved.has(l.text.trim()));
+const fresh = (rule: RepoRule, change: Change, file: string) => change.added.get(file)!.filter(l => !change.moved.get(l.text.trim())?.some(from => from === file || ruleCovers(rule, from)));
 
 /** The changed files a rule is about: those it names, and those whose added lines use what it names; all it covers when a person set it to stop and it names nothing. */
 function filesFor(rule: RepoRule, change: Change): string[] {
@@ -114,7 +117,7 @@ function failureOf(rule: RepoRule, at: { file: string; line: number; code: strin
 
 function byWords(rule: RepoRule, bans: Ban[], change: Change): Array<{ failure: Failure; code: string }> {
     const covered = change.files.filter(file => ruleCovers(rule, file));
-    return covered.flatMap(file => bans.flatMap(ban => breaksIn(ban, file, ban.kind === 'path' ? change.added.get(file)! : fresh(change, file)).map(({ line, text }) => ({
+    return covered.flatMap(file => bans.flatMap(ban => breaksIn(ban, file, ban.kind === 'path' ? change.added.get(file)! : fresh(rule, change, file)).map(({ line, text }) => ({
         code: text,
         failure: failureOf(rule, { file, line, code: text }, ban.kind === 'path' ? `The change includes ${file}.` : `The change adds \`${ban.name}\`.`),
     }))));
@@ -216,7 +219,7 @@ export function editBreaks(cwd: string, config: Config, file: string, before: st
     const had = new Set(before.split('\n').map(line => line.trim()));
     const added = after.split('\n').map((text, i) => ({ file, line: i + 1, text })).filter(l => !had.has(l.text.trim()));
     if (added.length === 0) return [];
-    const change: Change = { files: [file], added: new Map([[file, added]]), names: new Map(), moved: new Set() };
+    const change: Change = { files: [file], added: new Map([[file, added]]), names: new Map(), moved: new Map() };
     const found = readRepoRules(cwd).map((rule): Found => ({ rule, broken: byWords(rule, readBans(rule).bans.filter(ban => ban.kind !== 'path'), change), status: status(rule, 'broken', [file]) })).filter(f => f.broken.length > 0);
     if (found.length === 0) return [];
     return withOverrides(found, countedOverrides(cwd)).failures.map(f => ({ stops: !f.advisory, line: f.line!, message: `${f.title} (${f.details.split(' says: ')[0]}). ${f.hint}` }));

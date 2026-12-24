@@ -7,6 +7,7 @@ import { listBehaviours } from './plan-behaviours.js';
 import { planDiff } from './plan-diff.js';
 import { prove } from './plan-proof.js';
 import { approved, listed, repoWith, type Repo } from './test-helpers.test-support.js';
+import { runnerFor, runTests, type Runner } from './plan-runners.js';
 import { proofCopy } from './proof-copy.js';
 import type { Behaviour, Proof } from './plan-store.js';
 
@@ -67,6 +68,26 @@ describe('a behaviour and its test, run without the change and with it', () => {
             repo.write(FILE, node("test('names it', () => assert.equal(nameOf({ name: 'a' }), 'a'));", 'nameOf'));
         });
         expect(proof).toMatchObject({ state: 'weak' });
+    }, LONG);
+
+    it('is weak too when it fails only because a file it reads is not there yet', async () => {
+        const repo = start();
+        const proof = await proofOf(repo, { ...skip, test: { file: FILE, name: 'reads the busy queue' } }, () => {
+            repo.write('src/job.mjs', BUSY);
+            repo.write('src/data/queue.json', '{"busy":true,"jobs":[]}');
+            repo.write(FILE, node("import fs from 'node:fs';\ntest('reads the busy queue', () => assert.deepEqual(run(JSON.parse(fs.readFileSync('src/data/queue.json', 'utf8'))), []));"));
+        });
+        expect(proof).toMatchObject({ state: 'weak' });
+    }, LONG);
+
+    it('never repeats what a failing test says: it can hold whatever the test could read', async () => {
+        const secret = 'DATABASE_URL=postgres://sample';
+        for (const [thrown, state] of [[`throw new Error('${secret}')`, 'fails'], [`throw new Error('ENOENT ${secret}')`, 'fails'], [`console.error('${secret}'); process.exit(0)`, undefined]] as const) {
+            const repo = start();
+            const proof = await proofOf(repo, skip, () => repo.write(FILE, node(`test('skips when busy', () => { ${thrown}; });`)));
+            if (state) expect(proof, thrown).toMatchObject({ state });
+            expect(JSON.stringify(proof), thrown).not.toContain('postgres');
+        }
     }, LONG);
 
     it('a rule whose test of ordinary work needs the rule is not proven harmless', async () => {
@@ -249,7 +270,10 @@ describe('a Python project whose Python has no pytest', () => {
         const at = (name: string, file = 'tests/test_job.py') => ({ file, name });
         here.plan.behaviours = [listed({ behaviour: 'skips', rule: true, test: at('test_busy'), unchanged: at('test_ordinary') }), listed({ behaviour: 'none', test: at('test_ordinary') }), listed({ behaviour: 'plain', test: at('test_plain', 'tests/test_plain.py') })];
         const proofs = await prove(here, planDiff(here)!, { timeoutMs: LONG, byPerson: true });
-        expect([proofs.get('skips'), proofs.get('none')]).toMatchObject([{ state: 'proven', note: expect.stringContaining('not \'quiet\' & "calm"') }, { state: 'no-difference' }]);
+        expect([proofs.get('skips'), proofs.get('none')]).toMatchObject([{ state: 'proven' }, { state: 'no-difference' }]);
+        repo.write('shop/job.py', job); // what it fails with is read as it was written
+        const ran = await runTests(runnerFor(repo.dir, 'tests/test_job.py') as Runner, { top: repo.dir, root: repo.dir }, ['tests/test_job.py'], LONG, true);
+        expect('files' in ran && ran.files.get('tests/test_job.py')!.tests.find(t => t.state === 'fail')!.message).toContain('not \'quiet\' & "calm"');
         expect(proofs.get('plain')).toMatchObject({ state: 'not-run', note: expect.stringContaining('pytest is not installed') });
     }, LONG);
 });

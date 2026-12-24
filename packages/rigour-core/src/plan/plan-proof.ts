@@ -25,7 +25,16 @@ const NOT_THERE = /the test file did not load|does not provide an export|Cannot 
 interface Run { until: number; byPerson: boolean }
 interface Runs { before: Map<string, RunResults>; after: Map<string, RunResults>; here: Map<string, RunResults> }
 
-const firstLine = (message: string): string => (message.split('\n').map(l => l.trim()).find(Boolean) ?? '').slice(0, 200);
+/**
+ * What of a failure's message may be told: its kind, in words Rigour knows, and never the rest. An agent chose the test
+ * and may read what is said here, and Rigour ran it unasked: a message can hold whatever the test could read.
+ */
+const kindOf = (message: string): string => {
+    const known = (NOT_THERE.exec(message) ?? KEPT_FROM.exec(message))?.[0];
+    return known ? ` (${known})` : '';
+};
+/** Whether it fails for want of a file the change adds, as a fixture it reads itself. */
+const wantsItsFile = (message: string, diff: PlanDiff): boolean => /ENOENT|No such file/i.test(message) && diff.files.some(file => message.split(path.sep).join('/').includes(file));
 
 /** What a proof was made from: the behaviour's tests and everything the plan's work changed. */
 function proofKey(top: string, diff: PlanDiff, listed: Behaviour): string {
@@ -140,24 +149,24 @@ function withChange(ref: TestRef, runs: Runs): Verdict | undefined {
     if (after.state === 'pass') return undefined;
     if (after.state === 'missing') return { state: 'fails', note: `no test called "${ref.name}" ran in ${ref.file}` };
     if (after.state === 'skip') return { state: 'fails', note: `"${ref.name}" is skipped` };
-    if (KEPT_FROM.test(after.message)) return { state: 'not-run', note: `"${ref.name}" needs the network, a login or files outside the repository, which a proof run does not get: ${firstLine(after.message)}` };
+    if (KEPT_FROM.test(after.message)) return { state: 'not-run', note: `"${ref.name}" needs the network, a login or files outside the repository, which a proof run does not get${kindOf(after.message)}` };
     const before = runs.before.get(ref.file);
-    if (notLoaded(runs.after.get(ref.file), ref) && notLoaded(before, ref)) return { state: 'not-run', note: `${ref.file} does not load, with or without the change: ${firstLine(after.message)}` };
+    if (notLoaded(runs.after.get(ref.file), ref) && notLoaded(before, ref)) return { state: 'not-run', note: `${ref.file} does not load, with or without the change${kindOf(after.message)}` };
     const here = seen(runs.here.get(ref.file), ref);
-    if ('state' in here && here.state === 'fail' && KEPT_FROM.test(here.message)) return { state: 'not-run', note: `"${ref.name}" fails in a clean copy of your checkout, and may only read the checkout itself: ${firstLine(here.message)}` };
+    if ('state' in here && here.state === 'fail' && KEPT_FROM.test(here.message)) return { state: 'not-run', note: `"${ref.name}" fails in a clean copy of your checkout, and may only read the checkout itself${kindOf(here.message)}` };
     if ('state' in here && here.state === 'pass') return { state: 'not-run', note: `"${ref.name}" passes in your checkout and not in a clean copy of it, so it could not be tried without the change` };
-    return { state: 'fails', note: `"${ref.name}" fails with the change: ${firstLine(after.message)}` };
+    return { state: 'fails', note: `"${ref.name}" fails with the change${kindOf(after.message)}: run it to see why` };
 }
 
-function actsVerdict(ref: TestRef, runs: Runs): Verdict {
+function actsVerdict(ref: TestRef, runs: Runs, diff: PlanDiff): Verdict {
     const stopped = withChange(ref, runs);
     if (stopped) return stopped;
     const before = seen(runs.before.get(ref.file), ref);
     if ('notRun' in before) return notRun(before);
     if (before.state === 'pass') return { state: 'no-difference', note: `"${ref.name}" passes without the change too, so it does not test it` };
     if (before.state === 'skip') return { state: 'not-run', note: `"${ref.name}" is skipped without the change` };
-    if (before.state === 'missing' || NOT_THERE.test(before.message)) return { state: 'weak', note: `without the change "${ref.name}" fails because what it uses is not there yet: ${firstLine(before.message) || 'it did not load'}` };
-    return { state: 'proven', note: `"${ref.name}" passes with the change and fails without it: ${firstLine(before.message)}` };
+    if (before.state === 'missing' || NOT_THERE.test(before.message) || wantsItsFile(before.message, diff)) return { state: 'weak', note: `without the change "${ref.name}" fails because what it uses is not there yet${kindOf(before.message)}` };
+    return { state: 'proven', note: `"${ref.name}" passes with the change and fails without it` };
 }
 
 /** Whether all of it is in files the change made: nothing worked there before. */
@@ -176,14 +185,14 @@ function ordinaryVerdict(ref: TestRef, runs: Runs, mustPass: boolean): Verdict |
     const before = seen(runs.before.get(ref.file), ref);
     if ('notRun' in before) return notRun(before);
     if (before.state === 'fail' && NOT_THERE.test(before.message)) {
-        return mustPass ? { state: 'no-difference', note: `"${ref.name}" could not run on the code as it was (${firstLine(before.message)}), so it does not show ordinary work is unchanged: name one from a file that needs nothing the change adds` } : undefined;
+        return mustPass ? { state: 'no-difference', note: `"${ref.name}" could not run on the code as it was${kindOf(before.message)}, so it does not show ordinary work is unchanged: name one from a file that needs nothing the change adds` } : undefined;
     }
     return before.state === 'pass' ? undefined : { state: 'no-difference', note: `"${ref.name}" does not pass without the change, so it is not a test of ordinary work` };
 }
 
-function verdictOf(listed: Behaviour, runs: Runs, isNew: boolean): Verdict {
+function verdictOf(listed: Behaviour, runs: Runs, isNew: boolean, diff: PlanDiff): Verdict {
     const ordinary = listed.unchanged ? ordinaryVerdict(listed.unchanged, runs, listed.rule && !isNew) : undefined;
-    const acts = actsVerdict(listed.test!, runs);
+    const acts = actsVerdict(listed.test!, runs, diff);
     if (!ordinary || acts.state === 'fails' || acts.state === 'no-difference') return acts;
     return ordinary;
 }
@@ -203,7 +212,7 @@ export async function prove(here: PlanHere, diff: PlanDiff, options: { timeoutMs
     const tests = [...new Set(due.flatMap(refs).map(ref => ref.file))];
     const runs = await bothWays(here.top, diff, tests, { until: Date.now() + options.timeoutMs, byPerson: !!options.byPerson });
     for (const listed of due) {
-        let { again, ...verdict }: Verdict = 'notRun' in runs ? notRun(runs) : verdictOf(listed, runs, isNewCode(here.top, diff, listed));
+        let { again, ...verdict }: Verdict = 'notRun' in runs ? notRun(runs) : verdictOf(listed, runs, isNewCode(here.top, diff, listed), diff);
         if (verdict.state === 'no-difference' && reachesAcross(here.top, diff, listed)) verdict = { state: 'not-run', note: 'the change is in another package than its test, which uses the one installed from your checkout both times' };
         proofs.set(listed.behaviour, { ...verdict, of: again ? '' : proofKey(here.top, diff, listed) });
     }

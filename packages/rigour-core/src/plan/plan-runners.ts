@@ -77,6 +77,9 @@ function commandFor(runner: Runner, at: { top: string; root: string }, files: st
 
 export const NO_TIME: NotRun = { notRun: 'there was no time left', again: true };
 
+/** The one thing repeated of a runner that ended without a report: the rest can be a test's own words (plan-proof.ts). */
+const NOT_INSTALLED = /pytest is not installed/;
+
 /** `byPerson`: a person asked for this run, so it also goes ahead where nothing can confine it. */
 export async function runTests(runner: Runner, at: { top: string; root: string }, files: string[], timeoutMs: number, byPerson = false): Promise<RunResults> {
     if (timeoutMs < 1000) return NO_TIME;
@@ -94,7 +97,7 @@ export async function runTests(runner: Runner, at: { top: string; root: string }
         if (!text.trim()) {
             const said = `${run.stderr ?? ''}\n${run.stdout ?? ''}`.trim().split('\n')[0]?.slice(0, 200);
             const started = (run.exitCode !== undefined || !!run.signal) && !NOT_CONFINED.test(said);
-            return { notRun: `${runner.name === 'python' ? 'Python' : runner.name} gave no result: ${said || 'it did not start'}`, ...(started ? {} : { again: true as const }) };
+            return { notRun: `${runner.name === 'python' ? 'Python' : runner.name} gave no result: ${started ? NOT_INSTALLED.exec(said)?.[0] ?? 'run it to see why' : said || 'it did not start'}`, ...(started ? {} : { again: true as const }) };
         }
         return { files: runner.name === 'vitest' || runner.name === 'jest' ? readJson(text, at.root) : readJunit(text, files) };
     } finally {

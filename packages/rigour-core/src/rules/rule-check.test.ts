@@ -78,6 +78,18 @@ describe('checkRules', () => {
         expect(check().failures).toEqual([]);
     });
 
+    it('names a line that moved to where the rule holds, from where it did not', () => {
+        write('old/a.ts', 'export const a = 1;\nexport const b = 2;\nconsole.log(1);\n');
+        write('new/AGENTS.md', '- Never use `console.log`.\n');
+        write('AGENTS.md', '- Be kind.\n');
+        git('add', '-A');
+        git('commit', '-qm', 'two folders');
+        git('branch', '-f', 'main');
+        write('old/a.ts', 'export const a = 1;\nexport const b = 2;\n');
+        write('new/b.ts', 'console.log(1);\n');
+        expect(check().failures.map(f => f.files)).toEqual([['new/b.ts']]);
+    });
+
     it('never reports a rule nothing settled as kept: it is not checked, or it is not placed', () => {
         write('src/jobs/sync.ts', 'export async function sync(db: Db) {\n  return db.read();\n}\n');
         const result = check();
