@@ -22,14 +22,24 @@ export function readPersonFile<T>(cwd: string, name: string, usable: (read: unkn
     }
 }
 
+/** A write an agent's sandbox refused (Codex lets a command write to its workspace only), said with the way on. */
+function refusedWrite(error: unknown, file: string): unknown {
+    const code = (error as NodeJS.ErrnoException)?.code ?? '';
+    return /^(?:EPERM|EACCES|EROFS)$/.test(code) ? new Error(`This is kept outside the repository, in ${path.dirname(file)}, where this shell may not write (${code}). An agent in a sandbox: ask for approval to run the same command outside it.`) : error;
+}
+
 /** Reads, changes and writes one file of the person's folder under its lock; only this user can read it. */
 export function changePersonFile<T, R>(cwd: string, name: string, read: () => T, change: (value: T) => R): R {
     const file = path.join(personDir(cwd), name);
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    return withFileLock(file, `Rigour's ${name}`, () => {
-        const value = read();
-        const result = change(value);
-        writeJsonAtomic(file, value, 0o600);
-        return result;
-    });
+    try {
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+        return withFileLock(file, `Rigour's ${name}`, () => {
+            const value = read();
+            const result = change(value);
+            writeJsonAtomic(file, value, 0o600);
+            return result;
+        });
+    } catch (error) {
+        throw refusedWrite(error, file);
+    }
 }

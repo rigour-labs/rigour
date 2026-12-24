@@ -56,9 +56,9 @@ Before the agent finishes and before it pushes, it has to settle:
 | not proven, held | No test, a test that fails, or one that passes either way |
 | not proven, not held | It could not run: no runner installed, over the time limit, a repository without tests, a test that needs files git ignores. The reason is said, and it is left to you |
 
-vitest, jest, Node's own test runner and pytest are run, with what is installed; nothing is downloaded.
+vitest, jest, Node's own test runner and pytest are run, with what is installed; nothing is downloaded. They get none of your secrets, and on macOS, and on Linux with bubblewrap, no network and no folder but their own ([Security](SECURITY.md)): a test that needs those is said not to have run.
 
-The stop hook holds an agent for this three times at most, counted with the review's own holds. Then it lets it finish and tells you what stayed open. An agent's push is held until it is settled or you end the plan; your own push is only told. You are also told, once per result, what waits for your answer, which steps nothing was done for, and every new sentence people will read (labels, messages, translations, documentation), so a wrong label is in front of you. Rigour does not judge the sentences.
+The stop hook holds an agent for this three times at most, counted with the review's own holds. Then it lets it finish and tells you what stayed open. An agent's push is held until it is settled or you end the plan; your own push is only told. You are also told (in Cursor by the agent, at your next message), once per result, what waits for your answer, which steps nothing was done for, and every new sentence people will read (labels, messages, translations, documentation), so a wrong label is in front of you. Rigour does not judge the sentences.
 
 Studio's *This week* page shows the plan in short, and `rigour plan` shows all of it at any time. `rigour plan check` runs the finish now, and `rigour plan show --markdown` gives it for a pull request's description.
 

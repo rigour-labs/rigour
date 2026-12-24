@@ -49,6 +49,9 @@ interface Mark { size: number; mtimeMs: number }
 
 const markOf = (common: string, file: string) => path.join(common, CARRIED_DIR, createHash('sha256').update(file).digest('hex').slice(0, 16));
 
+/** Whether an old copy was taken over before: a later write to it by an earlier Rigour is news, not something forgotten since. */
+export const carriedBefore = (common: string, file: string): boolean => fs.existsSync(`${markOf(common, file)}.json`);
+
 /** Whether an old copy is there and was written since it was last looked at. */
 function writtenSince(common: string, file: string): boolean {
     const stat = fs.statSync(file, { throwIfNoEntry: false });

@@ -8,7 +8,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { carryOver, type OldCopies } from './carry-over.js';
+import { carriedBefore, carryOver, type OldCopies } from './carry-over.js';
 import { holdsFile, LOCAL_STATE_ENTRIES, localStatePath, type GitPlace } from './local-state.js';
 import { linkedWorktrees, namesIn, repositoryOf, type Repository } from './worktrees.js';
 
@@ -32,7 +32,6 @@ export function inRepositoryState(cwd: string, file: string): boolean {
 /** The copies each checkout had, and each folder of one: in its git directory, else as a version before that left it in `.rigour/`. */
 function oldCopies(repository: Repository, name: string): string[] {
     const { common, main, here, inside } = repository;
-    const target = path.join(common, 'rigour', name); // the one copy now: never taken for the main checkout's old one
     const checkouts: GitPlace[] = [...(main ? [{ gitDir: common, top: main }] : []), ...linkedWorktrees(common)];
     return checkouts.flatMap(({ gitDir, top }) => {
         const state = path.join(gitDir, 'rigour');
@@ -40,7 +39,9 @@ function oldCopies(repository: Repository, name: string): string[] {
         const asked = top === here.top && inside ? [path.join('in', inside)] : [];
         return [...new Set(['', ...folders, ...asked])].map(folder => {
             const kept = path.join(state, folder, name);
-            return kept !== target && fs.existsSync(kept) ? kept : path.join(top, path.relative('in', folder || 'in'), '.rigour', name);
+            const before = path.join(top, path.relative('in', folder || 'in'), '.rigour', name);
+            // The main checkout's kept copy is the one copy now: it hides an older one only if that one was never its source.
+            return fs.existsSync(kept) && !carriedBefore(common, before) ? kept : before;
         });
     });
 }

@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answerQuestion } from './answer.js';
 import { decidedKeys, decisionOn, recordDecision } from './decisions.js';
 import { personDir } from './person-dir.js';
@@ -19,6 +19,8 @@ beforeEach(() => {
     git('-c', 'user.email=p@x.y', '-c', 'user.name=P', 'commit', '-q', '--allow-empty', '-m', 'init');
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 function worktree(): string {
     const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rigour-person-wt-')), 'wt');
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'other', dir], { cwd: repo, stdio: 'ignore' });
@@ -26,6 +28,11 @@ function worktree(): string {
 }
 
 describe('what a person decided', () => {
+    it('that an agent\'s sandbox may not write says so, and how to go on', () => {
+        vi.spyOn(fs, 'mkdirSync').mockImplementation(() => { throw Object.assign(new Error('EPERM: operation not permitted, mkdir'), { code: 'EPERM' }); });
+        expect(() => askPerson(repo, lesson)).toThrow(/kept outside the repository, in .*\(EPERM\).*ask for approval/);
+    });
+
     it('counts the last word on a thing, and one kind never answers for another', () => {
         recordDecision(repo, { kind: 'habit', key: 'k', answer: 'yes', ...pat });
         recordDecision(repo, { kind: 'habit', key: 'k', answer: 'no', ...pat, note: 'we moved off it' });
