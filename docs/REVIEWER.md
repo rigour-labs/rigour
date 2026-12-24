@@ -727,13 +727,17 @@ and agents apply review comments on their own. A candidate becomes a **lesson** 
   toward recurrence until a person promotes it (see below). A point that is only
   a file path, or a bot's line-range scaffolding with nothing after it, is never a candidate. Neither is a
   point that asks for nothing: a review tool's status and scaffolding (a verdict banner, an overview heading,
-  "Files reviewed"), a line describing what the pull request does ("Adds caching for…"), praise or thanks, or a
-  status report ("all tests passing"). It is skipped only when it carries no sign of a request (an instruction,
-  a modal, a question, a "but"); when unsure it is kept. In a review body, structure counts too: the list under a
+  "Files reviewed", "Configuration used: defaults", "You can disable this status message in the settings", a footer),
+  a line describing what the pull request does ("Adds caching for…"), praise or thanks, or a status report ("all
+  tests passing", "Addressed in 1a2b3c4", "Reviewed 3 files", "2 of 3 checks passed"). A line is skipped when all of it
+  is such a report or a tool's own words, or when it carries no sign of a request (an instruction, a modal, a question,
+  a "but") and, for praise and status, none of a problem ("CI is green because the job is skipped" is kept); when
+  unsure it is kept. Thanks or a status before the point is left out, and the point learned. In a review body, structure counts too: the list under a
   change-summary heading ("Changes", "What changed", "Summary", "Overview") describes the change, whatever its
   verbs, unless a bullet asks for something; in a person's review, where a "Summary" often lists defects as plain
   statements, a bullet there is skipped only if it also reads as a description ("Splits the parser…"). A collapsed
-  block about the tool itself ("About…", "How to…") is the tool's own help. A list under a praise heading ("What's
+  block about the tool itself ("About…", "How to…") or its run ("Review info", "Files selected for processing") is the
+  tool's own, and so are hidden comments and code blocks. A list under a praise heading ("What's
   good", "Strengths") is praise, and one under a preamble to what was fixed since the last round ("Fixed since the last
   round:", "Addressed:") is a status report, unless a bullet asks for something. `rigour learn-reviews` counts them: "N skipped: not a
   request", by why.

@@ -22,7 +22,7 @@ import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
 import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { countedLessons, LESSONS_FILE, nameOf, recordLessonDecision, type Decider } from './counted-lessons.js';
 import { hasLessonCutoff, lessonsAtCutoff } from './lesson-cutoff.js';
-import { notARequest, skippedByPlace, type NotRequestReason } from './requests.js';
+import { notARequest, raisesSomething, skippedByPlace, type NotRequestReason } from './requests.js';
 import { isCi } from '../utils/ci.js';
 import { sharedFile, sharedFileToWrite } from '../utils/shared-files.js';
 import { readStateFile } from '../review/trusted-state.js';
@@ -269,17 +269,21 @@ export function lessonText(body: string): string {
         .join('\n');
     const bold = /\*\*(.+?)\*\*/.exec(cleaned)?.[1]?.trim();
     const sentences = cleaned.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/);
-    const instruction = INSTRUCTION.test(sentences[0] ?? '') ? undefined : sentences.slice(1).find(s => INSTRUCTION.test(s));
-    const text = bold || [sentences[0] ?? '', instruction ?? ''].filter(Boolean).join(' ');
+    // Thanks, praise or a status first ("Fixed in 1a2b3c4. The retry still runs twice."): the point is what is raised after it.
+    const raised = sentences.findIndex(raisesSomething);
+    const before = sentences.slice(0, Math.max(0, raised)).map(s => notARequest(s, 'inline'));
+    const point = before.length && before.every(why => why && why !== 'review tool status') ? sentences.slice(raised) : sentences;
+    const instruction = INSTRUCTION.test(point[0] ?? '') ? undefined : point.slice(1).find(s => INSTRUCTION.test(s));
+    const text = bold || [point[0] ?? '', instruction ?? ''].filter(Boolean).join(' ');
     return pointText(withoutEmphasis(text)).slice(0, MAX_TEXT).trim();
 }
 
 /** A comment without what is not its prose: hidden comments, collapsed blocks and code blocks. */
 export function withoutBlocks(body: string): string {
-    return body
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .replace(/<details>[\s\S]*?<\/details>/g, '')
-        .replace(/```[\s\S]*?```/g, '');
+    let text = body.replace(/<!--[\s\S]*?-->/g, '');
+    // Innermost first: tools put collapsed blocks inside collapsed blocks.
+    for (let before = ''; before !== text;) [before, text] = [text, text.replace(/<details\b[^>]*>(?:(?!<details\b)[\s\S])*?<\/details>/gi, '')];
+    return text.replace(/```[\s\S]*?```/g, '');
 }
 
 /**
