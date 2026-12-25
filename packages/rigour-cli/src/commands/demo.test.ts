@@ -80,13 +80,16 @@ describe('demoCommand', () => {
         expect(plain.out).toMatch(/\[must\] Read secrets with `env\(\)`.*\(AGENTS\.md\)/);
     });
 
-    it('reviews the change with the real review: the made-up package and the header sent on a redirect, then a clean fix', () => {
+    it('reviews the change with the real review: the made-up package and the header sent on a redirect, then an incomplete review of the fix', () => {
         expect(plain.out).toContain('✘ 2 things to fix before this is ready');
         expect(plain.out).toContain('[credential-redirect]');
         expect(plain.out).toContain("Import 'webhook-signer-pro' does not resolve");
-        // The sample's two must rules need the agent's answer, and the demo's review has none: said, never passed over.
-        expect(plain.out).toContain('✔ The checks found nothing to fix in what this changed.');
-        expect(plain.out).toContain("Your team's must rules. Not checked, though this change touches what they are about: 2");
+        // The fix clears the two findings. The demo runs without an independent judge for its two orders.
+        const afterFix = plain.out.split('The agent drops the made-up package')[1].split('Both are committed.')[0];
+        expect(afterFix).not.toContain('things to fix before this is ready');
+        expect(afterFix).not.toContain('✔');
+        expect(afterFix).toContain('Review incomplete. Must rules were not checked independently.');
+        expect(afterFix).toContain("Your team's must rules. Not checked, though this change touches what they are about: 2");
     });
 
     it('learns a rule from the fix with rigour learn, and the next review catches the same bug with it', () => {

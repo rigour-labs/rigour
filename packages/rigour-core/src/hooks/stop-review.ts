@@ -46,6 +46,8 @@ export interface StopDecision {
     guidance: TeamGuidance[];
     /** A written rule is broken or was asked about and not answered: the same work is held again (up to the attempt cap), not let through as already seen. */
     rulesOpen: boolean;
+    /** A wording proposal may help when there is no concrete repair or acknowledgment to do first. */
+    onlyUncheckedRules?: boolean;
 }
 
 export interface TeamGuidance { key: string; text: string }
@@ -105,6 +107,7 @@ export async function stopReview(cwd: string, config: Config, attempt: number, s
         // A rule checked or asked about below is not put to the agent a second time as guidance.
         // A habit was told before the code was written; it holds nobody up at the end.
         guidance: teamGuidance({ lessons: task.lessons.filter(l => !l.habit && !settled.has(l.text)), rules: task.rules.filter(r => !settled.has(r.text)) }),
+        onlyUncheckedRules: unanswered.length > 0 && !blocking.length && !unreviewed.length,
         rulesOpen: unanswered.length > 0 || (result.rules ?? []).some(r => r.stops && r.state === 'broken'),
     };
     if (blocking.length === 0 && unreviewed.length === 0 && unanswered.length === 0) return { block: false, message: '', blocking: 0, held: [], ...reviewed };

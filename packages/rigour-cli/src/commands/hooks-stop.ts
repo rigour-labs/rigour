@@ -127,7 +127,18 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
             // Nothing to hold the agent for: what does not count is said to the person beside it.
             if (exhausted || !asides.length || reportingOnly) return uncounted ? tellPerson(tool, uncounted) : '';
         }
-        return blockWith(tool, [decision.block ? decision.message : '', ...asides, uncounted].filter(Boolean).join('\n\n'));
+        // An unchecked order holds the review, but must not prevent the team from clarifying that order.
+        // The approval code goes only to the person, never in the reason sent back to the writer.
+        let question: string | undefined;
+        if (decision.onlyUncheckedRules && loaded.gates.team_rules?.ask_agent !== false && session !== 'default') {
+            try {
+                if (mayAskWording(cwd, session)) asides.push(ruleWordingRequest(cwd, session, changeSoFar(cwd, sessionBaseline(cwd, session))));
+                if (tool !== 'cursor') question = questionAtFinish(cwd, session);
+            } catch {
+                // A missing proposal cannot clear the outstanding check.
+            }
+        }
+        return blockWith(tool, [decision.block ? decision.message : '', ...asides, uncounted].filter(Boolean).join('\n\n'), question);
     } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(`Rigour stop review failed: ${reason}\n`);
@@ -170,8 +181,8 @@ function tellPerson(tool: StopTool, message: string): string {
     return tool !== 'cursor' ? JSON.stringify({ systemMessage: `Rigour: ${message}` }) : '';
 }
 
-function blockWith(tool: StopTool, message: string): string {
-    return tool !== 'cursor' ? JSON.stringify({ decision: 'block', reason: message }) : JSON.stringify({ followup_message: message });
+function blockWith(tool: StopTool, message: string, systemMessage?: string): string {
+    return tool !== 'cursor' ? JSON.stringify({ decision: 'block', reason: message, systemMessage }) : JSON.stringify({ followup_message: message });
 }
 
 /** Review only a finished turn; Cursor's aborted or errored runs are left alone. */

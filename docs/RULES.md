@@ -59,10 +59,10 @@ Customer messages must never hold internal details.
 Every message in `src/messages/` must go through `publicText()`, so that it holds no internal details.
 ```
 
-- **When it is asked.** As an agent finishes with nothing left to settle, it is asked about one such rule: one from a
+- **When it is asked.** Once the agent has no concrete repair left, it can be asked to clarify one outstanding order. Rigour selects one from a
   rules file of a folder it changed, or one that shares words with its change. At most one a day in a repository, each
   rule once, never while an earlier wording waits for you, and never in a report-only week or where `ask_agent` is off.
-  To start it yourself, `rigour rules` marks these rules; ask your agent to run `rigour rules word <id>`.
+  A proposal does not clear an unchecked order. To start it yourself, `rigour rules` marks these rules; ask your agent to run `rigour rules word <id>`.
 - **What the agent does.** It proposes a wording with `rigour rules word <id> --as '…'`, or says with
   `--judgment '<why>'` that no file or code settles the rule. That is remembered, shown in `rigour rules`, and not asked
   again.

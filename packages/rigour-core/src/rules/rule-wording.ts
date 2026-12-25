@@ -122,7 +122,7 @@ export function ruleWordingRequest(cwd: string, session: string, diff: string): 
     const rule = ruleToAsk(cwd, diff);
     if (!rule) return '';
     rememberWording(cwd, 'asked', { rule: rule.id, session });
-    return `Your change is done. One thing about a rule your team wrote, not about your change: it names no file or code, so nothing can check it.\n${instructions(cwd, rule)}`;
+    return `This rule names no file or code. Suggest a more specific wording for the team to approve.\n${instructions(cwd, rule)}`;
 }
 
 /** The agent's word that a rule is about judgment: it is not asked about again. */

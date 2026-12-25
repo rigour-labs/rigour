@@ -41,7 +41,7 @@ export async function runReviewStep(dir: string, options: DemoOptions): Promise<
     await review(dir, options);
 }
 
-/** Step 4: the agent's fix, a clean review, and the rule `rigour learn` takes from the fix. */
+/** Step 4: the agent's fix, its recheck, and the rule `rigour learn` takes from the fix. */
 export async function runLearnStep(dir: string, options: DemoOptions): Promise<void> {
     await printStep(4, 'Fix, then learn from it', options);
     if (options.hooks || options.cinematic) {

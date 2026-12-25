@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 describe('a rule nothing can check, worded so that something can', () => {
-    it('is asked for at a calm finish, answered by the person in the chat, and holds the next change', async () => {
+    it('is asked for while a rule remains unchecked, answered by the person in the chat, and holds the next change', async () => {
         write('src/messages/customer-details.ts', "import { publicText } from './text.js';\n\nexport const thanks = publicText('Thank you');\n");
         git('add', '-A');
         git('commit', '-qm', 'thanks');
@@ -80,7 +80,9 @@ describe('a rule nothing can check, worded so that something can', () => {
         const { code } = openQuestions(repo)[0];
         expect(said).not.toContain(code); // an agent reads this
         const shown = await finish();
-        expect(shown.reason).toBeUndefined();
+        expect(shown.reason).toContain('Not checked independently');
+        expect(shown.reason).not.toContain(code);
+        expect(shown.reason).not.toContain('rigour rules word');
         expect(shown.systemMessage).toContain(`yes ${code}`);
         expect(shown.systemMessage).toContain(VAGUE);
         expect(shown.systemMessage).toContain(BAN);
@@ -109,7 +111,10 @@ describe('a rule nothing can check, worded so that something can', () => {
         for (let n = 0; n < 3; n++) expect((await finish()).reason ?? '').not.toContain('rigour rules word');
         mail("export const customerDetails = 'none';\n");
         team('gates:\n  team_rules:\n    ask_agent: false\n', 'no-questions');
-        expect(await finish('s2')).toEqual({});
+        const quiet = await finish('s2');
+        expect(quiet.reason).toContain('Not checked independently');
+        expect(quiet.reason).not.toContain('rigour rules word');
+        expect(quiet.reason).not.toContain('rigour rules answer');
         team('', 'as-before');
         setReportOnlyHere(repo, true, 'ana@team.dev');
         expect(await finish('s3')).toEqual({});
