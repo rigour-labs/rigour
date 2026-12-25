@@ -23,6 +23,13 @@ describe('how far a lesson reaches', () => {
         const retry = lesson('retry', 'src/orders.ts', 'Reuse the idempotency key on retries.', [2], { symbols: ['idempotencyKey', 'retryOrder'] });
         const match = (name: string) => matchLessons([retry], { files: [retry.file], symbols: new Set([name]) });
         expect(match('oldDiscount')).toEqual([]);
+        expect(match('cancelOrder')).toEqual([]);
+        const other = 'src/other.ts';
+        const symbols = new Set(retry.symbols);
+        expect(matchLessons([retry], { files: [retry.file, other], symbols, byFile: new Map([[retry.file, new Set(['cancelOrder'])], [other, symbols]]) })).toEqual([]);
+        for (const promotedBy of ['person', 'correction'] as const) {
+            expect(matchLessons([{ ...retry, promotedBy }], { files: [other], symbols })).toEqual([]);
+        }
         expect(match('retryOrder')).toEqual([retry]);
     });
 

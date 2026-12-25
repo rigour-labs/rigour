@@ -136,13 +136,26 @@ function uncounted(repo: string): string[] {
 async function gateRun(repo: string, pushed: PushedRange, config: Config, agent?: { session?: string; command?: string }): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
     const out: GateFailures = { lines: [], credentials: [], credentialFound: false, couldNotRun: [], log: [], help: [] };
     const historyFiles = pushedCommitCredentials(repo, pushed, config, out);
+    let branch = branchBase(repo);
+    // On a local main or a custom default branch, the checked-out branch
+    // can be the very tip being pushed. Compare with what the remote had.
+    if (pushed.exclude.length && (!branch || (branch.onMain && branch.mainRef.startsWith('refs/heads/')))) {
+        const base = gitOutput(repo, ['merge-base', '--octopus', 'HEAD', ...pushed.exclude]);
+        if (!base) {
+            out.lines.push('- Team rules not checked. Fetch the remote history and retry the push.');
+            return { failures: out };
+        }
+        branch = { base, mainRef: base, onMain: true };
+    }
     if (agent?.command && config.gates.team_rules?.enabled !== false &&
         /(?:^|[;&|\n]\s*)git(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+push\b[^;&|\n]*\s["']?--no-verify["']?(?=[\s;&|]|$)/.test(agent.command.trim())) {
-        for (const rule of readRepoRules(repo).filter(pushOnlyRule)) {
+        const current = readRepoRules(repo);
+        const prior = branch ? readRepoRules(repo, mergeBaseOf(repo, branch.mainRef)) : [];
+        const rules = [...current, ...prior.filter(r => !current.some(c => c.id === r.id))];
+        for (const rule of rules.filter(pushOnlyRule)) {
             if (rule.requirement) out.lines.push('- ' + ruleWhere(rule) + ' ' + rule.text + ' Run the push with verification enabled.');
         }
     }
-    const branch = branchBase(repo);
     if (!branch) return { failures: out }; // no main branch to measure against: only the credential check applies
     const base = mergeBaseOf(repo, branch.mainRef);
     takeCorrections(repo); // a person's change to what an agent wrote, before it leaves the machine

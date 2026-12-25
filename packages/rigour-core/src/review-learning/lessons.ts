@@ -454,6 +454,7 @@ export interface ChangeShape {
     files: string[];
     /** Identifiers in the changed code. */
     symbols: Set<string>;
+    byFile?: Map<string, Set<string>>;
 }
 
 /**
@@ -479,19 +480,29 @@ export function matchLessons(lessons: ReviewLesson[], change: ChangeShape, optio
     const named = (l: ReviewLesson) => filesNamed(l) !== undefined;
     // A file can own unrelated features. When both sides name specific concepts, require some
     // overlap. A person's explicit scope still takes precedence, as does a file-only query.
-    const words = new Set([...change.symbols].flatMap(meaningfulWords));
     const relevant = (l: ReviewLesson) => {
-        if (l.scope || !words.size || !l.symbols.some(isSpecific)) return true;
-        const topics = [...l.symbols.filter(isSpecific), l.text].flatMap(meaningfulWords);
-        return topics.some(word => words.has(word));
+        const here = placed(l);
+        // A person's reach must agree with enforcement, even if another file
+        // happens to use exactly the same helper names.
+        if (l.scope || named(l)) return here;
+        if (!l.file || NOT_CODE.test(l.file)) return false;
+        if (!here) return l.promotedBy !== 'person' && l.promotedBy !== 'correction';
+        const symbols = change.byFile?.get(l.file) ?? change.symbols;
+        const specific = l.symbols.filter(isSpecific);
+        if (!specific.length || specific.some(s => symbols.has(s))) return true;
+        const words = new Set([...symbols].flatMap(meaningfulWords));
+        if (!words.size) return true;
+        // A shared prefix (retryOrder / cancelOrder) is insufficient on its own.
+        const topics = new Set([...specific, l.text].flatMap(meaningfulWords));
+        const shared = [...topics].filter(word => words.has(word));
+        return shared.length >= 2 || shared.some(word => symbols.has(word) || topics.size === 1);
     };
     const scored = lessons
-        .filter(relevant)
-        .filter(l => inPlay(l) && (named(l) ? placed(l) : !!l.file && !NOT_CODE.test(l.file)))
+        .filter(l => inPlay(l) && relevant(l))
         .map(l => ({
             lesson: l,
             score: (placed(l) ? 3 : 0) + (dirs.has(path.posix.dirname(l.file)) ? 0.5 : 0)
-                + 2 * l.symbols.filter(s => isSpecific(s) && change.symbols.has(s)).length,
+                + 2 * l.symbols.filter(s => isSpecific(s) && (change.byFile?.get(l.file) ?? change.symbols).has(s)).length,
         }))
         .filter(s => s.score >= 3)
         .sort((a, b) => b.score - a.score || b.lesson.evidence.length - a.lesson.evidence.length);

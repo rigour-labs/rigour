@@ -105,8 +105,14 @@ describe.skipIf(!URL)('what a teammate approved, on a real PostgreSQL', () => {
         expect((await syncTeamOutbox({ cwd: first })).decisions).toMatchObject({ sent: 0 });
         expect(fs.existsSync(path.join(first, '.rigour/review-lessons.json'))).toBe(false);
         machine('dev-b');
-        expect((await (await import('./team-fetch.js')).fetchTeamKnowledge(second)).error).toBeUndefined();
+        const { fetchTeamKnowledge } = await import('./team-fetch.js');
         const { buildBriefing } = await import('../brief/briefing.js');
+        execFileSync('git', ['-C', second, 'rm', '--cached', file]);
+        expect((await fetchTeamKnowledge(second)).error).toBeUndefined();
+        const unrelated = buildBriefing(second, { files: ['other.ts'], goal: 'convert dollars to cents' });
+        expect(unrelated.items.filter(i => i.kind === 'lesson')).toEqual([]);
+        execFileSync('git', ['-C', second, 'add', file]);
+        expect((await fetchTeamKnowledge(second)).error).toBeUndefined();
         const { patternsOf } = await import('../pattern-index/declarations.js');
         const { getDefaultIndexPath } = await import('../pattern-index/indexer.js');
         const helper = path.join(second, 'money.ts');

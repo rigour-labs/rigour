@@ -258,13 +258,14 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     // The team's written rules. A broken one is accepted by a person's override (rules/rule-overrides.ts), not by a dismissal, which an agent can record.
     // Backtests and background reviews already run their own judge.
     const check = input.projectCode === false ? checkRules : reviewRules;
+    const removed = input.trustedRef || input.config.gates.team_rules?.enabled === false ? []
+        : droppedRules(input.cwd, whole, input.source?.mode === 'since' ? input.source.commit : undefined);
     const rules = await check({
         cwd: input.cwd, config: input.config, diff,
         files: notIgnored(Object.keys(changedLines), input.config.ignore),
         trustedRef: input.trustedRef, covered: compiled.covered, own: input.record !== false && !untrusted,
-    });
-    // With a trusted base the rules were read there: taking one out of the change's own copy changed nothing.
-    const dropped = input.trustedRef || input.config.gates.team_rules?.enabled === false ? [] : droppedRules(input.cwd, whole);
+    }, removed);
+    const dropped = removed.map(({ source, line, text }) => ({ source, line, text }));
     for (const f of rules.failures) owner.set(f, 'team-rules');
     const rulesWord = rulesSummary(rules.rules, rules.failures);
     if (rulesWord) report.summary['team-rules'] = rulesWord;

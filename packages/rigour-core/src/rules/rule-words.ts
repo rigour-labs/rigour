@@ -121,8 +121,8 @@ export function readBans(rule: { text: string; headings?: string[] }): Bans {
     if (!bans.length) return none;
     // Count coverage sentence by sentence. A bare imperative following a ban is still work to check.
     const complete = sentences.every((sentence, i) => {
-        if (/^(?:use|call|pass|import|return|keep|add|ensure|check|run|throw|log|write)\b/i.test(sentence)
-            || /(?:,|[-–—])\s*(?:use|call|pass|import|return|always|must)\b/i.test(sentence)) return false;
+        if (/^(?:(?:always|(?:you )?must)\s+)?(?:use|call|pass|import|return|keep|add|ensure|check|run|throw|log|write)\b/i.test(sentence)
+            || /(?:[:,]|[-–—])\s*(?:use|call|pass|import|return|always|must)\b/i.test(sentence)) return false;
         return !!parts[i] || !isOrder(sentence);
     });
     const call = sentences.length === 2 && parts[0] && /^(?:use|call) `([a-z_$][\w$]*)\(([a-z_$][\w$]*)\)`(?: to convert [\w ]+ to [\w ]+)?[.!]?$/i.exec(sentences[1]);

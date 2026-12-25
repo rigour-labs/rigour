@@ -115,6 +115,20 @@ describe('checkRules', () => {
         expect(result.failures).toEqual([]);
     });
 
+    it('keeps a required call open even if the entire call is missing', () => {
+        write('AGENTS.md', '- You must call `validateOrder()` before sending orders.\n- Always use `safeSend()` instead of `sendRaw()`.\n');
+        write('src/b.ts', 'export const submit = () => send(order);\n');
+        expect(check().rules.map(r => r.state)).toEqual(['not-checked', 'not-checked']);
+    });
+
+    it('does not certify a catch that discards the caught error', () => {
+        write('AGENTS.md', '- You must never swallow an error: every catch block logs or rethrows.\n');
+        for (const statement of ['throw new Error("failed");', 'console.log("ignored");']) {
+            write('src/b.ts', 'try { run(); } catch (err) { ' + statement + ' }\n');
+            expect(check().rules[0].state).toBe('not-checked');
+        }
+    });
+
     it('places a rule for a whole folder on every file in it, and counts one that only mentions the folder', () => {
         write('AGENTS.md', '- Every file in `src/` must call `register()` at the end.\n- Build output from `src/` must go through `bundleAssets()`.\n');
         write('src/b.ts', 'export const b = 2;\n');

@@ -64,7 +64,7 @@ export function readiness(given: ReadinessInput): Readiness {
 function technicalReadiness(input: ReadinessInput, coverage: CoverageRow[]): ReadinessVerdict {
     if (!input.review.report) return { state: 'unknown', reasons: ['no changes to review'], caveats: [] };
     const blocking = blockingReasons(input);
-    const unknown = unknownReasons(input);
+    const unknown = unknownReasons(input, coverage);
     const caveats = caveatsOf(input, coverage);
     if (blocking.length) return { state: 'not ready', reasons: blocking, caveats: [...unknown, ...caveats] };
     if (unknown.length) return { state: 'unknown', reasons: unknown, caveats };
@@ -78,7 +78,7 @@ function blockingReasons({ review, reviewer }: ReadinessInput): string[] {
     return reasons;
 }
 
-function unknownReasons({ review, reviewer, reviewerAsked, storedNotTrusted }: ReadinessInput): string[] {
+function unknownReasons({ review, reviewer, reviewerAsked, storedNotTrusted }: ReadinessInput, coverage: CoverageRow[]): string[] {
     const reasons: string[] = [];
     const pending = (review.rules ?? []).filter(needsRuleCheck);
     const missingRules = pending.length + (review.rulesUnplaced ?? 0);
@@ -89,6 +89,8 @@ function unknownReasons({ review, reviewer, reviewerAsked, storedNotTrusted }: R
         if (!review.deepError && !review.gateErrors.length && !missingRules) reasons.push('the review ended in ERROR');
     }
     if (missingRules) reasons.push(`${plural(missingRules, 'must rule')} not checked independently`);
+    const unanswered = coverage.find(row => row.category === 'team rules' && row.item === 'not answered')?.count;
+    if (unanswered) reasons.push(`${plural(unanswered, 'team rule')} not checked by the reviewer`);
     if (!reviewerAsked) return reasons;
     const missing = reviewerMissing(reviewer, storedNotTrusted);
     if (missing) reasons.push(`model review asked for, ${missing}`);

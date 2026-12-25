@@ -46,6 +46,13 @@ describe('the rule writer', () => {
         const calls: Array<{ args: string[] }> = [];
         const ask = (rules: unknown[]) => judgeRules(input, [rule], fake(calls, JSON.stringify({ rules })));
         expect((await ask([reply])).get(rule.id)?.issues[0]).toMatchObject({ line: 1, fix: issue.fix });
+        expect((await ask([{ id: 'other' }, null, reply])).has(rule.id)).toBe(true);
+        expect((await ask([{ id: rule.id }, reply])).size).toBe(0);
+        for (const quote of ['}', '// reconciled']) {
+            const result = { ...reply, status: 'followed', issues: [], evidence: [{ ...issue, quote }] };
+            const exec = fake(calls, JSON.stringify({ rules: [result] }));
+            expect((await judgeRules({ ...input, diff: diff.replace(issue.quote, quote) }, [rule], exec)).size).toBe(0);
+        }
         expect(calls[0].args.join(' ')).toContain(rule.text);
         expect((await ask([{ ...reply, issues: [{ ...issue, line: 2 }] }])).size).toBe(0);
         expect((await ask([])).size).toBe(0);
@@ -60,6 +67,19 @@ describe('the rule writer', () => {
             const exec = fake(calls, JSON.stringify({ rules: [{ ...ok, evidence: [at] }] }));
             expect((await judgeRules({ ...input, files: multi.files, diff: diff + diff.replace('orders.ts', 'credit.ts') }, [multi], exec)).size).toBe(0);
         }
+    });
+
+    it('isolates an oversized file without accepting a verdict on omitted work', async () => {
+        const config = ConfigSchema.parse({ version: 1 });
+        const rule = { id: 'one', source: 'AGENTS.md', stops: true, text: 'Reconcile totals.', state: 'not-checked' as const, files: ['orders.ts'] };
+        const large = { ...rule, id: 'two', files: ['large.ts', 'orders.ts'] };
+        const diff = '+++ b/orders.ts\n@@ -0,0 +1 @@\n+send(order);\n+++ b/large.ts\n@@ -0,0 +1 @@\n+' + 'x'.repeat(65000) + '\n';
+        const issue = { file: 'orders.ts', line: 1, quote: 'send(order);', fix: 'Reconcile first.' };
+        const replies = [rule, large].map(r => ({ id: r.id, status: 'broken', reason: 'Unreconciled total.', issues: [issue] }));
+        const calls: Array<{ args: string[] }> = [];
+        const checked = await judgeRules({ cwd: repo, own: true, files: large.files, config, diff }, [large, rule], fake(calls, JSON.stringify({ rules: replies })));
+        expect([...checked.keys()]).toEqual([rule.id]);
+        expect(calls[0].args.join(' ')).not.toContain('large.ts');
     });
 
     it('runs the team reviewer CLI isolated like a judge, counts its cost, and stops at the daily cap', async () => {

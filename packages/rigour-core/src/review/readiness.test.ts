@@ -50,6 +50,11 @@ describe('readiness: technically ready', () => {
         expect(checked.technical.state).toBe('ready');
     });
 
+    it('does not call a partial reviewer response ready', () => {
+        const partial = reviewer({ record: record({ rules: { served: 2, followed: 1, broken: 0, not_applicable: 0 } }) });
+        expect(asked({ reviewer: partial }).technical).toMatchObject({ state: 'unknown', reasons: ['1 team rule not checked by the reviewer'] });
+    });
+
     it('is ready on a clean deterministic review, with what did not run as caveats', () => {
         const r = run();
         expect(r.technical).toEqual({ state: 'ready', reasons: [], caveats: ['model review not run', '1 check not run'] });

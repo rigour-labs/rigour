@@ -9,6 +9,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answerRule, buildBriefing, readiness, ConfigSchema, RULE_OVERRIDES, reviewChange, type ReviewResult } from '@rigour-labs/core';
 import { dismissCommand } from './dismiss.js';
+import { gitPushGateCommand } from './hooks-git.js';
 import { hooksPushCommand } from './hooks-push.js';
 import { hooksStopCommand } from './hooks-stop.js';
 import { listRules, rulesSetCommand, setRule } from './rules.js';
@@ -180,6 +181,21 @@ describe('a team\'s written rules, from the finish to the push', () => {
         expect(goes.message).toContain("your team's rule at AGENTS.md:4, which this change touches");
     }, SLOW);
 
+    it('rechecks the final Cursor repair and starts fresh on a later mistake', async () => {
+        const stop = (loop_count: number) => hooksStopCommand('cursor', JSON.stringify({ cwd: repo, conversation_id: 'cursor', loop_count }), '/');
+        const clean = 'export const api = 1;\n';
+        const broken = 'export const api = 1;\nconsole.log(api);\n';
+        write('src/api.ts', clean);
+        git('add', 'src/api.ts');
+        expect(await stop(0)).toBe('');
+        write('src/api.ts', broken);
+        for (const count of [0, 1, 2]) expect(await stop(count)).toContain('src/api.ts:2');
+        write('src/api.ts', clean);
+        expect(await stop(3)).toBe('');
+        write('src/api.ts', broken);
+        expect(await stop(0)).toContain('attempt 1 of 3');
+    }, SLOW);
+
     it('checks push switches on the command and leaves an unrelated source edit alone', async () => {
         write('AGENTS.md', '- Never push with `--no-verify`.\n');
         git('add', 'AGENTS.md');
@@ -190,6 +206,23 @@ describe('a team\'s written rules, from the finish to the push', () => {
         const gate = (command: string) => hooksPushCommand(JSON.stringify({ cwd: repo, tool_input: { command } }), '/');
         expect(await gate('git push --no-verify origin HEAD')).toMatchObject({ exitCode: 2, message: expect.stringContaining('AGENTS.md:1') });
         expect((await gate('git push origin HEAD && echo --no-verify')).exitCode).toBe(0);
+        write('AGENTS.md', '# Rules\n');
+        expect((await gate('git push --no-verify origin HEAD')).exitCode).toBe(2);
+    }, SLOW);
+
+    it.each(['main', 'trunk'])('checks committed work against the remote tip on %s', async branch => {
+        git('switch', '-q', 'main');
+        if (branch !== 'main') git('branch', '-m', branch);
+        const before = git('rev-parse', 'HEAD').trim();
+        write('AGENTS.md', '# Rules\n');
+        write('src/api.ts', 'export const api = 1;\nconsole.log(api);\n');
+        git('add', '-A');
+        git('commit', '-qm', 'change orders');
+        const head = git('rev-parse', 'HEAD').trim();
+        const ref = 'refs/heads/' + branch;
+        const result = await gitPushGateCommand([ref, head, ref, before].join(' '), repo);
+        expect(result.exitCode).toBe(1);
+        expect(result.message).toContain('src/api.ts:2');
     }, SLOW);
 
     it('says at the push that a change takes one of the rules out', async () => {
@@ -197,7 +230,10 @@ describe('a team\'s written rules, from the finish to the push', () => {
         write('src/api.ts', 'export function api(user: string) {\n  console.log(user);\n  return user;\n}\n');
         git('add', '-A');
         git('commit', '-qm', 'less strict');
-        expect((await push()).message).toContain("your team's rule at AGENTS.md:3, because this change takes it out or rewords it");
+        const blocked = await push();
+        expect(blocked.exitCode).toBe(2);
+        expect(blocked.message).toContain('src/api.ts:2');
+        expect(blocked.message).toContain("your team's rule at AGENTS.md:3, because this change takes it out or rewords it");
     }, SLOW);
 
     it('holds a push of a change the agent itself says breaks a rule', async () => {

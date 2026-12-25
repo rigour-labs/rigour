@@ -43,10 +43,13 @@ function impossible(expr: ts.Expression, checker: ts.TypeChecker): boolean {
 function handlesError(clause: ts.CatchClause): boolean {
     const first = clause.block.statements[0];
     if (!first) return false;
-    if (ts.isThrowStatement(first)) return true;
+    const caught = clause.variableDeclaration?.name;
+    if (!caught || !ts.isIdentifier(caught)) return false;
+    const isCaught = (expr: ts.Expression) => ts.isIdentifier(expr) && expr.text === caught.text;
+    if (ts.isThrowStatement(first)) return isCaught(first.expression);
     if (!ts.isExpressionStatement(first) || !ts.isCallExpression(first.expression)) return false;
     const call = first.expression;
-    return /^(?:console|logger)\.(?:log|error|warn|info|debug)$/.test(call.expression.getText()) && call.arguments.length > 0;
+    return /^(?:console|logger)\.(?:log|error|warn|info|debug)$/.test(call.expression.getText()) && call.arguments.some(isCaught);
 }
 
 /** Only settle a direct wrapper around a named import. More complex data flow needs review. */

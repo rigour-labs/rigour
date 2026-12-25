@@ -39,6 +39,8 @@ export interface ReceivedDecision {
     files?: string;
     /** The lesson's file in this checkout, found from its hash; absent when no tracked file matches. */
     file?: string;
+    /** Retry matching on the next fetch. A missing file is not a repository standard. */
+    unresolvedFile?: string;
     /** What a confirmed habit is about and the files it is for (its folder found from its hash). */
     habit?: ReviewLesson['habit'];
     points: Array<{ pr: number; comment: string; source: 'person' | 'bot' }>;
@@ -96,11 +98,12 @@ function latest(lesson: ReviewLesson, kinds: string[]): LessonEvidence | undefin
 export function foldTeamDecisions(stored: ReviewLesson[], cache: TeamDecisionCache, state: (lesson: ReviewLesson) => Pick<ReviewLesson, 'state' | 'promotedBy'>): ReviewLesson[] {
     const lessons = new Map(stored.map(l => [l.id, { ...l, evidence: l.evidence.map(e => ({ ...e })) }]));
     const touched = new Set<string>();
+    const unresolved = new Set(cache.decisions.filter(d => d.unresolvedFile).map(d => d.lessonId));
     for (const d of [...cache.decisions].sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.id.localeCompare(b.id))) {
         if (addReceived(lessons, d)) touched.add(d.lessonId);
     }
     for (const id of touched) settle(lessons.get(id)!, cache, state);
-    return [...lessons.values()];
+    return [...lessons.values()].filter(l => !unresolved.has(l.id) || l.file || l.scope);
 }
 
 /** Puts one received decision on its lesson's trail, adding the lesson from its approved wording when this clone never learned it. */

@@ -310,7 +310,7 @@ function trackedByHash(cwd: string, repositoryId: string): Map<string, string> {
         }
         for (const folder of folders) files.set(sha256(repositoryId, folder), folder);
     } catch {
-        // Not a checkout git can list: a teammate's lesson keeps no file and is served by its words.
+        // Retry matching file-scoped decisions on a later fetch.
     }
     return files;
 }
@@ -355,7 +355,7 @@ async function receive(pool: DecisionPool, cache: DecisionCache, input: SyncInpu
         decidedAt: iso(r.decided_at), receivedAt: iso(r.received_at), detail: r.detail ?? '',
         ...(r.payload?.text !== undefined ? { text: r.payload.text } : {}),
         ...(r.payload?.scope ? { scope: r.payload.scope } : {}),
-        ...(r.payload?.file && files.has(r.payload.file) ? { file: files.get(r.payload.file) } : {}),
+        ...(r.payload?.file ? files.has(r.payload.file) ? { file: files.get(r.payload.file) } : { unresolvedFile: r.payload.file } : {}),
         ...receivedHabit(r.payload, files),
         ...receivedFiles(r.payload, files),
         points: (r.payload?.points ?? []).map((p: { pr: number; comment: string; source: 'person' | 'bot' }) => ({ pr: p.pr, comment: p.comment, source: p.source })),
@@ -374,6 +374,16 @@ async function receive(pool: DecisionPool, cache: DecisionCache, input: SyncInpu
             if (key) current.mine[key] = iso(r.received_at);
         }
         current.decisions = [...byId.values()];
+        // A clone may have fetched the decision before checking out its file.
+        const tracked = !files.size && current.decisions.some(d => d.unresolvedFile) ? trackedByHash(cwd, repositoryId) : files;
+        for (const decision of current.decisions) {
+            if (!decision.unresolvedFile) continue;
+            const found = tracked.get(decision.unresolvedFile);
+            if (found) {
+                decision.file = found;
+                delete decision.unresolvedFile;
+            }
+        }
         current.sharing = held ? { shares: false, reason: held } : { shares: true, person };
         writeJsonAtomic(file, current, 0o600);
     });

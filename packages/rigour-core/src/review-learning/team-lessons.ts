@@ -4,10 +4,10 @@
  * before".
  */
 import path from 'path';
-import { parseDiff } from '../utils/diff.js';
+import { addedLines, parseDiff } from '../utils/diff.js';
 import { dayOf } from './corrections.js';
 import { filesNamed } from './lesson-reach.js';
-import { matchLessons, raisedOnlyByBots, readLessons, type ReviewLesson } from './lessons.js';
+import { matchLessons, raisedOnlyByBots, readLessons, type ChangeShape, type ReviewLesson } from './lessons.js';
 
 export type LessonMode = 'verified' | 'all' | 'off';
 
@@ -45,9 +45,17 @@ export function rejectedForDiff(cwd: string, diff: string): ReviewLesson[] {
     return rejected.filter(l => matched.has(l.id));
 }
 
-function changeShape(diff: string): { files: string[]; symbols: Set<string> } {
-    const added = diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).join('\n');
-    return { files: Object.keys(parseDiff(diff)), symbols: new Set(added.match(/[A-Za-z_$][\w$]{3,}/g) ?? []) };
+function changeShape(diff: string): ChangeShape {
+    const files = Object.keys(parseDiff(diff));
+    const byFile = new Map(files.map(file => [file, new Set<string>()]));
+    const symbols = new Set<string>();
+    for (const line of addedLines(diff)) {
+        for (const symbol of line.text.match(/[A-Za-z_$][\w$]{3,}/g) ?? []) {
+            symbols.add(symbol);
+            byFile.get(line.file)?.add(symbol);
+        }
+    }
+    return { files, symbols, byFile };
 }
 
 /** A lesson as a judge or agent sees it, in one place. */

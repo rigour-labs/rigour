@@ -103,6 +103,10 @@ const fresh = (rule: RepoRule, change: Change, file: string) => change.added.get
 function filesFor(rule: RepoRule, change: Change): string[] {
     const covered = change.files.filter(file => ruleCovers(rule, file) && change.added.get(file)!.length > 0);
     if (rule.paths.length === 0 && rule.symbols.length === 0) return rule.chosen ? covered.filter(isCodeFile) : [];
+    // An omitted required helper cannot be found by looking for its own name.
+    if (rule.requirement && !rule.paths.length && /\b(?:always|must)\s+(?:use|call|import|wrap|pass|invoke)\b/i.test(rule.text)) {
+        return covered.filter(isCodeFile);
+    }
     const paths = placingPaths(rule);
     const named = (file: string) => paths.some(p => namesFile(p, file));
     return covered.filter(file => named(file) || (isCodeFile(file) && rule.symbols.some(s => change.names.get(file)!.has(s))));
@@ -211,13 +215,13 @@ function tooGeneral(rule: RepoRule, change: Change): boolean {
     return howChecked(rule) === 'nothing' ? covered.length > 0 : covered.some(f => rule.paths.some(p => namesFile(p, f)));
 }
 
-function collect(input: RuleCheckInput) {
+function collect(input: RuleCheckInput, removed: RepoRule[] = []) {
     const found: Found[] = [];
     const unplaced: Found[] = [];
     if (input.config.gates.team_rules?.enabled === false || input.files.length === 0) return { found, unplaced };
     const change = changeOf(input.diff, input.files);
     const answer = input.own ? answersFor(input.cwd) : undefined;
-    for (const rule of readRepoRules(input.cwd, input.trustedRef)) {
+    for (const rule of [...readRepoRules(input.cwd, input.trustedRef), ...removed]) {
         if (pushOnlyRule(rule)) continue;
         const result = checkRule(input, rule, change, answer);
         if (result) found.push(result);
@@ -259,14 +263,14 @@ function finish(input: RuleCheckInput, found: Found[], unplaced: number): RuleCh
     return { ...checked, unplaced };
 }
 
-export function checkRules(input: RuleCheckInput): RuleCheck {
-    const { found, unplaced } = collect(input);
+export function checkRules(input: RuleCheckInput, removed: RepoRule[] = []): RuleCheck {
+    const { found, unplaced } = collect(input, removed);
     return finish(input, found, unplaced.length);
 }
 
 /** An unresolved order goes directly to the reader of this diff, without ranking it again by shared words. */
-export async function reviewRules(input: RuleCheckInput): Promise<RuleCheck> {
-    const { found, unplaced } = collect(input);
+export async function reviewRules(input: RuleCheckInput, removed: RepoRule[] = []): Promise<RuleCheck> {
+    const { found, unplaced } = collect(input, removed);
     const all = [...found, ...unplaced];
     const pending = all.filter(f => needsRuleCheck(f.status));
     if (pending.length && input.own) {
@@ -288,14 +292,14 @@ export async function reviewRules(input: RuleCheckInput): Promise<RuleCheck> {
 const RULES_IN = /(^|\/)(AGENTS|CLAUDE|REVIEW)\.md$|^\.github\/copilot-instructions\.md$|^\.cursor\/rules\//;
 
 /**
- * The must rules this change takes out: an agent that deletes a rule to get past it passes here, so the review says it
- * did. One a person had reworded (rule-wording.ts) is there still, under its new words.
+ * Keep enforcing the base's must rules even if this same change removes them.
+ * A rule reworded by a person is still present under its new words.
  */
-export function droppedRules(cwd: string, diff: string): NonNullable<RuleCheck['dropped']> {
+export function droppedRules(cwd: string, diff: string, base?: string): RepoRule[] {
     if (![...diff.matchAll(/^--- a\/(.+)$/gm)].some(m => RULES_IN.test(m[1].trim()))) return [];
     const now = new Set(readAllRepoRules(cwd).map(r => r.id));
     const reworded = new Map(readWordings(cwd).reworded.map(r => [r.rule, r.now]));
-    return readRepoRules(cwd, baseRef(cwd)).filter(r => r.requirement && !now.has(r.id) && !now.has(reworded.get(r.id) ?? '')).map(({ source, line, text }) => ({ source, ...(line ? { line } : {}), text }));
+    return readRepoRules(cwd, base ?? baseRef(cwd)).filter(r => r.requirement && !now.has(r.id) && !now.has(reworded.get(r.id) ?? ''));
 }
 
 /**

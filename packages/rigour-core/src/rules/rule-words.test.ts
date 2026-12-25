@@ -32,7 +32,7 @@ describe('readBans', () => {
     });
 
     it('keeps the positive part of a mixed order open', () => {
-        for (const text of ['Never use `x`. Use `safe(value)`.', 'Never use `x`, call `safe(value)`.', 'Use `safe()`, never `x()`.']) {
+        for (const text of ['Never use `x`. Use `safe(value)`.', 'Never use `x`, call `safe(value)`.', 'Use `safe()`, never `x()`.', 'Always use `safe()` instead of `x()`.', 'Never use `x`: call `safe()`.']) {
             expect(readBans({ text }).complete).toBe(false);
         }
     });

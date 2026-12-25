@@ -83,7 +83,7 @@ export function sessionBaseline(cwd: string, session: string): string | undefine
  * A stop in the same state as the last review (a turn that only read, or only talked) has
  * nothing new to review, so the agent is not told the same thing again.
  */
-export function workFingerprint(cwd: string, ownOutputs: string[] = DEFAULT_OWN_OUTPUTS): string | undefined {
+export function workFingerprint(cwd: string, ownOutputs: string[] = DEFAULT_OWN_OUTPUTS, context = ''): string | undefined {
     const run = (args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     // Rigour's own files change on every review; where a repository does not ignore them, they must not count as work.
     const pathspec = ['--', '.', ...ownOutputs.map(own => `:(exclude)${own}`)];
@@ -91,7 +91,7 @@ export function workFingerprint(cwd: string, ownOutputs: string[] = DEFAULT_OWN_
     const diff = run(['diff', 'HEAD', '--no-color', '--no-ext-diff', ...pathspec]);
     const untracked = run(['ls-files', '--others', '--exclude-standard', '-z', ...pathspec]);
     if (diff.status !== 0 || untracked.status !== 0) return undefined;
-    const hash = createHash('sha256').update(head.stdout).update(diff.stdout);
+    const hash = createHash('sha256').update(head.stdout).update(diff.stdout).update(context);
     for (const file of untracked.stdout.split('\0').filter(Boolean)) {
         try {
             const stat = fs.statSync(path.join(cwd, file));
@@ -112,7 +112,7 @@ export function alreadyReviewed(cwd: string, session: string, fingerprint: strin
 }
 
 export function recordReviewed(cwd: string, session: string, fingerprint: string | undefined): void {
-    if (fingerprint) update(cwd, session, entry => ({ ...entry, reviewed: fingerprint }));
+    update(cwd, session, entry => ({ ...entry, reviewed: fingerprint }));
 }
 
 /** This stop's attempt number: blocks so far plus one. */
