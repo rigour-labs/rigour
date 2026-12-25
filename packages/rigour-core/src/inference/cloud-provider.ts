@@ -29,8 +29,6 @@ const DEFAULT_MODELS: Record<string, string> = {
     fireworks: 'accounts/fireworks/models/llama-v3p3-70b-instruct',
     deepseek: 'deepseek-v4',
     perplexity: 'llama-3.1-sonar-large-128k-online',
-    ollama: 'qwen2.5-coder:7b',
-    lmstudio: 'qwen2.5-coder-7b-instruct',
 };
 
 /** Default base URLs per provider */

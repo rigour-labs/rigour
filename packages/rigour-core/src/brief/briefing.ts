@@ -11,10 +11,11 @@
  * (no model call), local, and it never blocks.
  */
 import { spawnSync } from 'child_process';
+import { readBans } from '../rules/rule-words.js';
 import { rulesForDiff, type RepoRule } from '../review-learning/repo-rules.js';
 import { reachesFile } from '../review-learning/lesson-reach.js';
 import { lastDecision, type ReviewLesson } from '../review-learning/lessons.js';
-import { describeLesson, lessonsForDiff, lessonView, rejectedForDiff, type LessonMode } from '../review-learning/team-lessons.js';
+import { describeLesson, lessonOrder, lessonsForDiff, lessonView, rejectedForDiff, type LessonMode } from '../review-learning/team-lessons.js';
 import { appendTaskEvent, taskOf } from '../task/thread.js';
 import { recordLessonsServed, recordReuseSuggested } from '../review/learning-events.js';
 import { briefKinds } from './brief-kinds.js';
@@ -112,12 +113,22 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
     // Only rules that name a path or identifier of the task: the reviewer can judge a rule against code; a briefing cannot.
     const read = limit + (input.given?.size ?? 0); // past what was given already, to what was not
     const rules = rulesForDiff(cwd, shape, true, read, true);
-    if (input.short) return { ...(task ? { task: task.key } : {}), goal, files, items: withinBudget(rules.filter(r => r.requirement).map(ruleItem), SHORT_BRIEFING_MAX_CHARS) };
     const lessons = lessonsForDiff(cwd, shape, input.lessons ?? 'verified', 5, read, 3).filter(l => l.state === 'verified' || input.lessons === 'all');
+    const lessonItems = lessons.map(l => {
+        const view = lessonView(l);
+        return { kind: 'lesson' as const, ...(lessonOrder(l) ? { requirement: true } : {}), text: describeLesson({ ...view, prs: [], correction: undefined }), cite: lessonCite(l), id: `lesson:${l.id}` };
+    });
+    if (input.short) {
+        const orders = [...rules.filter(r => r.requirement).map(ruleItem), ...lessonItems.filter(i => i.requirement)];
+        return { ...(task ? { task: task.key } : {}), goal, files, items: withinBudget(orders.slice(0, limit), SHORT_BRIEFING_MAX_CHARS) };
+    }
     const settled = rejectedForDiff(cwd, shape);
     const reached = files.slice(0, input.files?.length ? HISTORY_FILES_GIVEN : HISTORY_FILES_GUESSED);
     const commands = commandsItem(cwd, files);
-    const existing = existingCodeForGoal(cwd, pickBy, { files: input.files ?? [], ...(input.meaning ? { meaning: input.meaning } : {}) });
+    // A correction often names the helper that the task itself omits. Keep the original goal for ranking.
+    const helpers = [...rules.filter(r => r.requirement), ...lessons.filter(lessonOrder)]
+        .flatMap(rule => readBans(rule).requiredCall?.helper ?? []);
+    const existing = existingCodeForGoal(cwd, pickBy, { files: input.files ?? [], ...(input.meaning ? { meaning: input.meaning } : {}) }, helpers);
     const [code, likely] = ['code', 'likely'].map(kind => existing.filter(i => i.kind === kind));
     // The files a goal only guesses at are too many to pick notes by: a note must be about the goal, or the given files.
     const kept = keptNotes(cwd, lessons.map(l => lessonView(l).text));
@@ -126,10 +137,7 @@ export function buildBriefing(cwd: string, input: BriefingInput = {}): Briefing 
     const notes = noteItems(kept, about, TASK_NOTES);
     const all: BriefingItem[] = [
         ...rules.filter(r => r.requirement).map(ruleItem),
-        ...lessons.map(l => {
-            const view = lessonView(l);
-            return { kind: 'lesson' as const, text: describeLesson({ ...view, prs: [], correction: undefined }), cite: lessonCite(l), id: `lesson:${l.id}` };
-        }),
+        ...lessonItems,
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
         ...approved,
         ...(input.lessons === 'off' ? [] : habitItems(cwd, files, TASK_HABITS, input.given)),
@@ -186,7 +194,7 @@ export function withinBudget(items: BriefingItem[], max = BRIEFING_MAX_CHARS): B
 /** The briefing as an agent reads it: short, numbered, each item with where it came from. Empty when there is nothing to say. */
 export function briefingText(briefing: Briefing): string {
     if (briefing.items.length === 0) return '';
-    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these. When you finish, Rigour checks each [must] it can, by its words or by asking you, and one your change breaks holds you until it is fixed or a person accepts it.${noteCaution(briefing)}`, ...itemLines(briefing)].join('\n');
+    return [`Rigour briefing${briefing.task ? ` for ${briefing.task}` : ''}: how this team builds the code this task will likely touch. Follow these. When you finish, Rigour checks each [must] against your change. Fix each violation before finishing. Only a person can accept an exception.${noteCaution(briefing)}`, ...itemLines(briefing)].join('\n');
 }
 
 /** The short briefing as a subagent reads it; empty when no rule that stops the work applies. */
@@ -217,7 +225,7 @@ function noteCaution(briefing: Briefing): string {
 export function buildFileBriefing(cwd: string, file: string, input: { lessons?: LessonMode; limit?: number; written?: string } = {}): Briefing {
     const task = taskOf(cwd);
     const limit = Math.max(0, Math.min(input.limit ?? FILE_BRIEFING_MAX_ITEMS, FILE_BRIEFING_MAX_ITEMS));
-    const shape = shapeOf([file], '');
+    const shape = shapeOf([file], input.written ?? '');
     const mode = input.lessons ?? 'verified';
     const rules = rulesForDiff(cwd, shape, true, BRIEFING_MAX_ITEMS, true);
     const lessons = lessonsForDiff(cwd, shape, mode, 0, BRIEFING_MAX_ITEMS, BRIEFING_MAX_ITEMS).filter(l => reachesFile(l, file) && (l.state === 'verified' || mode === 'all'));
@@ -227,7 +235,7 @@ export function buildFileBriefing(cwd: string, file: string, input: { lessons?: 
     const items: BriefingItem[] = [
         ...rules.filter(r => r.requirement).map(ruleItem),
         // This file's own lessons read as they are; a widened one says where it reaches (a folder, the team).
-        ...lessons.map(l => ({ kind: 'lesson' as const, text: l.file === file && !l.scope ? lessonView(l).text : describeLesson({ ...lessonView(l), prs: [], correction: undefined }), cite: lessonCite(l), id: `lesson:${l.id}` })),
+        ...lessons.map(l => ({ kind: 'lesson' as const, ...(lessonOrder(l) ? { requirement: true } : {}), text: l.file === file && !l.scope ? lessonView(l).text : describeLesson({ ...lessonView(l), prs: [], correction: undefined }), cite: lessonCite(l), id: `lesson:${l.id}` })),
         ...settled.map(l => ({ kind: 'settled' as const, text: settledText(l), cite: lessonCite(l), id: `settled:${l.id}` })),
         ...approvedItems(kept, about, FILE_APPROVED),
         ...noteItems(kept, about, FILE_NOTES),

@@ -41,6 +41,10 @@
             "types": "./dist/pattern-index/index.d.ts",
             "import": "./dist/pattern-index/index.js"
         },
+        "./team-fetch": {
+            "types": "./dist/storage/team-fetch.d.ts",
+            "import": "./dist/storage/team-fetch.js"
+        },
         "./profile": {
             "types": "./dist/utils/profile.d.ts",
             "import": "./dist/utils/profile.js"

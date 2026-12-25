@@ -3,7 +3,7 @@
  * core's egressPlan. Hosts only: never a key, a password or a URL's query (docs/GATEWAY.md).
  */
 import chalk from 'chalk';
-import { egressPlan, judgeIsolation, loadSettings, loadTeamConfiguration, type EgressLine, type EgressPlan } from '@rigour-labs/core';
+import { egressPlan, judgeIsolation, resolveReviewer, loadSettings, loadTeamConfiguration, type EgressLine, type EgressPlan } from '@rigour-labs/core';
 import { appliedProfile } from '@rigour-labs/core/profile';
 import { loadConfig } from './review-config.js';
 
@@ -39,11 +39,14 @@ export async function printEgress(cwd: string): Promise<void> {
     const reviewer = config?.review?.reviewer;
     const deps = config?.gates?.deprecated_dependencies;
     const team = await loadTeamConfiguration().catch(() => null);
-    const deepBaseUrl = loadSettings().deep?.apiBaseUrl;
+    const settings = loadSettings();
+    const deepBaseUrl = settings.deep?.apiBaseUrl;
+    const resolved = config && resolveReviewer(config);
+    const focus = config?.gates?.team_rules?.enabled !== false && settings.reviewer?.enabled !== false;
     const plan = egressPlan({
         cwd,
-        reviewers: reviewer?.reviewers ?? ['claude'],
-        reviewerEnabled: !!reviewer?.enabled,
+        reviewers: resolved?.reviewers ?? ['claude'],
+        reviewerEnabled: !!resolved?.enabled || focus,
         ...(reviewer?.reviewers?.includes('api') && reviewer.api ? { apiJudgeUrl: reviewer.api.url } : {}),
         registryCheck: { enabled: !!deps?.enabled, ...(deps?.registry ? { registry: deps.registry } : {}) },
         ...(deepBaseUrl ? { deepBaseUrl } : {}),
@@ -52,5 +55,8 @@ export async function printEgress(cwd: string): Promise<void> {
     });
     console.log(chalk.bold('Network'));
     for (const text of egressLines(plan)) console.log(text);
+    if (focus && plan.lines.some(l => l.group === 'reviewer' && l.state === 'on')) {
+        console.log('  A local review can automatically send unresolved must rules and changed lines to an eligible reviewer CLI.');
+    }
     console.log('');
 }

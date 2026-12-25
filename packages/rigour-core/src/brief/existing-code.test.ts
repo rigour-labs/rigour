@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { seedLessons } from '../review-learning/seed-lessons.test-support.js';
 import { patternsOf } from '../pattern-index/declarations.js';
 import { getDefaultIndexPath } from '../pattern-index/indexer.js';
 import { readAgentEvents } from '../review/effectiveness.js';
@@ -42,6 +43,19 @@ const named = (goal: string) => existingCodeForGoal(repo, goal).find(i => i.kind
 const likely = (goal: string) => existingCodeForGoal(repo, goal).find(i => i.kind === 'likely');
 
 describe('code that exists already, for a task', () => {
+    it('looks up the approved replacement in the current index even when the user omits its name', () => {
+        const file = 'src/invoice.ts';
+        seedLessons(repo, [{
+            id: 'money', file, text: 'Never use `toFixed`. Use `formatMoney(cents)` to convert cents to dollars.',
+            state: 'verified', promotedBy: 'person', symbols: ['invoiceTotal'], evidence: [], createdAt: '2026-01-01', updatedAt: '2026-01-01',
+        }]);
+        const brief = () => buildBriefing(repo, { files: [file], goal: 'Show invoiceTotal in dollars' });
+        expect(brief().items).toContainEqual(expect.objectContaining({ kind: 'lesson', requirement: true }));
+        expect(brief().items.find(i => i.kind === 'code')?.text).toContain('formatMoney(cents: number): string` in src/utils/money.ts:2');
+        write('src/utils/money.ts', 'export const other = 1;');
+        expect(brief().items.find(i => i.kind === 'code')?.text ?? '').not.toContain('formatMoney');
+    });
+
     it("names what the goal's words name, by the identifier or by its words side by side in any form, with where it is", () => {
         for (const goal of ['format the money on the receipt', 'the receipt needs money formatting', 'use formatMoney on the receipt']) {
             expect(named(goal)?.text, goal).toBe('Already in this codebase; look here before writing your own: `formatMoney(cents: number): string` in src/utils/money.ts:2 ("Cents as dollars, for showing to a customer.").');

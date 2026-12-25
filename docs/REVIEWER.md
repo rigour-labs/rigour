@@ -460,9 +460,9 @@ review:
     reviewers: [api]
     api:
       url: https://openrouter.ai/api/v1   # /chat/completions is appended
-      model: qwen/qwen3-coder
+      model: openai/gpt-5-mini
       key_env: RIGOUR_JUDGE_API_KEY       # the key is read from this variable, never from this file
-      vendor: other                       # the model's maker, for cross and full modes; inferred from the name when unset
+      vendor: openai                      # the model's maker, for cross and full modes; inferred from the name when unset
       max_turns: 60
     reasoning: { api: medium, codex: medium }   # reasoning effort where a judge takes one
 ```

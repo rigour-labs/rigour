@@ -4,10 +4,10 @@
  * before".
  */
 import path from 'path';
-import { parseDiff } from '../utils/diff.js';
+import { addedLines, parseDiff } from '../utils/diff.js';
 import { dayOf } from './corrections.js';
 import { filesNamed } from './lesson-reach.js';
-import { matchLessons, raisedOnlyByBots, readLessons, type ReviewLesson } from './lessons.js';
+import { matchLessons, raisedOnlyByBots, readLessons, type ChangeShape, type ReviewLesson } from './lessons.js';
 
 export type LessonMode = 'verified' | 'all' | 'off';
 
@@ -18,6 +18,12 @@ export const DEFAULT_LESSON_MODE: LessonMode = 'verified';
 export function activeLessons(cwd: string, mode: LessonMode = DEFAULT_LESSON_MODE): ReviewLesson[] {
     if (mode === 'off') return [];
     return readLessons(cwd).filter(l => mode === 'all' ? !(l.state === 'candidate' && raisedOnlyByBots(l)) : l.state === 'verified');
+}
+
+/** Only explicit orders a person confirmed can hold work. */
+export function lessonOrder(l: ReviewLesson): boolean {
+    return !l.habit && l.state === 'verified' && (l.promotedBy === 'person' || l.promotedBy === 'correction')
+        && !!(l.file || l.scope) && !l.text.includes('\n') && /\b(?:must|never|do not|always)\b/i.test(l.text.replace(/`[^`]*`/g, ''));
 }
 
 /** A habit the team confirmed is only ever told (habits/habit-lessons.ts): nothing that judges a change is given it. */
@@ -39,9 +45,17 @@ export function rejectedForDiff(cwd: string, diff: string): ReviewLesson[] {
     return rejected.filter(l => matched.has(l.id));
 }
 
-function changeShape(diff: string): { files: string[]; symbols: Set<string> } {
-    const added = diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).join('\n');
-    return { files: Object.keys(parseDiff(diff)), symbols: new Set(added.match(/[A-Za-z_$][\w$]{3,}/g) ?? []) };
+function changeShape(diff: string): ChangeShape {
+    const files = Object.keys(parseDiff(diff));
+    const byFile = new Map(files.map(file => [file, new Set<string>()]));
+    const symbols = new Set<string>();
+    for (const line of addedLines(diff)) {
+        for (const symbol of line.text.match(/[A-Za-z_$][\w$]{3,}/g) ?? []) {
+            symbols.add(symbol);
+            byFile.get(line.file)?.add(symbol);
+        }
+    }
+    return { files, symbols, byFile };
 }
 
 /** A lesson as a judge or agent sees it, in one place. */

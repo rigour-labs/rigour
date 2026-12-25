@@ -15,7 +15,7 @@ import os from 'os';
 import fs from 'fs-extra';
 import { createRequire } from 'module';
 import type { InferenceProvider, InferenceOptions, ModelTier } from './types.js';
-import { ensureModel, getCachedModel, type CachedModel } from './model-manager.js';
+import { MODEL_REQUIRED, type CachedModel } from './model-manager.js';
 import { ensureExecutableBinary } from './executable.js';
 import { installLlamaEngine, llamaBinaryName, managedEngineDir, managedEnginePath, probeBinary } from './llama-engine.js';
 import { buildLlamaArgs, cleanLlamaOutput, FINDINGS_JSON_SCHEMA, ProcessTimeoutError, runProcess } from './llama-process.js';
@@ -46,18 +46,14 @@ export class SidecarProvider implements InferenceProvider {
     private tier: ModelTier;
     private threads: number;
 
-    /**
-     * @param modelPath a local GGUF to load instead of the tier's published model:
-     *   how a fine-tune candidate is measured before it is published.
-     */
     constructor(tier: ModelTier = 'lite', threads = 4, private readonly modelPath?: string) {
         this.tier = tier;
         this.threads = threads;
     }
 
-    /** True when a llama-cli that actually runs is installed. */
+    /** Inference needs both a chosen file and a working engine. */
     async isAvailable(): Promise<boolean> {
-        return (await this.findEngine()) !== null;
+        return !!this.modelPath && !!(await fs.stat(this.modelPath).catch(() => null))?.isFile() && (await this.findEngine()) !== null;
     }
 
     /** The llama-cli this provider would use and its version, or null if none runs. */
@@ -67,32 +63,19 @@ export class SidecarProvider implements InferenceProvider {
         return { path: binary, version: (await probeBinary(binary)).version };
     }
 
-    /** Install the engine and model for this tier without running inference. */
+    /** Prepare only the inference engine. No model is downloaded. */
     async prepare(onProgress?: (message: string) => void): Promise<void> {
-        await this.setup(onProgress);
-        this.dispose();
+        this.binaryPath = await this.resolveBinaryPath() ?? await installLlamaEngine(onProgress);
+        onProgress?.('✓ Inference engine ready');
     }
 
     async setup(onProgress?: (message: string) => void): Promise<void> {
-        this.binaryPath = await this.resolveBinaryPath() ?? await installLlamaEngine(onProgress);
-        onProgress?.('✓ Inference engine ready');
-
-        this.model = this.modelPath ? await localModel(this.tier, this.modelPath) : await this.publishedModel(onProgress);
-        if (!this.model) {
-            throw new Error(`Model for tier "${this.tier}" is not cached after download.`);
-        }
-        if (this.model.fallback) {
-            onProgress?.(`  Using stock model ${this.model.info.name} (fine-tuned model not available).`);
-        }
+        if (!this.modelPath) throw new Error(MODEL_REQUIRED);
+        const model = await localModel(this.tier, this.modelPath);
+        await this.prepare(onProgress);
         this.schemaPath = await writeFindingsSchema();
+        this.model = model;
         onProgress?.('✓ Model ready');
-    }
-
-    private async publishedModel(onProgress?: (message: string) => void): Promise<CachedModel | null> {
-        await ensureModel(this.tier, (msg, percent) => {
-            if (percent !== undefined && percent < 100) onProgress?.(`  ${msg}`);
-        });
-        return getCachedModel(this.tier);
     }
 
     /** The model file setup() loaded, or null before setup. */

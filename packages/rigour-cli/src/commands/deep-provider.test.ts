@@ -13,7 +13,7 @@ describe('deepProvider', () => {
         expect(() => deepProvider('openrouter', 'openrouter', undefined)).toThrow(/RIGOUR_API_KEY/);
     });
 
-    it('runs the built-in model when no provider was named, and a model server on this machine when one was', () => {
+    it('selects local mode when no provider was named, and a model server on this machine when one was', () => {
         expect(deepProvider(undefined, 'anthropic', undefined)).toEqual({ provider: 'local' });
         expect(deepProvider('local', 'local', undefined)).toEqual({ provider: 'local' });
         expect(deepProvider('Ollama', 'ollama', undefined)).toEqual({ provider: 'ollama', apiKey: 'ollama' });

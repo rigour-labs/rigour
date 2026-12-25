@@ -6,7 +6,7 @@
  *
  * Technically ready:
  *   not ready  a blocking finding, or an open item from the model reviewer;
- *   unknown    the review is ERROR, or this run asked for the model review and it gave no verdict;
+ *   unknown    a check crashed, a must rule was left open, or a requested review gave no verdict;
  *   ready      everything that ran passed and nothing this run asked for was left unverified; what did not run, what
  *              could not run and what was noted are caveats, never hidden.
  * Product ready (readiness-product.ts):
@@ -14,6 +14,7 @@
  *   not ready  a criterion shown not met;
  *   ready      every criterion shown met. Never a guess.
  */
+import { needsRuleCheck } from '../rules/rule-check.js';
 import type { QualityReceipt } from './receipt.js';
 import type { ReviewResult } from './review.js';
 import { TYPED_CHECKS, typedChecksReason } from './typed/redundancy.js';
@@ -63,7 +64,7 @@ export function readiness(given: ReadinessInput): Readiness {
 function technicalReadiness(input: ReadinessInput, coverage: CoverageRow[]): ReadinessVerdict {
     if (!input.review.report) return { state: 'unknown', reasons: ['no changes to review'], caveats: [] };
     const blocking = blockingReasons(input);
-    const unknown = unknownReasons(input);
+    const unknown = unknownReasons(input, coverage);
     const caveats = caveatsOf(input, coverage);
     if (blocking.length) return { state: 'not ready', reasons: blocking, caveats: [...unknown, ...caveats] };
     if (unknown.length) return { state: 'unknown', reasons: unknown, caveats };
@@ -77,14 +78,19 @@ function blockingReasons({ review, reviewer }: ReadinessInput): string[] {
     return reasons;
 }
 
-function unknownReasons({ review, reviewer, reviewerAsked, storedNotTrusted }: ReadinessInput): string[] {
+function unknownReasons({ review, reviewer, reviewerAsked, storedNotTrusted }: ReadinessInput, coverage: CoverageRow[]): string[] {
     const reasons: string[] = [];
-    if (review.status === 'ERROR') {
+    const pending = (review.rules ?? []).filter(needsRuleCheck);
+    const missingRules = pending.length + (review.rulesUnplaced ?? 0);
+    if (review.status === 'ERROR' || review.gateErrors.length) {
         if (review.deepError) reasons.push(`deep analysis did not run (${review.deepError})`);
         const typed = typedChecksReason(review);
         if (review.gateErrors.length) reasons.push(`could not run: ${review.gateErrors.map(id => id === TYPED_CHECKS && typed ? `${id} (${typed})` : id).join(', ')}`);
-        if (!review.deepError && !review.gateErrors.length) reasons.push('the review ended in ERROR');
+        if (!review.deepError && !review.gateErrors.length && !missingRules) reasons.push('the review ended in ERROR');
     }
+    if (missingRules) reasons.push(`${plural(missingRules, 'must rule')} not checked independently`);
+    const unanswered = coverage.find(row => row.category === 'team rules' && row.item === 'not answered')?.count;
+    if (unanswered) reasons.push(`${plural(unanswered, 'team rule')} not checked by the reviewer`);
     if (!reviewerAsked) return reasons;
     const missing = reviewerMissing(reviewer, storedNotTrusted);
     if (missing) reasons.push(`model review asked for, ${missing}`);
@@ -101,14 +107,15 @@ export function reviewerMissing(reviewer: ReviewerResult | undefined, storedNotT
 
 function caveatsOf({ review, reviewer, reviewerAsked, storedNotTrusted }: ReadinessInput, coverage: CoverageRow[]): string[] {
     const caveats = reviewerAsked ? [] : modelCaveats(reviewer, storedNotTrusted);
+    const answered = review.rules?.filter(rule => rule.reviewerChecked).length;
+    if (answered && !reviewerAsked && !reviewer && !storedNotTrusted) {
+        caveats[0] = `reviewer checked ${plural(answered, 'team rule')}, full review not run`;
+    }
     const statuses = Object.values(review.report?.summary ?? {});
     const partialTests = !!review.testChanges?.incomplete.length;
     if (partialTests) caveats.push('incomplete test comparison');
     const skipped = statuses.filter(status => status === 'SKIP').length - Number(partialTests && review.report?.summary['verification-integrity'] === 'SKIP');
     if (skipped) caveats.push(`${plural(skipped, 'check')} not run`);
-    // An ERROR status already says which checks could not run; a heuristic check that crashed leaves PASS and says it here.
-    const crashed = statuses.filter(status => status === 'ERROR').length;
-    if (crashed && review.status !== 'ERROR') caveats.push(`${plural(crashed, 'check')} could not run`);
     if (review.report?.stats?.deep?.skipped) caveats.push(`deep review skipped (${review.report.stats.deep.skipped})`);
     const noted = coverage.filter(row => row.state === 'noted').reduce((n, row) => n + (row.count ?? 1), 0);
     if (noted) caveats.push(`${noted} noted`);

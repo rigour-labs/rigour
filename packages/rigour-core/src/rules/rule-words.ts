@@ -7,7 +7,7 @@
  */
 import path from 'path';
 import micromatch from 'micromatch';
-import { orderSentences, sentencesOf } from './rule-strength.js';
+import { isOrder, sentencesOf } from './rule-strength.js';
 
 export interface Ban {
     kind: 'code' | 'module' | 'path';
@@ -19,6 +19,7 @@ export interface Ban {
 
 export interface Bans {
     bans: Ban[];
+    requiredCall?: { helper: string; argument: string };
     /** The bans are all the rule orders: nothing else in it is left to check. */
     complete: boolean;
 }
@@ -89,6 +90,24 @@ function headingNarrows(headings: string[] | undefined): boolean {
     return (headings ?? []).some(h => /[a-z]/i.test(h.replace(/`[^`]*`/g, ' x ').replace(GENERAL_HEADING, ' ')));
 }
 
+/** The push invocation, not a source diff, can establish this rule. */
+export const pushOnlyRule = (rule: { text: string }): boolean =>
+    /^(?:you )?(?:never|do not|must not|must never) (?:run )?(?:git )?push (?:with |using )?--no-verify[.!]?$/i.test(rule.text.replaceAll('`', '').trim());
+
+export type CodeCheck = 'unused' | 'branch' | 'catch';
+
+export function codeChecks(rule: { text: string; headings?: string[] }): CodeCheck[] {
+    if (headingNarrows(rule.headings)) return [];
+    const text = rule.text.toLowerCase().replace(/[*_]/g, '').replace(/[.!]$/, '').trim();
+    const order = text.replace(/^(?:you )?(?:must (?:not|never)|never|do not) /, '');
+    if (/^(?:swallow (?:an error|errors)|leave empty catch blocks)(?:: every catch block (?:logs or rethrows|must log or rethrow))?$/.test(order)
+        || /^every catch block must (?:log or rethrow|rethrow or log)(?: the error)?$/.test(text)) return ['catch'];
+    if (/^(?:leave |add |introduce )?(?:dead code|dead code: no unused functions and no branches that can never run)$/.test(order)) return ['unused', 'branch'];
+    if (/^(?:leave |add |introduce )?unused functions$/.test(order)) return ['unused'];
+    if (/^(?:leave |add |introduce )?(?:unreachable branches|branches that can never run)$/.test(order)) return ['branch'];
+    return [];
+}
+
 /** What the rule bans in so many words; empty when its words alone cannot settle it. */
 export function readBans(rule: { text: string; headings?: string[] }): Bans {
     // Emphasis comes off the prose only: `*.pem` and `_private` are names as written.
@@ -96,9 +115,18 @@ export function readBans(rule: { text: string; headings?: string[] }): Bans {
     const none: Bans = { bans: [], complete: false };
     // One condition anywhere may govern all of it ("Never use `x`. Exception: the CLI.").
     if (headingNarrows(rule.headings) || CONDITION.test(plain.replace(/`[^`]*`/g, '`x`'))) return none;
-    const read = sentencesOf(plain).map(bansOf).filter((b): b is Ban[] => !!b);
-    const bans = read.flat();
-    return bans.length ? { bans, complete: orderSentences(rule.text).length <= read.length } : none;
+    const sentences = sentencesOf(plain);
+    const parts = sentences.map(bansOf);
+    const bans = parts.flatMap(part => part ?? []);
+    if (!bans.length) return none;
+    // Count coverage sentence by sentence. A bare imperative following a ban is still work to check.
+    const complete = sentences.every((sentence, i) => {
+        if (/^(?:(?:always|(?:you )?must)\s+)?(?:use|call|pass|import|return|keep|add|ensure|check|run|throw|log|write)\b/i.test(sentence)
+            || /(?:[:,]|[-–—])\s*(?:use|call|pass|import|return|always|must)\b/i.test(sentence)) return false;
+        return !!parts[i] || !isOrder(sentence);
+    });
+    const call = sentences.length === 2 && parts[0] && /^(?:use|call) `([a-z_$][\w$]*)\(([a-z_$][\w$]*)\)`(?: to convert [\w ]+ to [\w ]+)?[.!]?$/i.exec(sentences[1]);
+    return call ? { bans, complete: false, requiredCall: { helper: call[1], argument: call[2] } } : { bans, complete };
 }
 
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|rb|go|rs|java|kt|kts|cs|php|swift|scala|c|cc|cpp|h|hpp|dart|ex|exs|lua)$/;
@@ -151,7 +179,8 @@ export const isCodeFile = (file: string): boolean => CODE_FILE.test(file);
  * How a rule that stops work gets checked without a model reviewer: by its words alone, by asking the agent whose change
  * touches what it names, or, when it names nothing Rigour can look for and no person set it to stop, not at all.
  */
-export function howChecked(rule: { text: string; headings?: string[]; paths: string[]; symbols: string[]; chosen?: true }): 'words' | 'agent' | 'nothing' {
+export function howChecked(rule: { text: string; headings?: string[]; paths: string[]; symbols: string[]; chosen?: true; requirement?: boolean }): 'words' | 'agent' | 'code' | 'nothing' {
+    if (rule.requirement && codeChecks(rule).length) return 'code';
     if (readBans(rule).complete) return 'words';
     return rule.paths.length || rule.symbols.length || rule.chosen ? 'agent' : 'nothing';
 }

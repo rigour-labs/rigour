@@ -10,7 +10,7 @@
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import { findingKey, gateOf, installCommandOf, ruleWhere, TEAM_RULE, typedChecksReason, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
+import { findingKey, gateOf, installCommandOf, ruleWhere, needsRuleCheck, TEAM_RULE, typedChecksReason, type QualityReceipt, type ReviewResult } from '@rigour-labs/core';
 import { enabledHere } from './personal.js';
 import { printReceipt } from './review-receipt.js';
 
@@ -65,7 +65,11 @@ export function printHuman(result: ReviewResult, context: HumanContext): void {
     if (result.findings.length) printFindings(result, !!context.all);
     if (unfinished) console.log(chalk.yellow.bold(`${result.findings.length ? '⚠ Also not finished' : '⚠ Not finished'}: ${unfinished.why}`) + `\n  ${unfinished.fix}${result.findings.length ? '' : ' Everything else found nothing.'}\n`);
     if (context.reviewerUnavailable !== undefined) console.log(reviewerUnavailableLines(context.reviewerUnavailable, !result.findings.length && !unfinished).join('\n'));
-    else if (!unfinished && !result.findings.length) console.log(chalk.green.bold(shouldFix.length || lessons.length ? '✔ Nothing blocks this change.\n' : (uncheckedRules(result).length ? '✔ The checks found nothing to fix in what this changed.\n' : '✔ Nothing to fix in what this changed.\n')));
+    else if (!unfinished && !result.findings.length) {
+        const pending = result.rulesUnplaced || result.rules?.some(needsRuleCheck);
+        if (pending) console.log(chalk.yellow('Review incomplete. Must rules were not checked independently.\n'));
+        else console.log(chalk.green.bold(shouldFix.length || lessons.length ? '✔ Nothing blocks this change.\n' : '✔ Nothing to fix in what this changed.\n'));
+    }
 
     printRules(result);
     printShouldFix(shouldFix);

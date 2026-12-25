@@ -40,7 +40,7 @@ const branchWords = (branch?: string): string => (branch && !SHARED_BRANCH.test(
 /** Briefs and remembers it. `goal`: undefined for what the branch's name says. */
 async function briefFor(event: AgentEvent, here: Here, work: { goal?: string; lead?: string; again?: boolean }): Promise<Say | undefined> {
     const { root, settings, session, branch } = here;
-    await fetchTeamInBackground(root); // for the next one: the prompt never waits for the network
+    await fetchTeamInBackground(root, 'brief');
     lookForHabitsInBackground(root); // nor for a look at every file
     await refreshAutomaticIndex(root).catch(() => 0); // what a pull brought since the last briefing counts too
     const meaning = await goalMeaning(root, work.goal);
@@ -95,7 +95,7 @@ export async function briefIfDue(event: AgentEvent, root: string, session: Sessi
 /** The rules that stop the work, for the task in hand or, with none yet, the branch. */
 function shortFor(event: AgentEvent, { root, settings, session }: Here): Say | undefined {
     const goal = session.memory.work.said;
-    const text = shortBriefingText(briefTask(root, { ...(goal ? { goal } : {}), limit: settings.max, session: event.session, agent: event.tool, short: true }));
+    const text = shortBriefingText(briefTask(root, { ...(goal ? { goal } : {}), limit: settings.max, session: event.session, agent: event.tool, lessons: settings.lessons, short: true }));
     return text ? { context: [text] } : undefined;
 }
 

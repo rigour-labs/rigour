@@ -3,6 +3,7 @@
  * questions `rigour answer` lists, answered the same way (core person/answer.ts). The code that answers one in a chat
  * and what an answer's effect needs stay here: the page has no use for either.
  */
+import { fetchTeamInBackground } from '../agents/team-fetch.js';
 import { answerQuestion, openQuestions, planRecord, type Question } from '@rigour-labs/core';
 import { decider } from './git-identity.js';
 import { mustBeAPersons } from './studio-rules.js';
@@ -54,6 +55,7 @@ export function answerFromStudio(cwd: string, body: unknown): { did?: string } {
     const { id, answer, reason } = (body ?? {}) as { id?: unknown; answer?: unknown; reason?: unknown };
     if (typeof id !== 'string' || (answer !== 'yes' && answer !== 'no')) throw new Error('A question\'s id and an answer, yes or no, are required.');
     const note = typeof reason === 'string' ? reason.trim() : '';
-    const { did } = answerQuestion(cwd, id, { answer, by: decider(cwd), via: 'studio', ...(note ? { note } : {}) });
+    const { did, decision } = answerQuestion(cwd, id, { answer, by: decider(cwd), via: 'studio', ...(note ? { note } : {}) });
+    if (decision.approvedCorrection || (decision.kind === 'habit' && decision.answer === 'yes')) void fetchTeamInBackground(cwd, 'approved');
     return did ? { did } : {};
 }

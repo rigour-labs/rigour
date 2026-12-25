@@ -8,7 +8,7 @@
 import { isCi } from '../utils/ci.js';
 import { commonGitDir } from '../utils/local-state.js';
 import { assertOwnRepository } from '../utils/profile.js';
-import { decidedKeys, recordDecisions, type DecisionKind } from './decisions.js';
+import { decidedKeys, decisionsOf, recordDecisions, type DecisionKind } from './decisions.js';
 import { changePersonFile, readPersonFile } from './person-dir.js';
 
 const FILE = 'counted.json';
@@ -37,7 +37,9 @@ export const readAsItIs = (cwd: string): boolean => isCi(undefined) || !commonGi
 export function takeAsAPersons(cwd: string, area: Area, kind: DecisionKind, keys: () => string[]): boolean {
     if (readSeen(cwd).looked.includes(area)) return false;
     try {
-        recordDecisions(cwd, keys().map(key => ({ kind, key, answer: 'yes', by: 'there before', via: 'upgrade' })));
+        // A first sync may be the first read after an approval. Keep that person's exact decision.
+        const existing = new Set(decisionsOf(cwd, kind).map(d => d.key));
+        recordDecisions(cwd, keys().filter(key => !existing.has(key)).map(key => ({ kind, key, answer: 'yes', by: 'there before', via: 'upgrade' })));
         changePersonFile(cwd, FILE, () => readSeen(cwd), seen => { seen.looked = [...new Set([...seen.looked, area])]; });
     } catch {
         // a home that cannot be written: taken as it is, now and next time

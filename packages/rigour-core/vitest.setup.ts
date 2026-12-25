@@ -9,7 +9,7 @@ import { CI_MARKERS } from './src/telemetry/telemetry.js';
 // no judge runs code in CI), so a test means CI only when it says so, and runs the same on a laptop and in CI.
 for (const name of CI_MARKERS) delete process.env[name];
 // Nor an agent's: some decisions are only a person's, and a test means an agent only when it says so.
-for (const name of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CURSOR_AGENT', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'GEMINI_CLI', 'CLINE_ACTIVE']) delete process.env[name];
+for (const name of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CURSOR_AGENT', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_CI', 'CODEX_THREAD_ID', 'GEMINI_CLI', 'CLINE_ACTIVE']) delete process.env[name];
 
 // Always a throwaway home, never the developer's or CI's own (a real RIGOUR_HOME would steer every test), and no
 // reviewer choice from the shell: the environment layer of the reviewer settings is set by a test that means it.

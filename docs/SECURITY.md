@@ -4,10 +4,9 @@ This page is for the person who approves Rigour. It lists every network connecti
 
 ## The short version
 
-- Rigour's checks run locally. Apart from the update check and the one-time downloads listed below, a plain `rigour check`, `rigour review` or an agent hook reads your files and git history and makes no network call.
-- Every network call is either something you asked for (a model review, a team database, posting on a pull request), a download Rigour needs once (the semantic search library, a local model), or one of two background calls you can switch off: the update check and opt-in telemetry.
+- Local checks read files and git history. A review or agent hook can automatically ask a configured reviewer CLI
+  about unresolved mandatory rules. The CLI may send code to its provider and incur usage charges.
 - API keys and the team database URL are stored in plain JSON in Rigour's home, readable only by your user (file mode `0600`). Environment variables work instead of stored values.
-- Code leaves the machine only when you enable a model: a cloud provider you chose with a key, or the agent CLIs you already use when the reviewer is on.
 - `RIGOUR_OFFLINE=1` makes Rigour contact only addresses you configured, and `rigour doctor` lists every address it would contact. For a network whose only way out is your own model gateway, see [Behind a model gateway](./GATEWAY.md).
 
 ## Every outbound connection
@@ -20,15 +19,18 @@ Rigour's home is `~/.rigour`, or `$RIGOUR_HOME/.rigour` when `RIGOUR_HOME` is se
 | --- | --- | --- | --- |
 | A cloud model provider: `api.anthropic.com` (through the Anthropic SDK), `api.openai.com`, `generativelanguage.googleapis.com`, `api.groq.com`, `api.mistral.ai`, `api.together.xyz`, `api.fireworks.ai`, `api.deepseek.com`, `api.perplexity.ai`, `openrouter.ai`, or the URL you give with `--api-base-url` | `rigour check`, `rigour scan` or `rigour review` with `--deep`, `--pro`, `--max` or `-k`, when a key is found (`-k`, then `RIGOUR_API_KEY`, then `rigour settings set-key`); or an agent calling the deep MCP tool with a key | Your API key, and prompts built from the changed code. In a review the model may also call two read-only tools, `read_file` (at most 200 lines a call) and `grep`, inside the repository. Files that look like secrets (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_*`, `.npmrc`, `.netrc`, `credentials`, `credentials.json`) are never read for the model | Do not pass those flags. Without one of them no model runs |
 | Ollama at `http://localhost:11434/v1` or LM Studio at `http://localhost:1234/v1` | As above, with `--provider ollama` or `--provider lmstudio`. No key is needed | The same prompts, to your own machine | As above |
-| `huggingface.co`, file `datasets/rigour-labs/rigour-rlaif-data/resolve/main/latest_version.json` | Only while a local model is being downloaded (`--deep` with no key, or `rigour deep pull`), at most once a day | A plain GET | `HF_ENDPOINT` moves it to a mirror; `RIGOUR_OFFLINE=1` skips it unless `HF_ENDPOINT` is set; or stage the model ahead of time (see the air-gapped section) |
-| `huggingface.co`, the model file (`rigour-labs/rigour-<tier>-v<version>-gguf`, or the stock `Qwen/Qwen2.5-Coder-*-Instruct-GGUF` if the fine-tuned one cannot be fetched) | The first local model run for a tier, or `rigour deep pull`. A cached model is used without any network call | A GET. When Hugging Face's ETag carries the file's SHA-256, the download must match it or it is deleted | `--model-path <file.gguf>` uses a file you supply; `HF_ENDPOINT` moves the download to a mirror; `RIGOUR_OFFLINE=1` refuses it unless `HF_ENDPOINT` is set |
 | `github.com/ggml-org/llama.cpp/releases/download/b5604/...` | The first local model run, when no working `llama-cli` is installed. Rigour looks in `~/.rigour/bin` and on `PATH` first | A GET. The archive must match a SHA-256 pinned in Rigour's source, or it is refused | Install `llama-cli` yourself, or run `rigour deep pull` on a connected machine and copy `~/.rigour/bin`. `RIGOUR_OFFLINE=1` refuses the download |
 
 Note for proxies: `--api-base-url` sends every provider's calls, Anthropic's included, to the URL you give. Under `RIGOUR_OFFLINE=1` a cloud provider runs only with `--api-base-url`. `HTTPS_PROXY` and `HTTP_PROXY` apply to Rigour's own calls on Node 24 and later ([Proxies](./GATEWAY.md#proxies)).
 
 ### The reviewer (your agent CLIs)
 
-The reviewer is off by default (`review.reviewer.enabled: false` in `rigour.yml`). When a team or a person turns it on, Rigour runs the coding-agent CLIs already installed on the machine: `claude`, `cursor-agent` or `codex`. Each CLI talks to its own vendor, or to the gateway its own settings name (`ANTHROPIC_BASE_URL`, a Codex provider's `base_url`), with its own login; Rigour gives it no key. Under `RIGOUR_OFFLINE=1` a CLI that would call its vendor's public API is not run ([Behind a model gateway](./GATEWAY.md)).
+A local review with unresolved mandatory rules can invoke the first eligible configured read-only CLI automatically.
+The prompt includes rule text, file paths and added lines. The CLI can read more of the checkout for context.
+The same reviewer isolation, offline restrictions and spending caps apply. Rigour skips this call for independent
+reviews and when your personal settings specify `reviewer.enabled: false`. Any unresolved order stays unchecked.
+
+Full pull request review is off by default (`review.reviewer.enabled: false` in `rigour.yml`). When a team or a person turns it on, Rigour runs the coding-agent CLIs already installed on the machine: `claude`, `cursor-agent` or `codex`. Each CLI talks to its own vendor, or to the gateway its own settings name (`ANTHROPIC_BASE_URL`, a Codex provider's `base_url`), with its own login; Rigour gives it no key. Under `RIGOUR_OFFLINE=1` a CLI that would call its vendor's public API is not run ([Behind a model gateway](./GATEWAY.md)).
 
 | Destination | When | What is sent | How to turn it off |
 | --- | --- | --- | --- |
@@ -173,7 +175,7 @@ Then:
 | --- | --- |
 | Install | From an internal npm registry or mirror. A team's committed hooks and the MCP entry run `npx --yes @rigour-labs/cli@<version>` and `npx -y @rigour-labs/mcp@<version>` (the same version), which must resolve there or from the npm cache; a personal install's hooks run the installed CLI |
 | Setup | `rigour setup --no-semantic` (or install `@huggingface/transformers@4.3.1` from your mirror; its embedding model is fetched on first use from Hugging Face, or from the mirror `HF_ENDPOINT` names) |
-| Model review | Leave `--deep`, `--pro`, `--max` and `-k` off. For a local model, run `rigour deep pull` (add `--pro` for the larger model) on a connected machine and copy `~/.rigour/bin` and `~/.rigour/models`, or pass `--model-path <file.gguf>` with `llama-cli` on `PATH`. For an internal endpoint, use `-k <key> --provider <name> --api-base-url <url> --model-name <model>`: an OpenAI-compatible server, or a gateway in front of Anthropic with `--provider claude` |
+| Model review | Leave `--deep`, `--pro`, `--max` and `-k` off. For a local model, pass `--provider local --model-path <file.gguf>` with `llama-cli` on `PATH`. For an internal endpoint, use `-k <key> --provider <name> --api-base-url <url> --model-name <model>`: an OpenAI-compatible server, or a gateway in front of Anthropic with `--provider claude` |
 | Reviewer | Keep `review.reviewer.enabled: false`, use the API judge with your gateway's `url`, or point each CLI at your gateway (`ANTHROPIC_BASE_URL`, a Codex provider `base_url`); under offline a CLI that would reach its vendor is not run |
 | Checks that call out | Keep `gates.deprecated_dependencies.enabled: false` (the default) or set its `registry`; do not run `rigour security-audit`, or point npm at a mirror |
 | Team | No team database, or one on your network |

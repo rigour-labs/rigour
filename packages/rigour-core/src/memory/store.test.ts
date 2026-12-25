@@ -45,6 +45,17 @@ afterEach(() => {
 });
 
 describe('notes in a repository with several worktrees', () => {
+    it('never shares notes through a partial Git directory above unrelated projects', () => {
+        const a = path.join(root, 'orders');
+        const b = path.join(root, 'billing');
+        for (const dir of [a, b, path.join(root, '.git', 'info')]) fs.mkdirSync(dir, { recursive: true });
+        remember(a, 'units', 'Use cents');
+        expect(kept(a)).toEqual({ units: 'Use cents' });
+        expect(kept(b)).toEqual({});
+        expect(memoryFile(a, 'repo')).toBe(path.join(a, '.rigour', 'memory.json'));
+        expect(memoryFile(repo, 'repo')).toBe(path.join(repo, '.git', 'rigour', 'memory.json'));
+    });
+
     it('saved in one are in the brief of the next, of the main checkout and of a folder inside', () => {
         const [one, two] = [worktree(repo, 'one'), worktree(repo, 'two')];
         remember(one, 'retry_policy', 'Wrap outbound HTTP calls in withRetry from lib/net.');

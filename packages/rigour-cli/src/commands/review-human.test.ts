@@ -58,7 +58,8 @@ describe('rigour review, as a person reads it', () => {
     it('says which must rules nothing checked and which rest on the agent\'s word, and never "nothing to fix" over an unchecked one', () => {
         const rule = { id: 'a', source: 'AGENTS.md', line: 4, text: 'Every job must take the lock.', stops: true, files: ['src/a.ts'] };
         const text = show(result({ rules: [{ ...rule, state: 'not-checked' }, { ...rule, id: 'b', line: 5, state: 'agent-says-kept', at: 'src/a.ts:2', said: 'the lock is taken first' }], rulesUnplaced: 2 }));
-        expect(text).toContain('✔ The checks found nothing to fix in what this changed.');
+        expect(text).toContain('Review incomplete. Must rules were not checked independently.');
+        expect(text).not.toMatch(/nothing to fix/i);
         expect(text).toContain('Not checked, though this change touches what they are about: 1');
         expect(text).toContain('AGENTS.md:4  Every job must take the lock.');
         expect(text).toContain('The agent that wrote this says so itself; no one else checked: 1');

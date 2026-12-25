@@ -19,6 +19,20 @@ const lesson = (id: string, file: string, text: string, prs: number[], extra: Pa
 const newFile = { files: ['src/reports.ts'], symbols: new Set(['weeklyReport', 'renderTotals']) };
 
 describe('how far a lesson reaches', () => {
+    it('does not apply a retry correction to an unrelated discount change in the same file', () => {
+        const retry = lesson('retry', 'src/orders.ts', 'Reuse the idempotency key on retries.', [2], { symbols: ['idempotencyKey', 'retryOrder'] });
+        const match = (name: string) => matchLessons([retry], { files: [retry.file], symbols: new Set([name]) });
+        expect(match('oldDiscount')).toEqual([]);
+        expect(match('cancelOrder')).toEqual([]);
+        const other = 'src/other.ts';
+        const symbols = new Set(retry.symbols);
+        expect(matchLessons([retry], { files: [retry.file, other], symbols, byFile: new Map([[retry.file, new Set(['cancelOrder'])], [other, symbols]]) })).toEqual([]);
+        for (const promotedBy of ['person', 'correction'] as const) {
+            expect(matchLessons([{ ...retry, promotedBy }], { files: [other], symbols })).toEqual([]);
+        }
+        expect(match('retryOrder')).toEqual([retry]);
+    });
+
     it('a lesson a person made a repository standard reaches every change; one left on its file does not', () => {
         const scan = lesson('scan', 'src/orders.ts', 'Filter in the query, not after a full read.', [1, 6], { scope: 'repo' });
         const echo = lesson('echo', 'src/inventory.ts', 'Do not echo identifiers from config objects into logs.', [2]);

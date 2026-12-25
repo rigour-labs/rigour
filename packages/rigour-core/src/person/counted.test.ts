@@ -9,6 +9,8 @@ import { decideLesson, readLessons, scopeLesson, type ReviewLesson } from '../re
 import { dismissedKeys, dismissFinding } from '../review/quiet.js';
 import { readReviewDismissals } from '../review/reviewer/context.js';
 import { allowSettings, loadCountedConfig, looserLine } from './counted-config.js';
+import { decisionOn, recordDecision } from './decisions.js';
+import { takeAsAPersons } from './counted.js';
 import { openQuestions } from './questions.js';
 import { teamText } from './team-base.js';
 import { takeStock, uncountedNotes } from './uncounted.js';
@@ -50,6 +52,13 @@ describe('a dismissal', () => {
         git('merge', '-q', '--ff-only', 'work');
         git('checkout', '-q', '-b', 'next');
         expect([...dismissedKeys(repo)]).toEqual([A, B]);
+    });
+
+    it('keeps an explicit decision made before the first read of an old store', () => {
+        const first = recordDecision(repo, { kind: 'lesson', key: 'edit-a', answer: 'yes', by: 'sam', via: 'chat', approvedCorrection: 'approved' });
+        takeAsAPersons(repo, 'lessons', 'lesson', () => ['edit-a', 'edit-b']);
+        expect(decisionOn(repo, 'lesson', 'edit-a')).toEqual(first);
+        expect(decisionOn(repo, 'lesson', 'edit-b')?.via).toBe('upgrade');
     });
 
     it('that was there before the upgrade stays, whoever looks first', () => {

@@ -1,5 +1,5 @@
 /**
- * Where Rigour downloads from Hugging Face: the local model files, the model version check and the embedding model.
+ * Where Rigour downloads from Hugging Face: the embedding model.
  * `HF_ENDPOINT` (the variable Hugging Face's own tools read) points them at a mirror, such as a company's
  * `https://hf-mirror.internal`. Downloads are https only (http-download.ts), so a value that is not an https URL is
  * warned about once and the default is used; under RIGOUR_OFFLINE=1 it counts as not set, and the refusal says why.
@@ -77,9 +77,4 @@ export function semanticDegradedNote(env: Env = process.env): string {
     const why = isOffline(env) && !hfEndpoint(env).configured
         ? ` (${offlineRefusal('huggingface.co for the embedding model', `${hfOfflineAllow(env)}, or run once online to cache it`)})` : '';
     return `Semantic enrichment is degraded${why}; structural and text retrieval remain available.`;
-}
-
-/** A file on the Hugging Face host: `repo` and `file` joined under `/resolve/main/`. */
-export function hfFileUrl(repo: string, file: string, env: Env = process.env): string {
-    return `${hfBase(env)}/${repo}/resolve/main/${file}`;
 }

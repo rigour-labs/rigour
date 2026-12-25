@@ -24,7 +24,7 @@ import { REPORT_ONLY_PREFIX, reportOnly } from './report-only.js';
 import {
     alreadyReviewed, appendAgentEvent, appendTaskEvent, clearStopAttempts, countUsage, loadCountedConfig, takeStock, uncountedNotes, nextStopAttempt, recordFixLessons, recordReviewed, recordReviewOutcome, workFingerprint,
     sessionBaseline, STOP_MAX_ATTEMPTS, stopReview, teamMessage, untaught, recordTaught, captureHumanEdits, wordingRequest, Logger, type Config,
-    changeSoFar, heldLast, mayAskWording, repositoryTop, ruleWordingRequest,
+    changeSoFar, readLessons, heldLast, mayAskWording, repositoryTop, ruleWordingRequest,
 } from '@rigour-labs/core';
 import type { AgentTool } from '../agents/event.js';
 import { questionAtFinish } from '../agents/person-part.js';
@@ -51,7 +51,7 @@ export async function hooksStopCommand(told: StopTool, stdin: string, fallbackCw
     const cwd = repositoryTop(from) ?? from;
     const named = payload.session_id || payload.conversation_id;
     const held = await judgedAtStop(tool, payload, cwd, named || 'default');
-    if (held || !named) return held;
+    if (held || !named || (tool === 'cursor' && (payload.loop_count ?? 0) >= STOP_MAX_ATTEMPTS)) return held;
     const wording = await wordingAtFinish(tool, payload, cwd, named);
     // Finishing: the one moment a question for the person breaks into nothing. Cursor's stop has no line for them.
     if (wording || tool === 'cursor') return wording;
@@ -66,35 +66,37 @@ async function judgedAtStop(tool: StopTool, payload: StopPayload, cwd: string, s
         process.stderr.write(`Rigour stop review: ${conflict}\n`);
         return '';
     }
+    // Cursor cannot accept another follow-up, but the last repair still needs a verdict.
+    if (tool === 'cursor' && (payload.loop_count ?? 0) >= STOP_MAX_ATTEMPTS) return reviewAtStop(tool, cwd, session, true);
     // The plan a person approved, when there is one, judges the finish with the review (agents/plan-finish.ts).
     return planAtStop({ tool, cwd, session }, () => reviewAtStop(tool, cwd, session));
 }
 
-async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promise<string> {
+async function reviewAtStop(tool: StopTool, cwd: string, session: string, atLimit = false): Promise<string> {
     // A turn that changed nothing since the last review has nothing new to say: no repeated list.
-    let config: Config | undefined;
+    let attempt: number | undefined;
     try {
-        config = await loadHookConfig(cwd);
-    } catch {
-        // a broken rigour.yml is reported by the review below
-    }
-    const fingerprint = workFingerprint(cwd, ['.rigour', config?.output?.report_path ?? 'rigour-report.json', 'rigour-fix-packet.json']);
-    if (alreadyReviewed(cwd, session, fingerprint)) return '';
-    const attempt = nextStopAttempt(cwd, session);
-    if (attempt > STOP_MAX_ATTEMPTS) return '';
-    try {
-        const loaded = config ?? await loadHookConfig(cwd);
+        const loaded = await loadHookConfig(cwd);
+        // The team can approve or withdraw a correction without changing this checkout.
+        const reportingOnly = reportOnly(cwd, loaded);
+        const lessons = readLessons(cwd).filter(l => l.state === 'verified');
+        const context = JSON.stringify([reportingOnly, lessons]);
+        const fingerprint = workFingerprint(cwd, ['.rigour', loaded.output?.report_path ?? 'rigour-report.json', 'rigour-fix-packet.json'], context);
+        if (alreadyReviewed(cwd, session, fingerprint)) return '';
+        attempt = nextStopAttempt(cwd, session);
+        const exhausted = atLimit || attempt > STOP_MAX_ATTEMPTS;
         // The gates' progress lines go to a log file in the git directory, as the push gate's do: the agent's terminal
         // shows the verdict only (RIGOUR_VERBOSE: on stderr as they happen).
-        const run = () => stopReview(cwd, loaded, attempt, sessionBaseline(cwd, session));
+        const current = Math.min(attempt, STOP_MAX_ATTEMPTS);
+        const run = () => stopReview(cwd, loaded, current, sessionBaseline(cwd, session));
         const logged: string[] = [];
         const review = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
         if (logged.length) writeHookLog(cwd, STOP_LOG, [`## log\n${logged.join('\n')}`]);
         // A team's first week: what would have held the agent is said, and the agent finishes (report-only.ts).
-        const reportingOnly = reportOnly(cwd, loaded);
         const reporting = review.block && reportingOnly;
         if (reporting) process.stderr.write(`${REPORT_ONLY_PREFIX} the agent would have been held to fix:\n${review.message}\n`);
-        const decision = reporting ? { ...review, block: false } : review;
+        // Bound automatic retries, never the recheck. A repair after the last attempt still has to be evaluated.
+        const decision = reporting || exhausted ? { ...review, block: false } : review;
         const nothing = decision.reviewedFiles.length === 0;
         appendAgentEvent(cwd, { type: 'stop_review', tool, session, blocked: decision.block, blocking: decision.blocking, against: decision.against, ...(decision.held.length ? { findings: decision.held.slice(0, 20) } : {}), ...(nothing ? { nothing_to_review: true } : {}) });
         appendTaskEvent(cwd, { kind: 'stop-review', agent: tool, session, blocked: decision.block, blocking: decision.blocking, files: decision.reviewedFiles });
@@ -102,7 +104,10 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
         countUsage('stop_review', 1, { agent: tool });
         if (decision.block) countUsage(attempt > 1 ? 'stop_block_repeat' : 'stop_block', 1, { agent: tool });
         // A broken or unanswered rule is not settled by finishing again: the same work is held until the attempts run out.
-        if (!decision.block || !decision.rulesOpen) recordReviewed(cwd, session, fingerprint);
+        recordReviewed(cwd, session, review.rulesOpen && !reporting ? undefined : fingerprint);
+        if (exhausted && review.block && !reporting) {
+            return review.rulesOpen ? tellPerson(tool, 'Automatic retries stopped. Team rules remain unresolved.\n' + review.message) : '';
+        }
         const capture = recordReviewOutcome(cwd, decision.findings, decision.reviewedFiles, 'stop');
         await recordFixLessons(cwd, capture.fixes).catch(() => undefined); // learning never blocks the agent
         let corrections = '';
@@ -121,13 +126,25 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
         if (!decision.block) {
             clearStopAttempts(cwd, session);
             // Nothing to hold the agent for: what does not count is said to the person beside it.
-            if (!asides.length || reportingOnly) return uncounted ? tellPerson(tool, uncounted) : '';
+            if (exhausted || !asides.length || reportingOnly) return uncounted ? tellPerson(tool, uncounted) : '';
         }
-        return blockWith(tool, [decision.block ? decision.message : '', ...asides, uncounted].filter(Boolean).join('\n\n'));
+        // An unchecked order holds the review, but must not prevent the team from clarifying that order.
+        // The approval code goes only to the person, never in the reason sent back to the writer.
+        let question: string | undefined;
+        if (decision.onlyUncheckedRules && loaded.gates.team_rules?.ask_agent !== false && session !== 'default') {
+            try {
+                if (mayAskWording(cwd, session)) asides.push(ruleWordingRequest(cwd, session, changeSoFar(cwd, sessionBaseline(cwd, session))));
+                if (tool !== 'cursor') question = questionAtFinish(cwd, session);
+            } catch {
+                // A missing proposal cannot clear the outstanding check.
+            }
+        }
+        return blockWith(tool, [decision.block ? decision.message : '', ...asides, uncounted].filter(Boolean).join('\n\n'), question);
     } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(`Rigour stop review failed: ${reason}\n`);
-        return attempt === 1
+        attempt ??= nextStopAttempt(cwd, session);
+        return !atLimit && attempt === 1
             ? blockWith(tool, `Rigour could not review this change: ${reason}\nFix the cause (often rigour.yml) and finish again; the next stop is not blocked.`)
             : '';
     }
@@ -166,13 +183,13 @@ function tellPerson(tool: StopTool, message: string): string {
     return tool !== 'cursor' ? JSON.stringify({ systemMessage: `Rigour: ${message}` }) : '';
 }
 
-function blockWith(tool: StopTool, message: string): string {
-    return tool !== 'cursor' ? JSON.stringify({ decision: 'block', reason: message }) : JSON.stringify({ followup_message: message });
+function blockWith(tool: StopTool, message: string, systemMessage?: string): string {
+    return tool !== 'cursor' ? JSON.stringify({ decision: 'block', reason: message, systemMessage }) : JSON.stringify({ followup_message: message });
 }
 
 /** Review only a finished turn; Cursor's aborted or errored runs are left alone. */
 function shouldReview(tool: StopTool, payload: StopPayload): boolean {
-    if (tool === 'cursor') return (payload.status ?? 'completed') === 'completed' && (payload.loop_count ?? 0) < STOP_MAX_ATTEMPTS;
+    if (tool === 'cursor') return (payload.status ?? 'completed') === 'completed';
     return true;
 }
 

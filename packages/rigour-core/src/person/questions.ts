@@ -85,7 +85,9 @@ export function questionForSession(cwd: string, session: string): Question | und
 
 /** Records the person's answer and takes the question off the list. What a yes does is person/answer.ts's. */
 export function settleQuestion(cwd: string, question: Question, given: Pick<Decision, 'answer' | 'by' | 'via' | 'note'>): Decision {
-    const decision = recordDecision(cwd, { kind: question.kind, key: question.key, ...given });
+    const approvedCorrection = question.kind === 'lesson' && given.answer === 'yes' && question.proposal && typeof question.data?.file === 'string'
+        ? createHash('sha256').update(question.data.file + '\u0000' + question.proposal).digest('hex') : undefined;
+    const decision = recordDecision(cwd, { kind: question.kind, key: question.key, ...given, ...(approvedCorrection ? { approvedCorrection } : {}) });
     change(cwd, store => { store.questions = store.questions.filter(q => q.id !== question.id); });
     return decision;
 }

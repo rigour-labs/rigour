@@ -22,7 +22,7 @@ import { diffFromGit, type DiffSource } from '../review/git-diff.js';
 import { branchBase } from '../gates/logic-drift-git-base.js';
 import { branchFailures } from '../review/branch-checks.js';
 import { describeLesson, type LessonView } from '../review-learning/team-lessons.js';
-import { ruleWhere, type RuleStatus } from '../rules/rule-check.js';
+import { needsRuleCheck, ruleWhere, type RuleStatus } from '../rules/rule-check.js';
 import { hookGoalDescription, recordGoal } from '../goal/hook.js';
 
 export const STOP_MAX_ATTEMPTS = 3;
@@ -46,6 +46,8 @@ export interface StopDecision {
     guidance: TeamGuidance[];
     /** A written rule is broken or was asked about and not answered: the same work is held again (up to the attempt cap), not let through as already seen. */
     rulesOpen: boolean;
+    /** A wording proposal may help when there is no concrete repair or acknowledgment to do first. */
+    onlyUncheckedRules?: boolean;
 }
 
 export interface TeamGuidance { key: string; text: string }
@@ -98,20 +100,21 @@ export async function stopReview(cwd: string, config: Config, attempt: number, s
     recordGoal(cwd, 'stop', goalDescription, result);
     const task = buildReviewTask(cwd, diff, config.gates.deep?.router, config.gates.deep?.review_lessons, config.gates.deep?.repo_rules ?? false);
     const unreviewed = config.hooks?.require_review_ack ? task.items : [];
-    const unanswered = config.gates.team_rules?.ask_agent === false ? [] : (result.rules ?? []).filter(r => r.state === 'not-checked');
+    const unanswered = (result.rules ?? []).filter(needsRuleCheck);
     const settled = new Set((result.rules ?? []).map(r => r.text));
     const reviewed = {
         findings: result.findings, reviewedFiles: Object.keys(result.changedLines), against,
         // A rule checked or asked about below is not put to the agent a second time as guidance.
         // A habit was told before the code was written; it holds nobody up at the end.
-        guidance: teamGuidance({ lessons: task.lessons.filter(l => !l.habit), rules: task.rules.filter(r => !settled.has(r.text)) }),
+        guidance: teamGuidance({ lessons: task.lessons.filter(l => !l.habit && !settled.has(l.text)), rules: task.rules.filter(r => !settled.has(r.text)) }),
+        onlyUncheckedRules: unanswered.length > 0 && !blocking.length && !unreviewed.length,
         rulesOpen: unanswered.length > 0 || (result.rules ?? []).some(r => r.stops && r.state === 'broken'),
     };
     if (blocking.length === 0 && unreviewed.length === 0 && unanswered.length === 0) return { block: false, message: '', blocking: 0, held: [], ...reviewed };
     const message = [
         ...(blocking.length ? [stopMessage(blocking, attempt)] : []),
         ...(unreviewed.length ? [reviewAckMessage(unreviewed, attempt)] : []),
-        ...(unanswered.length ? [rulesMessage(unanswered, attempt)] : []),
+        ...(unanswered.length ? [rulesMessage(unanswered, attempt, config.gates.team_rules?.ask_agent !== false)] : []),
     ].join('\n\n');
     return { block: true, message, blocking: blocking.length + unreviewed.length + Math.min(unanswered.length, MAX_RULES_ASKED), held: blocking.map(heldProblem), ...reviewed };
 }
@@ -144,14 +147,17 @@ export function teamMessage(guidance: TeamGuidance[]): string {
 }
 
 /** What the agent is asked about rules only a reader of the change can judge: its answer needs a line to show for it, and stays its own word. */
-function rulesMessage(rules: RuleStatus[], attempt: number): string {
+function rulesMessage(rules: RuleStatus[], attempt: number, ask: boolean): string {
     const asked = rules.slice(0, MAX_RULES_ASKED);
     const more = rules.length - asked.length;
     return [
-        `${asked.length} rule${asked.length === 1 ? '' : 's'} your team wrote as must appl${asked.length === 1 ? 'ies' : 'y'} to this change, and nothing has checked ${asked.length === 1 ? 'it' : 'them'} (attempt ${attempt} of ${STOP_MAX_ATTEMPTS}). Read your change against each:`,
+        `${asked.length} rule${asked.length === 1 ? '' : 's'} your team wrote as must appl${asked.length === 1 ? 'ies' : 'y'} to this change, and no independent check has verified ${asked.length === 1 ? 'it' : 'them'} (attempt ${attempt} of ${STOP_MAX_ATTEMPTS}). Read your change against each:`,
         ...asked.map(r => `- [${r.id}] ${ruleWhere(r)}${narrowedTo(r)}: ${r.text}\n  Your change: ${r.files.slice(0, 4).join(', ')}${r.files.length > 4 ? ` and ${r.files.length - 4} more` : ''}`),
+        'Not checked independently. Fix any break and rerun with an available reviewer. A writer’s answer alone cannot clear this check.',
+        ...(ask && asked.some(r => r.state === 'not-checked') ? [
         'If your change breaks one, fix it. Then answer each: rigour rules answer <id> --verdict kept|broken|not-applicable --quote "<a line of your change that shows it>" --note "<what you checked>"',
         'Answer broken when it is broken and you cannot fix it: a person decides then. Never answer kept without having looked: your answer is shown as yours.',
+        ] : []),
         ...(more > 0 ? [`${more} more ${more === 1 ? 'is' : 'are'} asked once these are answered.`] : []),
     ].join('\n');
 }
@@ -176,7 +182,9 @@ export function stopMessage(findings: Failure[], attempt: number): string {
     const more = findings.length > MAX_LISTED ? [`- …and ${findings.length - MAX_LISTED} more (run \`rigour review\`).`] : [];
     return [
         `Rigour review found ${findings.length} issue(s) to fix in what this branch changed (attempt ${attempt} of ${STOP_MAX_ATTEMPTS}).`,
-        'Fix them before finishing, or explain why a finding is wrong:',
+        findings.some(f => f.id === 'team-rule')
+            ? 'Apply the following fixes to your last edit. Return the corrected code for recheck.'
+            : 'Fix them before finishing, or explain why a finding is wrong:',
         ...listed,
         ...more,
     ].join('\n');

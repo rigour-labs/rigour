@@ -118,7 +118,7 @@ export function buildLlamaArgs(input: LlamaArgsInput): string[] {
 
 /**
  * Context window large enough for prompt + output, rounded up to 1024 and
- * clamped to what Qwen2.5-Coder was trained on. The b5604 default is 4096,
+ * bounded by MAX_CONTEXT. The b5604 default is 4096,
  * which silently truncates code-bearing prompts.
  */
 export function contextSizeFor(prompt: string, maxTokens: number): number {

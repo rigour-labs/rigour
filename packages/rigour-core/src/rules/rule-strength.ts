@@ -42,7 +42,13 @@ function orders(sentence: string): boolean {
 
 /** The sentences of a rule that give an order, as worded. */
 export function orderSentences(text: string): string[] {
-    return sentencesOf(wordingOf(text)).filter(orders);
+    // In a descriptive list ("What the report shows: the issues that must be fixed, ...")
+    // the relative clause identifies a category. Keep direct orders, including later ones in the same list.
+    const wording = wordingOf(text).replace(
+        /(^|[.!?]\s+)what (?:the |this )?[^.!?:;]{1,80}\b(?:shows|lists|includes|reports|rejects|refuses|displays)\b[^.!?:;]{0,60}:\s+(?:the )?[^.!?:;,]{1,80}\b(?:that|which) must be (?:fixed|resolved|addressed|reviewed)(?=,)/gi,
+        match => match.replace(/\b(that|which) must be /i, '$1 are '),
+    );
+    return sentencesOf(wording).filter(orders);
 }
 
 /** Whether the rule is worded as an order: a break of one can stop work. */

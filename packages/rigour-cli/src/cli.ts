@@ -124,10 +124,10 @@ program
     .option('--json', 'Output report in JSON format')
     .option('-i, --interactive', 'Run in interactive mode with rich output')
     .option('-c, --config <path>', 'Path to custom rigour.yml configuration')
-    .option('--deep', 'Enable deep LLM-powered analysis (local lite model, 500MB one-time download)')
-    .option('--pro', 'Use full deep model for analysis (Qwen2.5-Coder-1.5B, 900MB)')
-    .option('--max', 'Use the strongest local model (Qwen2.5-Coder-7B, 4.7GB; 16GB RAM)')
-    .option('--model-path <gguf>', 'Run a local GGUF instead of the published model (to evaluate a fine-tune)')
+    .option('--deep', 'Use a configured provider or supply a local GGUF with --model-path')
+    .option('--pro', 'Use the deep analysis profile with your selected model')
+    .option('--max', 'Use extended local analysis with your GGUF file')
+    .option('--model-path <gguf>', 'GGUF file for local deep analysis (required in local mode)')
     .option('-k, --api-key <key>', 'Use cloud API key instead of local model (BYOK)')
     .option('--provider <name>', 'Cloud provider: claude, openai, gemini, groq, mistral, together, deepseek, ollama, or any OpenAI-compatible')
     .option('--api-base-url <url>', 'Custom API base URL (for self-hosted or proxy endpoints)')
@@ -138,11 +138,10 @@ program
     .addHelpText('after', `
 Examples:
   $ rigour check                                          # AST only. Instant. Free.
-  $ rigour check --deep                                   # AST + local LLM (lite, 500MB one-time)
-  $ rigour check --deep --pro                             # AST + full deep model (900MB)
+  $ rigour check --deep --provider local --model-path ./model.gguf
   $ rigour check --deep -k sk-ant-xxx                     # AST + Claude API (BYOK)
   $ rigour check --deep -k gsk_xxx --provider groq        # Use Groq
-  $ rigour check --deep -k xxx --provider ollama          # Use local Ollama
+  $ rigour check --deep -k xxx --provider ollama --model-name <name>
   $ rigour check --deep -k xxx --provider custom --api-base-url http://my-server/v1  # Any endpoint
   $ rigour check ./src --deep                             # Deep on specific directory
   $ rigour check --ci                                     # CI environment
@@ -158,10 +157,10 @@ program
     .option('--ci', 'CI mode (minimal output, non-zero exit on fail)')
     .option('--json', 'Output report in JSON format')
     .option('-c, --config <path>', 'Path to custom rigour.yml configuration (optional)')
-    .option('--deep', 'Enable deep LLM-powered analysis (local lite model, 500MB one-time download)')
-    .option('--pro', 'Use full deep model for analysis (Qwen2.5-Coder-1.5B, 900MB)')
-    .option('--max', 'Use the strongest local model (Qwen2.5-Coder-7B, 4.7GB; 16GB RAM)')
-    .option('--model-path <gguf>', 'Run a local GGUF instead of the published model (to evaluate a fine-tune)')
+    .option('--deep', 'Use a configured provider or supply a local GGUF with --model-path')
+    .option('--pro', 'Use the deep analysis profile with your selected model')
+    .option('--max', 'Use extended local analysis with your GGUF file')
+    .option('--model-path <gguf>', 'GGUF file for local deep analysis (required in local mode)')
     .option('-k, --api-key <key>', 'Use cloud API key instead of local model (BYOK)')
     .option('--provider <name>', 'Cloud provider: claude, openai, gemini, groq, mistral, together, deepseek, ollama')
     .option('--api-base-url <url>', 'Custom API base URL')
@@ -170,8 +169,7 @@ program
     .addHelpText('after', `
 Examples:
   $ rigour scan                                     # Zero-config AST scan
-  $ rigour scan --deep                              # Zero-config + local LLM deep analysis
-  $ rigour scan --deep --pro                        # Zero-config + larger local model
+  $ rigour scan --deep --provider local --model-path ./model.gguf
   $ rigour scan --deep -k sk-ant-xxx                # Zero-config + Claude API
   $ rigour scan --deep --provider groq -k gsk_xxx   # Zero-config + Groq
   $ rigour scan ./src --deep                        # Deep scan specific directory
@@ -316,9 +314,9 @@ program
     .option('--base <ref>', 'Review this branch against a base ref, e.g. main (a pull request)')
     .option('--files <paths>', 'Review only these of the changed files, comma separated (default: every changed file); with --base too. The model reviewer (--reviewer) still reads the whole change')
     .option('--deep', 'Enable deep LLM-powered analysis')
-    .option('--pro', 'Use full deep model for analysis')
-    .option('--max', 'Use the strongest local model (Qwen2.5-Coder-7B, 4.7GB; 16GB RAM)')
-    .option('--model-path <gguf>', 'Run a local GGUF instead of the published model (to evaluate a fine-tune)')
+    .option('--pro', 'Use the deep analysis profile with your selected model')
+    .option('--max', 'Use extended local analysis with your GGUF file')
+    .option('--model-path <gguf>', 'GGUF file for local deep analysis (required in local mode)')
     .option('--pr-body <path>', 'File with the PR description, read by --max and cloud review (default: the GitHub Actions pull request)')
     .option('--goal', 'Check the change against the goal its PR description declares (Scope, Out of scope, Done when), whatever your settings say')
     .option('--no-goal', 'Do not check the change against its PR description for this run (a team that requires it refuses this)')

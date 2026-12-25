@@ -22,7 +22,7 @@ export async function briefCommand(start: string, goal: string | undefined, opti
         else console.error(chalk.yellow('Briefings are switched off here (brief.enabled: false in rigour.yml, or RIGOUR_BRIEF=0).'));
         return 0;
     }
-    await fetchTeamInBackground(cwd); // for the next one: this one never waits for the network
+    await fetchTeamInBackground(cwd, 'brief');
     await refreshAutomaticIndex(cwd).catch(() => 0); // an index that cannot be refreshed is read as it is
     const files = options.files?.split(',').map(f => f.trim()).filter(Boolean);
     const asked = goal?.trim() || pullRequestGoal(cwd);

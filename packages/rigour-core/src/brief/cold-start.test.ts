@@ -83,11 +83,11 @@ describe("the repository's own rules, summarized for any task", () => {
     it('serves the sentence that asks, strongest first, cited to its file and line; never a rule that names a path, prose, a lead-in or a command already given', () => {
         const items = guidanceItems(repo, '', [], new Set(), 4, 'Build and test with pnpm: `pnpm run lint`.');
         expect(items).toEqual([
-            { kind: 'rule', text: 'Never commit generated files; they are rebuilt in CI from the sources on every release.', cite: 'AGENTS.md:6', id: expect.stringMatching(/^rule:/) },
+            { kind: 'rule', requirement: true, text: 'Never commit generated files; they are rebuilt in CI from the sources on every release.', cite: 'AGENTS.md:6', id: expect.stringMatching(/^rule:/) },
             { kind: 'rule', text: 'The package manager used to link dependencies must be pnpm.', cite: 'CONTRIBUTING.md:3', id: expect.stringMatching(/^rule:/) },
             { kind: 'rule', text: 'Please open an issue before a large change, so we can agree on the approach first.', cite: 'CONTRIBUTING.md:5', id: expect.stringMatching(/^rule:/) },
         ]);
-        expect(items.some(i => i.requirement)).toBe(false); // advice, never [must]
+        expect(items.slice(1).some(i => i.requirement)).toBe(false); // contributor guides are advice
         // Without that command in the briefing, the rule that says to run it is served.
         expect(guidanceItems(repo, '', [], new Set(), 4).map(i => i.cite)).toContain('AGENTS.md:4');
         expect(guidanceItems(repo, '', [], new Set(), 1)).toHaveLength(1);

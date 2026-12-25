@@ -66,9 +66,7 @@ for every address, where it came from.
 With it on:
 
 - The update check and telemetry are off, whatever was chosen.
-- Nothing is downloaded from a default host. A cached local model is used as it is; the model version check is
-  skipped (the last version seen, else the version this release bundles); with no cached model, `--deep` without a
-  key stops with the reason.
+- Local deep analysis uses the GGUF file you supply with `--model-path`.
 - Any call that would need an address nobody configured is refused with one line that names the address and what
   allows it, for example `RIGOUR_OFFLINE=1: not contacting api.github.com; set GITHUB_API_URL to your GitHub
   Enterprise API`.
@@ -78,7 +76,6 @@ With it on:
 | --- | --- |
 | Update check (`registry.npmjs.org`) | Off |
 | Telemetry (`api.mixpanel.com`) | Off |
-| Local model files and version check (`huggingface.co`) | Refused unless `HF_ENDPOINT` is set; a cached model is still used |
 | llama.cpp engine download (`github.com`) | Refused; install `llama-cli` on `PATH`, or copy `~/.rigour/bin` from a connected machine |
 | Embedding model for semantic search (`huggingface.co`) | Loaded only from the library's cache unless `HF_ENDPOINT` is set; without it, recall and pattern matching use keywords, and the warning says why |
 | Deprecated-dependencies registry (`registry.npmjs.org`) | Asked only when `gates.deprecated_dependencies.registry` is set, and, in a review or in CI, when the base's `rigour.yml` names the same one (see above); otherwise only the day's cache answers, and the check says so |
@@ -196,8 +193,7 @@ Bedrock has no credentials there. Leave `run_code` off for it, or use a gateway 
 
 ## Hugging Face mirror
 
-`HF_ENDPOINT` (the variable Hugging Face's own tools read) moves every Hugging Face download: the local model files,
-the model version check and the embedding model for semantic search. A trailing slash is fine. Downloads are https
+`HF_ENDPOINT` selects a mirror for the semantic search embedding model. A trailing slash is fine. Downloads are https
 only: a value that is not an https URL (http included) is warned about once and Hugging Face is used, and under
 `RIGOUR_OFFLINE=1` it counts as not set, so the download is refused with that reason. Only the mirror's origin and
 path are used: a user, a password, a query or a fragment in the value is dropped (and said), so the mirror cannot need
@@ -207,10 +203,8 @@ credentials in its URL, and no URL Rigour prints or stores carries one.
 export HF_ENDPOINT=https://hf-mirror.internal
 ```
 
-The mirror needs the same paths as Hugging Face: `rigour-labs/rigour-<tier>-v<version>-gguf`, the stock
-`Qwen/Qwen2.5-Coder-*-Instruct-GGUF` models, `datasets/rigour-labs/rigour-rlaif-data` and
-`Xenova/all-MiniLM-L6-v2`. Or skip the mirror: run `rigour deep pull` on a connected machine and copy
-`~/.rigour/models` and `~/.rigour/bin`, or pass `--model-path <file.gguf>`.
+The mirror needs the Hugging Face paths for `Xenova/all-MiniLM-L6-v2`.
+Local deep analysis uses a separate GGUF file supplied with `--model-path`.
 
 ## Proxies
 
@@ -237,7 +231,6 @@ Each row is what triggers the call and how to turn it off or redirect it.
 | --- | --- | --- | --- |
 | Update check | `registry.npmjs.org/@rigour-labs/cli/latest` | A CLI command, at most once a day; never in CI or in `rigour hooks` | `RIGOUR_UPDATE_CHECK=0`, `DO_NOT_TRACK`, `RIGOUR_OFFLINE=1` |
 | Telemetry | `api.mixpanel.com` | Only after you opted in | `rigour telemetry off`, `RIGOUR_TELEMETRY=0`, `DO_NOT_TRACK`, `RIGOUR_OFFLINE=1` |
-| Local model files and version check | `huggingface.co` | `--deep` without a key, `rigour deep pull`; the version check at most once a day | `HF_ENDPOINT`; `--model-path`; offline refuses |
 | llama.cpp engine | `github.com/ggml-org/llama.cpp/releases` | The first local model run without a working `llama-cli` | Install `llama-cli` on `PATH`; offline refuses |
 | Embedding model | `huggingface.co` (`Xenova/all-MiniLM-L6-v2`) | The first embedding after `rigour setup` installed the library | `HF_ENDPOINT`; `rigour setup --no-semantic`; offline uses the cache only |
 | Semantic library install | Your npm registry | `rigour setup`, once, after a yes at a terminal, or with `--semantic` | npm's own registry setting; `--no-semantic` |

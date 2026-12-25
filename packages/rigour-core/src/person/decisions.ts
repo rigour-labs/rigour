@@ -22,6 +22,8 @@ export interface Decision {
     via: 'terminal' | 'studio' | 'chat' | 'github' | 'upgrade';
     at: string;
     note?: string;
+    /** Binds permission to share a correction to its exact approved wording and file. */
+    approvedCorrection?: string;
 }
 
 function readDecisions(cwd: string): Decision[] {

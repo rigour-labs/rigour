@@ -6,6 +6,7 @@
  * read, their next message is the natural place to answer, and nothing breaks into the work. Cursor has no such line,
  * so there the agent is told that a question waits in Studio, and what about, never the code that answers it.
  */
+import { fetchTeamInBackground } from './team-fetch.js';
 import { answerQuestion, questionForSession, typedAnswer, type Question } from '@rigour-labs/core';
 import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { decider } from '../commands/git-identity.js';
@@ -22,7 +23,8 @@ export const takeAnswer: Part = event => {
     const given = root && typedAnswer(root, event.prompt ?? '');
     if (!root || !given) return undefined;
     try {
-        const { did } = answerQuestion(root, given.question.id, { answer: given.answer, by: decider(root), via: 'chat', ...(given.note ? { note: given.note } : {}) });
+        const { did, decision } = answerQuestion(root, given.question.id, { answer: given.answer, by: decider(root), via: 'chat', ...(given.note ? { note: given.note } : {}) });
+        if (decision.approvedCorrection || (decision.kind === 'habit' && decision.answer === 'yes')) void fetchTeamInBackground(root, 'approved');
         const outcome = `${given.answer}${given.note ? ` (${given.note})` : ''}.${did ? ` ${did}` : ''}`;
         return { context: [`The person answered a question Rigour asked them, "${given.question.ask}": ${outcome} It is settled; go on by it.`], toPerson: `Rigour recorded your answer: ${outcome}` };
     } catch (error) {

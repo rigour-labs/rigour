@@ -7,8 +7,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { answerRule, ConfigSchema, RULE_OVERRIDES, reviewChange, type ReviewResult } from '@rigour-labs/core';
+import { answerRule, buildBriefing, readiness, ConfigSchema, RULE_OVERRIDES, reviewChange, type ReviewResult } from '@rigour-labs/core';
 import { dismissCommand } from './dismiss.js';
+import { gitPushGateCommand } from './hooks-git.js';
 import { hooksPushCommand } from './hooks-push.js';
 import { hooksStopCommand } from './hooks-stop.js';
 import { listRules, rulesSetCommand, setRule } from './rules.js';
@@ -85,6 +86,41 @@ afterEach(() => {
 const SLOW = process.platform === 'win32' ? 120_000 : 45_000; // several whole reviews and git processes
 
 describe('a team\'s written rules, from the finish to the push', () => {
+    it('briefs both orders, sends all three lines back, and rechecks the fix before finishing', async () => {
+        write('AGENTS.md', [
+            '- You must not leave dead code: no unused functions and no branches that can never run.',
+            '- You must never swallow an error: every catch block logs or rethrows.',
+        ].join('\n'));
+        git('add', 'AGENTS.md');
+        git('commit', '-qm', 'rules');
+        git('branch', '-f', 'main');
+        const file = 'src/orders.ts';
+        const rules = buildBriefing(repo, { files: [file], goal: 'Update orders' }).items.filter(i => i.requirement);
+        expect(rules).toHaveLength(2);
+        write(file, [
+            'type Order = {total: number};', '',
+            'function oldDiscount(total: number) {', '    return total * 0.1;', '}', '',
+            'export function processOrder(order: Order) {',
+            '    if (order.total < 0 && order.total > 0) {', '        return 0;', '    }', '',
+            '    try {', '        return Number(order.total);', '', '', '',
+            '    } catch {}', '    return 0;', '}',
+        ].join('\n'));
+        git('add', file);
+        const broken = await review();
+        expect(broken.status).toBe('FAIL');
+        expect(broken.rules?.map(r => 'rule:' + r.id)).toEqual(rules.map(r => r.id));
+        expect(broken.findings.map(f => f.line)).toEqual([3, 8, 17]);
+        const message = await finish();
+        for (const line of [3, 8, 17]) expect(message).toContain(file + ':' + line);
+        expect(message).toContain('oldDiscount');
+        expect(message).toContain('rethrow');
+        write(file, 'export function processOrder(order: {total: number}) { return order.total; }\n');
+        expect(await finish()).toBe('');
+        const fixed = await review();
+        expect(fixed.status).toBe('PASS');
+        expect(readiness({ review: fixed, reviewerAsked: false }).technical.state).toBe('ready');
+    }, SLOW);
+
     it('holds the agent on the broken rule, asks about the one it cannot read, and lets a person accept the third', async () => {
         write('src/api.ts', 'export function api(user: string) {\n  console.log(user);\n  return user;\n}\n');
         write('src/jobs/sync.ts', 'export async function sync(db: Db) {\n  await withLock(db);\n  return db.read();\n}\n');
@@ -112,16 +148,16 @@ describe('a team\'s written rules, from the finish to the push', () => {
         const still = await finish();
         expect(still).toContain('src/clock.ts:2');
         expect(still).not.toContain('src/api.ts');
-        expect(still).not.toContain('withLock');
+        expect(still).toContain('Not checked independently');
 
         vi.stubEnv('CLAUDECODE', undefined);
         overrideFromStudio(repo, key, 'the scheduler is not up yet here');
-        expect(await finish()).toBe('');
+        expect(await finish()).toContain('Not checked independently');
         git('add', '-A');
         git('commit', '-qm', 'fix, and an accepted break');
         const goes = await push();
-        expect(goes).toMatchObject({ exitCode: 0 });
-        expect(goes.message).not.toContain("your team's rule");
+        expect(goes).toMatchObject({ exitCode: 2 });
+        expect(goes.message).toContain('Not checked independently');
 
         const result = await review();
         expect(result.findings.filter(f => f.id === 'team-rule')).toEqual([]);
@@ -133,15 +169,60 @@ describe('a team\'s written rules, from the finish to the push', () => {
         expect(JSON.parse(git('show', `HEAD:${RULE_OVERRIDES.split(path.sep).join('/')}`)).entries).toMatchObject([{ key, file: 'src/clock.ts', by: 'ana@team.dev', reason: 'the scheduler is not up yet here' }]);
     }, SLOW);
 
-    it('lets the agent finish after three holds on a rule nobody answered, and the push says it was not checked', async () => {
+    it('bounds retries but keeps an unanswered order blocking the push', async () => {
         write('src/jobs/sync.ts', 'export async function sync(db: Db) {\n  return db.read();\n}\n');
         git('add', '-A');
         git('commit', '-qm', 'job');
         for (const attempt of [1, 2, 3]) expect(await finish()).toContain(`attempt ${attempt} of 3`);
-        expect(await finish()).toBe('');
+        const afterCap = await hooksStopCommand('claude', JSON.stringify({ cwd: repo, session_id: 's1' }), '/');
+        expect(JSON.parse(afterCap).systemMessage).toContain('Team rules remain unresolved');
         const goes = await push();
-        expect(goes.exitCode).toBe(0);
+        expect(goes.exitCode).toBe(2);
         expect(goes.message).toContain("your team's rule at AGENTS.md:4, which this change touches");
+    }, SLOW);
+
+    it('rechecks the final Cursor repair and starts fresh on a later mistake', async () => {
+        const stop = (loop_count: number) => hooksStopCommand('cursor', JSON.stringify({ cwd: repo, conversation_id: 'cursor', loop_count }), '/');
+        const clean = 'export const api = 1;\n';
+        const broken = 'export const api = 1;\nconsole.log(api);\n';
+        write('src/api.ts', clean);
+        git('add', 'src/api.ts');
+        expect(await stop(0)).toBe('');
+        write('src/api.ts', broken);
+        for (const count of [0, 1, 2]) expect(await stop(count)).toContain('src/api.ts:2');
+        write('src/api.ts', clean);
+        expect(await stop(3)).toBe('');
+        write('src/api.ts', broken);
+        expect(await stop(0)).toContain('attempt 1 of 3');
+    }, SLOW);
+
+    it('checks push switches on the command and leaves an unrelated source edit alone', async () => {
+        write('AGENTS.md', '- Never push with `--no-verify`.\n');
+        git('add', 'AGENTS.md');
+        git('commit', '-qm', 'workflow');
+        git('branch', '-f', 'main');
+        write('src/job.ts', 'export const job = 1;\n');
+        expect((await review()).status).toBe('PASS');
+        const gate = (command: string) => hooksPushCommand(JSON.stringify({ cwd: repo, tool_input: { command } }), '/');
+        expect(await gate('git push --no-verify origin HEAD')).toMatchObject({ exitCode: 2, message: expect.stringContaining('AGENTS.md:1') });
+        expect((await gate('git push origin HEAD && echo --no-verify')).exitCode).toBe(0);
+        write('AGENTS.md', '# Rules\n');
+        expect((await gate('git push --no-verify origin HEAD')).exitCode).toBe(2);
+    }, SLOW);
+
+    it.each(['main', 'trunk'])('checks committed work against the remote tip on %s', async branch => {
+        git('switch', '-q', 'main');
+        if (branch !== 'main') git('branch', '-m', branch);
+        const before = git('rev-parse', 'HEAD').trim();
+        write('AGENTS.md', '# Rules\n');
+        write('src/api.ts', 'export const api = 1;\nconsole.log(api);\n');
+        git('add', '-A');
+        git('commit', '-qm', 'change orders');
+        const head = git('rev-parse', 'HEAD').trim();
+        const ref = 'refs/heads/' + branch;
+        const result = await gitPushGateCommand([ref, head, ref, before].join(' '), repo);
+        expect(result.exitCode).toBe(1);
+        expect(result.message).toContain('src/api.ts:2');
     }, SLOW);
 
     it('says at the push that a change takes one of the rules out', async () => {
@@ -149,7 +230,10 @@ describe('a team\'s written rules, from the finish to the push', () => {
         write('src/api.ts', 'export function api(user: string) {\n  console.log(user);\n  return user;\n}\n');
         git('add', '-A');
         git('commit', '-qm', 'less strict');
-        expect((await push()).message).toContain("your team's rule at AGENTS.md:3, because this change takes it out or rewords it");
+        const blocked = await push();
+        expect(blocked.exitCode).toBe(2);
+        expect(blocked.message).toContain('src/api.ts:2');
+        expect(blocked.message).toContain("your team's rule at AGENTS.md:3, because this change takes it out or rewords it");
     }, SLOW);
 
     it('holds a push of a change the agent itself says breaks a rule', async () => {

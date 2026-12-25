@@ -716,9 +716,9 @@ export type Report = z.infer<typeof ReportSchema>;
 export interface DeepOptions {
     enabled: boolean;
     pro?: boolean;
-    /** Local 7B model: the strongest free tier, for laptops with 16GB. */
+    /** Extended local analysis with reference material. */
     max?: boolean;
-    /** A local GGUF to run instead of the tier's published model (evaluating a fine-tune before release). */
+    /** The GGUF file required for local inference. */
     modelPath?: string;
     apiKey?: string;
     provider?: string; // 'local' or any cloud provider name

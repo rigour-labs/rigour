@@ -1,16 +1,17 @@
-/**
- * At the start of an agent's session: fetches what the team approved and decided since, behind the session's back. The
- * session's first prompt is briefed from what this machine has already; the next brief, and the one before each file's
- * first edit, have what this brings.
- */
-import { beginTeamFetch } from '@rigour-labs/core';
+/** Use the existing worker. The first brief gets a bounded wait for a team sync already in progress. */
+import { setTimeout as delay } from 'node:timers/promises';
+import { beginTeamFetch, lastTeamFetch } from '@rigour-labs/core';
 import { runBehind } from './behind.js';
 
-/** Starts the fetch when team mode is set up here and no other session just did. Never waits for it, never fails. */
-export async function fetchTeamInBackground(cwd: string): Promise<void> {
+export async function fetchTeamInBackground(cwd: string, reason: 'start' | 'brief' | 'approved' = 'start'): Promise<void> {
     try {
-        if (await beginTeamFetch(cwd)) runBehind('team-fetch-worker', cwd);
+        if (await beginTeamFetch(cwd, Date.now(), reason === 'approved')) runBehind('team-fetch-worker', cwd);
+        if (reason !== 'brief') return;
+        const current = lastTeamFetch(cwd);
+        if (!current || current.endedAt) return;
+        const deadline = Date.parse(current.startedAt) + 5000;
+        while (Date.now() < deadline && !lastTeamFetch(cwd)?.endedAt) await delay(50);
     } catch {
-        // the session goes on with what this machine has
+        // A failed refresh leaves the last local snapshot available.
     }
 }

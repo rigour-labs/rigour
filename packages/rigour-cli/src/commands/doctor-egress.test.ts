@@ -24,6 +24,16 @@ async function printed(yml: string): Promise<string[]> {
 }
 
 describe("rigour doctor's network section", () => {
+    it('shows the possible automatic rule check even when full review is off', async () => {
+        vi.stubEnv('RIGOUR_OFFLINE', '');
+        const shown = await printed('version: 1\n');
+        expect(shown.some(line => line.includes('● claude:'))).toBe(true);
+        expect(shown.join('\n')).toContain('unresolved must rules');
+        const disabled = await printed('version: 1\ngates:\n  team_rules:\n    enabled: false\n');
+        expect(disabled.some(line => line.includes('○ claude:'))).toBe(true);
+        expect(disabled.join('\n')).not.toContain('unresolved must rules');
+    });
+
     it('says whether offline is on, groups the addresses, and what offline would refuse', async () => {
         for (const name of ['RIGOUR_OFFLINE', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) vi.stubEnv(name, '');
         const text = await printed('version: 1\nreview:\n  reviewer:\n    enabled: true\n    reviewers: [claude]\n');

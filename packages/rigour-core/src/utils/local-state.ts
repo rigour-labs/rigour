@@ -50,17 +50,24 @@ export interface GitPlace {
  * one (a linked worktree, a submodule). No git process, so a hook that asks on every tool call pays nothing for it.
  */
 export function gitPlace(cwd: string): GitPlace | undefined {
-    let dir = path.resolve(cwd);
+    const start = path.resolve(cwd);
+    let dir = start;
     for (;;) {
         const dotGit = path.join(dir, '.git');
         let stat: fs.Stats | undefined;
         try { stat = fs.statSync(dotGit); } catch { /* none here */ }
-        if (stat?.isDirectory()) return { gitDir: dotGit, top: dir };
+        let gitDir = stat?.isDirectory() ? dotGit : undefined;
         if (stat?.isFile()) {
             try {
                 const named = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'));
-                if (named) return { gitDir: pathNamed(dir, named[1]), top: dir };
+                if (named) gitDir = pathNamed(dir, named[1]);
             } catch { /* unreadable: keep looking up */ }
+        }
+        if (gitDir) {
+            // A leftover .git/info or .git/rigour must not join unrelated folders into one
+            // repository. Even a checkout with no commits has a HEAD file.
+            if (dir !== start && !fs.existsSync(path.join(gitDir, 'HEAD'))) return undefined;
+            return { gitDir, top: dir };
         }
         const parent = path.dirname(dir);
         if (parent === dir) return undefined;
