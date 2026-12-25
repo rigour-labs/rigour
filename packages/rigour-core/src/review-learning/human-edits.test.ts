@@ -9,6 +9,9 @@ import { openQuestions } from '../person/questions.js';
 import { localStatePath } from '../utils/local-state.js';
 import { wordCorrection, wordingRequest } from './corrections.js';
 import { captureEditOf, captureHumanEdits, recordAfterAgentCommit, recordAgentWrites } from './human-edits.js';
+import { decisionRows } from '../storage/team-review-decisions.js';
+import { reviewRules } from '../rules/rule-check.js';
+import { ConfigSchema } from '../types/index.js';
 import { readLessons } from './lessons.js';
 import { toolCallFile } from './open-calls.js';
 import { describeLesson, lessonView } from './team-lessons.js';
@@ -304,6 +307,25 @@ describe('a correction on its way to a lesson', () => {
         expect(describeLesson(lessonView(lesson))).toBe(`${FILE}: Page with a cursor, never one large \`slice\`. (Pat's correction, ${today})`);
         const brief = briefTask(repo, { files: [FILE], goal: 'page the job', session: 's' });
         expect(brief.items.find(i => i.kind === 'lesson')).toMatchObject({ cite: `Pat's correction, ${today}` });
+    });
+
+    it('shares only confirmed wording, stops a repeat in scope, and clears a repaired diff', async () => {
+        const key = corrected();
+        const proposal = 'Never call `unsafePage()`. Use `readPage(rows)` instead.';
+        wordCorrection(repo, key, proposal);
+        const rows = () => decisionRows(readLessons(repo), { cwd: repo, person: 'pat@example.com', repositoryId: 'jobs', salt: 'test' });
+        const check = async () => reviewRules({ cwd: repo, config: ConfigSchema.parse({ version: 1 }), diff: git('diff', 'HEAD'), files: [FILE], own: true });
+        write('export function job(rows) {\n  return unsafePage(rows);\n}\n');
+        expect((await check()).failures).toHaveLength(0);
+        answer(true);
+        const [lesson] = readLessons(repo);
+        expect(rows()).toMatchObject([{ kind: 'accepted', payload: { text: proposal } }]);
+        expect(JSON.stringify(rows())).not.toMatch(/slice|10000|example\.com|src\/job/);
+        expect(decisionRows([{ ...lesson, text: 'edited later' }], { cwd: repo, person: 'pat@example.com', repositoryId: 'jobs', salt: 'test' })).toHaveLength(0);
+        expect((await check()).failures).toMatchObject([{ files: [FILE], line: 2, hint: expect.stringContaining('readPage(rows)') }]);
+        expect(briefTask(repo, { files: [FILE], goal: 'readPage pagination', short: true }).items).toMatchObject([{ requirement: true }]);
+        write(FIXED);
+        expect((await check()).failures).toHaveLength(0);
     });
 
     it('is asked as it is when no agent worded it by the next session', () => {

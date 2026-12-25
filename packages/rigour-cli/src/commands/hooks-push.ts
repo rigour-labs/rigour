@@ -26,7 +26,7 @@ import { hookProfileConflict } from '@rigour-labs/core/profile';
 import { gateInOwnProfile } from './push-elsewhere.js';
 import {
     appendTaskEvent, branchBase, checkoutTop, branchFailures, isCredentialFinding, loadCountedConfig, uncountedNotes, SECURITY_PATTERNS_GATE, captureHumanEdits, diffFromGit, hookGoalDescription, itemLine, recordGoal, mergeBaseOf, resolveReviewer, reviewChange, reviewerCapReached, reviewerInputs, reviewerBlocks, ruleWhere, runReviewer, runToolchain, startBackgroundReview, typedChecksReason,
-    Logger, type Config, type Failure, type ReviewerResult, type RuleStatus,
+    Logger, needsRuleCheck, pushOnlyRule, readRepoRules, type Config, type Failure, type ReviewerResult,
 } from '@rigour-labs/core';
 import { loadHookConfig, writeHookLog } from './hooks-stop.js';
 import { recordToolStart, toolCallId } from './shell-writes.js';
@@ -56,7 +56,7 @@ export async function hooksPushCommand(stdin: string, fallbackCwd: string): Prom
     // A push to a repository of another profile is gated under that profile, never with this one's state.
     const conflict = hookProfileConflict(repo);
     if (conflict) return await gateInOwnProfile(repo, payload, conflict);
-    return pushGate(repo, HEAD_PUSH, { session: String(payload.session_id ?? payload.conversation_id ?? '') || undefined });
+    return pushGate(repo, HEAD_PUSH, { command, session: String(payload.session_id ?? payload.conversation_id ?? '') || undefined });
 }
 
 /**
@@ -76,7 +76,7 @@ export function pushHookOutput(result: { exitCode: number; message: string }, gi
  * less what any remote has, unless git's pre-push says more. The gates' own logging goes to a log file in the git
  * directory, overwritten on each push: the output is the verdict and the findings, and names the log only on a failure.
  */
-export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH, agent?: { session?: string }): Promise<PushGateResult> {
+export async function pushGate(dir: string, pushed: PushedRange = HEAD_PUSH, agent?: { session?: string; command?: string }): Promise<PushGateResult> {
     const repo = repositoryOf(dir);
     if (!repo) return { exitCode: 0, message: '' };
     const config = await loadHookConfig(repo);
@@ -133,9 +133,15 @@ function uncounted(repo: string): string[] {
 }
 
 /** Every gate the push runs: the pushed commits' credentials, then (with a main branch to measure against) the branch's. */
-async function gateRun(repo: string, pushed: PushedRange, config: Config, agent?: { session?: string }): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
+async function gateRun(repo: string, pushed: PushedRange, config: Config, agent?: { session?: string; command?: string }): Promise<{ failures: GateFailures; branch?: ReturnType<typeof branchBase> }> {
     const out: GateFailures = { lines: [], credentials: [], credentialFound: false, couldNotRun: [], log: [], help: [] };
     const historyFiles = pushedCommitCredentials(repo, pushed, config, out);
+    if (agent?.command && config.gates.team_rules?.enabled !== false &&
+        /(?:^|[;&|\n]\s*)git(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+push\b[^;&|\n]*\s["']?--no-verify["']?(?=[\s;&|]|$)/.test(agent.command.trim())) {
+        for (const rule of readRepoRules(repo).filter(pushOnlyRule)) {
+            if (rule.requirement) out.lines.push('- ' + ruleWhere(rule) + ' ' + rule.text + ' Run the push with verification enabled.');
+        }
+    }
     const branch = branchBase(repo);
     if (!branch) return { failures: out }; // no main branch to measure against: only the credential check applies
     const base = mergeBaseOf(repo, branch.mainRef);
@@ -239,7 +245,9 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
         if (id === SECURITY_PATTERNS_GATE) blockOn(out, `- ${id} could not run, so this push was not checked for credentials`, true);
         else out.couldNotRun.push({ line: `- ${id} could not run${id === 'typed-checks-unavailable' && typedChecksReason(review) ? `: ${typedChecksReason(review)}` : ''}`, checks: 1 });
     }
-    out.couldNotRun.push(...rulesNotChecked(review.rules ?? []));
+    for (const rule of (review.rules ?? []).filter(needsRuleCheck)) {
+        out.lines.push("- Not checked independently: your team's rule at " + ruleWhere(rule) + ", which this change touches: " + short(rule.text));
+    }
     for (const r of review.rulesDropped ?? []) out.couldNotRun.push({ line: `- your team's rule at ${ruleWhere(r)}, because this change takes it out or rewords it: ${short(r.text)}`, checks: 1 });
     await toolchainFailures(repo, base, config, review, out);
     const settings = resolveReviewer(config);
@@ -251,11 +259,6 @@ async function gates(repo: string, base: string, mainRef: string, config: Config
 }
 
 const short = (rule: string) => (rule.length > 160 ? `${rule.slice(0, 159)}…` : rule);
-
-/** The team's must rules this push goes out without anything having checked: said, never a block, and never as if they were kept. */
-function rulesNotChecked(rules: RuleStatus[]): NotRun[] {
-    return rules.filter(r => r.state === 'not-checked').map(r => ({ line: `- your team's rule at ${ruleWhere(r)}, which this change touches: ${short(r.text)}`, checks: 1 }));
-}
 
 /** A line that blocks the push; `credential`: in report-only too. */
 function blockOn(out: GateFailures, line: string, credential: boolean): void {

@@ -44,7 +44,7 @@ import type { ConfigBase } from './config-at-base.js';
 import { fileSizeFailures } from './file-size.js';
 import { isCi } from './reviewer/run-code.js';
 import { blockingByCheck, checksOf } from './blocking-checks.js';
-import { checkRules, droppedRules, type RuleStatus } from '../rules/rule-check.js';
+import { checkRules, needsRuleCheck, reviewRules, droppedRules, type RuleStatus } from '../rules/rule-check.js';
 import { goalFailures, hasCheckableGoal, parseGoal, type Goal } from '../goal/goal.js';
 import { inapplicableInChange } from '../gates/write-contract/unjudged.js';
 
@@ -256,7 +256,13 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     split.contextFindings = identifyFindings(input.cwd, split.contextFindings);
     const quiet = quietSplit(input.cwd, [...split.findings, ...identifyFindings(input.cwd, goalFindings)], input.config.review?.include_heuristics, input.trustedRef);
     // The team's written rules. A broken one is accepted by a person's override (rules/rule-overrides.ts), not by a dismissal, which an agent can record.
-    const rules = checkRules({ cwd: input.cwd, config: input.config, diff, files: notIgnored(Object.keys(changedLines), input.config.ignore), ...(input.trustedRef ? { trustedRef: input.trustedRef } : {}), own: input.record !== false && !untrusted });
+    // Backtests and background reviews already run their own judge.
+    const check = input.projectCode === false ? checkRules : reviewRules;
+    const rules = await check({
+        cwd: input.cwd, config: input.config, diff,
+        files: notIgnored(Object.keys(changedLines), input.config.ignore),
+        trustedRef: input.trustedRef, covered: compiled.covered, own: input.record !== false && !untrusted,
+    });
     // With a trusted base the rules were read there: taking one out of the change's own copy changed nothing.
     const dropped = input.trustedRef || input.config.gates.team_rules?.enabled === false ? [] : droppedRules(input.cwd, whole);
     for (const f of rules.failures) owner.set(f, 'team-rules');
@@ -298,9 +304,10 @@ export async function reviewChange(input: ReviewInput): Promise<ReviewResult> {
     quiet.advisory.push(...rules.failures.filter(f => !mustFix(f)));
     const checks = checksOf([...report.failures, ...goalFindings, ...rules.failures], owner);
     // A crashed gate the team made blocking, in an untrusted review, is a block the change may have caused: never a pass.
+    const unchecked = rules.unplaced > 0 || rules.rules.some(needsRuleCheck);
     const provenCrashed = gateErrors.some(id => isProven({ id } as Failure) || (untrusted && blocks(input.config, id)));
     return {
-        status: deepError || provenCrashed ? 'ERROR' : quiet.speaking.length > 0 ? 'FAIL' : 'PASS',
+        status: deepError || provenCrashed ? 'ERROR' : quiet.speaking.length > 0 ? 'FAIL' : unchecked ? 'ERROR' : 'PASS',
         ...(testChanges ? { testChanges } : {}),
         rules: rules.rules,
         ...(rules.unplaced ? { rulesUnplaced: rules.unplaced } : {}),
@@ -345,7 +352,7 @@ function notIgnored(files: string[], ignore: string[] | undefined): string[] {
 function rulesSummary(rules: RuleStatus[], failures: Failure[]): 'PASS' | 'FAIL' | 'NOTE' | undefined {
     if (failures.some(mustFix)) return 'FAIL';
     if (failures.length) return 'NOTE';
-    return rules.length && rules.every(r => r.state === 'no-break-found') ? 'PASS' : undefined;
+    return rules.length && rules.every(r => r.state === 'no-break-found' || r.state === 'reviewer-checked') ? 'PASS' : undefined;
 }
 
 /**

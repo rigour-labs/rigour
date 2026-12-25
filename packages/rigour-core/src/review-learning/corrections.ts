@@ -65,7 +65,7 @@ const plainText = (c: Correction): string => `In ${c.file}, a person changed wha
 function ask(cwd: string, c: Correction, rule?: string): Question | undefined {
     return askPerson(cwd, {
         kind: 'lesson', key: c.key,
-        ask: rule ? `You changed what an agent wrote in ${c.file}. Should every agent follow this from now on: "${rule}"` : `You changed what an agent wrote in ${c.file}. Should agents do it your way from now on?`,
+        ask: rule ? `You changed what an agent wrote in ${c.file}. Approve this rule for every agent and share its wording with your configured team on sync: "${rule}"` : `You changed what an agent wrote in ${c.file}. Should agents do it your way from now on?`,
         evidence: [`${c.file}, ${dayOf(c.at)}`, ...c.diff],
         ...(rule ? { proposal: rule } : {}),
         data: { file: c.file, diff: c.diff, text: plainText(c), by: c.by, ...(c.name ? { name: c.name } : {}), at: c.at, writtenAt: c.writtenAt },

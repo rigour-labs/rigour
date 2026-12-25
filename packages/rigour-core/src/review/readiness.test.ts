@@ -37,6 +37,19 @@ const notMet = (item: string, checked = true) => ({ item, met: false, checked })
 const rows = (r: ReturnType<typeof run>, category: string) => r.coverage.filter(row => row.category === category);
 
 describe('readiness: technically ready', () => {
+    it('keeps unanswered orders unknown even alongside a successful general review', () => {
+        const rule = { id: 'abc', stops: true, text: 'You must reconcile totals.', source: 'AGENTS.md', files: ['src/a.ts'] };
+        for (const state of ['not-checked', 'agent-says-kept', 'agent-says-not-applicable'] as const) {
+            const result = asked({ review: review({ rules: [{ ...rule, state }] }), reviewer: reviewer() });
+            expect(result.technical.state).toBe('unknown');
+            expect(result.technical.reasons).toContain('1 must rule not checked independently');
+        }
+        expect(run({ review: review({ rulesUnplaced: 2 }) }).technical.state).toBe('unknown');
+        const checked = run({ review: review({ rules: [{ ...rule, state: 'reviewer-checked', reviewerChecked: true }] }) });
+        expect(checked.technical.caveats).toContain('reviewer checked 1 team rule, full review not run');
+        expect(checked.technical.state).toBe('ready');
+    });
+
     it('is ready on a clean deterministic review, with what did not run as caveats', () => {
         const r = run();
         expect(r.technical).toEqual({ state: 'ready', reasons: [], caveats: ['model review not run', '1 check not run'] });
@@ -79,7 +92,7 @@ describe('readiness: technically ready', () => {
 
     it('says a crashed check that left the status PASS could not run', () => {
         const r = run({ review: review({ gateErrors: ['context-drift'] }, { 'context-drift': 'ERROR', 'semantic-bugs': 'PASS' }) });
-        expect(r.technical).toEqual({ state: 'ready', reasons: [], caveats: ['model review not run', '1 check could not run'] });
+        expect(r.technical).toEqual({ state: 'unknown', reasons: ['could not run: context-drift'], caveats: ['model review not run'] });
     });
 
     it('is unknown only when this run asked for the model review and got no verdict', () => {

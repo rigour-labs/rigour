@@ -21,7 +21,7 @@ export interface ListedRule {
     /** A person set it; otherwise it follows from the rule's wording. */
     chosen: boolean;
     /** How a break is found without the AI reviewer; `nothing` when it is not. */
-    checked: 'words' | 'agent' | 'nothing';
+    checked: 'words' | 'agent' | 'code' | 'nothing';
 }
 
 export function listRules(cwd: string): ListedRule[] {
@@ -50,8 +50,9 @@ export function setRule(cwd: string, given: SetRule): { diff: string; rules: Lis
 
 const HOW: Record<ListedRule['checked'], string> = {
     words: 'by its words, on every edit',
+    code: 'by checking TypeScript at review time',
     agent: 'by asking the agent that wrote the change',
-    nothing: 'only by the AI reviewer, when it is on',
+    nothing: 'requires reviewer judgement',
 };
 
 /** Where a rule nothing can check stands: worded and waiting, called judgment, or neither. */

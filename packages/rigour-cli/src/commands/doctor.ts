@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import path from 'path';
 import fs from 'fs';
 import { execFileSync } from 'child_process';
-import { applyStateMerge, cleanContextCache, deadCacheRows, judgesUnderProfile, loadSettings, resolveDeepOptions, getCachedModel, legacyStateNote, planStateMerge, reviewerAvailability, rigourUserDir, SidecarProvider } from '@rigour-labs/core';
+import { applyStateMerge, cleanContextCache, deadCacheRows, judgesUnderProfile, loadSettings, resolveDeepOptions, legacyStateNote, planStateMerge, reviewerAvailability, rigourUserDir, SidecarProvider } from '@rigour-labs/core';
 import { appliedProfile } from '@rigour-labs/core/profile';
 import { checkRepoSetup, type SetupState } from './repo-setup.js';
 import { blockOptIns, configMigrations, sharedBotWarnings, toolNameWarnings } from './setup-migrations.js';
@@ -143,8 +143,8 @@ export async function doctorCommand(options: { cleanCache?: boolean; mergeState?
     await printDeepReadiness();
     console.log(chalk.bold('Recommended Baseline'));
     console.log(chalk.dim('  1) rigour doctor'));
-    console.log(chalk.dim('  2) rigour deep pull [--pro]'));
-    console.log(chalk.dim('  3) rigour check <changed files> --deep'));
+    console.log(chalk.dim('  2) rigour deep pull (optional local engine)'));
+    console.log(chalk.dim('  3) rigour check <changed files> --deep --provider local --model-path <file.gguf>'));
     console.log(chalk.dim('  4) rigour check --deep -k <KEY> --provider <name>'));
     console.log('');
     return doctorVerdict(failed);
@@ -193,24 +193,17 @@ async function printDeepReadiness(): Promise<void> {
     console.log(`  - Deep default provider: ${chalk.cyan(defaultProvider)}`);
     if (defaultIsCloud) {
         console.log(chalk.yellow(`  ⚠ Deep defaults to cloud (${defaultProvider}) when you run \`rigour check --deep\`.`));
-        console.log(chalk.dim('    Force local any time with: rigour check --deep --provider local'));
+        console.log(chalk.dim('    To use a local file run rigour check --deep --provider local --model-path <file.gguf>'));
     } else {
-        console.log(chalk.green('  ✓ Deep defaults to local execution.'));
+        console.log(chalk.yellow('  Local deep analysis requires --model-path <file.gguf>.'));
     }
 
     // "ready" means the binary ran `--version`, not merely that a file exists.
     const engine = await new SidecarProvider('lite').findEngine();
-    const liteModel = await getCachedModel('lite');
-    const deepModel = await getCachedModel('deep');
     console.log(`  - Local inference engine: ${engine
         ? chalk.green(`ready (llama.cpp ${engine.version ?? 'unknown version'}) ${chalk.dim(engine.path)}`)
         : chalk.yellow('missing')}`);
-    console.log(`  - Local lite model: ${liteModel ? chalk.green(`ready (${liteModel.info.name})`) : chalk.yellow('not cached')}`);
-    console.log(`  - Local deep model: ${deepModel ? chalk.green(`ready (${deepModel.info.name})`) : chalk.dim('not cached')}`);
-
-    if (!engine || !liteModel) {
-        console.log(chalk.dim('\n  Local bootstrap command: rigour deep pull   (add --pro for the full model)'));
-    }
+    if (!engine) console.log(chalk.dim('  Install the engine with rigour deep pull.'));
 
     console.log(chalk.dim(`  Rigour home: ${rigourUserDir()}${process.env.RIGOUR_PROFILE ? ` (profile ${process.env.RIGOUR_PROFILE})` : ''}`));
     const legacy = legacyStateNote();

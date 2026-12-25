@@ -68,10 +68,10 @@ function currentIndex(cwd: string): PatternIndex | undefined {
 }
 
 /** For a task: the code its words name, then the code that may do it in other words; an item each, where there is any. */
-export function existingCodeForGoal(cwd: string, goal: string, task: Omit<Task, 'goal'> = {}): BriefingItem[] {
-    const index = goal.trim() ? currentIndex(cwd) : undefined;
+export function existingCodeForGoal(cwd: string, goal: string, task: Omit<Task, 'goal'> = {}, helpers: string[] = []): BriefingItem[] {
+    const index = goal.trim() || helpers.length ? currentIndex(cwd) : undefined;
     if (!index) return [];
-    const named = namedCode(cwd, goal, index);
+    const named = namedCode(cwd, goal, index, new Set(helpers));
     // The vectors stay packed (embeddings.ts): only those of code that can be called are compared.
     const { patterns } = task.meaning ? withVectors(index, getDefaultIndexPath(cwd), true) : index;
     const likely = likelyCode(cwd, patterns, { goal, ...task }).filter(p => !named.some(n => n.name === p.name));
@@ -94,14 +94,15 @@ function namedItem(found: PatternEntry[]): BriefingItem {
  * "comparing the prompts"). Words merely scattered over the goal name nothing: with this repository's own commit subjects
  * as goals, two in three of the names those gave were of code the commit never touched, against half of these.
  */
-function namedCode(cwd: string, goal: string, index: PatternIndex): PatternEntry[] {
+function namedCode(cwd: string, goal: string, index: PatternIndex, helpers: Set<string>): PatternEntry[] {
     const said = goal.split(/[^A-Za-z0-9_$]+/).filter(Boolean).map(word => ({ word, stems: [...stems(word)] }));
-    if (!said.some(w => w.stems.length)) return [];
+    if (!helpers.size && !said.some(w => w.stems.length)) return [];
     const literal = new Set(said.map(w => w.word).filter(isSpecific));
     const hits = reusableEntries(index.patterns)
         .map(p => ({ p, words: stems(p.name) }))
-        .filter(({ p, words }) => literal.has(p.name) || (words.size >= 2 && sideBySide(said.map(w => w.stems), words)))
-        .sort((a, b) => Number(literal.has(b.p.name)) - Number(literal.has(a.p.name)) || b.words.size - a.words.size || a.p.name.localeCompare(b.p.name));
+        .filter(({ p, words }) => helpers.has(p.name) || literal.has(p.name) || (words.size >= 2 && sideBySide(said.map(w => w.stems), words)))
+        .sort((a, b) => Number(helpers.has(b.p.name)) - Number(helpers.has(a.p.name))
+            || Number(literal.has(b.p.name)) - Number(literal.has(a.p.name)) || b.words.size - a.words.size || a.p.name.localeCompare(b.p.name));
     const found: PatternEntry[] = [];
     for (const { p } of hits) {
         const at = asItIsNow(cwd, p, now => now.exported);

@@ -31,7 +31,7 @@ The verdict is one of three:
 | --- | --- |
 | `PASS` | Nothing on the changed lines must be fixed. |
 | `FAIL` | At least one finding on the changed lines must be fixed. |
-| `ERROR` | The review did not finish: a model review was asked for and did not run, or a check that can block crashed. An `ERROR` is never a pass. |
+| `ERROR` | A mandatory rule was left unchecked, a requested model review did not run, or a blocking check crashed. An `ERROR` is never a pass. |
 
 ### Ready, and what was verified
 
@@ -50,10 +50,10 @@ exit code or what blocks.
 | Answer | When |
 | --- | --- |
 | `not ready` | A blocking finding, or an open item from the [reviewer](./REVIEWER.md). |
-| `unknown` | The review is `ERROR`; or this run asked for the reviewer (`rigour review --reviewer`) and it gave no verdict (unavailable or skipped). |
-| `ready` | Everything that ran passed and nothing this run asked for was left unverified. What did not run (the model review, checks that are off, a skipped deep review), checks that could not run, and how much was noted are listed after it, never hidden. |
+| `unknown` | A check crashed, a mandatory rule lacks independent evidence, the review is `ERROR`, or this run asked for the reviewer (`rigour review --reviewer`) and it gave no verdict (unavailable or skipped). |
+| `ready` | Everything that ran passed and nothing this run asked for was left unverified. What did not run (the model review, checks that are off, a skipped deep review), and how much was noted are listed after it, never hidden. |
 
-Only a run that asks for the reviewer is held to it. Any other run reads "model review not run" as a
+A missing full model review affects readiness only when requested. The [mandatory rule checks](./RULES.md) apply independently. A run without full review reads "model review not run" as a
 caveat on `ready`, unless it reviews exactly what the reviewer already stored a verdict for: the branch
 against its base (`rigour review --base <ref>`, or the MCP tool with `base`), with no uncommitted change
 to a tracked file, and the branch's last verdict a full review of HEAD against the same base commit, its

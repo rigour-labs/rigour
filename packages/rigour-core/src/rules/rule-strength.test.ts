@@ -14,6 +14,10 @@ describe('isOrder', () => {
         'All Python code MUST include type hints and return types.',
         "Don't extend `EditorManager` for managers with no teardown.",
         'Please do not add a header.',
+        'What the tool shows: all errors must be fixed, and warnings reviewed.',
+        'What the report lists: issues that must be fixed, and you must log each exception.',
+        'The report lists issues that must be fixed before merging.',
+        'What the report shows: issues that must be fixed, then warnings. Never skip the audit.',
     ])('an order: %s', text => expect(isOrder(text)).toBe(true));
 
     it.each([
@@ -34,5 +38,7 @@ describe('isOrder', () => {
         'Avoid "never" in user-facing copy.',
         'Prefer `fetchWithTimeout` over a bare call.',
         'A must-fix item names its file.',
+        "What the gate refuses, through git or in the agent: the review's findings that must be fixed, the branch checks, and the project's own tools.",
+        'What this report displays: the items which must be reviewed, grouped by team.',
     ])('not an order: %s', text => expect(isOrder(text)).toBe(false));
 });

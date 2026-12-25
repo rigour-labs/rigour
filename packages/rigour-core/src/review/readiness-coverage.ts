@@ -115,10 +115,11 @@ function writtenRuleRows({ review }: ReadinessInput, judged: boolean): CoverageR
     return [
         ...counted('team rules', 'broken', 'failed', count('broken'), 'found by the rule check'),
         ...counted('team rules', 'broken, accepted by a person', 'noted', count('overridden')),
+        ...counted('team rules', 'reviewer checked', 'verified', count('reviewer-checked')),
+        ...counted('team rules', 'not checked', 'not verified', count('not-checked') + (review.rulesUnplaced ?? 0), 'no independent check'),
         ...(judged ? [] : [
-            ...counted('team rules', 'no break found', 'verified', count('no-break-found'), 'what the rule bans is on no added line'),
+            ...counted('team rules', 'no break found', 'verified', count('no-break-found'), 'checked on the change'),
             ...counted('team rules', 'answered by the agent', 'not verified', count('agent-says-kept', 'agent-says-not-applicable'), 'its own word, not a check'),
-            ...counted('team rules', 'not checked', 'not verified', count('not-checked'), 'nothing has looked'),
         ]),
     ];
 }

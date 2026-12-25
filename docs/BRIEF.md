@@ -104,7 +104,9 @@ holds every code file git tracks or would add, wherever it is, except tests, dep
 places:
 
 - **For what the task names.** The identifier itself (`formatMoney`), or all the words of its name side by side in any
-  form ("format the money", "money formatting"). Words scattered over the goal name nothing.
+  form ("format the money", "money formatting"). A relevant approved correction or order can also name
+  a replacement helper. Rigour looks that name up even if the task omits it and checks the declaration
+  in the current file before citing its line.
 - **For a task in other words.** "Show the price in dollars" does not name `formatMoney`, so a short list of candidates
   is given, by file (at most 8 files, 32 names), for the agent to judge. They are picked by the words of their names,
   files and comments, common synonyms (price, amount, money; fetch, get, load) and closeness to the files the task

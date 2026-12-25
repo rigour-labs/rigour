@@ -61,6 +61,23 @@ afterEach(() => {
 });
 
 describe('checkRules', () => {
+    it('checks local functions by binding and avoids treating an equal boundary or a getter as impossible', () => {
+        write('AGENTS.md', '- Never leave dead code.\n- Never swallow errors.\n');
+        write('src/b.ts', [
+            'const old = () => 1;',
+            'function used() { return 42; }',
+            'export const callback = used;',
+            'const obj = { get total() { return Math.random(); } };',
+            'if (obj.total < 0 && obj.total > 0) used();',
+            'export function atZero(n: number) { if (n >= 0 && n <= 0) return used(); }',
+            'try { used(); } catch (error) { throw error; }',
+            'const example = "catch {}";',
+        ].join('\n'));
+        expect(check().failures.map(f => f.line)).toEqual([1]);
+        write('src/b.ts', 'export const callback = () => 1;\ntry { callback(); } catch (err) { handle(err); }\n');
+        expect(check().rules.map(r => r.state)).toEqual(['no-break-found', 'not-checked']);
+    });
+
     it('blocks on a rule an added line breaks by its words, with the line', () => {
         write('src/b.ts', 'export function b() {\n  console.log("x");\n}\n');
         const { failures, rules } = check();
@@ -264,3 +281,19 @@ describe('agentRunning', () => {
 
 /** The key of the one break a check found, as a review prints it. */
 const keyOf = (result: RuleCheck): string => findingKey(result.failures[0]);
+
+describe('an approved replacement with an explicit argument', () => {
+    it.each([
+        ['roundCents(dollars * 100)', 'broken'],
+        ['Math.round(dollars * 100)', 'broken'],
+        ['roundCents(dollars)', 'no-break-found'],
+        ['dollars * 100', 'not-checked'],
+        ['roundCents(dollars) * 100', 'not-checked'],
+    ])('checks %s as %s', (expr, state) => {
+        write('AGENTS.md', '- Never use `Math.round`. Use `roundCents(dollars)` to convert dollars to cents.\n');
+        write('src/a.ts', "import { roundCents } from './money';\n\nexport function invoiceCents(dollars: number) {\n  return " + expr + ";\n}\n");
+        const result = check();
+        expect(result.rules).toMatchObject([{ state }]);
+        if (state === 'broken') expect(result.failures).toMatchObject([{ line: 4, hint: expect.stringContaining('roundCents(dollars)') }]);
+    });
+});

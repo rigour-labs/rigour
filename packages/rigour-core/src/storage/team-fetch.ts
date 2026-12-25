@@ -1,6 +1,6 @@
 /**
  * What the team approved and decided, fetched when an agent's session starts, so a briefing holds it without the agent
- * asking. The fetch is a sync like any other (team-store.ts) in a process of its own: the prompt never waits for it.
+ * asking. The fetch is a sync like any other (team-store.ts) in a process of its own: the first brief waits briefly for a fresh result.
  * What the last one did is kept for `rigour doctor`, since a briefing says nothing when the team database is away.
  */
 import fs from 'fs';
@@ -35,8 +35,8 @@ export function lastTeamFetch(cwd: string): TeamFetch | undefined {
 }
 
 /** Whether a session starting now should fetch, marking it as started: team mode is set up, and no other just did. The settings are only looked at, never a command run for the URL. */
-export async function beginTeamFetch(cwd: string, now = Date.now()): Promise<boolean> {
-    if (now - Date.parse(lastTeamFetch(cwd)?.startedAt ?? '') < FETCH_AGAIN_MS || !(await teamModeGiven()) || !assertOwnRepository(cwd)) return false;
+export async function beginTeamFetch(cwd: string, now = Date.now(), approved = false): Promise<boolean> {
+    if ((!approved && now - Date.parse(lastTeamFetch(cwd)?.startedAt ?? '') < FETCH_AGAIN_MS) || !(await teamModeGiven()) || !assertOwnRepository(cwd)) return false;
     record(cwd, { startedAt: new Date(now).toISOString() });
     return true;
 }

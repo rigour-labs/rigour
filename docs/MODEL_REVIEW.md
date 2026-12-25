@@ -8,7 +8,7 @@ You choose the model on the command line, for each run:
 
 - **A cloud model**, with your own API key (Anthropic, OpenAI, OpenRouter, Gemini and any
   OpenAI-compatible endpoint). This is the strong option.
-- **A local model**, downloaded once and run on your machine. Nothing leaves the machine.
+- **A local model**, supplied as a GGUF file and run on your machine.
 
 Nothing in `rigour.yml` turns model review on or picks a provider or key. A committed file
 only tunes how a review runs (see [Settings in rigour.yml](#settings-in-rigouryml)).
@@ -39,10 +39,9 @@ rigour review --base main --deep --provider anthropic --model-name claude-sonnet
 # Through OpenRouter, or any OpenAI-compatible endpoint
 rigour review --base main --deep --provider openrouter --model-name anthropic/claude-sonnet-5.5
 
-# Local: no key, no network after the first download
-rigour review --deep      # lite tier
-rigour review --pro       # deep tier
-rigour review --max       # max tier
+# Local with a GGUF file you supply
+rigour review --deep --provider local --model-path ./model.gguf
+rigour review --max --provider local --model-path ./model.gguf
 ```
 
 A key alone does not start a model review. `rigour review` runs a model only when the run has
@@ -51,8 +50,7 @@ A key alone does not start a model review. `rigour review` runs a model only whe
 ## Choosing cloud or local
 
 When a run asks for a model, Rigour resolves a key. **If it finds one, the run is a cloud
-review, even with `--pro` or `--max`.** Pass `--provider local` to force the local model when a
-key is configured.
+review, even with `--pro` or `--max`.** Use `--provider local --model-path <file.gguf>` to select a local model.
 
 If you name a cloud provider (`--provider openai`) and no key is found, the run stops with a
 usage error. It does not quietly fall back to the small local model, so a CI job with a missing
@@ -105,13 +103,9 @@ against an OpenAI-compatible endpoint. These names have a built-in endpoint:
 
 Any other name (a self-hosted vLLM, a company gateway) needs `--api-base-url` and `--model-name`.
 
-**Name the model.** `claude` and `anthropic` default to `claude-sonnet-5-5`, and the providers in
-the table have a default fixed in the code; a provider with no default stops with an error asking
-for `--model-name` rather than guessing one. Naming the model makes the run reproducible, and lets
-Rigour price it.
-
-**Ollama and LM Studio** need no key: `rigour review --deep --provider ollama --model-name
-qwen2.5-coder:7b` reviews with the model your Ollama server runs, on this machine.
+**Name the model.** Ollama and LM Studio require an explicit `--model-name`.
+For example, `rigour review --deep --provider ollama --model-name <installed-model>`
+uses your local server. Naming the model also helps reproduce cloud results.
 
 ## How a cloud model reviews a change
 
@@ -159,11 +153,13 @@ connections. See [What Rigour checks](./CHECKS.md).
 The local tiers review each changed file with its numbered source, one file at a time. The
 router does not apply: a local run costs nothing per call.
 
-| Flag | Tier | Base model | Download | Per-call timeout | How it reviews |
-| --- | --- | --- | --- | --- | --- |
-| `--deep` | lite | Qwen2.5-Coder-0.5B | about 400-500 MB | 60 s | One pass per file |
-| `--pro` | deep | Qwen2.5-Coder-1.5B | about 900 MB | 60 s | One pass per file |
-| `--max` | max | Qwen2.5-Coder-7B | 4.7 GB; needs 16 GB of RAM | 240 s | Two passes with reference material, then a self-check |
+Local analysis requires `--model-path <file.gguf>`. Rigour never picks a cached model
+or downloads weights for deep analysis. The profiles use the same file.
+
+| Flag | Per-call timeout | How it reviews |
+| --- | --- | --- |
+| `--deep` or `--pro` | 60 s | One pass per file |
+| `--max` | 240 s | Two passes with reference material, then a self-check |
 
 The `--max` reference material is the lines the change removed, callees, callers and the pull
 request description. Only `--max` (or a cloud key) can run `--diff-tests`, which runs changed
@@ -174,17 +170,8 @@ so (`diff_tests_refused` in `--json`) and the tests are not run.
 **Where the files come from.** The engine is llama.cpp's `llama-cli` from a pinned GitHub
 release (`ggml-org/llama.cpp`), checked against a SHA-256 in Rigour's source and installed in
 `~/.rigour/bin/`. A working `llama-cli` already in `~/.rigour/bin/` or on `PATH` is used
-instead. Models come from Hugging Face: Rigour first tries its fine-tuned model for the tier
-(`rigour-labs/rigour-<tier>-v<version>-gguf`) and, if that cannot be downloaded, the stock
-`Qwen2.5-Coder-*-Instruct` GGUF from the Qwen organisation, retrying the fine-tuned one at most
-once a day. Each download is checked against the SHA-256 Hugging Face publishes and kept in
-`~/.rigour/models/`. Rigour checks a small version file on Hugging Face at most once a day, with
-a 5-second timeout; offline, it uses what is cached. The report names the model used and says
-when it is the stock fallback.
-
-`rigour deep pull` (add `--pro` for the deep tier) installs the engine and model ahead of time,
-so a CI job can cache `~/.rigour/bin` and `~/.rigour/models`. It does not pull the max tier.
-`rigour doctor` shows what is installed and whether `--deep` would go to the cloud.
+instead. `rigour deep pull` installs only the engine. Cache `~/.rigour/bin` for CI
+and provision your chosen GGUF separately. `rigour doctor` reports engine availability.
 
 ## Grounding: why a finding can be trusted
 
@@ -246,8 +233,7 @@ runner. Store the key as a `RIGOUR_API_KEY` secret. See [Pull requests and CI](.
 
 A cloud review sends the diff, the pull request description, the files the model asks to read
 (never the secret files listed above) and the matching team lessons and repository rules to
-your provider. A local review sends nothing; its only network use is the engine and model
-downloads and the daily version check. See [Security, privacy and network use](./SECURITY.md).
+your provider. Local inference keeps the code on your machine. It may download the engine. See [Security, privacy and network use](./SECURITY.md).
 
 ## Settings in rigour.yml
 

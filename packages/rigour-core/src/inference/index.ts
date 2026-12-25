@@ -30,6 +30,6 @@ export function createProvider(options: DeepOptions): InferenceProvider {
         });
     }
 
-    // Default: local sidecar (lite 0.5B, deep 1.5B with --pro, max 7B with --max)
+    // Local inference requires a file chosen by the caller.
     return new SidecarProvider(localTier(options), undefined, options.modelPath);
 }

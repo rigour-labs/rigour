@@ -81,12 +81,12 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
     const fingerprint = workFingerprint(cwd, ['.rigour', config?.output?.report_path ?? 'rigour-report.json', 'rigour-fix-packet.json']);
     if (alreadyReviewed(cwd, session, fingerprint)) return '';
     const attempt = nextStopAttempt(cwd, session);
-    if (attempt > STOP_MAX_ATTEMPTS) return '';
+    const exhausted = attempt > STOP_MAX_ATTEMPTS;
     try {
         const loaded = config ?? await loadHookConfig(cwd);
         // The gates' progress lines go to a log file in the git directory, as the push gate's do: the agent's terminal
         // shows the verdict only (RIGOUR_VERBOSE: on stderr as they happen).
-        const run = () => stopReview(cwd, loaded, attempt, sessionBaseline(cwd, session));
+        const run = () => stopReview(cwd, loaded, Math.min(attempt, STOP_MAX_ATTEMPTS), sessionBaseline(cwd, session));
         const logged: string[] = [];
         const review = process.env.RIGOUR_VERBOSE ? await run() : await Logger.into(logged, run);
         if (logged.length) writeHookLog(cwd, STOP_LOG, [`## log\n${logged.join('\n')}`]);
@@ -94,7 +94,8 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
         const reportingOnly = reportOnly(cwd, loaded);
         const reporting = review.block && reportingOnly;
         if (reporting) process.stderr.write(`${REPORT_ONLY_PREFIX} the agent would have been held to fix:\n${review.message}\n`);
-        const decision = reporting ? { ...review, block: false } : review;
+        // Bound automatic retries, never the recheck. A repair after the last attempt still has to be evaluated.
+        const decision = reporting || exhausted ? { ...review, block: false } : review;
         const nothing = decision.reviewedFiles.length === 0;
         appendAgentEvent(cwd, { type: 'stop_review', tool, session, blocked: decision.block, blocking: decision.blocking, against: decision.against, ...(decision.held.length ? { findings: decision.held.slice(0, 20) } : {}), ...(nothing ? { nothing_to_review: true } : {}) });
         appendTaskEvent(cwd, { kind: 'stop-review', agent: tool, session, blocked: decision.block, blocking: decision.blocking, files: decision.reviewedFiles });
@@ -102,7 +103,10 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
         countUsage('stop_review', 1, { agent: tool });
         if (decision.block) countUsage(attempt > 1 ? 'stop_block_repeat' : 'stop_block', 1, { agent: tool });
         // A broken or unanswered rule is not settled by finishing again: the same work is held until the attempts run out.
-        if (!decision.block || !decision.rulesOpen) recordReviewed(cwd, session, fingerprint);
+        if (!review.rulesOpen || reporting) recordReviewed(cwd, session, fingerprint);
+        if (exhausted && review.block && !reporting) {
+            return review.rulesOpen ? tellPerson(tool, 'Automatic retries stopped. Team rules remain unresolved.\n' + review.message) : '';
+        }
         const capture = recordReviewOutcome(cwd, decision.findings, decision.reviewedFiles, 'stop');
         await recordFixLessons(cwd, capture.fixes).catch(() => undefined); // learning never blocks the agent
         let corrections = '';
@@ -121,7 +125,7 @@ async function reviewAtStop(tool: StopTool, cwd: string, session: string): Promi
         if (!decision.block) {
             clearStopAttempts(cwd, session);
             // Nothing to hold the agent for: what does not count is said to the person beside it.
-            if (!asides.length || reportingOnly) return uncounted ? tellPerson(tool, uncounted) : '';
+            if (exhausted || !asides.length || reportingOnly) return uncounted ? tellPerson(tool, uncounted) : '';
         }
         return blockWith(tool, [decision.block ? decision.message : '', ...asides, uncounted].filter(Boolean).join('\n\n'));
     } catch (error) {

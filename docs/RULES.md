@@ -29,28 +29,30 @@ follows its wording again.
 
 ## How a rule is checked
 
-| How | Which rules | What the answer is worth |
-| --- | --- | --- |
-| **By its words** | It bans something by name and the sentence ends there: "Never use `console.log`", "Use `safeParse()`, never `JSON.parse()`", "Never import `lodash`", "Never commit `.env`" | Exact for that name: a break is an added line that uses it. An alias or another way to do the same thing is not seen. |
-| **By asking the agent** | It names a file, folder or identifier the change touches, but needs judgement: "Every job in `src/jobs/` must take `withLock()` before its first read" | The agent's own word. It must quote a line of the change that Rigour finds there, but the agent wrote the change and can be wrong. It is shown as the agent's answer, never as a check. |
-| **Not at all** | It names nothing Rigour can match to a change: "Every feature must have tests", or only a folder as wide as `src/` in passing. The review counts these | None, unless a person sets it to `stop` (the agent is then asked on every code change), or the [AI reviewer](./REVIEWER.md) is on. |
+Rigour starts with the added lines. It looks for named bans such as “Never use `console.log`” and checks
+specific TypeScript patterns for orders about dead code and error handling. These checks can identify unused local
+functions, contradictory numeric bounds and empty catches. A clean literal check covers only that name.
+If a rule also specifies a replacement, Rigour must check that part too. A direct wrapper around an imported
+helper can be checked locally. More complex data flow needs review.
 
-A condition or an exception anywhere in a rule ("in handlers", "unless", "except in tests"), or a heading above it that
-names one part of the code, leaves it to the second way: its words alone could stop a change it was never meant for.
-"Do not edit `src/generated/`" is asked too, since running the generator changes that folder as well.
+For unresolved orders, including those with no clear file or symbol, an ordinary local review automatically
+asks the first eligible configured [reviewer CLI](./REVIEWER.md) to check the current diff. This focused check
+runs separately from full pull request review. See [what leaves the machine](./SECURITY.md#the-reviewer-your-agent-clis).
+A reported break must quote the added line and give a fix. A finding of compliance or inapplicability must quote
+a changed line from every file in scope. Rigour verifies the locations and quotes. The model can still misjudge intent.
 
-The agent answers with:
+The writing agent can record its own assessment with
 
 ```bash
 rigour rules answer <id> --verdict kept|broken|not-applicable --quote "<a line of the change>" --note "<what it checked>"
 ```
 
-The answer holds until a file it is about changes.
+The answer holds until a file it concerns changes. A reported break blocks. The writer’s assurance alone leaves the rule unverified.
 
 ## A rule nothing can check, worded so that something can
 
-In 11 public projects, half of the must rules (225 of 447) name no file or code. Rigour runs no model, so the agent you already use reads
-the code and words such a rule again, and you decide:
+In 11 public projects, half of the must rules (225 of 447) name no file or code. Your agent can read
+the code and propose a more specific wording for you to approve.
 
 ```text
 Customer messages must never hold internal details.
@@ -76,22 +78,21 @@ Every message in `src/messages/` must go through `publicText()`, so that it hold
   and the question is withdrawn.
 
 Rigour does not offer this for a rules file git does not track, one that says it is generated, one in a vendored folder,
-or a link to a file outside the repository. A new wording most often names a folder or a function, and is then checked by
-asking the agent, whose answer is its own word. Only a ban by name is checked by its words.
+or a link to a file outside the repository.
 
 ## When one is broken
 
-| Moment | By its words | Asked of the agent |
-| --- | --- | --- |
-| After an edit | The edit check reports the line ([when it blocks](./AGENTS.md#what---block-changes)) | Nothing yet |
-| The agent finishes (Claude Code, Cursor) | It is held, with the rule and the line | It is held until it answers, at most five rules at a time. `broken` holds it like any break |
-| A push | Blocked | Blocked when the agent answered `broken`. A rule nobody answered is named as not checked, and the push goes on |
-| `rigour review` | Fails | The same, and it lists the rules that rest on the agent's word and those not checked |
-| A review in CI or with `--independent` | Fails, reading the rules as they are on the base | Not checked: an agent's word counts only on the machine that asked it |
+- The edit hook can report a named ban immediately. The finish hook checks the change and sends the rule,
+  line and repair back to the writer. On the next finish it checks the new diff. A clean check sends no repair.
+- `rigour review` exits 1 for a blocking finding. If a required check remains unresolved and there is no
+  finding, the review reports `ERROR` and exits 3. Technical readiness stays `unknown` for an unchecked order.
+  A missing CLI, an exhausted budget, a timeout or unverifiable evidence cannot clear it.
+- CI and independent reviews use the base rules. They do not rely on the local writer’s assurance or run
+  this automatic CLI check. Unresolved orders still count as unchecked.
+- Enforcing hooks hold unresolved orders. The finish hook limits retries to three consecutive holds.
+  Report-only hooks leave the decision to the person. The enforcing push check still runs independently.
 
-The agent is held at most three times in a row, as for any finding, so a broken setup never traps it. After that it can
-finish, and the push still refuses a break. Moved lines are not new breaks. `gates.team_rules.ask_agent: false` stops the
-questions, and `gates.team_rules.enabled: false` turns all of this off.
+`gates.team_rules.ask_agent: false` stops questions to the writer. `gates.team_rules.enabled: false` turns off the rule gate.
 
 ## Accepting a break
 

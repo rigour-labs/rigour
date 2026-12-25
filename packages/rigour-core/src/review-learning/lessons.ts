@@ -18,6 +18,7 @@ import path from 'path';
 import type { Git, ReviewBody, ReviewComment } from './acted-on.js';
 import { readBody, withoutEmphasis } from './review-points.js';
 import { withFileLock, writeJsonAtomic } from '../utils/file-lock.js';
+import { personDir } from '../person/person-dir.js';
 import { foldTeamDecisions, readTeamDecisionCache } from './team-decisions.js';
 import { countedLessons, LESSONS_FILE, nameOf, recordLessonDecision, type Decider } from './counted-lessons.js';
 import { filesNamed, reachesFile, type LessonReach } from './lesson-reach.js';
@@ -303,7 +304,7 @@ function pointText(text: string): string {
 
 /** Identifiers a lesson is about: those the comment names, then those on the lines it pointed at. */
 export function lessonSymbols(body: string, codeLines: string[]): string[] {
-    const named = [...body.matchAll(/`([A-Za-z_$][\w$.]*)`/g)].map(m => m[1].split('.').pop()!);
+    const named = [...body.matchAll(/`([A-Za-z_$][\w$.]*)(?:\([^()\n]*\))?`/g)].map(m => m[1].split('.').pop()!);
     const onLines = codeLines.join('\n').match(/[A-Za-z_$][\w$]{3,}/g) ?? [];
     const symbols: string[] = [];
     for (const symbol of [...named, ...onLines]) {
@@ -476,7 +477,16 @@ export function matchLessons(lessons: ReviewLesson[], change: ChangeShape, optio
     const dirs = new Set(change.files.map(f => path.posix.dirname(f)));
     const placed = (l: ReviewLesson) => change.files.some(f => reachesFile(l, f));
     const named = (l: ReviewLesson) => filesNamed(l) !== undefined;
+    // A file can own unrelated features. When both sides name specific concepts, require some
+    // overlap. A person's explicit scope still takes precedence, as does a file-only query.
+    const words = new Set([...change.symbols].flatMap(meaningfulWords));
+    const relevant = (l: ReviewLesson) => {
+        if (l.scope || !words.size || !l.symbols.some(isSpecific)) return true;
+        const topics = [...l.symbols.filter(isSpecific), l.text].flatMap(meaningfulWords);
+        return topics.some(word => words.has(word));
+    };
     const scored = lessons
+        .filter(relevant)
         .filter(l => inPlay(l) && (named(l) ? placed(l) : !!l.file && !NOT_CODE.test(l.file)))
         .map(l => ({
             lesson: l,
@@ -553,7 +563,14 @@ export function storedOrAdopted(cwd: string, stored: ReviewLesson[], id: string)
 /** RIGOUR_REVIEW_LESSONS points at a lessons file outside the clone (CI, or a team's shared copy); never in a backtest's worktree (lesson-cutoff.ts). */
 export function lessonsPath(cwd: string): string {
     if (hasLessonCutoff(cwd)) return path.join(cwd, LESSONS_FILE);
-    return process.env.RIGOUR_REVIEW_LESSONS?.trim() || sharedFile(cwd, LESSONS_FILE);
+    const explicit = process.env.RIGOUR_REVIEW_LESSONS?.trim();
+    if (explicit) return explicit;
+    const local = path.join(personDir(cwd), 'review-lessons.json');
+    if (fs.existsSync(local)) return local;
+    const shared = sharedFile(cwd, LESSONS_FILE);
+    // Preserve existing stores. A new database-backed team keeps its local pending decisions outside Git.
+    if (!fs.existsSync(shared) && (process.env.RIGOUR_TEAM_DATABASE_URL || readTeamDecisionCache(cwd))) return local;
+    return shared;
 }
 
 /**
@@ -570,7 +587,7 @@ export function readLessons(cwd: string): ReviewLesson[] {
 }
 
 /** Whether a store is this repository's own: the checkout's, or the one its worktrees share. */
-const isOfThisRepository = (cwd: string, store: string): boolean => store === path.join(cwd, LESSONS_FILE) || store === sharedFile(cwd, LESSONS_FILE);
+const isOfThisRepository = (cwd: string, store: string): boolean => store === path.join(personDir(cwd), 'review-lessons.json') || store === path.join(cwd, LESSONS_FILE) || store === sharedFile(cwd, LESSONS_FILE);
 
 /** Stores this process reads as a trusted commit has them (trustLessonsAt), by path; `null` where that commit has none. */
 const trustedStores = new Map<string, string | null>();

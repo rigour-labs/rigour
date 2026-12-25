@@ -16,7 +16,7 @@ import fs from 'fs';
 import path from 'path';
 import { repositoryIdSync } from '../storage/repository-origin.js';
 import { rigourUserDir } from '../utils/user-state.js';
-import type { LessonEvidence, ReviewLesson } from './lessons.js';
+import { lessonSymbols, type LessonEvidence, type ReviewLesson } from './lessons.js';
 
 export type SharedDecisionKind = 'accepted' | 'rejected' | 'dismissed' | 'scoped' | 'reworded' | 'compiled' | 'not-a-rule' | 'took-back';
 const PERSON_DECISIONS = new Set<string>(['accepted', 'rejected', 'dismissed', 'scoped', 'reworded', 'compiled', 'not-a-rule', 'took-back']);
@@ -76,7 +76,7 @@ export function readTeamDecisionCache(cwd: string): TeamDecisionCache | undefine
 /** Where a person decision falls among the others. */
 function orderOf(e: LessonEvidence, lessonId: string, cache: TeamDecisionCache): number {
     if (e.team) return Date.parse(e.team.receivedAt);
-    const sent = cache.mine[mineKey(lessonId, e.kind ?? '', e.comment)];
+    const sent = cache.mine[mineKey(lessonId, e.kind === 'correction' ? 'accepted' : e.kind ?? '', e.comment)];
     if (sent) return Date.parse(sent);
     if (cache.sharing.shares && e.author === cache.sharing.person) return Number.MAX_SAFE_INTEGER;
     return Date.parse(e.at ?? '') || 0;
@@ -110,7 +110,7 @@ function addReceived(lessons: Map<string, ReviewLesson>, d: ReceivedDecision): b
         // A lesson this clone never learned: only an approved wording makes it something to serve.
         if (d.text === undefined) return false;
         lesson = {
-            id: d.lessonId, text: d.text, file: d.file ?? '', symbols: [], state: 'candidate', createdAt: d.decidedAt, updatedAt: d.receivedAt, ...(d.habit ? { habit: d.habit } : {}),
+            id: d.lessonId, text: d.text, file: d.file ?? '', symbols: lessonSymbols(d.text, []), state: 'candidate', createdAt: d.decidedAt, updatedAt: d.receivedAt, ...(d.habit ? { habit: d.habit } : {}),
             evidence: d.points.map(p => ({ kind: 'point' as const, pr: p.pr, comment: p.comment, author: '', source: p.source })),
         };
         lessons.set(d.lessonId, lesson);
@@ -140,6 +140,9 @@ function settle(lesson: ReviewLesson, cache: TeamDecisionCache, state: (lesson: 
     const reach = latest(lesson, ['scoped']);
     if (reach?.team) applyReach(lesson, /^(file|folder|repo)\b/.exec(reach.detail ?? '')?.[1], reach.files);
     const wording = latest(lesson, ['reworded']);
-    if (wording?.team && wording.text) lesson.text = wording.text;
+    if (wording?.team && wording.text) {
+        lesson.text = wording.text;
+        lesson.symbols = lessonSymbols(wording.text, []);
+    }
     Object.assign(lesson, state(lesson));
 }

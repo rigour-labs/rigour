@@ -9,7 +9,7 @@ import { CI_MARKERS } from '../rigour-core/src/telemetry/telemetry.js';
 // no judge runs code in CI), so a test means CI only when it says so, and runs the same on a laptop and in CI.
 for (const name of CI_MARKERS) delete process.env[name];
 // Nor an agent's: some decisions are only a person's, and a test means an agent only when it says so.
-for (const name of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CURSOR_AGENT', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'GEMINI_CLI', 'CLINE_ACTIVE']) delete process.env[name];
+for (const name of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CURSOR_AGENT', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_CI', 'CODEX_THREAD_ID', 'GEMINI_CLI', 'CLINE_ACTIVE']) delete process.env[name];
 
 // The same isolation as core's and the CLI's: a throwaway Rigour home and agent home, no profiles, no reviewer choice
 // from the shell, and never the person's real Claude Code CLI.

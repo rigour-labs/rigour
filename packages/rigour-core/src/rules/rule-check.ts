@@ -1,9 +1,12 @@
 /**
- * The written rules that can stop work, checked against a change without a model reviewer. Two ways, and the result says
- * which: a rule that bans something in so many words is read against the added lines (rule-words.ts), and one that names
- * what the change touches but needs judgement is asked of the agent that wrote it (rule-answers.ts). A rule neither way
- * settled is `not-checked`, and every review says so: a rule nobody looked at is never reported as kept.
+ * Keep each written order through the change check. Literal bans and code checks run locally.
+ * The read-only reviewer can resolve the remaining questions. A writer's own answer stays attributed.
  */
+import { matchLessons } from '../review-learning/lessons.js';
+import { activeLessons, lessonOrder } from '../review-learning/team-lessons.js';
+import { reachesFile } from '../review-learning/lesson-reach.js';
+import { inspectCode, type RuleIssue } from './code-rules.js';
+import { judgeRules } from './rule-judgement.js';
 import fs from 'fs';
 import path from 'path';
 import type { Config, Failure } from '../types/index.js';
@@ -14,7 +17,7 @@ import { baseRef } from './person-state.js';
 import { answersFor, rememberQuestions, type RuleAnswer } from './rule-answers.js';
 import { breakOf, countedOverrides, rememberBreaks, type RuleBreak, type RuleOverride } from './rule-overrides.js';
 import { readWordings } from './wording-state.js';
-import { breaksIn, howChecked, isCodeFile, readBans, type Ban } from './rule-words.js';
+import { breaksIn, codeChecks, howChecked, isCodeFile, pushOnlyRule, readBans, type Ban } from './rule-words.js';
 
 export const TEAM_RULE = 'team-rule';
 
@@ -23,12 +26,13 @@ export type RuleState =
     | 'broken'
     /** Broken, and a person accepted it with a reason. */
     | 'overridden'
-    /** It bans something by name, and no added line has it. */
+    /** A local check examined the change and found no break. */
     | 'no-break-found'
+    | 'reviewer-checked'
     /** The agent that wrote the change says it kept it, with a line to show for it. */
     | 'agent-says-kept'
     | 'agent-says-not-applicable'
-    /** It applies, and nothing has looked. */
+    /** No check established whether this change follows it. */
     | 'not-checked';
 
 export interface RuleStatus {
@@ -41,11 +45,18 @@ export interface RuleStatus {
     /** A break of it stops the work; otherwise it is only said. */
     stops: boolean;
     state: RuleState;
+    /** A focused model check supplied evidence on this diff. */
+    reviewerChecked?: true;
     /** The changed files the rule is about. */
     files: string[];
     /** Where the break or the agent's quoted line is, and what the agent or the person said. */
     at?: string;
     said?: string;
+}
+
+/** A writer can explain what it did, but its own claim is not independent evidence. */
+export function needsRuleCheck(rule: RuleStatus): boolean {
+    return rule.stops && (rule.state === 'not-checked' || rule.state.startsWith('agent-says-'));
 }
 
 export interface RuleCheckInput {
@@ -58,6 +69,7 @@ export interface RuleCheckInput {
     trustedRef?: string;
     /** The person's own working copy: an agent's answers count, and what is found and asked is kept for the answer or the override. */
     own: boolean;
+    covered?: Array<{ lessonId: string }>;
 }
 
 export interface RuleCheck {
@@ -117,9 +129,11 @@ function failureOf(rule: RepoRule, at: { file: string; line: number; code: strin
 
 function byWords(rule: RepoRule, bans: Ban[], change: Change): Array<{ failure: Failure; code: string }> {
     const covered = change.files.filter(file => ruleCovers(rule, file));
+    const alternative = /(?:^|[.!]\s+)(?:use|call|prefer)\s+(`[^`]+`)/i.exec(rule.text)?.[1];
     return covered.flatMap(file => bans.flatMap(ban => breaksIn(ban, file, ban.kind === 'path' ? change.added.get(file)! : fresh(rule, change, file)).map(({ line, text }) => ({
         code: text,
-        failure: failureOf(rule, { file, line, code: text }, ban.kind === 'path' ? `The change includes ${file}.` : `The change adds \`${ban.name}\`.`),
+        failure: { ...failureOf(rule, { file, line, code: text }, ban.kind === 'path' ? `The change includes ${file}.` : `The change adds \`${ban.name}\`.`),
+            ...(alternative && ban.kind === 'code' ? { hint: 'Replace ' + ban.name + ' with ' + alternative + ' on this line.' } : {}) },
     }))));
 }
 
@@ -129,6 +143,12 @@ function lineAt(cwd: string, file: string, line: number): string {
     } catch {
         return '';
     }
+}
+
+function issueOf(rule: RepoRule, issue: RuleIssue, reason = issue.fix) {
+    const failure = failureOf(rule, { ...issue, code: issue.text }, reason);
+    failure.hint = issue.fix;
+    return { code: issue.text, failure };
 }
 
 /** One rule's result, before a person's overrides. */
@@ -148,19 +168,27 @@ function answered(cwd: string, rule: RepoRule, files: string[], answer: RuleAnsw
 }
 
 function checkRule(input: RuleCheckInput, rule: RepoRule, change: Change, answer: ReturnType<typeof answersFor> | undefined): Found | undefined {
-    const { bans, complete } = readBans(rule);
+    const { bans, complete, requiredCall } = readBans(rule);
     const broken = byWords(rule, bans, change);
+    const checks = rule.requirement ? codeChecks(rule) : [];
+    const targets = checks.length || (requiredCall && rule.requirement && !broken.length) ? change.files.filter(file => ruleCovers(rule, file) && isCodeFile(file)) : [];
+    let checked = targets.length > 0;
+    for (const file of targets) {
+        const result = inspectCode(input.cwd, file, fresh(rule, change, file), checks, requiredCall);
+        if (!result.complete) checked = false;
+        broken.push(...result.issues.map(issue => issueOf(rule, issue)));
+    }
     if (broken.length) {
         const files = [...new Set(broken.map(b => b.failure.files![0]))];
         return { rule, broken, status: status(rule, 'broken', files, { at: `${files[0]}:${broken[0].failure.line}` }) };
     }
     // A rule that only warns is never asked about: an agent held to answer advice stops reading the questions.
     if (!rule.requirement) return undefined;
-    if (complete) {
+    if (complete || checked) {
         const files = change.files.filter(file => ruleCovers(rule, file) && isCodeFile(file));
         return files.length ? { rule, broken: [], status: status(rule, 'no-break-found', files) } : undefined;
     }
-    const files = filesFor(rule, change);
+    const files = targets.length ? targets : filesFor(rule, change);
     return files.length ? answered(input.cwd, rule, files, answer?.(rule.id, files)) : undefined;
 }
 
@@ -183,17 +211,77 @@ function tooGeneral(rule: RepoRule, change: Change): boolean {
     return howChecked(rule) === 'nothing' ? covered.length > 0 : covered.some(f => rule.paths.some(p => namesFile(p, f)));
 }
 
-/** Checks the change against the team's written rules (`gates.team_rules`). */
-export function checkRules(input: RuleCheckInput): RuleCheck {
-    if (input.config.gates.team_rules?.enabled === false || input.files.length === 0) return { failures: [], rules: [], unplaced: 0 };
+function collect(input: RuleCheckInput) {
+    const found: Found[] = [];
+    const unplaced: Found[] = [];
+    if (input.config.gates.team_rules?.enabled === false || input.files.length === 0) return { found, unplaced };
     const change = changeOf(input.diff, input.files);
-    const rules = readRepoRules(input.cwd, input.trustedRef);
-    if (rules.length === 0) return { failures: [], rules: [], unplaced: 0 };
     const answer = input.own ? answersFor(input.cwd) : undefined;
-    const found = rules.map(rule => checkRule(input, rule, change, answer)).filter((f): f is Found => !!f);
+    for (const rule of readRepoRules(input.cwd, input.trustedRef)) {
+        if (pushOnlyRule(rule)) continue;
+        const result = checkRule(input, rule, change, answer);
+        if (result) found.push(result);
+        else if (rule.requirement && tooGeneral(rule, change)) {
+            const files = change.files.filter(file => ruleCovers(rule, file));
+            unplaced.push({ rule, status: status(rule, 'not-checked', files), broken: [] });
+        }
+    }
+    // Confirmed orders use the same checks and overrides, confined to the reach a person gave them.
+    const covered = new Set(input.covered?.map(c => c.lessonId));
+    for (const lesson of activeLessons(input.cwd, input.config.gates.deep?.review_lessons)) {
+        if (!lessonOrder(lesson) || covered.has(lesson.id) || pushOnlyRule(lesson)) continue;
+        const files = change.files.filter(file => isCodeFile(file) && reachesFile(lesson, file));
+        if (!files.length || found.some(f => f.rule.text === lesson.text && files.every(file => ruleCovers(f.rule, file)))) continue;
+        const rule: RepoRule = {
+            id: lesson.id, source: 'lesson:' + lesson.id, text: lesson.text, requirement: true,
+            chosen: true, paths: [], symbols: [],
+        };
+        // A file can hold unrelated work. Match the replacement to the same topic as the brief,
+        // but always check the literal ban and direct uses of the required call.
+        const { requiredCall, bans } = readBans(rule);
+        const targets = requiredCall && !lesson.scope ? files.filter(file => {
+            const symbols = change.names.get(file)!;
+            return symbols.has(requiredCall.helper) || symbols.has(requiredCall.argument)
+                || matchLessons([lesson], { files: [file], symbols }).length > 0
+                || byWords(rule, bans, { ...change, files: [file] }).length > 0;
+        }) : files;
+        if (!targets.length) continue;
+        const result = checkRule(input, rule, { ...change, files: targets }, answer);
+        if (result) found.push(result);
+    }
+    return { found, unplaced };
+}
+
+function finish(input: RuleCheckInput, found: Found[], unplaced: number): RuleCheck {
+    if (!found.length && !unplaced) return { failures: [], rules: [], unplaced: 0 };
     const checked = withOverrides(found, countedOverrides(input.cwd, input.trustedRef));
     if (input.own) keep(input.cwd, found, checked.rules);
-    return { ...checked, unplaced: rules.filter(r => r.requirement && tooGeneral(r, change) && !checked.rules.some(s => s.id === r.id)).length };
+    return { ...checked, unplaced };
+}
+
+export function checkRules(input: RuleCheckInput): RuleCheck {
+    const { found, unplaced } = collect(input);
+    return finish(input, found, unplaced.length);
+}
+
+/** An unresolved order goes directly to the reader of this diff, without ranking it again by shared words. */
+export async function reviewRules(input: RuleCheckInput): Promise<RuleCheck> {
+    const { found, unplaced } = collect(input);
+    const all = [...found, ...unplaced];
+    const pending = all.filter(f => needsRuleCheck(f.status));
+    if (pending.length && input.own) {
+        const answers = await judgeRules(input, pending.map(f => f.status));
+        for (const f of pending) {
+            const answer = answers.get(f.rule.id);
+            if (!answer) continue;
+            f.broken = answer.issues.map(issue => issueOf(f.rule, issue, answer.reason));
+            const first = answer.issues[0];
+            f.status = status(f.rule, first ? 'broken' : 'reviewer-checked', f.status.files, {
+                reviewerChecked: true, said: answer.reason, ...(first ? { at: `${first.file}:${first.line}` } : {}),
+            });
+        }
+    }
+    return finish(input, all, 0);
 }
 
 /** A rule file the change edits, by name: only then is the base read a second time. */

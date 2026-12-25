@@ -101,7 +101,7 @@ export async function runDeepAnalysis(
                 details: outcome.error || 'Deep analysis failed before producing results.',
                 severity: 'medium',
                 provenance: 'traditional',
-                hint: 'Run `rigour doctor`. For local mode, `rigour deep pull` installs the engine and model.',
+                hint: 'Run `rigour doctor`. For local mode, supply --provider local --model-path <file.gguf>.',
             }],
             summary: 'ERROR',
             stats,

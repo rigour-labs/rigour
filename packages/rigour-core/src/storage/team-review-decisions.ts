@@ -13,6 +13,7 @@ import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { decisionsOf } from '../person/decisions.js';
 import { folderOfScope } from '../habits/known.js';
 import { lessonsPath, ownLessons, type LessonEvidence, type ReviewLesson } from '../review-learning/lessons.js';
 import { placeOfFiles } from '../review-learning/lesson-reach.js';
@@ -96,16 +97,21 @@ function decidedAt(e: LessonEvidence, lesson: ReviewLesson): string | undefined 
  * The rows `person` may share from these lessons: their own decisions only (a decision is never sent under someone
  * else's name), of the shared kinds. Pure: the same store gives the same rows and keys, so a resend is a no-op.
  */
-export function decisionRows(lessons: ReviewLesson[], context: { repositoryId: string; person: string; salt: string }): DecisionRow[] {
+export function decisionRows(lessons: ReviewLesson[], context: { repositoryId: string; person: string; salt: string; cwd?: string }): DecisionRow[] {
     const rows: DecisionRow[] = [];
+    const approvals = new Map((context.cwd ? decisionsOf(context.cwd, 'lesson') : []).map(d => [d.key, d]));
     for (const lesson of lessons) {
         const points = lesson.evidence.filter(e => (e.kind ?? 'point') === 'point').map(e => ({
             pr: e.pr, comment: e.comment, source: e.source === 'bot' ? 'bot' as const : 'person' as const,
             reviewer: sha256(context.salt, e.author), ...(e.at ? { postedAt: e.at } : {}),
         }));
         for (const e of lesson.evidence) {
-            const kind = e.kind;
-            if (!kind || !SHARED_KINDS.has(kind) || e.author !== context.person) continue;
+            // A confirmed sentence travels as an acceptance. Never send the raw correction, author or diff.
+            const approval = e.kind === 'correction' ? approvals.get(e.comment) : undefined;
+            if (e.kind === 'correction') {
+                if (approval?.answer !== 'yes' || approval.by !== context.person || approval.approvedCorrection !== sha256(lesson.file, lesson.text)) continue;
+            } else if (!e.kind || !SHARED_KINDS.has(e.kind) || e.author !== context.person) continue;
+            const kind = e.kind === 'correction' ? 'accepted' : e.kind;
             const at = decidedAt(e, lesson);
             if (!at) continue;
             const scope = e.kind === 'scoped' ? scopeOf(e) : undefined;
@@ -113,11 +119,11 @@ export function decisionRows(lessons: ReviewLesson[], context: { repositoryId: s
                 lessonId: lesson.id,
                 kind,
                 comment: e.comment,
-                decidedAt: at,
-                detail: reason(e),
+                decidedAt: approval?.at ?? at,
+                detail: approval ? 'Approved correction' : reason(e),
                 clientKey: sha256(context.repositoryId, lesson.id, kind, e.comment, context.person),
                 payload: {
-                    ...(carriesText(e) ? { text: lesson.text.slice(0, MAX_TEXT), ...habitOf(lesson, context.repositoryId) } : {}),
+                    ...(approval || carriesText(e) ? { text: lesson.text.slice(0, MAX_TEXT), ...habitOf(lesson, context.repositoryId) } : {}),
                     ...(scope ? { scope } : {}),
                     ...(lesson.file ? { file: sha256(context.repositoryId, lesson.file) } : {}),
                     ...(scope === 'folder' && !e.files && lesson.file ? { folder: sha256(context.repositoryId, path.posix.dirname(lesson.file)) } : {}),
@@ -228,7 +234,7 @@ export async function previewReviewDecisions(cache: DecisionCache, input: SyncIn
     const notYours = decisionsByOthers(lessons, person);
     if (!person || person === 'unknown') return { yours: 0, yoursByKind: {}, notYours, held: 'no git user.email here, so no decision can be told apart as yours' };
     const sent = new Set((await cache.all('SELECT client_key FROM review_decisions_sent WHERE repository_id = ?', repositoryId)).map(r => r.client_key));
-    const unsent = decisionRows(lessons, { repositoryId, person, salt: '' }).filter(r => !sent.has(r.clientKey));
+    const unsent = decisionRows(lessons, { cwd, repositoryId, person, salt: '' }).filter(r => !sent.has(r.clientKey));
     const yoursByKind: Record<string, number> = {};
     for (const r of unsent) yoursByKind[r.kind] = (yoursByKind[r.kind] ?? 0) + 1;
     return { yours: unsent.length, yoursByKind, notYours };
@@ -261,7 +267,7 @@ async function push(pool: DecisionPool, cache: DecisionCache, input: SyncInput, 
     const stamp = `${store.size}:${store.mtimeMs}`;
     if ((await cache.get('SELECT value FROM meta WHERE key = ?', mark))?.value === stamp) return { sent: 0, refused: 0 };
 
-    const rows = decisionRows(ownLessons(cwd).lessons, { repositoryId, person, salt });
+    const rows = decisionRows(ownLessons(cwd).lessons, { cwd, repositoryId, person, salt });
     const known = new Set((await cache.all('SELECT client_key FROM review_decisions_sent WHERE repository_id = ?', repositoryId)).map(r => r.client_key));
     const unsent = rows.filter(r => !known.has(r.clientKey));
     // A database without the newer kinds would refuse them for good: they wait, unsent, until init-schema adds them.
@@ -341,7 +347,7 @@ async function receive(pool: DecisionPool, cache: DecisionCache, input: SyncInpu
     // This person's own rows coming back: matched to their local decision, which now orders by when the team got it.
     const sentKeys = new Set((await cache.all('SELECT client_key FROM review_decisions_sent WHERE repository_id = ?', repositoryId)).map(r => r.client_key));
     const ownRows = result.rows.filter(r => sentKeys.has(r.client_key));
-    const own = ownRows.length ? new Map(decisionRows(ownLessons(cwd).lessons, { repositoryId, person, salt }).map(r => [r.clientKey, mineKey(r.lessonId, r.kind, r.comment)])) : new Map<string, string>();
+    const own = ownRows.length ? new Map(decisionRows(ownLessons(cwd).lessons, { cwd, repositoryId, person, salt }).map(r => [r.clientKey, mineKey(r.lessonId, r.kind, r.comment)])) : new Map<string, string>();
     const theirs = result.rows.filter(r => !sentKeys.has(r.client_key));
     const files = theirs.some(r => r.payload?.file || r.payload?.habit || r.payload?.files) ? trackedByHash(cwd, repositoryId) : new Map<string, string>();
     const decisions: ReceivedDecision[] = theirs.map(r => ({

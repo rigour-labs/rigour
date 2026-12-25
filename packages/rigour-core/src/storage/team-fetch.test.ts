@@ -37,6 +37,8 @@ describe('the team fetch of a session', () => {
         fs.mkdirSync(path.join(repo, 'src'));
         expect(await beginTeamFetch(path.join(repo, 'src'), now + 30_000)).toBe(false);
         expect(await beginTeamFetch(repo, now + 61_000)).toBe(true);
+        expect(await beginTeamFetch(repo, now + 62_000, true)).toBe(true); // a new approval must reach the next checkout
+        expect(await beginTeamFetch(repo, now + 63_000)).toBe(false);
     });
 
     it('keeps why it failed, and the briefing says nothing of it', async () => {

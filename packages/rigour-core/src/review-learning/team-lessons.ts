@@ -20,6 +20,12 @@ export function activeLessons(cwd: string, mode: LessonMode = DEFAULT_LESSON_MOD
     return readLessons(cwd).filter(l => mode === 'all' ? !(l.state === 'candidate' && raisedOnlyByBots(l)) : l.state === 'verified');
 }
 
+/** Only explicit orders a person confirmed can hold work. */
+export function lessonOrder(l: ReviewLesson): boolean {
+    return !l.habit && l.state === 'verified' && (l.promotedBy === 'person' || l.promotedBy === 'correction')
+        && !!(l.file || l.scope) && !l.text.includes('\n') && /\b(?:must|never|do not|always)\b/i.test(l.text.replace(/`[^`]*`/g, ''));
+}
+
 /** A habit the team confirmed is only ever told (habits/habit-lessons.ts): nothing that judges a change is given it. */
 const judged = (cwd: string): ReviewLesson[] => readLessons(cwd).filter(l => !l.habit);
 

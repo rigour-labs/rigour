@@ -139,8 +139,8 @@ export function guidanceItems(cwd: string, goal: string, files: string[], served
         const key = text.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        // Never marked [must]: only the rules the reviewer checks a change against block; a summary is the repository's advice.
-        items.push({ kind: 'rule', text, cite: `${s.rule.source}${s.rule.line ? `:${s.rule.line}` : ''}`, id: `rule:${s.rule.id}` });
+        const required = s.rule.requirement && agentRules.includes(s.rule);
+        items.push({ kind: 'rule', ...(required ? { requirement: true } : {}), text, cite: `${s.rule.source}${s.rule.line ? `:${s.rule.line}` : ''}`, id: `rule:${s.rule.id}` });
         if (items.length >= limit) break;
     }
     return items;

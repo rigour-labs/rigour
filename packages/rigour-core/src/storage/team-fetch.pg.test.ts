@@ -80,4 +80,58 @@ describe.skipIf(!URL)('what a teammate approved, on a real PostgreSQL', () => {
         expect(text).toContain('1. [approved] Wrap outbound HTTP calls in withRetry. ("retry_policy", approved by the team on ');
         expect(text).not.toContain('not yet decided');
     }, 60_000);
+
+    it('carries an approved correction into a fresh brief and rejects its repetition', async () => {
+        const file = 'orders.ts';
+        const rule = 'Never use `Math.round`. Use `roundCents(dollars)` to convert dollars to cents.';
+        const first = machine('dev-a');
+        const second = machine('dev-b');
+        for (const repo of [first, second]) {
+            const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args]);
+            git('config', 'user.email', 'team@example.org');
+            git('config', 'user.name', 'Test');
+            fs.writeFileSync(path.join(repo, file), 'export const currency = "USD";\n');
+            git('add', file);
+            git('commit', '-qm', 'orders');
+        }
+        machine('dev-a');
+        const { addCorrections, wordCorrection, wordingRequest } = await import('../review-learning/corrections.js');
+        addCorrections(first, [{ file, diff: ['-return Math.round(dollars * 100);', '+return roundCents(dollars);'], writtenAt: new Date().toISOString() }]);
+        const key = wordingRequest(first, 'first', true).match(/edit-[a-f0-9]+/)![0];
+        const question = wordCorrection(first, key, rule)!;
+        (await import('../person/answer.js')).answerQuestion(first, question.id, { answer: 'yes', via: 'terminal', by: 'team@example.org' });
+        const { syncTeamOutbox } = await import('./team-store.js');
+        expect((await syncTeamOutbox({ cwd: first })).decisions).toMatchObject({ sent: 1 });
+        expect((await syncTeamOutbox({ cwd: first })).decisions).toMatchObject({ sent: 0 });
+        expect(fs.existsSync(path.join(first, '.rigour/review-lessons.json'))).toBe(false);
+        machine('dev-b');
+        expect((await (await import('./team-fetch.js')).fetchTeamKnowledge(second)).error).toBeUndefined();
+        const { buildBriefing } = await import('../brief/briefing.js');
+        const { patternsOf } = await import('../pattern-index/declarations.js');
+        const { getDefaultIndexPath } = await import('../pattern-index/indexer.js');
+        const helper = path.join(second, 'money.ts');
+        const definition = 'export function roundCents(dollars: number): number { return Math.round(dollars * 100); }';
+        fs.writeFileSync(helper, definition);
+        const patterns = patternsOf(helper, definition, second);
+        fs.mkdirSync(path.dirname(getDefaultIndexPath(second)), { recursive: true });
+        fs.writeFileSync(getDefaultIndexPath(second), JSON.stringify({ version: '1.0.0', patterns, files: [] }));
+        const brief = (goal: string) => buildBriefing(second, { files: [file], goal }).items;
+        const money = brief('convert dollars to cents');
+        expect(money.filter(i => i.kind === 'lesson')).toMatchObject([{ requirement: true, text: expect.stringContaining(rule) }]);
+        expect(money.find(i => i.kind === 'code')?.text).toContain('roundCents(dollars: number): number` in money.ts:1');
+        expect(brief('change customer address').filter(i => i.kind === 'lesson')).toEqual([]);
+        const { reviewRules } = await import('../rules/rule-check.js');
+        const config = (await import('../types/index.js')).ConfigSchema.parse({ version: 1 });
+        const check = (body: string) => {
+            fs.writeFileSync(path.join(second, file), 'export const currency = "USD";\n' + body + '\n');
+            const diff = execFileSync('git', ['-C', second, 'diff', '--', file], { encoding: 'utf8' });
+            return reviewRules({ cwd: second, config, files: [file], own: true, diff });
+        };
+        const wrap = (expr: string) => `import { roundCents } from './money';\nexport function invoiceCents(dollars: number) {\n  return ${expr};\n}`;
+        for (const bad of ['Math.round(dollars * 100)', 'roundCents(dollars * 100)']) {
+            expect((await check(wrap(bad))).failures).toMatchObject([{ files: [file], line: 4 }]);
+        }
+        expect(await check(wrap('roundCents(dollars)'))).toMatchObject({ failures: [], rules: [{ state: 'no-break-found' }] });
+        expect(await check('export const customerAddress = "Main Street";')).toMatchObject({ failures: [], rules: [] });
+    }, 60_000);
 });

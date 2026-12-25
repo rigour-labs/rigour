@@ -31,6 +31,12 @@ describe('readBans', () => {
         expect(names('Never use `console.log`.', ['Coding rules', "Don't"])).toEqual(['code:console.log']);
     });
 
+    it('keeps the positive part of a mixed order open', () => {
+        for (const text of ['Never use `x`. Use `safe(value)`.', 'Never use `x`, call `safe(value)`.', 'Use `safe()`, never `x()`.']) {
+            expect(readBans({ text }).complete).toBe(false);
+        }
+    });
+
     it('is complete only when the bans are all the rule orders', () => {
         expect(readBans({ text: 'Never use `console.log`. Always pass a request id.' })).toMatchObject({ complete: false, bans: [{ name: 'console.log' }] });
         expect(readBans({ text: 'Never use `console.log`: it is lost in production.' }).complete).toBe(true);

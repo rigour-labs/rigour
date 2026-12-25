@@ -45,6 +45,14 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe('the briefing', () => {
+    it('uses the current task and edit to distinguish lessons learned in the same file', () => {
+        const file = 'src/jobs/retry.ts';
+        const ids = (brief: ReturnType<typeof buildBriefing>) => brief.items.map(item => item.id);
+        expect(ids(buildBriefing(repo, { goal: 'Refactor discount handling', files: [file] }))).not.toContain('lesson:v1');
+        expect(ids(buildFileBriefing(repo, file, { written: 'function oldDiscount() {}' }))).not.toContain('lesson:v1');
+        expect(ids(buildFileBriefing(repo, file, { written: 'await retryJob();' }))).toContain('lesson:v1');
+    });
+
     it("gives the files' requirement rules first, then verified lessons, settled points, then guidance, each cited; never a candidate", () => {
         const briefing = buildBriefing(repo, { goal: 'retry the partner job with backoff', files: ['src/jobs/retry.ts'] });
         expect(briefing.items.map(i => [i.kind, i.requirement ?? false, i.cite])).toEqual([
@@ -58,12 +66,11 @@ describe('the briefing', () => {
         // A team whose reviewer is shown candidates (review_lessons: all) is briefed with them too.
         expect(buildBriefing(repo, { goal: 'retry the partner job with backoff', files: ['src/jobs/retry.ts'], lessons: 'all' }).items.some(i => i.text.includes('debug level'))).toBe(true);
         expect(briefing.items.some(i => i.text.includes('integer cents'))).toBe(false); // billing's rule, not this task's folder
-        // A rule that only shares words with the task, naming none of its paths or identifiers, is not briefed as a rule the
-        // reviewer enforces: it comes last, as the repository's advice, cited to its line, never marked [must].
+        // General guidance still carries the team's requirement through to the finish check.
         write('AGENTS.md', fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8') + '\nEvery partner retry job must log its backoff and the partner it retried for, always.\n');
         const advised = buildBriefing(repo, { goal: 'retry the partner job with backoff', files: ['src/jobs/retry.ts'] }).items;
         expect(advised.at(-1)).toMatchObject({ kind: 'rule', cite: 'AGENTS.md:5', text: 'Every partner retry job must log its backoff and the partner it retried for, always.' });
-        expect(advised.at(-1)!.requirement).toBeUndefined();
+        expect(advised.at(-1)!.requirement).toBe(true);
         const text = briefingText(briefing);
         expect(text.split('\n')[1]).toMatch(/^1\. \[must\] Every job in `src\/jobs\/` must take `withLock\(\)`.* \(AGENTS\.md\)$/);
         expect(text).toContain('[settled] settled against, do not do or raise it: Wrap `retryJob` in a second try/catch. (learned in PR #14)');

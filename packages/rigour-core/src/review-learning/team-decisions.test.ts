@@ -24,6 +24,12 @@ const received = (extra: Partial<ReceivedDecision>): ReceivedDecision => ({
 const cache = (decisions: ReceivedDecision[], sharing: TeamDecisionCache['sharing'], mine: Record<string, string> = {}): TeamDecisionCache => ({ version: 1, sharing, decisions, mine });
 
 describe('folding the team\'s decisions into the lessons', () => {
+    it('recovers helper names in the approved wording without receiving the original code', () => {
+        const text = 'Never use `Math.round`. Use `roundCents(dollars)` instead.';
+        const [learned] = foldTeamDecisions([], cache([received({ kind: 'accepted', text, file: 'src/orders.ts' })], { shares: false }), lessonState);
+        expect(learned.symbols).toContain('roundCents');
+    });
+
     it('my decision this machine will still send holds over a later team decision until it comes back', () => {
         const [held] = foldTeamDecisions([lesson()], cache([received({})], { shares: true, person: ME }), lessonState);
         expect(held.state).toBe('verified');
